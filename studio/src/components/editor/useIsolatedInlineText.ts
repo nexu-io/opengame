@@ -8,12 +8,14 @@ import { useStudioShellContext } from "../../contexts/StudioContext";
 import { inlineTextBatches, isInlineTextTarget, type InlineTextTarget } from "./isolatedInlineTextPatch";
 import { beginStudioManualEditGesture, endStudioManualEditGesture, countStudioManualEditSave, scopeStudioManualEditGesture } from "./manualEditsDom";
 import { trackStudioPendingEdit } from "../../utils/studioPendingEdits";
+import { isStudioConflictReported } from "../../utils/studioSaveDiagnostics";
 
 interface TextSession {
   id: string;
   adapter: PreviewAdapter;
   target?: InlineTextTarget;
   hold?: string;
+  saving?: boolean;
 }
 
 function isCurrentFrame(session: TextSession, frame: HTMLIFrameElement | null) {
@@ -27,6 +29,8 @@ export function useIsolatedInlineText(
   const { showToast } = useStudioShellContext();
   const liveFrame = useLivePreviewIframe();
   const active = useRef<TextSession | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const [editing, setEditing] = useState(false);
 
   const close = useCallback((session: TextSession, committed: boolean) => {
@@ -38,11 +42,14 @@ export function useIsolatedInlineText(
     }
   }, []);
   useEffect(() => {
+    if (!enabled && active.current && !active.current.saving) close(active.current, false);
+  }, [close, enabled]);
+  useEffect(() => {
     const cancel = () => { if (active.current) close(active.current, false); };
     const frame = preview.current;
     const stop = frame && onPreviewDocumentLeft(frame, cancel);
     return () => { stop?.(); cancel(); };
-  }, [close, enabled, projectId, liveFrame, preview]);
+  }, [close, projectId, liveFrame, preview]);
 
   useEffect(() => {
     function finish(event: MessageEvent) {
@@ -53,6 +60,7 @@ export function useIsolatedInlineText(
       const target = session.target;
       // Consume this user-opened session once. Only the new text comes from the closing message.
       session.target = undefined;
+      session.saving = true;
       if (!event.data.changed) { close(session, true); return; }
       void countStudioManualEditSave(session.adapter.iframe, async () => {
         const batches = await inlineTextBatches(projectId, target, event.data.html, event.data.text);
@@ -63,8 +71,11 @@ export function useIsolatedInlineText(
         close(session, result.durable);
       }).catch(error => {
         if (active.current !== session) return;
-        showToast(error instanceof Error ? error.message : "Could not save text", "error");
-        close(session, false);
+        const conflictReported = isStudioConflictReported(error);
+        if (!conflictReported) {
+          showToast(error instanceof Error ? error.message : "Could not save text", "error");
+        }
+        close(session, conflictReported);
       });
     }
     window.addEventListener("message", finish);
@@ -83,7 +94,7 @@ export function useIsolatedInlineText(
     active.current = session;
     try {
       const target = await adapter.request<InlineTextTarget | null>("inline-text", { phase: "pick", editId: session.id, x, y }, SCENE_GESTURE_REPLY_MS);
-      if (active.current !== session || !isCurrentFrame(session, preview.current) || !isInlineTextTarget(target)) {
+      if (!enabledRef.current || active.current !== session || !isCurrentFrame(session, preview.current) || !isInlineTextTarget(target)) {
         close(session, false); return;
       }
       session.target = target;

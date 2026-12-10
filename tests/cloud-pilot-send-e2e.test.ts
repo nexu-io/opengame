@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
-import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
+import { createPilotClient, type PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
@@ -23,7 +23,7 @@ const testPilotAccess = (client: unknown) => {
   return { sessionKey: 'session-test', open: async () => lease(), adopt: async () => lease(), discard: async () => {} };
 };
 
-type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any };
+type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any; mediaPolicy?: unknown };
 type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
 type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
 type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
@@ -123,7 +123,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (typeof body.text !== 'string' || body.text.includes('\0')) return reply(res, 400, { error: { code: 'invalid_request' } });
-      received.push({ sessionId, requestId: body.requestId, text: body.text, recordOnDisk: await readRecord() });
+      received.push({ sessionId, requestId: body.requestId, text: body.text, mediaPolicy: body.mediaPolicy, recordOnDisk: await readRecord() });
       if (!inputs.has(body.requestId)) inputs.set(body.requestId, body.text);
       return reply(res, 200, { commandId: `cmd-${body.requestId}` });
     }
@@ -243,6 +243,112 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
   } finally {
     await service.close();
     process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('pilot SDK compatibility preserves existing send options and the media policy on the wire', async t => {
+  let wire: unknown;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    wire = JSON.parse(String(init.body));
+    return Response.json({ commandId: 'fixture-command' });
+  });
+  const client = createPilotClient({}, { getTicket: async () => 'fixture-ticket' }, ['https://pilot.invalid'])!;
+  const options: PilotSendInputOptions = {
+    model: { provider: 'fixture-provider', id: 'fixture-model' },
+    attachments: [{ kind: 'image', uri: 'fixture-image', mimeType: 'image/png' }],
+    mcpToken: 'fixture-access',
+    mcpRefreshToken: 'fixture-refresh',
+    mcpTokenExpiresIn: 60,
+    mediaPolicy: { version: 1, mode: 'ask' },
+  };
+  assert.deepEqual(await client.sendInput('fixture-session', 'Text', 'fixture-request', options).execute(), { commandId: 'fixture-command' });
+  assert.deepEqual(wire, { ...options, text: 'Text', requestId: 'fixture-request' });
+});
+
+test('pilot SDK: a policy tightening fences transport retries before another HTTP attempt', async t => {
+  const bodies: unknown[] = [];
+  let allowed = true;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    allowed = false;
+    return Response.json({ error: { code: 'unavailable' } }, { status: 503 });
+  });
+  const client = createPilotClient({}, {
+    getTicket: async () => 'fixture-ticket', maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 5,
+  }, ['https://pilot.invalid'])!;
+  const options: PilotSendInputOptions = {
+    mediaPolicy: { version: 1, mode: 'auto' }, beforeSendAttempt: async () => allowed,
+  };
+  await assert.rejects(client.sendInput('fixture-session', 'Text', 'fixture-request', options).execute());
+  assert.deepEqual(bodies, [{ mediaPolicy: options.mediaPolicy, text: 'Text', requestId: 'fixture-request' }]);
+});
+
+test('cloud paid media policy reaches the real SDK HTTP body and policy denials are persisted as blocked tools', () => fixture(async store => {
+  const env = { ...process.env };
+  let service = new SuperAgentConversations(store);
+  let chatFile = '';
+  const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')), () => true, mountsOf, requestId => {
+    const mode = requestId.split(':').at(-1);
+    if (mode === 'auto' || mode === 'always-allow') return [];
+    const code = mode === 'forbid' || mode === 'always-allow-forbid' || mode === 'workspace-forbid' || mode === 'option-forbid' ? 'paid_media_forbidden' : 'paid_media_approval_unavailable';
+    return [{ type: 'tool', callId: 'media-' + mode, name: 'generate_media', outcome: 'failed',
+      text: `[media_error:permission_denied] ${code}: Media generation denied.` }];
+  });
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ permissionMode: 'auto' });
+    chatFile = await service.file(chat.id);
+    for (const [requestId, policy, permissionMode, mode] of [
+      ['forbid', 'forbid', 'auto', 'forbid'],
+      ['ask', 'ask', 'auto', 'ask'],
+      ['on-request', 'auto', 'on-request', 'ask'],
+      ['auto', 'auto', 'auto', 'auto'],
+      ['always-allow', 'ask', 'on-request', 'auto'],
+      ['always-allow-forbid', 'forbid', 'auto', 'forbid'],
+      ['workspace-forbid', 'auto', 'auto', 'forbid'],
+    ] as const) {
+      if (requestId === 'always-allow') {
+        // Simulate a conversation in which the user previously selected Always allow.
+        const recorded = JSON.parse(await readFile(chatFile, 'utf8'));
+        recorded.generationAutoApproved = true;
+        await writeFile(chatFile, JSON.stringify(recorded));
+      }
+      if (requestId === 'workspace-forbid') await service.updatePreferences({ paidGenerationPolicy: 'forbid' });
+      await service.start(chat.id, { requestId, text: 'Create an icon.', paidGenerationPolicy: policy, permissionMode }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+      const sent = pilot.received.at(-1)!;
+      assert.deepEqual(sent.mediaPolicy, { version: 1, mode });
+      assert.deepEqual(sent.recordOnDisk.remote.activeInput.mediaPolicy, sent.mediaPolicy);
+      if (mode !== 'auto') {
+        const tool = finished.messages.find(message => message.id === 'tool:media-' + requestId)?.toolEvent;
+        assert.equal(tool?.status, 'blocked');
+        assert.match(tool?.summary ?? '', /No paid media request was sent/);
+        if (mode === 'ask') assert.match(tool?.summary ?? '', /Always allow/);
+        assert.equal(tool?.fileOp, undefined);
+      }
+    }
+    await service.updatePreferences({ paidGenerationPolicy: 'auto' });
+    await service.close();
+    service = new SuperAgentConversations(store, { paidGenerationPolicy: 'forbid' });
+    const restricted = await service.create({ permissionMode: 'auto' });
+    chatFile = await service.file(restricted.id);
+    await service.start(restricted.id, { requestId: 'option-forbid', text: 'Create an icon.', paidGenerationPolicy: 'auto' }, runtime);
+    const finished = await service.waitForChat(restricted.id);
+    assert.equal(finished.state, 'idle', finished.error);
+    assert.deepEqual(pilot.received.at(-1)!.mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.equal(finished.messages.find(message => message.id === 'tool:media-option-forbid')?.toolEvent?.status, 'blocked');
+  } finally {
+    await service.close();
+    process.env = env;
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
 }));

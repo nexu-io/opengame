@@ -14,6 +14,7 @@ export {
   isForbiddenPropertyKey,
   resolveAnonymousId,
   sanitizeProperties,
+  sanitizeScopeId,
   sanitizeShortCode,
   utf8ByteLength,
   validateEventName,

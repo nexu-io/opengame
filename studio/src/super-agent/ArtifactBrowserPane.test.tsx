@@ -762,7 +762,7 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
     expect(container.querySelectorAll('button[aria-label="Remix"], button[aria-label="Share"]')).toHaveLength(2);
     expect(rail.querySelector('button[aria-label="Share"]')).not.toBeNull();
     await act(async () => rail.querySelector<HTMLButtonElement>('button[aria-label="Remix"]')!.click());
-    expect(onUseGameInAgent).toHaveBeenCalledWith(artifact);
+    expect(onUseGameInAgent).toHaveBeenCalledWith(artifact, sample.templatePublicationId, undefined, undefined, sample);
     expect(container.querySelector('button[aria-label="Open external"]')).toBeNull();
 
     expect(container.querySelector('button[aria-label="Browser options"]')).toBeNull();
@@ -1452,10 +1452,12 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       playUrl: '/api/games/half-built/play/index.html',
       updatedAt: '2026-12-01T10:00:00.000Z',
     };
+    let resolveMetadata!: (response: Response) => void;
+    const metadata = new Promise<Response>(resolve => { resolveMetadata = resolve; });
     vi.mocked(fetch).mockImplementation(async input => {
       const url = String(input);
       if (url.includes('/handoff')) return Response.json({ agentInstruction: 'continue half-built' });
-      if (url.includes('/games/half-built')) return Response.json(halfBuilt);
+      if (url.includes('/games/half-built')) return metadata;
       return Response.json({ games: [halfBuilt] });
     });
     const building: SuperAgentArtifact = {
@@ -1492,6 +1494,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const playWhileWaiting = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play')!;
     await act(async () => playWhileWaiting.click());
     expect(onPlayWhileBuilding).toHaveBeenCalledWith(building, 'play');
+    await act(async () => resolveMetadata(Response.json(halfBuilt)));
 
     await rerenderOptions({ ...options, chatRunning: false }, [building]);
     await act(async () => {
@@ -1609,5 +1612,81 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const iframeV3 = container.querySelector<HTMLIFrameElement>('iframe[title="Duck Dash"]');
     expect(iframeV3?.getAttribute('src')).toContain('rev=fp-v3');
     expect(container.querySelector('.om-sa-game-update-pill')).toBeNull();
+  });
+
+  it('keeps uploaded clipboard PNG images visibly rendered in the file viewer across observer updates and reload (OPEND-6618)', async () => {
+    const uploadId = 'd19c5eaf-d4b9-4f1c-bde7-999d0a807bbd';
+    const previewUrl = `/cloud-api/super-agent/uploads/${uploadId}`;
+    const clipboardPng: SuperAgentArtifact = {
+      id: `file:${uploadId}`,
+      kind: 'workspace-file',
+      title: 'clipboard.png',
+      subtitle: 'clipboard.png',
+      projectId: uploadId,
+      filePath: 'clipboard.png',
+      rootKey: 'upload',
+      sizeBytes: 310,
+      mimeType: 'image/png',
+      url: previewUrl,
+      downloadUrl: `${previewUrl}?download=1`,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const observerCallbacks: IntersectionObserverCallback[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: IntersectionObserverCallback) { observerCallbacks.push(cb); }
+      observe() {}
+      disconnect() {}
+    });
+
+    try {
+      vi.mocked(fetch).mockImplementation(async input => {
+        const url = String(input);
+        if (url.includes(`/uploads/${uploadId}?format=json`)) {
+          return Response.json({
+            path: 'clipboard.png',
+            binary: true,
+            sizeBytes: 310,
+            mimeType: 'image/png',
+            previewUrl,
+          });
+        }
+        return Response.json({ games: [] });
+      });
+
+      await renderViewer([clipboardPng]);
+
+      // Header metadata shows PNG, 310 B, and download link.
+      expect(container.querySelector('.om-sa-code-lang')?.textContent).toBe('PNG');
+      expect(container.textContent).toContain('310 B');
+      expect(container.querySelector(`a[href="${previewUrl}?download=1"], a[href="${previewUrl}"]`)).toBeTruthy();
+
+      // Uploaded chat image must render directly in ImageArtifactView (not SpritePreview / GameAssetPreview)
+      // so IntersectionObserver flips or blob revocation can never blank out the preview stage.
+      const img = container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img');
+      expect(img).toBeTruthy();
+      expect(img?.getAttribute('src')).toBe(previewUrl);
+      expect(container.querySelector('.om-game-asset-preview')).toBeNull();
+
+      // Even if any observer fires a non-intersecting transition or reload is clicked, the image stays rendered.
+      await act(async () => {
+        for (const cb of observerCallbacks) {
+          cb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+        }
+      });
+      expect(container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img')?.getAttribute('src')).toBe(previewUrl);
+
+      const reloadButton = container.querySelector<HTMLButtonElement>('button[aria-label="Reload"]');
+      expect(reloadButton).toBeTruthy();
+      await act(async () => {
+        reloadButton!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img')?.getAttribute('src')).toBe(previewUrl);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

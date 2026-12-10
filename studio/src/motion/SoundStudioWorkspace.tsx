@@ -500,7 +500,7 @@ export function SoundStudioWorkspace({
   const [seenSources, setSeenSources] = useState<{ generated: boolean; upload: boolean }>({ generated: false, upload: false });
   const [sessionJobIds, setSessionJobIds] = useState<string[]>([]);
   const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
-  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab);
+  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab, draft.preferredModel);
   const activeModel = selectedModel ?? preferredModel;
   const models = studio.catalog.catalog?.models;
   const initialParamModel = draft.model ? models?.find(model => model.id === draft.model) : activeModel;

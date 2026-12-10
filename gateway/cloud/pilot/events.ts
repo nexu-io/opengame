@@ -38,6 +38,22 @@ function toolOutput(text: string): unknown {
   return text;
 }
 
+/** Pilot's v1 timeline exposes error text, not the tool's internal result details. */
+function mediaPolicyBlock(event: SettledOf<'tool'>, output: unknown): string | undefined {
+  if (event.name !== 'generate_media' || event.outcome === 'ok') return undefined;
+  const code = output && typeof output === 'object' && 'code' in output
+    ? output.code
+    : /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable)\b/i.exec(event.text.trim())?.[1];
+  const normalized = typeof code === 'string' ? code.toLowerCase() : undefined;
+  if (normalized === 'paid_media_forbidden') {
+    return 'Paid media generation is disabled for this message. No paid media request was sent.';
+  }
+  if (normalized === 'paid_media_approval_unavailable') {
+    return 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  }
+  return undefined;
+}
+
 const MEDIA_FILE = /^assets\/(?:[^/\0]+\/)*[^/\0]+$/;
 const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
 
@@ -161,6 +177,7 @@ export function createPilotEventTranslator(
     // Pilot's result text is the tool's full output; the conversation shows it as the card's Output and reads
     // it the same way as a local runtime's result.
     const output = toolOutput(event.text);
+    const blocked = mediaPolicyBlock(event, output);
     const fileOp = generatedMediaFile(event.name, event.outcome === 'ok', output, context.gameId);
     await sink({
       type: 'tool.finished',
@@ -170,7 +187,9 @@ export function createPilotEventTranslator(
       ...(fileOp ? { fileOp } : {}),
       ok: event.outcome === 'ok',
       ...(output !== undefined ? { output } : {}),
-      ...(event.text.trim() ? { summary: clip(event.text) } : {}),
+      ...(blocked
+        ? { policyBlocked: true, summary: blocked }
+        : event.text.trim() ? { summary: clip(event.text) } : {}),
     });
   };
 

@@ -71,7 +71,7 @@ WeChat caps the **main package at 4 MB** and **all packages together at 30 MB**.
 
 1. **Measure.** Add up the web game's images, audio, models and fonts. Code-drawn games (no or few asset files) stay single-package: `game.js` + small images, nothing else to do.
 2. **Compress before splitting.** Downscale images to the largest size actually drawn on screen (rarely above 1024 px), re-encode PNG photos/backgrounds as JPEG (quality 80), keep PNG only where transparency is needed, re-encode audio as mono MP3 at 64–96 kbps and cut silence, drop assets the game never loads. Keep PNG/JPEG for images (WebP is not reliably supported on older iOS WeChat).
-3. **Split what still does not fit.** Keep boot code, the title screen and the first level in the main package. Move the rest into folders declared in `game.json`, e.g. `{"deviceOrientation":"portrait","subpackages":[{"name":"assets","root":"assets/"}]}`, give every folder subpackage its own entry file (`wechat-minigame/assets/game.js`; an empty file is fine for an asset-only subpackage), and load them with `wx.loadSubpackage({ name: 'assets', success, fail })` before first use — show a loading state on the canvas meanwhile, and the 「哎呀，出错了，请重启试试吧~」 screen on `fail`.
+3. **Split what still does not fit.** Keep boot code, the title screen and the first level in the main package. Move the rest into folders declared in `game.json`, e.g. `{"deviceOrientation":"portrait","subpackages":[{"name":"assets","root":"assets/"}]}`, give every folder subpackage its own entry file (`wechat-minigame/assets/game.js`; an empty file is fine for an asset-only subpackage), and load them with `wx.loadSubpackage({ name: 'assets', success, fail })` before first use — show a loading state on the canvas meanwhile, and a friendly restart-error screen (e.g., `"Something went wrong — please restart and try again."` in the target language) on `fail`.
 4. **Stop if it still exceeds 30 MB** after compression: tell the user which assets are largest and that the game needs lighter assets for WeChat; do not drop gameplay content silently.
 
 The local service measures the main package without declared subpackage roots, `mock-*.js`, `port-report.json` and `packOptions.ignore` entries in `project.config.json`, and reports an estimate over either limit as `status.project.sizeWarning` — treat it as a must-fix before handing off. `preview` / `upload` are refused (`PORT_NOT_READY`) until the smoke test has passed and each folder subpackage has its `game.js`; WeChat itself enforces the size limits on the built package. Report the main-package and total sizes from `status.project` (`mainPackageBytes`, `totalBytes`).
@@ -86,7 +86,7 @@ The local service measures the main package without declared subpackage roots, `
 - **Audio:** `wx.createWebAudioContext()` when available; stay silent when it is not.
 - **Images:** `wx.createImage()` with files under `wechat-minigame/images/` (or a subpackage folder), compressed as in Package size; draw simple shapes in code instead of shipping them as images.
 - **Same game:** keep rules, numbers, colors, copy and win/lose/restart exactly as in the web game.
-- **Errors:** catch errors in the main loop and draw 「哎呀，出错了，请重启试试吧~」 instead of a blank screen.
+- **Errors:** catch errors in the main loop and draw a friendly restart-error screen (in the game's target language) instead of a blank screen.
 
 ## Smoke test (required)
 
@@ -100,4 +100,4 @@ Writing files strictly under `wechat-minigame/` preserves the web game's existin
 
 End with three short lines: written files and byte sizes (main package and total vs. 4 MB / 30 MB), smoke-test output, and what still needs real-device verification (touch feel, audio, safe area on notched phones).
 
-The reference port of 「叠月亮」 followed these exact rules.
+The reference port of Moon Stack followed these exact rules.

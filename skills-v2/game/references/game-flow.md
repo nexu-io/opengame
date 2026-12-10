@@ -67,4 +67,8 @@ window.__omGame = {
 ## 5. Optional Gameplay Trailer & Legacy Multiplayer Rooms
 
 - **Trailer:** Only after local publish and when requested, call trailer capture (`action: "start" | "status"`). Records three 5-second headless clips, builds an editable Motion project, and exports a silent MP4; report `projectId`, `status`, and `videoUrl` once `ready`.
-- **Existing multiplayer rooms (read/verify only):** Connect via `ws(s)://<same-host>/(api|motion-api)/games/<id>/rooms/<room>`, auto-join from `?room=` within 5 s, store opaque `reconnectToken` in `sessionStorage` (30 s seat reservation, in-process only). Public `web_publish` snapshots are static and do not host remote rooms. Apply [Mandatory Multiplayer Entry Acceptance](../SKILL.md#mandatory-multiplayer-entry-acceptance).
+- **Existing multiplayer rooms (read/verify only):** Connect via `ws(s)://<same-host>/(api|motion-api)/games/<id>/rooms/<room>`, auto-join from `?room=` within 5 s, store opaque `reconnectToken` in `sessionStorage` (30 s seat reservation, in-process only). Public `web_publish` snapshots are static and do not host remote rooms. Apply [Mandatory Multiplayer Entry Acceptance](#mandatory-multiplayer-entry-acceptance).
+
+### Mandatory Multiplayer Entry Acceptance
+
+Authoring new online multiplayer games is out of scope (single-player or local same-screen only). When inspecting or verifying an existing multiplayer game project before marking it ready: verify `?room=` auto-join within 5 s, deterministic `logic.js` state transitions, and a two-client headless playtest (`clients: 2`).

@@ -16,6 +16,9 @@ import { trackMotion } from './tracking';
 import { AssetImportMenu } from './AssetLibraryImport';
 import { readFileSync } from 'node:fs';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
+import { WorkspaceFrame } from './WorkspaceFrame';
+import { recordBrowserDiagnostic } from './diagnostics';
+import type { ActiveAgentTurn } from './useWorkspace';
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(async () => ({ assets: [], total: 0, nextOffset: null })) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
@@ -34,12 +37,14 @@ beforeAll(() => Promise.all([preloadAllWorkspacePages(), import('./HomeTopNav')]
 
 const state = vi.hoisted(() => ({
   connectionError: '',
+  workspaceError: '',
+  clearWorkspaceError: vi.fn(),
   workspaceBusy: false,
   renderQueue: { isRendering: false, ffmpegMissing: false, jobs: [] as unknown[] },
   writeBlockedReason: null as string | null,
   open: vi.fn(), export: vi.fn(), setTab: vi.fn(), setCollapsed: vi.fn(),
   undo: vi.fn(), redo: vi.fn(), create: vi.fn(), home: vi.fn(), rename: vi.fn(),
-  showToast: vi.fn(), status: { projectId: 'demo', historyRestoreError: null as { requestId: string; message: string } | null },
+  showToast: vi.fn(), status: { projectId: 'demo', activeAgentTurn: null as ActiveAgentTurn | null, historyRestoreError: null as { requestId: string; message: string } | null },
 }));
 vi.mock('./githubRepository', async importOriginal => ({ ...await importOriginal<typeof import('./githubRepository')>(), readRepositoryStars: vi.fn(async () => 9796) }));
 vi.mock('../contexts/StudioContext', () => ({ useStudioShellContext: () => ({
@@ -58,7 +63,7 @@ vi.mock('../utils/studioTelemetry', () => ({ trackStudioEvent: vi.fn() }));
 vi.mock('./MotionHistoryPanel', () => ({ MotionHistoryPanel: () => <div>History versions</div> }));
 vi.mock('./useWorkspace', () => ({ useWorkspace: () => ({
   status: state.status, projects: [{ id: 'demo', title: 'Demo' }, { id: 'second', title: 'Second' }],
-  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.connectionError, errorSource: 'connection', clearError: vi.fn(), open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
+  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.workspaceError || state.connectionError, errorSource: state.workspaceError ? 'operation' : 'connection', clearError: state.clearWorkspaceError, open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
 }) }));
 vi.mock('./ConnectionDialog', () => ({ ConnectionDialog: ({ open, section, busy, onOpen }: { open: boolean; section: string; busy: boolean; onOpen: (id: string) => void }) =>
   open ? <div role="dialog" aria-label="MCP connections" data-section={section}>
@@ -79,11 +84,12 @@ beforeEach(() => {
   // These shell assertions use Chinese labels independently of the browser's preferred language.
   localStorage.setItem('motion.studio.locale', 'zh-CN');
   state.connectionError = '';
+  state.workspaceError = '';
   state.workspaceBusy = false;
   state.renderQueue.isRendering = false;
   state.renderQueue.jobs = [];
   state.writeBlockedReason = null;
-  state.status = { projectId: 'demo', historyRestoreError: null };
+  state.status = { projectId: 'demo', activeAgentTurn: null, historyRestoreError: null };
   setCachedCloudDisklessMode(null);
   document.head.querySelectorAll('meta[name="openmotion-runtime"]').forEach(el => el.remove());
   container = document.createElement('div');
@@ -131,7 +137,7 @@ const button = (text: string) => [...container.querySelectorAll('button')].find(
 
 it('shows a restore failure once in its own project through the shared toast', () => {
   const message = 'VERSION_NOT_RESTORABLE: Historical files are missing, unreadable or corrupt: assets/music.wav';
-  state.status = { projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
+  state.status = { ...state.status, projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
   render();
   expect(state.showToast).not.toHaveBeenCalled();
   state.status = { ...state.status, projectId: 'demo' };
@@ -572,9 +578,46 @@ it('saves empty project names as Untitled while Escape cancels edits', async () 
   expect(container.querySelector('[aria-label="项目名称"]')).toBe(input);
 });
 
-it('dismissing a write-blocking notice does not enable project creation', () => {
+it.each([
+  ['editing', '', 'Super Agent is updating this project. Editing is locked until the run finishes.', 'Super Agent 正在更新当前项目，运行结束前暂时无法编辑。'],
+  ['renaming', 'Super Agent is updating this project. Wait for the run to finish before renaming.', '', 'Super Agent 正在更新当前项目，请等待本轮运行结束后再重命名。'],
+])('shows a localized status without error diagnostics when Super Agent locks %s', (_operation, workspaceError, editorMessage, localizedMessage) => {
+  const waitForSaves = async () => {};
+  const renderAgentEditor = (message = editorMessage) => act(() => root.render(
+    <MotionStudioHost>
+      <WorkspaceFrame projectId="demo" waitForSaves={waitForSaves} message={message}>
+        <div>Editor</div>
+      </WorkspaceFrame>
+    </MotionStudioHost>,
+  ));
+  state.status = { ...state.status, activeAgentTurn: { chatId: 'chat-1', state: 'running' } };
+  state.workspaceError = workspaceError;
+  renderAgentEditor();
+  const workspace = container.querySelector('.motion-workspace-content')!;
+  const notice = workspace.querySelector('.motion-agent-lock-notice')!;
+  expect(notice.querySelector('[role="status"]')?.textContent).toBe(localizedMessage);
+  expect(workspace.querySelector('[role="alert"], .motion-error-notice, pre')).toBeNull();
+  expect([...notice.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toEqual([translate('zh-CN', 'Dismiss notice')]);
+  expect(vi.mocked(recordBrowserDiagnostic).mock.calls.some(([kind]) => kind === 'operation_error')).toBe(false);
+
+  if (workspaceError) {
+    act(() => notice.querySelector('button')!.click());
+    expect(state.clearWorkspaceError).toHaveBeenCalledOnce();
+  } else {
+    state.status = { ...state.status, activeAgentTurn: null };
+    renderAgentEditor('');
+  }
+  expect(workspace.querySelector('.motion-agent-lock-notice')).toBeNull();
+});
+
+it('keeps error details and the write guard for real write-blocking errors', () => {
   state.writeBlockedReason = 'Auto-save is paused. Check your connection.';
+  localStorage.setItem('motion.studio.locale', 'en');
   render();
+  const error = container.querySelector('.motion-error-notice')!;
+  expect(error.querySelector('[role="alert"]')).not.toBeNull();
+  expect(error.querySelector('button[aria-label="Error details"]')).not.toBeNull();
   const close = container.querySelector<HTMLButtonElement>('.motion-error-notice-close')!;
   expect(close).not.toBeNull();
   act(() => close.click());

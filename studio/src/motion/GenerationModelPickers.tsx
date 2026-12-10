@@ -1,3 +1,4 @@
+import { NB3_FLAGSHIP_MODEL } from '../../../shared/signup-grant';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -178,7 +179,14 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const isLockedAccountModel = (model?: Model) => Boolean(accountPrompt && model?.provider === 'account' && !isModelRunnableOnProvider(model, providers));
   const lockedLabel = accountPrompt ? t(accountPrompt === 'sign-in' ? 'Plus and above' : 'Requires upgrade to Plus') : undefined;
   const selectedLocked = selected ? isLockedAccountModel(selected) : Boolean(accountPrompt && currentProvider === 'account');
-  const accountLabel = selectedLocked ? lockedLabel : undefined;
+  const lockLabelForModel = (model: Model) => {
+    if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
+        && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
+      return t('Requires upgrade to Plus');
+    }
+    return isLockedAccountModel(model) ? lockedLabel : undefined;
+  };
+  const accountLabel = selected ? lockLabelForModel(selected) : selectedLocked ? lockedLabel : undefined;
   const signInStatus = accountPrompt === 'sign-in' && currentProvider === 'account' ? t('Signed out') : undefined;
   const accountBadge = accountLabel && <AccountOfferBadge label={accountLabel} appearance="compact" />;
   const providerModels = models.filter(model => model.provider === currentProvider);
@@ -335,11 +343,12 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
 
   const renderModelOptionRow = (model: Model) => {
     const chosen = model.id === selected?.id, badge = imageModelBadge(model);
-    const locked = isLockedAccountModel(model);
-    const rowAccountBadge = locked && lockedLabel
-      ? <span className="om-picker-option-lock" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+    const rowLockedLabel = lockLabelForModel(model);
+    const locked = Boolean(rowLockedLabel);
+    const rowAccountBadge = rowLockedLabel
+      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <RemixIcon name="lock-line" size={13} />
-          <AccountOfferBadge label={lockedLabel} appearance="compact" />
+          <AccountOfferBadge label={rowLockedLabel} appearance="compact" />
         </span>
       : undefined;
     return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined} data-locked={locked || undefined}

@@ -184,7 +184,7 @@ export function FirstExportUpsellBar({
 
   return (
     <div
-      className={className ? `om-first-export-upsell ${className}` : 'om-first-export-upsell'}
+      className={className}
       role="status"
       data-testid="first-export-upsell-bar"
       style={{
@@ -196,8 +196,8 @@ export function FirstExportUpsellBar({
         padding: '8px 10px',
         marginTop: '8px',
         borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset, rgba(255,255,255,0.04))',
-        border: '1px solid var(--motion-border-subtle, rgba(255,255,255,0.08))',
+        background: 'var(--motion-inset)',
+        border: '1px solid var(--motion-border-subtle)',
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: '1 1 200px' }}>

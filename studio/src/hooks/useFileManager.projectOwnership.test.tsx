@@ -29,6 +29,8 @@ import { resetStudioWriteTokens, studioFileContentVersion } from "../utils/studi
 import { isolatedEditVersion } from "../utils/isolatedEditVersions";
 import { onRebasedFileEdit } from "../utils/rebasedFileEdit";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
+import { forgetSource } from "../utils/confirmedTextSources";
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -287,6 +289,22 @@ describe("useFileManager project ownership", () => {
     expect(headers.get("If-Match")).toBeNull();
     expect(headers.get("If-None-Match")).toBe("*");
     await act(async () => root.unmount());
+  });
+
+  it("resolves an unknown version of existing content instead of creating the file", async () => {
+    const project = "unknown-conflict-version", path = "index.html";
+    const fixture = orderedEditFixture(project, { [path]: "EXTERNAL" });
+    const version = await fixture.getVersion(path);
+    const { manager, root } = await mountTestFileManager(project);
+    try {
+      await manager.readProjectFile(path);
+      forgetSource(project, path);
+      await manager.overwriteExternalConflict(createOverwriteConflict(null, "EXTERNAL"));
+      expect(fixture.files[path]).toBe("STUDIO");
+      expect(fixture.packets[0][0].files[0].baseVersion).toBe(version);
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 });
 

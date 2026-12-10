@@ -15,6 +15,8 @@ import type { AssetDraft } from './AssetComposer';
 import { mediaEditorDestination, studioIconTone, studioComingSoon, type StudioDestination } from './creativeStudios';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
+import { assetMediaUrl } from '../../../shared/asset-library';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { StudioTemplateShelf } from './StudioTemplateShelf';
 import { SkillMedia } from './SkillMedia';
@@ -50,6 +52,25 @@ function githubRepositoryOf(source?: string): string | null {
     const [owner, repository] = url.pathname.split('/').filter(Boolean);
     return owner && repository ? `${owner}/${repository.replace(/\.git$/i, '')}`.toLowerCase() : null;
   } catch { return null; }
+}
+
+/** Cloud-safe Super Agent execution context carrying selected skill options and pinned reference asset. */
+function buildSkillSuperAgentInstructions(
+  skill: MotionSkill,
+  title: string,
+  parameters: SkillParameters,
+): string {
+  const style = parameters.style.trim();
+  const lines = [
+    `Apply OpenDesign library Skill "${title}" (id="${skill.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${skill.id}") and present the completed deliverable in the Artifact Viewer.`,
+    `Initial skill brief options: aspect="${parameters.aspect}", duration="${parameters.duration}s"${style ? `, style="${style}"` : ''} (if the Motion composer options above specify a different aspect or duration, follow the composer options).`,
+  ];
+  if (parameters.reference) {
+    lines.push(
+      `Pinned reference asset: "${parameters.reference.label}" (assetId="${parameters.reference.assetId}", versionId="${parameters.reference.versionId}"${parameters.reference.modality ? `, modality="${parameters.reference.modality}"` : ''}). Inspect and incorporate this exact asset version rather than substituting another asset.`,
+    );
+  }
+  return lines.join('\n');
 }
 
 /** Open-source motion techniques the user can hand to an Agent through OpenMotion MCP. */
@@ -292,7 +313,33 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
           : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
         <div className="om-skill-actions">
-          {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => { tracking.reportSkillDetailClick(selected, 'run_super_agent', detailView.current); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'skill', id: selected.id, title: displayName(selected), subtitle: t(selected.tagline) }, { prompt: parameters.subject.trim() || undefined, hiddenInstructions: externalAgentSetup ? prompt || undefined : undefined, locale })); }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
+          {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => {
+            tracking.reportSkillDetailClick(selected, 'run_super_agent', detailView.current);
+            const title = displayName(selected);
+            const referenceAttachment: SuperAgentResourceAttachment | undefined = parameters.reference
+              ? {
+                  id: parameters.reference.assetId,
+                  assetId: parameters.reference.assetId,
+                  versionId: parameters.reference.versionId,
+                  kind: 'asset',
+                  title: parameters.reference.label,
+                  ...(parameters.reference.modality ? { modality: parameters.reference.modality } : {}),
+                  previewUrl: assetMediaUrl(parameters.reference.assetId, parameters.reference.versionId),
+                }
+              : undefined;
+            chrome.openInSuperAgent!(buildSuperAgentHandoff(
+              { kind: 'skill', id: selected.id, title, subtitle: t(selected.tagline) },
+              {
+                prompt: parameters.subject.trim() || undefined,
+                hiddenInstructions: externalAgentSetup
+                  ? (prompt || undefined)
+                  : buildSkillSuperAgentInstructions(selected, title, parameters),
+                ...(referenceAttachment ? { attachments: [referenceAttachment] } : {}),
+                motionOptions: { aspect: parameters.aspect, duration: `${parameters.duration}s` },
+                locale,
+              },
+            ));
+          }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
           {externalAgentSetup && <>
             <Button variant="ghost" className="om-button h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
             <Popover open={commandOpen} onOpenChange={open => { setCommandOpen(open); setManualCopy(null); if (open) tracking.reportSkillDetailClick(selected, 'open_command', detailView.current); }} side="top" align="end" aria-label={t('Use in another AI Agent')} className="om-skill-shortcut"

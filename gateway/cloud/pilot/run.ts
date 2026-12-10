@@ -22,14 +22,16 @@
  * turn's grant (OPEND-6432), and a refresh token Pilot can still exchange for new ones. OpenGame accepts them only
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, InputStatus, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, InputStatus, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
+import type { PilotSendInputOptions } from './client.ts';
 import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
@@ -44,6 +46,7 @@ import {
   formatTurnContext,
   pilotPublishInstructions,
   publishTurnAttachment,
+  resolveCloudTurnClarification,
   stripNul,
   turnOptions,
   type PilotContextProject,
@@ -161,6 +164,12 @@ export type PilotTurnDeps = {
   turnToken?: PilotTurnTokenAccess;
   appOrigin?: string;
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
+  /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
+  resolveMediaPolicy?: () => Promise<PilotMediaPolicy>;
+  /** Rebinds the active turn and its grant before the replacement ID can be sent. False if the user stopped. */
+  replaceInputRequestId?: (previous: string, next: string) => Promise<boolean>;
+  /** A user Stop, distinct from the stop record written by a policy tightening. */
+  isStopRequested?: () => boolean;
   sendDeadlineMs?: number;
   queueDeadlineMs?: number;
   streamSettleMs?: number;
@@ -169,7 +178,7 @@ export type PilotTurnDeps = {
   log?: (message: string, detail?: Record<string, unknown>) => void;
 };
 
-export type PilotTurnInput = { requestId: string; text: string };
+export type PilotTurnInput = { requestId: string; text: string; mediaPolicy?: PilotMediaPolicy };
 
 export type PilotTurnOutcome =
   /**
@@ -202,6 +211,7 @@ export type PilotInputSettlement =
   | { kind: 'unreachable' };
 
 export const PILOT_MESSAGES = {
+  mediaPolicyChanged: 'Paid media settings changed while retrying. The previous cloud request could not be safely replayed. No new request was sent. Send a new message once it has stopped.',
   previousTurnRunning: 'The previous message is still running on the cloud Agent. Try again in a moment.',
   sessionLost: 'The cloud Agent session could not be restored. Try again.',
   gameNotFound: "Could not find this conversation's game.",
@@ -393,6 +403,7 @@ export async function settlePilotInput(
 }
 
 type SendResult =
+  | { kind: 'policy-tightened'; policy: PilotMediaPolicy }
   | { kind: 'accepted' }
   | { kind: 'session-missing' }
   /** Pilot may hold the input; keep the send record. */
@@ -715,13 +726,15 @@ async function followToEnd(input: {
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
       await clearActiveInput(record.requestId);
-      return { state: 'failed', error: PILOT_MESSAGES.turnLost };
+      return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost };
     }
     // The stream has drained. Keep its last applied cursor and reply count with the recoverable input.
     if (cursorAdvanced && chat.remote?.activeInput === record) await deps.persist();
     checkStopped();
+    // A local Stop wins over an unreadable remote outcome. Keep the stop record so
+    // the next turn still has to settle the old input before it can send anything.
+    if (record.stopRequested) return { state: 'cancelled' };
     if (error instanceof PilotQueueTimeout) {
-      if (record.stopRequested) return { state: 'cancelled' };
       // A cancel receipt is also only queued. Keep the input recorded so a retry must settle it first,
       // rather than creating a second potentially billable input.
       record.stopRequested = true;
@@ -749,18 +762,82 @@ async function followToEnd(input: {
   };
 }
 
+function validMediaPolicy(policy: PilotMediaPolicy | undefined): PilotMediaPolicy {
+  return {
+    version: 1,
+    mode: policy?.version === 1 && isPaidGenerationPolicy(policy.mode) ? policy.mode : 'forbid',
+  };
+}
+const MEDIA_POLICY_RANK = { auto: 0, ask: 1, forbid: 2 } as const;
+
 export async function runPilotTurn(
   turn: PilotTurn,
   input: PilotTurnInput,
   deps: PilotTurnDeps,
+  replacement?: { requestId: string; summarySessionId?: string },
 ): Promise<PilotResumeOutcome> {
   const { chat } = turn;
   const { signal, sessions } = deps;
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
-  const requestId = pilotInputRequestId(chat.id, input.requestId);
+  const originalRequestId = pilotInputRequestId(chat.id, input.requestId);
+  let requestId = replacement?.requestId ?? originalRequestId;
+  let summarySessionId = replacement?.summarySessionId;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
   const recordBeforeSend = () => (deps.record ? deps.record() : deps.persist());
+
+  const stricterPolicy = async (snapshot: PilotMediaPolicy): Promise<PilotMediaPolicy | undefined> => {
+    const admitted = validMediaPolicy(input.mediaPolicy);
+    const latest = validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy);
+    const current = MEDIA_POLICY_RANK[admitted.mode] > MEDIA_POLICY_RANK[latest.mode] ? admitted : latest;
+    checkStopped();
+    return MEDIA_POLICY_RANK[current.mode] > MEDIA_POLICY_RANK[snapshot.mode] ? current : undefined;
+  };
+
+  /**
+   * Different policy means a different Pilot input. Never mutate the old ID's payload:
+   * settle/cancel it before any replacement and keep the stop record if its outcome is unknown.
+   */
+  const replaceAndRetry = async (
+    client: PilotInputClient,
+    record: SuperAgentPilotInput,
+    policy: PilotMediaPolicy,
+  ): Promise<PilotResumeOutcome> => {
+    const alreadyStopping = record.stopRequested;
+    record.stopRequested = true;
+    await deps.persist();
+    const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+    const settled = await settlePilotInput(client, record, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(waitMs)]), waitMs,
+    });
+    checkStopped();
+    if (settled.kind === 'running' || settled.kind === 'unreachable') {
+      if (deps.isStopRequested?.()) return { state: 'cancelled' };
+      const error = alreadyStopping
+        ? (settled.kind === 'running' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable)
+        : PILOT_MESSAGES.mediaPolicyChanged;
+      return { state: 'failed', error };
+    }
+    await clearActiveInput(record.requestId, settled.kind === 'absent'
+      ? undefined
+      : await endCursor(client, chat, record, settled.kind === 'completed' ? settled.finalCursor : null, signal));
+    checkStopped();
+    if (alreadyStopping) return { state: 'cancelled' };
+    // A completed/failed input may have changed the project; do not automatically repeat it.
+    if (settled.kind !== 'absent' && settled.kind !== 'cancelled') {
+      return { state: 'failed', error: PILOT_MESSAGES.mediaPolicyChanged };
+    }
+    const next = pilotInputRequestId(chat.id, randomUUID());
+    if (deps.replaceInputRequestId && !await deps.replaceInputRequestId(record.requestId, next)) {
+      return { state: 'cancelled' };
+    }
+    checkStopped();
+    return runPilotTurn(turn, { ...input, mediaPolicy: policy }, deps, {
+      requestId: next,
+      // An absent first input never delivered the previous conversation to the new session.
+      ...(settled.kind === 'absent' && record.needsSessionSummary ? { summarySessionId: record.sessionId } : {}),
+    });
+  };
 
   /** One send attempt; a deadline overrun counts as an uncertain result. */
   const attempt = async (
@@ -809,21 +886,46 @@ export async function runPilotTurn(
     text: string,
     requestId: string,
     attachments: readonly AttachmentRef[],
+    mediaPolicy: PilotMediaPolicy,
   ): Promise<SendResult> => {
     const { sessionId } = session;
     // Stop may have been requested while the turn got here (OPEND-6671); nothing has reached Pilot yet.
-    if (chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested) return { kind: 'stopped' };
+    const stopping = () => chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested;
+    if (stopping()) return { kind: 'stopped' };
     const tokens = await mcpTokens();
-    const options: SendInputOptions = {
+    let restrictedByTransport: PilotMediaPolicy | undefined;
+    let stoppedByTransport = false;
+    let attempted = false;
+    const options: PilotSendInputOptions = {
+      mediaPolicy,
+      beforeSendAttempt: async () => {
+        if (stopping()) {
+          stoppedByTransport = true;
+          return false;
+        }
+        restrictedByTransport ??= await stricterPolicy(mediaPolicy);
+        if (stopping()) stoppedByTransport = true;
+        return !restrictedByTransport && !stoppedByTransport;
+      },
       ...(attachments.length ? { attachments } : {}),
       ...(tokens
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
     };
-    const command = client.sendInput(sessionId, text, requestId, Object.keys(options).length ? options : undefined);
-    let result = await attempt(command);
+    const command = client.sendInput(sessionId, text, requestId, options);
+    const guardedAttempt = async (): Promise<SendResult> => {
+      const policy = await stricterPolicy(mediaPolicy);
+      // Once a send may have reached Pilot, a Stop must retain the record until settlement.
+      if (stopping()) return { kind: attempted ? 'uncertain' : 'stopped' };
+      if (policy) return { kind: 'policy-tightened', policy };
+      attempted = true;
+      const result = await attempt(command);
+      if (stoppedByTransport || (restrictedByTransport && stopping())) return { kind: 'uncertain' };
+      return restrictedByTransport ? { kind: 'policy-tightened', policy: restrictedByTransport } : result;
+    };
+    let result = await guardedAttempt();
     if (result.kind !== 'uncertain') return result;
-    result = await attempt(command);
+    result = await guardedAttempt();
     if (result.kind !== 'uncertain') return result;
     checkStopped();
     try {
@@ -835,7 +937,7 @@ export async function runPilotTurn(
       checkStopped();
       if (errorCode(error) !== 'not_found') return { kind: 'uncertain' };
     }
-    return attempt(command);
+    return guardedAttempt();
   };
 
   const fail = async (error: string, clear: boolean): Promise<PilotTurnOutcome> => {
@@ -857,7 +959,12 @@ export async function runPilotTurn(
     // An earlier input is still recorded: its turn was shown as stopped or failed, so it must not keep
     // running. Cancel it and wait for Pilot's answer before sending the next one.
     const earlier = chat.remote?.activeInput;
-    if (earlier && earlier.requestId !== requestId) {
+    const sameInput = earlier && (earlier.requestId === requestId || earlier.originalRequestId === originalRequestId);
+    if (sameInput) {
+      requestId = earlier.requestId;
+      if (earlier.needsSessionSummary) summarySessionId = earlier.sessionId;
+    }
+    if (earlier && !sameInput) {
       earlier.stopRequested = true;
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
@@ -868,6 +975,16 @@ export async function runPilotTurn(
       await clearActiveInput(earlier.requestId, settled.kind === 'absent'
         ? undefined
         : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal));
+    }
+
+    // Reuse the stored policy for the same input; never loosen it. A stricter policy
+    // replaces the input after cancellation rather than mutating its idempotent payload.
+    let mediaPolicy = validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy);
+    if (sameInput && earlier.stopRequested) return await replaceAndRetry(client, earlier, mediaPolicy);
+    const restricted = await stricterPolicy(mediaPolicy);
+    if (restricted) {
+      if (sameInput) return await replaceAndRetry(client, earlier, restricted);
+      mediaPolicy = restricted;
     }
 
     // Step 1: the session and the conversation's game.
@@ -924,8 +1041,11 @@ export async function runPilotTurn(
       };
     };
 
+    const publish = publishTurnAttachment(turn);
+    const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
+
     // The turn context lists the active project first, then the conversation's most recently added other projects.
-    const turnContext = async (current: PilotSession): Promise<string> => {
+    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean): Promise<string> => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
@@ -969,11 +1089,18 @@ export async function runPilotTurn(
           : Promise.resolve(undefined),
         Promise.all(others.map(record => describeProject(record))),
       ]);
+      const clarification = resolveCloudTurnClarification(turn, {
+        hasActiveOrReferencedProjects: Boolean(activeContext) || listed.length > 0,
+        hasAttachments: Boolean(turnUserMessage?.attachments?.length),
+        hasPublishSelection: Boolean(publish),
+        hasCompactedHistory,
+      });
       return formatTurnContext(
         conversationEntryMode(chat),
         activeContext,
         listed,
         turnOptions(turn),
+        clarification,
       );
     };
 
@@ -993,16 +1120,17 @@ export async function runPilotTurn(
       await sessions.mountAttachments(turn, current, shelfProjectId);
       return handed;
     };
-    const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
+      if (current.fresh) summarySessionId = current.sessionId;
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
+      const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
-        turnContext: await turnContext(current),
-        summary: current.fresh ? await sessions.sessionSummary(turn) : '',
+        turnContext: await turnContext(current, Boolean(summary.trim())),
+        summary,
       });
       return { text, attachments: handed?.attachments ?? [] };
     };
@@ -1034,7 +1162,11 @@ export async function runPilotTurn(
     checkStopped();
 
     // Step 3: record the send ID and where the turn's events start, then send.
-    const record: SuperAgentPilotInput = { requestId, sessionId: session.sessionId, startedAt: Date.now() };
+    const record: SuperAgentPilotInput = {
+      requestId, sessionId: session.sessionId, startedAt: Date.now(), mediaPolicy,
+      ...(requestId !== originalRequestId ? { originalRequestId } : {}),
+      ...(summarySessionId === session.sessionId ? { needsSessionSummary: true } : {}),
+    };
     chat.remote = {
       ...chat.remote,
       activeInput: record,
@@ -1042,8 +1174,11 @@ export async function runPilotTurn(
     };
     await recordBeforeSend();
 
-    let result = await deliver(client, session, built.text, requestId, built.attachments);
+    let result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
+    if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
     if (result.kind === 'session-missing') {
+      const policy = await stricterPolicy(mediaPolicy);
+      if (policy) return await replaceAndRetry(client, record, policy);
       log('Pilot session missing; rebuilding', { chatId: chat.id, sessionId: session.sessionId });
       try {
         session = await sessions.rebuildSession(turn);
@@ -1053,6 +1188,8 @@ export async function runPilotTurn(
       }
       checkStopped();
       record.sessionId = session.sessionId;
+      if (session.fresh) summarySessionId = session.sessionId;
+      record.needsSessionSummary = summarySessionId === session.sessionId || undefined;
       after = null;
       await recordBeforeSend();
       try {
@@ -1062,17 +1199,37 @@ export async function runPilotTurn(
         return fail(handOverErrorMessage(error), true);
       }
       checkStopped();
-      result = await deliver(client, session, built.text, requestId, built.attachments);
+      result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy);
+      if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
       if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
     }
     switch (result.kind) {
       case 'stopped':
         await clearActiveInput(requestId);
         return { state: 'cancelled' };
-      case 'uncertain':
+      case 'uncertain': {
+        const policy = await stricterPolicy(mediaPolicy);
+        if (record.stopRequested) {
+          // Stop may have arrived before the input reached Pilot. Repeat the cancel, but do
+          // not conclude that the old input is gone or try to replace it.
+          const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+          const settled = await settlePilotInput(client, record, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(waitMs)]), waitMs,
+          });
+          checkStopped();
+          if (settled.kind === 'absent') {
+            await clearActiveInput(requestId);
+            return { state: 'cancelled' };
+          }
+          if (settled.kind === 'unreachable' || settled.kind === 'running') return { state: 'cancelled' };
+          // Like an accepted send, an input that finished before Stop wins on Pilot's answer.
+          return await followToEnd({ chat, deps, client, record, after, ...(session.game ? { game: session.game } : {}) });
+        }
+        if (policy) return await replaceAndRetry(client, record, policy);
         // Pilot may hold the input: the turn keeps running and is picked up to reconcile it (OPEND-6671).
         log('Could not tell whether Pilot holds the input; the turn will be picked up', { chatId: chat.id, requestId });
         return { state: 'unreachable' };
+      }
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(PILOT_MESSAGES.rejected, false);
@@ -1088,6 +1245,8 @@ export async function runPilotTurn(
     // and reconnecting does not restart that budget.
     record.acceptedAt = Date.now();
     await deps.persist();
+    const policyAfterSend = await stricterPolicy(mediaPolicy);
+    if (policyAfterSend && !record.stopRequested) return await replaceAndRetry(client, record, policyAfterSend);
 
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
     if (record.stopRequested) await cancelPilotInput(client, record, signal);

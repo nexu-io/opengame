@@ -4583,7 +4583,7 @@ it('opens only explicit media presentations for the selected chat and keeps its 
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
 });
 
-it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifact is presented via presentedAt', async () => {
+it.each([false, true])('preserves the game viewer flow when play while waiting is %s', async playWhileWaiting => {
   const GAME_CHAT_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
   const GAME_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
   const baseChat: SuperAgentChat = {
@@ -4622,13 +4622,14 @@ it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifa
     return json({});
   }) as any;
 
+  const onChatIdChange = vi.fn();
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
         <SuperAgentWorkspace
           active
           chatId={GAME_CHAT_ID}
-          onChatIdChange={vi.fn()}
+          onChatIdChange={onChatIdChange}
           onOpenDesignProject={vi.fn()}
           onOpenMotionProject={vi.fn()}
           onOpenGameStudio={vi.fn()}
@@ -4680,7 +4681,47 @@ it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifa
       },
     ],
   };
-  await emitChat(presentedOnce);
+  if (playWhileWaiting) {
+    await emitChat({
+      ...baseChat,
+      state: 'running',
+      updatedAt: 4000,
+      activeArtifactId: `game:${GAME_ID}`,
+      artifacts: [
+        {
+          id: `game:${GAME_ID}`,
+          kind: 'game-project',
+          title: 'Celestial Star Journey',
+          subtitle: 'story · Game Studio',
+          projectId: GAME_ID,
+          scenario: 'landscape',
+          buildPhase: 'building',
+          createdAt: 4000,
+          updatedAt: 4000,
+          presentedAt: 4000,
+        },
+      ],
+    });
+    const play = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === 'Play games while you wait')!;
+    expect(play).toBeTruthy();
+    await act(async () => play.click());
+    await flush();
+    const trial = container.querySelector('[data-game-feed-stage]');
+    expect(trial).not.toBeNull();
+    expect(container.textContent).toContain('Build Celestial Star Journey');
+    expect(onChatIdChange).not.toHaveBeenCalled();
+    expect(document.querySelector('.om-sa-build-wait-banner-action')?.textContent).toBe('Back to my game');
+    await emitChat(presentedOnce);
+    expect(container.querySelector('[data-game-feed-stage]')).toBe(trial);
+    const playBuilt = document.querySelector<HTMLButtonElement>('.om-sa-build-wait-banner-action')!;
+    expect(playBuilt.textContent).toBe('Play now');
+    await act(async () => playBuilt.click());
+    await flush();
+    expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
+  } else {
+    await emitChat(presentedOnce);
+  }
 
   let viewer = document.querySelector('.om-sa-viewer')!;
   expect(viewer).toBeTruthy();
@@ -5927,6 +5968,10 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     await flush();
     expect(container.querySelector('.om-sa-game-remix-chip')).toBeNull();
 
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+    expect(getComposerEditor().textContent?.trim()).toBeTruthy();
+    expect(getComposerEditor().textContent?.trim()).not.toBe('Make a game based on Lantern Hop.');
+
     const templateCover = container.querySelector<HTMLButtonElement>('.om-sa-game-tile-cover[aria-label="Try game: Lantern Hop"]')!;
     await act(async () => templateCover.click());
     await flush();
@@ -5950,6 +5995,8 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     expect(sweeps[0]).not.toBe(prevSweep);
     // Flowing glowing border stays active after programmatic focus until the user hovers or activates the composer.
     expect(container.querySelectorAll('[data-testid="composer-remix-glow"]')).toHaveLength(1);
+    expect(container.querySelector('.om-sa-remix-cue')?.textContent).toBe('Describe what to change, or send as is.');
+    expect(document.activeElement).toBe(getComposerEditor());
     const dockFrame = container.querySelector<HTMLElement>('.om-sa-dock-frame')!;
     await act(async () => {
       dockFrame.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -5961,6 +6008,11 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     });
     await flush();
     expect(container.querySelectorAll('[data-testid="composer-remix-glow"]')).toHaveLength(1);
+    await typeInComposer(getComposerEditor(), ' Make the lantern blue.');
+    await act(async () => viewerRemixBtn.click());
+    await flush();
+    expect(getComposerEditor().textContent).toContain('Make the lantern blue.');
+    expect(container.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Lantern Hop');
   } finally {
     globalThis.fetch = origFetch;
   }

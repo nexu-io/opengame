@@ -61,6 +61,8 @@ const FORBIDDEN_PROP_KEYS = new Set([
   'sdk_version',
   'viewport_bucket',
   'locale',
+  'scope_id',
+  'scopeid',
 ]);
 
 export function validateEventName(rawName: unknown, allowReserved = false): string | null {
@@ -116,6 +118,12 @@ export function sanitizeProperties(
 export function sanitizeShortCode(raw: unknown, maxLen = 48): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9._:/-]+/g, '_').slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+export function sanitizeScopeId(raw: unknown, maxLen = 128): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, maxLen);
   return cleaned || undefined;
 }
 

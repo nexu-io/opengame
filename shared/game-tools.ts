@@ -302,6 +302,7 @@ export function gameToolAnnotations(name: string, args: unknown) {
     const action = (args as { action?: unknown } | null)?.action;
     return ['get', 'mechanic', 'mechanic_verify'].includes(String(action)) ? reads : destructiveActionAnnotations;
   }
+  if (name === 'openmotion_game_trailer') return (args as { action?: unknown } | null)?.action === 'status' ? reads : writes;
   if (name !== 'openmotion_game_wechat') return undefined;
   const action = (args as { action?: unknown } | null)?.action;
   return wechatGameToolAnnotations(action);

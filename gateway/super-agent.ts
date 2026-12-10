@@ -132,6 +132,7 @@ import {
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
+  type PilotMediaPolicy,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -1324,6 +1325,9 @@ function queuedItemToTurnInput(
     ...(item.model ? { model: item.model } : {}),
     ...(item.reasoning ? { reasoning: item.reasoning } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+    ...(item.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: item.paidGenerationPolicy } : {}),
+    ...(item.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: item.approvalTimeoutMs } : {}),
+    ...(item.failFastOnApproval !== undefined ? { failFastOnApproval: item.failFastOnApproval } : {}),
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
@@ -2605,6 +2609,11 @@ function mergeStoredChat(chat: SuperAgentChat, base: StoredChatBase, stored: Sto
 const PILOT_TURN_HEARTBEAT_MS = 15_000;
 /** Safety reconcile poll interval for cross-replica SSE subscribers when Redis Pub/Sub is active. */
 const CLUSTER_EXTERNAL_RECONCILE_MS = 15_000;
+/**
+ * Extra headroom above `PILOT_STOP_CONFIRM_MS` for cross-replica `stop` control requests so the
+ * turn-holding replica can finish Pilot cancel confirmation, persist the final state, and send its ack.
+ */
+export const CLUSTER_STOP_CONTROL_TIMEOUT_BUFFER_MS = 3_000;
 
 interface RemoteStreamMirror {
   chat?: SuperAgentChat;
@@ -2760,11 +2769,18 @@ export class SuperAgentConversations {
     return err;
   }
 
+  private remoteStopControlTimeoutMs(): number {
+    return (this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS) + CLUSTER_STOP_CONTROL_TIMEOUT_BUFFER_MS;
+  }
+
   private async requestRemoteChatControl(
     id: string,
     command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
   ): Promise<SuperAgentControlResult | null> {
     if (!this.cluster) return null;
+    if (command.kind === 'stop') {
+      return this.cluster.requestChatControl(id, command, this.remoteStopControlTimeoutMs());
+    }
     let ack = await this.cluster.requestChatControl(id, command);
     if (!ack && await this.turns.heldElsewhere(id)) {
       ack = await this.cluster.requestChatControl(id, command);
@@ -3114,9 +3130,11 @@ export class SuperAgentConversations {
   }
 
   private resolveEffectivePaidPolicy(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): PaidGenerationPolicy {
+    const workspacePolicy = resolvePaidGenerationPolicy(prefs, process.env);
+    if (workspacePolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') return 'forbid';
     if (isPaidGenerationPolicy(active?.paidGenerationPolicy)) return active.paidGenerationPolicy;
     if (isPaidGenerationPolicy(this.options.paidGenerationPolicy)) return this.options.paidGenerationPolicy;
-    return resolvePaidGenerationPolicy(prefs, process.env);
+    return workspacePolicy;
   }
 
   private resolveFailFastOnApproval(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): boolean {
@@ -4885,6 +4903,7 @@ export class SuperAgentConversations {
     try {
       if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
       let acquiredHold = await this.turns.hold(id, holdToken);
+      let remoteStopAcked = false;
       if (!acquiredHold) {
         if (!this.cluster) throw new Error(TURN_HELD_ELSEWHERE);
         const current = await this.get(id);
@@ -4909,6 +4928,9 @@ export class SuperAgentConversations {
               userCancelled: true,
             });
             if (ack && !ack.ok) throw this.controlResultError(ack);
+            if (ack?.ok) {
+              remoteStopAcked = true;
+            }
             if (!ack) {
               if (await this.turns.heldElsewhere(id)) {
                 throw new CloudTurnError(
@@ -4937,6 +4959,11 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      // Mirror same-replica steer: if the remote holder processed our stop and Pilot did not
+      // confirm stopping within the confirm window, reject before appending the follow-up message.
+      if (remoteStopAcked && deploymentMode() === 'cloud' && chat.remote?.activeInput) {
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
       // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
       // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
       // cancels the earlier input first and sends only once Pilot confirms.
@@ -5102,7 +5129,10 @@ export class SuperAgentConversations {
         }
       }
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
-        chat.permissionMode = input.permissionMode;
+        // A pending message must not undo a more restrictive permission chosen while it was queued.
+        if (!internalOptions?.consumeQueuedId || chat.permissionMode !== 'on-request' || input.permissionMode !== 'auto') {
+          chat.permissionMode = input.permissionMode;
+        }
       }
       if (input.workingDir !== undefined) {
         const trimmedDir = clientDirectory(input.workingDir);
@@ -5130,6 +5160,15 @@ export class SuperAgentConversations {
         chat.intent = detectIntentFromPrompt(input.text, input.attachments);
       }
 
+      // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
+      // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
+      let turnOptions = input;
+      if (internalOptions?.consumeQueuedId && input.paidGenerationPolicy !== undefined) {
+        const currentPolicy = this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
+        if (currentPolicy === 'forbid' || (currentPolicy === 'ask' && input.paidGenerationPolicy === 'auto')) {
+          turnOptions = { ...input, paidGenerationPolicy: currentPolicy };
+        }
+      }
       startingPilot?.abort.signal.throwIfAborted();
 
       // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
@@ -5151,7 +5190,7 @@ export class SuperAgentConversations {
         releaseControl,
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
-        turnOptions: input,
+        turnOptions,
         startedAt,
         attachedDesignComments: (input.attachments ?? []).flatMap(attachment => {
           if (attachment?.kind !== 'browser-annotation' || attachment.annotation?.mode !== 'design-comment') return [];
@@ -5399,6 +5438,9 @@ export class SuperAgentConversations {
           ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
           ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
+          ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+          ...(input.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),
+          ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
@@ -5505,6 +5547,9 @@ export class SuperAgentConversations {
       if (patch.permissionMode === 'on-request' || patch.permissionMode === 'auto') {
         item.permissionMode = patch.permissionMode;
       }
+      if (patch.paidGenerationPolicy !== undefined) item.paidGenerationPolicy = patch.paidGenerationPolicy;
+      if (patch.approvalTimeoutMs !== undefined) item.approvalTimeoutMs = patch.approvalTimeoutMs;
+      if (patch.failFastOnApproval !== undefined) item.failFastOnApproval = patch.failFastOnApproval;
       item.updatedAt = Date.now();
       if (unboundUploads.length) written = structuredClone(item);
     });
@@ -6752,13 +6797,45 @@ export class SuperAgentConversations {
     active.turnId = (await submitted).turn.id;
   }
 
+  /** Resolve the current paid-media permission using the same hard forbid as local turns. */
+  private async resolvePilotMediaPolicy(active: ActiveSuperAgentChat): Promise<PilotMediaPolicy> {
+    const prefs = await this.getPreferences();
+    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+    const mode = paidPolicy === 'forbid' ? 'forbid'
+      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : 'ask';
+    return { version: 1, mode };
+  }
+
   /**
    * Runs a cloud turn on Pilot (OPEND-5966). Pilot gets the user's message and the game's facts; the
    * prompt built for local Agents (local paths, hidden instructions, local tool names) is not sent.
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
-    await this.endPilotTurn(active, await runPilotTurn(active, input, this.pilotTurnDeps(active, runtime)));
+    await this.endPilotTurn(active, await runPilotTurn(active, {
+      ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+    }, {
+      ...this.pilotTurnDeps(active, runtime),
+      resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
+      isStopRequested: () => !!active.pilotStop || active.stopped,
+      replaceInputRequestId: async (previous, next) => {
+        if (active.stopped || active.pilotStop) return false;
+        if (active.pilotGrant) {
+          const stored = await this.readGrantHere(active.chat.id);
+          if (!stored || stored.requestId !== previous || stored.grant.id !== active.pilotGrant.grant.id) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+          if (active.stopped || active.pilotStop) return false;
+          if (!(await this.turns.saveGrant(active.chat.id, { ...stored, requestId: next, savedAt: Date.now() }, active.holdToken))) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+        }
+        if (active.stopped || active.pilotStop) return false;
+        active.pilotRequestId = next;
+        return true;
+      },
+    }));
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
@@ -7104,7 +7181,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
-      active.v2TurnId = canonicalV2TurnId(record.requestId);
+      active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
       if (
@@ -7502,7 +7579,7 @@ export class SuperAgentConversations {
             callId: ev.callId,
             tool: ev.tool,
             label,
-            status: ev.ok ? 'completed' : 'failed',
+            status: ev.ok ? 'completed' : ev.policyBlocked ? 'blocked' : 'failed',
             category,
             ...buildStructuredToolFields(classified, validated, toolArgs),
             ...(command ? { command } : {}),

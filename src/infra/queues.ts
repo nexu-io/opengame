@@ -84,6 +84,12 @@ export function buildRenderThumbnailJobId(
   return `thumb__${workspaceId}__${projectId}__${cacheKey}`;
 }
 
+/** One record job per trailer run, so a repeated enqueue of the same run is deduplicated (OPEND-6533). */
+export function gameTrailerRecordJobId(runId: string): string {
+  // BullMQ v5 rejects custom jobIds containing ':'.
+  return `trailer__${runId}`;
+}
+
 export function buildCatalogFilmstripJobId(
   formatVersion: number,
   templateBakeHash: string,
@@ -338,15 +344,17 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : buildCatalogFilmstripJobId(
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
-            );
+          : name === 'game_trailer_record'
+            ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
+            : buildCatalogFilmstripJobId(
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
+              );
     // Give export renders highest priority (1), user thumbnails (5), and background catalog
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || name === 'game_trailer_record' ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.

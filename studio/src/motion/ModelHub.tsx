@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { createPortal } from 'react-dom';
@@ -189,6 +190,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
+  const refreshAccount = account.refresh;
+  useEffect(() => {
+    if (cloudWeb && id === 'nano-banana-3' && signedIn) void refreshAccount(true, true);
+  }, [cloudWeb, id, signedIn, refreshAccount]);
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const activeWorkspaceId = account.account?.activeWorkspace?.id;
   useEffect(() => {
@@ -393,8 +398,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
   const openDestination = (destination: StudioDestination, seed?: string | AssetDraft) => {
     const matched = matchHubModel(destination.scene);
-    const resolved = sceneDestination(destination.scene, destination, matched?.id ?? null);
-    const nextSeed = seed ?? (!matched && !catalog && !failed ? {
+    // Resolve NB3 against the signed-in catalog after navigation, not a guest/old-plan preview.
+    const nb3Hub = cloudWeb && hub.id === 'nano-banana-3';
+    const resolved = sceneDestination(destination.scene, destination, nb3Hub ? null : matched?.id ?? null);
+    const nextSeed = seed ?? (nb3Hub || (!matched && !catalog && !failed) ? {
       modality: destination.scene.modality,
       prompt: '',
       preferredModel: `hub:${hub.id}`,
@@ -420,7 +427,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     const draft: AssetDraft = {
       modality,
       prompt,
-      preferredModel: matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
+      preferredModel: cloudWeb && hub.id === 'nano-banana-3' ? `hub:${hub.id}` : matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
       shotPreferences: { aspect, duration: modality === 'video' ? Math.round(item.durationSec ?? 5) : undefined },
       guideExample: {
         title: t(item.title),
@@ -458,7 +465,25 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const summaryText = t(hub.summary);
+  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
+    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
+  );
+  const grant = account.account?.signupGrant;
+  const grantState = signupGrantState(grant);
+  const summaryText = nb3FreeView
+    ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
+    : t(hub.summary);
+  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') ? undefined : !signedIn
+    ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
+    : grantState === 'active' && grant && grant.allowedModels.includes(NB3_LITE_MODEL)
+      ? t('Shared signup gift remaining: ${amount}. Expires {date}.', {
+        amount: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(grant.remainingUsd)), date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
+      })
+      : grantState === 'active'
+        ? t('This signup gift does not cover Nano Banana 3 Lite.')
+        : grantState === 'unknown'
+        ? t('Signup gift status is unavailable. Check your account before generating.')
+        : t('No active signup gift remains.');
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -554,6 +579,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                   )}
                 </div>
                 <p>{summaryText}</p>
+                {nb3GrantText && <p className="om-muted">{nb3GrantText}</p>}
               </div>
 
               <div className="om-hub-editorial-controls">

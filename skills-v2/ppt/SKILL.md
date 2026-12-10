@@ -16,7 +16,8 @@ Create high-craft, executive-ready 16:9 interactive HTML slide decks with struct
 1. **Ground content first (especially cross-artifact decks):**
    - If the user references an existing Game, Prototype, or document (e.g., "make a pitch deck for the game I just built"), read the referenced project's **summary** (highlights, verified screenshots, version) first.
    - If the summary is missing, stale, or lacks exact details, inspect the read-only mounted source directory directly. Never mutate the referenced source project and never invent unbuilt features.
-   - For pure brand/topic decks, confirm exact slide count constraints (e.g., "strictly 10 slides"), target audience, and language before authoring.
+   - For pure brand/topic decks, honor any stated slide count constraints (e.g., "strictly 10 slides"), target audience, and language (fill unspecified minor fields with tasteful defaults per L1).
+   - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: target audience & goal, narrative focus, and visual tone (never re-ask details already stated or in composer options).
 2. **Design architecture & visual restraint:**
    - Author a single clean `index.html` (`1920×1080` 16:9 stage) implementing the standard deck host navigation protocol and per-slide speaker notes.
    - Establish one cohesive visual system: 1 dominant ground, 1–2 surface tones, 1 brand accent, at most 2 font families, generous whitespace, and zero template cliché cards.

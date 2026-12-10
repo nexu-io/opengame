@@ -134,6 +134,31 @@ export function sanitizeBrowserAnnotation(
     ...(annotation.pageTitle !== undefined ? { pageTitle: sanitizePreviewBridgeText(annotation.pageTitle, isolatedOrigin) } : {}),
     ...(annotation.comment !== undefined ? { comment: sanitizePreviewBridgeText(annotation.comment, isolatedOrigin) } : {}),
     ...(annotation.element ? { element: sanitizePickedElement(annotation.element, isolatedOrigin) } : {}),
+    ...(annotation.compositionPath !== undefined
+      ? { compositionPath: sanitizePreviewBridgeText(annotation.compositionPath, isolatedOrigin) }
+      : {}),
+    ...(annotation.selectedElements?.length
+      ? {
+          selectedElements: annotation.selectedElements.map(item => ({
+            ...item,
+            label: sanitizePreviewBridgeText(item.label, isolatedOrigin),
+            selector: sanitizePreviewBridgeText(item.selector, isolatedOrigin),
+            ...(item.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(item.sourceFile, isolatedOrigin) } : {}),
+            ...(item.text !== undefined ? { text: sanitizePreviewBridgeText(item.text, isolatedOrigin) } : {}),
+          })),
+        }
+      : {}),
+    ...(annotation.timelineClips?.length
+      ? {
+          timelineClips: annotation.timelineClips.map(item => ({
+            ...item,
+            label: sanitizePreviewBridgeText(item.label, isolatedOrigin),
+            ...(item.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(item.sourceFile, isolatedOrigin) } : {}),
+            ...(item.selector !== undefined ? { selector: sanitizePreviewBridgeText(item.selector, isolatedOrigin) } : {}),
+            ...(item.src !== undefined ? { src: sanitizePreviewBridgeText(item.src, isolatedOrigin) } : {}),
+          })),
+        }
+      : {}),
     ...(annotation.consoleErrors?.length
       ? { consoleErrors: annotation.consoleErrors.map(line => sanitizePreviewBridgeText(line, isolatedOrigin)) }
       : {}),

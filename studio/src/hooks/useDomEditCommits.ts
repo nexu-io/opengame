@@ -9,7 +9,12 @@ import { useCallback, useRef } from "react";
 import { findUnsafeDomPatchValues } from "@hyperframes/core/studio-api/finite-mutation";
 import { FONT_EXT } from "../utils/mediaTypes";
 import { primaryFontFamilyValue } from "../utils/studioFontHelpers";
-import { StudioSaveHttpError, trackStudioSaveFailure } from "../utils/studioSaveDiagnostics";
+import {
+  markStudioConflictReported,
+  StudioFileConflictError,
+  StudioSaveHttpError,
+  trackStudioSaveFailure,
+} from "../utils/studioSaveDiagnostics";
 import type { DomEditSelection } from "../components/editor/domEditing";
 import { fontFamilyFromAssetPath, type ImportedFontAsset } from "../components/editor/fontAssets";
 import type { CommitDomEditPatchBatches } from "./domEditCommitTypes";
@@ -80,6 +85,7 @@ export interface UseDomEditCommitsParams {
   /** Resolver-shadow tripwire for z-index reorder targets (telemetry-only, decoupled from cutover). */
   onReorderShadow?: (targets: string[]) => void;
   readOnlyPreview: boolean;
+  onFileConflict?: (error: StudioFileConflictError, conflictProjectId?: string) => boolean;
 }
 
 export function useDomEditCommits({
@@ -105,6 +111,7 @@ export function useDomEditCommits({
   onTrySdkDelete,
   onReorderShadow,
   readOnlyPreview,
+  onFileConflict,
 }: UseDomEditCommitsParams) {
   const resolveImportedFontAsset = useCallback(
     (fontFamilyValue: string): ImportedFontAsset | null => {
@@ -145,6 +152,7 @@ export function useDomEditCommits({
     reloadPreview,
     forceReloadSdkSession,
     onTrySdkPersist,
+    onFileConflict,
   });
 
   const commitDomEditPatchBatches: CommitDomEditPatchBatches = useCallback(
@@ -246,6 +254,29 @@ export function useDomEditCommits({
         return { durable, allMatched, changed, ...(savedCanvasVersion && { savedCanvasVersion }) };
       };
       const saved = (ordered ? perform() : queueDomEditSave(perform)).catch((error) => {
+        const touchedFiles = new Set(batches.map((batch) => batch.sourceFile));
+        for (const lane of options.linkedLanes ?? []) {
+          touchedFiles.add(lane.element.sourceFile ?? activeCompPath ?? "index.html");
+        }
+        const singleFile = touchedFiles.size === 1;
+        if (
+          singleFile &&
+          error instanceof StudioFileConflictError &&
+          error.attemptedContent.length > 0 &&
+          // A late 409 for the project the user already left must not arm a banner here.
+          projectIdRef.current === expectedProjectId &&
+          onFileConflict?.(error, expectedProjectId)
+        ) {
+          markStudioConflictReported(error);
+          trackStudioSaveFailure({
+            source: "dom_edit",
+            error,
+            filePath: batches.map((batch) => batch.sourceFile).join(","),
+            mutationType: "canvas-conflict",
+            label: options.label,
+          });
+          throw error;
+        }
         if (error instanceof AtomicElementPatchConvergenceError) reloadPreview(batches.map(batch => batch.sourceFile));
         const alreadyToasted =
           (error instanceof StudioSaveHttpError ||
@@ -270,6 +301,7 @@ export function useDomEditCommits({
       activeCompPath,
       editHistory,
       forceReloadSdkSession,
+      onFileConflict,
       previewIframeRef,
       projectIdRef,
       queueDomEditSave,

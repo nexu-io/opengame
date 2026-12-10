@@ -15,8 +15,10 @@ import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCar
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
 import {
   renderTurnContext,
+  resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_REFERENCES,
   TURN_CONTEXT_MAX_SCREENSHOTS,
+  type TurnContextClarification,
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
@@ -143,6 +145,40 @@ function contextProject(item: PilotContextProject): TurnContextProject {
 }
 
 /**
+ * Resolves the optional L4 `<clarification>` guard for a cloud Pilot turn.
+ * Emits `forbid` on evals, coding, publish turns, active/referenced projects, attachments, or follow-up turns;
+ * emits `no_card` when the client cannot render Choice Cards; omits the tag (`undefined`) on card-capable Turn 1.
+ */
+export function resolveCloudTurnClarification(
+  turn: PilotTurn,
+  options: {
+    hasActiveOrReferencedProjects: boolean;
+    hasAttachments: boolean;
+    hasPublishSelection: boolean;
+    hasCompactedHistory?: boolean;
+    supportsChoiceCard?: boolean;
+  },
+): TurnContextClarification | undefined {
+  const messages = turn.chat.messages;
+  const turnIdx = turn.turnUserMessageId
+    ? messages.findIndex(item => item.role === 'user' && item.id === turn.turnUserMessageId)
+    : -1;
+  const priorMessages = turnIdx >= 0
+    ? messages.slice(0, turnIdx)
+    : messages.slice(0, Math.max(0, messages.length - 1));
+  return resolveTurnClarificationGuard({
+    isEval: Boolean(turn.chat.remote?.evalSkillsVersion),
+    isCoding: turn.chat.intent === 'coding',
+    isPublishTurn: options.hasPublishSelection,
+    hasActiveOrReferencedProjects: options.hasActiveOrReferencedProjects,
+    hasAttachments: options.hasAttachments,
+    hasCompactedHistory: Boolean(options.hasCompactedHistory || turn.chat.compactedSummary?.trim()),
+    isFollowUpTurn: priorMessages.some(item => item.role === 'assistant' || item.role === 'user'),
+    supportsChoiceCard: options.supportsChoiceCard,
+  });
+}
+
+/**
  * The `<opendesign_turn_context>` block of one turn: the active project, then the other projects of the
  * conversation, which the block lists by ID.
  */
@@ -151,9 +187,11 @@ export function formatTurnContext(
   active: PilotContextProject | undefined,
   others: readonly PilotContextProject[],
   options: readonly string[] = [],
+  clarification?: TurnContextClarification,
 ): string {
   return renderTurnContext({
     entryMode,
+    ...(clarification ? { clarification } : {}),
     ...(options.length ? { options } : {}),
     ...(active ? { active: contextProject(active) } : {}),
     references: others.slice(0, TURN_CONTEXT_MAX_REFERENCES).map(contextProject),
