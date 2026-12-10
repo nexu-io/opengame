@@ -253,6 +253,21 @@ export async function preloadAllLocales(): Promise<void> {
   await Promise.all(NON_ENGLISH_LOCALES.map(locale => ensureLocaleLoaded(locale)));
 }
 
+/** Hydrate pre-serialized locale dictionaries directly during Vitest per-file setup. */
+export function hydrateAllLocalesForTest(
+  dictionaries: Readonly<Partial<Record<NonEnglishLocale, Readonly<Record<string, Message>>>>>,
+): void {
+  for (const locale of NON_ENGLISH_LOCALES) {
+    const dictionary = dictionaries[locale];
+    if (!dictionary) continue;
+    loadedDictionaries[locale] = { ...dictionary };
+    loadedNamespaces[locale] = new Set(I18N_NAMESPACES);
+    delete reverseIndexes[locale];
+  }
+  for (const ns of I18N_NAMESPACES) activatedNamespaces.add(ns);
+  if (activeLocale !== 'en') notifyLocaleUpdates();
+}
+
 /** Clear cached locale dictionaries so tests can exercise cold lazy-loading paths. */
 export function resetLoadedLocalesForTest(): void {
   for (const locale of NON_ENGLISH_LOCALES) {

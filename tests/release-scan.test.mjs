@@ -69,16 +69,23 @@ test('tracked source is scanned without ignore-file bypasses; secret errors expo
 
 test('catalog and game template sources are scanned alongside gallery and product source without skipping privacy checks', async t => {
   const { work, binary } = await scanner(t);
+  const countFile = path.join(work, 'invocations.txt');
+  const countingBinary = path.join(work, 'counting-scanner');
+  await writeFile(countingBinary, `#!/usr/bin/env node\nimport{appendFileSync}from'node:fs';import{execFileSync}from'node:child_process';appendFileSync(${JSON.stringify(countFile)},'1\\n');execFileSync(${JSON.stringify(binary)},process.argv.slice(2),{stdio:'inherit'});\n`);
+  await chmod(countingBinary, 0o755);
   const source = path.join(work, 'source');
   const catalog = path.join(source, 'library/templates/catalog/demo/guide.md');
   const game = path.join(source, 'templates/games/demo/index.html');
+  const secondGame = path.join(source, 'templates/games/other/index.html');
   await mkdir(path.dirname(catalog), { recursive: true });
   await mkdir(path.dirname(game), { recursive: true });
+  await mkdir(path.dirname(secondGame), { recursive: true });
   await mkdir(path.join(source, 'docs/readme'), { recursive: true });
   await writeFile(path.join(source, 'README.md'), 'Public product');
   await writeFile(path.join(source, 'docs/readme/gallery.md'), 'Public gallery');
   await writeFile(catalog, 'https://' + 'workspace.' + 'feishu.cn/wiki/private');
   await writeFile(game, 'Public game');
+  await writeFile(secondGame, 'Second public game');
   await runFile('git', ['init', '-q', source]);
   await runFile('git', ['add', '.'], { cwd: source });
   await assert.rejects(scanSource(source, binary), /catalog\/demo\/guide.md.*internal-link/);
@@ -86,9 +93,10 @@ test('catalog and game template sources are scanned alongside gallery and produc
   await writeFile(game, '/' + 'Users/' + 'employee/private/file');
   await assert.rejects(scanSource(source, binary), /templates\/games\/demo\/index\.html.*personal-path/);
   await writeFile(game, 'Public game');
-  const report = await scanSource(source, binary);
+  const report = await scanSource(source, countingBinary);
   assert.equal(report.status, 'passed');
-  assert.equal(report.files, 4);
+  assert.equal(report.files, 5);
+  assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 1, 'scanSource should invoke gitleaks once across all units');
 });
 
 test('the scanner opens the nested application, rejects hidden private content and rejects linked archive entries', async t => {
