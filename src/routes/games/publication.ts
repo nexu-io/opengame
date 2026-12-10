@@ -284,8 +284,8 @@ export function gameFileRoutes(
   if (auth) router.use('/:id/files', auth).use('/:id/export', auth).use('/:id/compliance-audit', auth).use('/:id/playtests/:file', auth);
   router.get('/:id/files', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));
-    const files = await service.files.list(game, c.req.query('revision'));
-    return c.json({ files }, 200, { 'Cache-Control': 'no-store' });
+    const { files, revision } = await service.files.listWithRevision(game, c.req.query('revision'));
+    return c.json(revision ? { files, revision } : { files }, 200, { 'Cache-Control': 'no-store' });
   });
   router.get('/:id/playtests/:file', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));

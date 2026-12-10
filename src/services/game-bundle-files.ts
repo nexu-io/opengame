@@ -95,6 +95,26 @@ export class GameBundleFiles {
     return diskFiles(this.root(game, revision), directory, webOnly);
   }
 
+  async listWithRevision(
+    game: GameFileLocation,
+    revision?: string,
+    directory?: 'wechat-minigame',
+    webOnly = false,
+  ): Promise<{ files: GameFile[]; revision?: string }> {
+    if (game.shelfProjectId && this.shelf) {
+      const resolvedRevision = revision ?? (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      const files = await listShelfFiles(this.shelf, game.shelfProjectId, undefined, resolvedRevision, directory);
+      return {
+        files: files.filter(file => visible(file.path) && (!webOnly || isGameWebFile(file.path))).map(file => ({ path: file.path, bytes: file.size })),
+        revision: resolvedRevision,
+      };
+    }
+    return {
+      files: await diskFiles(this.root(game, revision), directory, webOnly),
+      ...(revision ? { revision } : {}),
+    };
+  }
+
   async read(game: GameFileLocation, name: string, revision?: string, maxBytes?: number, limit = GAME_ZIP_LIMIT) {
     const asset = normalizeGamePlayAssetPath(name);
     if (game.shelfProjectId && this.shelf) {

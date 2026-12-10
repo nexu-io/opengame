@@ -1312,7 +1312,7 @@ export async function loadGameDirectory(gameId: string, ...args: LoaderArgs): Pr
     while (cursor < paths.length) {
       const rel = paths[cursor++];
       try {
-        const res = await fetchImpl(`${base}${encodeGameRelPath(rel)}`, { cache: 'no-store' });
+        const res = await fetchImpl(atRevision(`${base}${encodeGameRelPath(rel)}`, listedRevision || undefined), { cache: 'no-store' });
         if (!res.ok) { missing.push(rel); continue; }
         files.set(rel, new Uint8Array(await res.arrayBuffer()));
       } catch {

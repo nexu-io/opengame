@@ -1605,4 +1605,43 @@ describe('gamePackage', () => {
       value: 'No adUnitId set yet: ad calls stay disabled until configured',
     });
   });
+
+  it('pins /play reads to the revision returned by /files when caller passes no explicit revision (OPEND-6670)', async () => {
+    const requestedUrls: string[] = [];
+    const disk: Record<string, string> = {
+      'index.html': '<!DOCTYPE html><html><head></head><body><script src="./app.js"></script></body></html>',
+      'app.js': 'console.log("pinned");',
+      'openpaas-minigame/main.js': 'require("./openpaas-ads-bridge.js"); sud.createCanvas();',
+      'openpaas-minigame/port-report.json': JSON.stringify({ smokeTest: 'passed' }),
+    };
+    const fetchMock: typeof fetch = async input => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/files')) {
+        return new Response(JSON.stringify({
+          revision: 'rev-pinned-99',
+          files: Object.keys(disk).map(path => ({ path, bytes: disk[path].length })),
+        }));
+      }
+      if (url.includes('/export')) return new Response('', { status: 404 });
+      if (url.includes('/play/')) {
+        const [relPart, query] = url.split('/play/')[1]!.split('?');
+        expect(new URLSearchParams(query).get('revision')).toBe('rev-pinned-99');
+        const rel = decodeURIComponent(relPart);
+        return rel in disk ? new Response(disk[rel]) : new Response('', { status: 404 });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const dir = await loadGameDirectory('g-pin', fetchMock);
+    expect(dir).not.toBeNull();
+    expect(dir!.files.has('index.html')).toBe(true);
+    expect(dir!.files.has('app.js')).toBe(true);
+
+    const openpaasPkg = await buildPlatformPackage('g-pin', 'openpaas', 'pinned-game', fetchMock);
+    expect(openpaasPkg.fileName).toContain('openpaas');
+    const playCalls = requestedUrls.filter(url => url.includes('/play/'));
+    expect(playCalls.length).toBeGreaterThanOrEqual(4);
+    expect(playCalls.every(url => url.includes('revision=rev-pinned-99'))).toBe(true);
+  });
 });
