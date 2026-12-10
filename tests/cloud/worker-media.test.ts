@@ -847,15 +847,20 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       let persistedRemoteId: string | null = null;
       let submitCount = 0;
 
+      const catalogModel = {
+        id: 'opendesign:mock-image-1', modelId: 'mock-image-1', label: 'Mock image',
+        provider: 'opendesign', source: 'live', modality: 'image', mode: 'text-to-image',
+      } as const;
       const gateway: PlatformModelGateway = {
         providerId: 'opendesign',
         async listMediaModels() {
-          return [];
+          return [catalogModel];
         },
         async uploadReference() {
           return { remoteAssetId: 'ref_1' };
         },
-        async submitTask() {
+        async submitTask(_context, input) {
+          assert.equal(input.model, catalogModel);
           submitCount += 1;
           timeline.push('gateway:submitTask');
           return { remoteTaskId: 'remote_task_42' };

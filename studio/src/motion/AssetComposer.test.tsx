@@ -2559,6 +2559,70 @@ const hostedSignupOffer = {
   }],
 };
 
+it.each([undefined, '2K'])('defaults the Free Seedream profile to 1K with saved resolution %s', async (savedResolution) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const base: Model = {
+    id: 'opendesign:seedream-5.0-flash', provider: 'opendesign', modelId: 'seedream-5.0-flash',
+    label: 'Seedream 5.0 Flash', source: 'live', modality: 'image', mode: 'text-to-image',
+    nativeOptions: { profiles: { generations: {
+      profiles: ['1:1', '16:9'].flatMap(aspect_ratio => ['1K', '1.5K', '2K'].map(resolution => ({ aspect_ratio, resolution }))),
+      default: { aspect_ratio: '1:1', resolution: '2K' },
+    } } },
+  };
+  const live = { ...base, generationOptions: generationOptions(base) };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', base.id);
+  const draft: AssetDraft = {
+    modality: 'image', prompt: 'Create a poster', references: [], model: base.id,
+    parameters: savedResolution ? { output: { aspect_ratio: '1:1', resolution: savedResolution } } : undefined,
+  };
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
+    plan: 'free', balanceUsd: '0.1', hasBalance: true,
+    signupGrantUsage: {
+      enabled: true, defaultImageModelId: 'public_seedream', status: 'active', balanceUsd: '0.1', expiresAt: null,
+      models: [{ publicModelId: 'public_seedream', modelId: base.modelId, requestKind: 'image_generations',
+        parameters: { size: { defaultValue: '1K', allowedValues: ['1K'] } } }],
+    },
+  } });
+  generate.mockResolvedValue({ job: { id: 'seedream-1k-job' } });
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
+        catalog: { mode: 'opendesign', models: [live], status: {
+          routes: {}, providers: [{ ...unifiedCloudProvider, available: true, mediaEntitlement: 'not-included' }], capabilities: [], agents: [],
+        } }, failed: false, retry: vi.fn(),
+      },
+    }} />));
+    for (const resolution of ['1.5K', '2K']) {
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+      const control = document.querySelector<HTMLButtonElement>('.om-generation-popover button[aria-label="Resolution"]')!;
+      expect(control.textContent).toContain('1K');
+      await act(async () => control.click());
+      const locked = document.querySelector<HTMLButtonElement>(`button[aria-label="${resolution} · Plus"]`)!
+        ?? [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(row => row.textContent === `${resolution} · Plus`)!;
+      expect(locked).toBeTruthy();
+      await act(async () => locked.click());
+      expect(open).toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
+      open.mockClear();
+      // Opening the locked option closes the settings so the upgrade action receives focus.
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      model: base.id, parameters: expect.objectContaining({ aspect_ratio: '1:1', resolution: '1K' }),
+    }));
+    expect(generate.mock.calls[0][0].parameters).not.toHaveProperty('size');
+  } finally {
+    open.mockRestore();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(false);
+  }
+});
+
 it('uses the hosted public offer for one sign-in action and saves the entered draft', async () => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');

@@ -1,4 +1,7 @@
 import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
+import { useSignupGrantOfferState } from './useSignupGrantOffer';
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { currentProductId } from '../../../shared/product-identity';
 import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
@@ -494,6 +497,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [oneTapSettled, setOneTapSettled] = useState(false);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount } = useAccountSummary({ eager: false });
+  const signupGrantGuest = cloudWeb && !hostChrome && !presentation.embedded && hostedAccount?.state === 'signed-out';
+  const signupGrantOffer = useSignupGrantOfferState(signupGrantGuest);
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
   useEffect(() => {
     if (!guestMode || typeof window === 'undefined') return;
@@ -1124,7 +1129,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
-  const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
+  // Wait for the guest offer before opening a full-page campaign over the login control.
+  const signupGrantOwnsExplore = cloudWeb && currentProductId() === 'opengame' && page.explore &&
+    (!hostedAccount || (signupGrantGuest && (signupGrantOffer.loading || Boolean(defaultSignupGrantImageModel(signupGrantOffer.offer)))));
+  const magi2Suppressed = hostChrome || presentation.embedded || signupGrantOwnsExplore ||
+    isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
   useEffect(() => {
@@ -1205,7 +1214,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             <div className="motion-workspace">
       {cloudWeb && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus"
         data-has-top-bar={(homeLandscape || showTopHeader || bfBannerVisible) || undefined}>
-        <SidebarLoginBonusCard guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled} />
+        <SidebarLoginBonusCard guest={signupGrantGuest} oneTapSettled={oneTapSettled} offer={signupGrantOffer.offer} />
       </div>}
       {!cloudWeb && !hostChrome && <SourceUpdateNotice anchor={sourceUpdateAnchor} onNotify={appNavProps.onNotify} />}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}

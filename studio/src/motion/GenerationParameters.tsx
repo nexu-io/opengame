@@ -414,10 +414,14 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={!locked && value(field) === option.value}
             data-locked={locked || undefined}
+            aria-label={field.key === 'resolution' && isLockedParameter?.(field.key, String(option.value))
+              ? `${formatResolutionLabel(option.label)} · Plus`
+              : undefined}
             onClick={() => set(field, option.value, closeOnPick)}
           >
             {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
             {locked && <RemixIcon name="lock-line" size={12} />}
+            {field.key === 'resolution' && isLockedParameter?.(field.key, String(option.value)) && <span>Plus</span>}
           </Button>
         );
       })}
@@ -439,7 +443,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         const locked = lockedChoice(field, choice.value);
         return {
           value: String(choice.value),
-          label: locked ? `${baseLabel} · ${isLockedParameter?.(field.key, String(choice.value)) ? t('View plans') : 'Pro'}` : baseLabel,
+          label: locked ? `${baseLabel} · ${isLockedParameter?.(field.key, String(choice.value)) ? (field.key === 'resolution' ? 'Plus' : t('View plans')) : 'Pro'}` : baseLabel,
           allowReselect: locked || undefined,
           disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
         };

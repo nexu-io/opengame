@@ -1,14 +1,14 @@
 import { Button } from 'open-design-ui/button';
-import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { defaultSignupGrantImageModel, type SignupGrantOffer } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { openEntitlementModal } from './entitlementModalBus';
-import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
-export function SidebarLoginBonusCard({ guest, oneTapSettled }: { guest: boolean; oneTapSettled: boolean }) {
+export function SidebarLoginBonusCard({
+  guest, oneTapSettled, offer,
+}: { guest: boolean; oneTapSettled: boolean; offer?: SignupGrantOffer }) {
   const { t } = useI18n();
-  const offer = useSignupGrantOffer(guest);
   if (!guest || !oneTapSettled || !defaultSignupGrantImageModel(offer)) return null;
 
   return (

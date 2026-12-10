@@ -4,16 +4,19 @@ import { gatewayRequest } from './gatewayClient';
 
 let pendingOffer: Promise<SignupGrantOffer | undefined> | undefined;
 
-export function useSignupGrantOffer(enabled: boolean) {
-  const [offer, setOffer] = useState<SignupGrantOffer>();
+export function useSignupGrantOfferState(enabled: boolean) {
+  const [result, setResult] = useState<{ offer: SignupGrantOffer | undefined }>();
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setResult(undefined);
+      return;
+    }
     let current = true;
     const load = () => {
       pendingOffer ??= gatewayRequest<unknown>('account/signup-grant-usage', 'GET', undefined, { suppressAuthRecovery: true })
         .then(parseSignupGrantOffer, () => undefined)
         .finally(() => { pendingOffer = undefined; });
-      void pendingOffer.then(value => { if (current) setOffer(value); });
+      void pendingOffer.then(value => { if (current) setResult({ offer: value }); });
     };
     load();
     const timer = window.setInterval(load, 60_000);
@@ -22,5 +25,12 @@ export function useSignupGrantOffer(enabled: boolean) {
       window.clearInterval(timer);
     };
   }, [enabled]);
-  return enabled ? offer : undefined;
+  return {
+    offer: enabled ? result?.offer : undefined,
+    loading: enabled && result === undefined,
+  };
+}
+
+export function useSignupGrantOffer(enabled: boolean) {
+  return useSignupGrantOfferState(enabled).offer;
 }

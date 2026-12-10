@@ -318,9 +318,19 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     ? (isOpenDesignProvider(parameterModel.provider) ? `opendesign:${parameterModel.modelId}` : parameterModel.id)
     : '';
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModelKey}` : '';
+  const grantParameters = currentGrantModel?.parameters;
+  const usesResolutionProfiles = Boolean(grantParameters?.size && parameterModel
+    && generationOptions(parameterModel, draft.references.length > 0)?.fields.some(field => field.key === 'resolution'));
+  const isLockedGrantParameter = (field: string, value: unknown) => {
+    const key = field === 'resolution' && usesResolutionProfiles ? 'size' : field;
+    const rule = key === 'quality' || key === 'size' ? grantParameters?.[key] : undefined;
+    return Boolean(rule && (typeof value !== 'string' || !rule.allowedValues.includes(value)));
+  };
   const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
-    if (model?.id === shownModel?.id && currentGrantModel?.parameters) {
-      return Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));
+    if (model?.id === shownModel?.id && grantParameters) {
+      return Object.fromEntries(Object.entries(grantParameters).map(([key, rule]) => [
+        key === 'size' && usesResolutionProfiles ? 'resolution' : key, rule.defaultValue,
+      ]));
     }
     if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
     const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
@@ -337,7 +347,11 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     return parameterDraftFromParams(draft.parameters, model, draft.references.length > 0);
   };
   const rawParameters = parameterModel ? parameterDrafts[parameterKey] ?? restoredParameters(parameterModel) : emptyParameters;
-  const parameters = parameterModel ? sanitizeParameterDraft(rawParameters, parameterModel, draft.references.length > 0) : emptyParameters;
+  const sanitizedParameters = parameterModel ? sanitizeParameterDraft(rawParameters, parameterModel, draft.references.length > 0) : emptyParameters;
+  const { resolution: savedResolution, ...otherParameterValues } = sanitizedParameters.values;
+  const parameters = savedResolution !== undefined && isLockedGrantParameter('resolution', savedResolution)
+    ? { ...sanitizedParameters, values: otherParameterValues }
+    : sanitizedParameters;
   const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, draft.references.length > 0);
   const kind = creationKinds.find(k => k.id === draft.modality)!;
   const latest = jobs.find(job => job.id === taskIds.direct);
@@ -349,10 +363,6 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     lastGrantRefresh.current = grantJob;
     void refreshAccount(true).then(notifyProvidersChanged);
   }, [grantJob, refreshAccount]);
-  const isLockedGrantParameter = (field: string, value: unknown) => {
-    const rule = field === 'quality' || field === 'size' ? currentGrantModel?.parameters?.[field] : undefined;
-    return Boolean(rule && (typeof value !== 'string' || !rule.allowedValues.includes(value)));
-  };
   const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) < 0.03);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
@@ -395,7 +405,11 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
       const submittedParameters = activeCapability
         ? buildCapabilityParameters(activeCapability, effectiveCapabilityOptions, { ...parsed, ...featureRule?.parameters })
         : { ...parsed, ...featureRule?.parameters };
-      if (Object.entries(submittedParameters).some(([field, value]) => isLockedGrantParameter(field, value))) {
+      const submittedOutput = submittedParameters.output;
+      const submittedResolution = submittedOutput && typeof submittedOutput === 'object'
+        && 'resolution' in submittedOutput ? submittedOutput.resolution : undefined;
+      if (Object.entries(submittedParameters).some(([field, value]) => isLockedGrantParameter(field, value))
+        || (submittedResolution !== undefined && isLockedGrantParameter('resolution', submittedResolution))) {
         openGrantPricing();
         return;
       }

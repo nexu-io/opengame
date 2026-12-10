@@ -64,6 +64,7 @@ export interface GatewaySubmitInput {
   readonly prompt: string;
   readonly parameters: Record<string, unknown>;
   readonly inputs: readonly GatewayUploadedInput[];
+  readonly model?: Model;
 }
 
 export interface GatewayTaskOutput {
@@ -467,6 +468,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
 
       await publishProgress('running', 'submitting', 20);
+      // A hosted image model can publish output profiles that its model ID alone cannot describe.
+      const model = spec.modality === 'image'
+        ? (await deps.gateway.listMediaModels(callCtx).catch(() => [])).find(
+            entry => entry.modality === spec.modality && entry.modelId === spec.modelId,
+          )
+        : undefined;
       const submitted = await deps.gateway.submitTask(callCtx, {
         jobId,
         modality: spec.modality,
@@ -475,6 +482,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         prompt: spec.prompt,
         parameters: spec.parameters,
         inputs: uploadedInputs,
+        ...(model ? { model } : {}),
       });
 
       remoteId = submitted.remoteTaskId;
