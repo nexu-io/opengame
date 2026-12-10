@@ -105,6 +105,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-community-mcp-ui.json', namespace: 'mcp' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-share-guide-ui.json', namespace: 'game' },
   { kind: 'per-locale-dir', dir: 'studio/src/i18n/super-agent-ui', namespace: 'super-agent' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/choice-card-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/cloud-agent-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/super-agent-design-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/model-catalog-ui.json', namespace: 'super-agent' },

@@ -49,7 +49,7 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
     event?.preventDefault();
     const prompt = draft.trim();
     if (!prompt) {
-      onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false });
+      onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     } else if (cloudMode) {
       if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
         chrome.startGuestSignIn({ action: 'create_brief', instruction: draft });
@@ -60,7 +60,7 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
       if (saved) clearAuthPendingDraft();
       onSubmit(homeBriefHandoff(prompt, saved?.instruction?.trim() === prompt ? saved.idempotencyKey : crypto.randomUUID()));
     } else {
-      onSubmit({ prompt, newChat: true, autoSend: true });
+      onSubmit({ prompt, newChat: true, autoSend: true, interactionTrack: 'creative-align', supportsChoiceCard: true });
     }
     setDraft('');
   };

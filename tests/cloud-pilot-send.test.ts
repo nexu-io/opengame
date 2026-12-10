@@ -608,6 +608,43 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 
+test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-up and eval turns emit forbid', async () => {
+  const cardCapable = setup({ session: { game: undefined } });
+  cardCapable.turn.chat.intent = 'game';
+  cardCapable.turn.chat.messages.push({
+    id: 'u-card-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (cardCapable.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-card-1';
+  await runPilotTurn(cardCapable.turn, turnInput, cardCapable.deps);
+  assert.match(
+    cardCapable.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><\/opendesign_turn_context>/,
+  );
+
+  const evalTurn = setup({ session: { game: undefined } });
+  evalTurn.turn.chat.intent = 'game';
+  evalTurn.turn.chat.remote = { evalSkillsVersion: '2.0.1' };
+  evalTurn.turn.chat.messages.push({
+    id: 'u-eval-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (evalTurn.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-eval-1';
+  await runPilotTurn(evalTurn.turn, turnInput, evalTurn.deps);
+  assert.match(
+    evalTurn.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+});
+
 test('pilot turn: the turn context lists the conversation\'s other projects, newest first', async () => {
   const projects = [
     { studio: 'game' as const, projectId: 'old', shelfProjectId: 'shelf-old', access: 'ro' as const, addedAt: 1 },

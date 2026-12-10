@@ -14,6 +14,7 @@ import {
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentModeId,
   type SuperAgentPermissionMode,
   type SuperAgentPreferences,
@@ -398,6 +399,8 @@ export async function createSuperAgentChat(body: {
   engine?: SuperAgentEngine;
   model?: string;
   permissionMode?: SuperAgentPermissionMode;
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
   /** Creating again with the same ID returns the same conversation. */
   requestId?: string;
   /**

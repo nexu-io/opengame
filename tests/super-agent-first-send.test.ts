@@ -104,3 +104,130 @@ describe('creating a conversation together with its first message (OPEND-6641)',
     assert.equal(kept.messages.length, 1);
   }));
 });
+
+describe('Choice Card live display filtering and turn completion extraction', () => {
+  const sampleCardFence = [
+    'Before I build, pick your direction:',
+    '',
+    '```opendesign-choice-card',
+    JSON.stringify({
+      id: 'card-cloud-1',
+      title: 'Pick your game direction',
+      groups: [
+        {
+          id: 'loop',
+          label: 'Core loop',
+          selectionMode: 'single',
+          options: [
+            { id: 'waves', label: 'Arena waves' },
+            { id: 'crawl', label: 'Dungeon crawl' },
+          ],
+          defaultOptionIds: ['waves'],
+        },
+      ],
+      conceptArtOption: { enabled: true, defaultChecked: true, label: 'Legacy toggle' },
+    }),
+    '```',
+  ].join('\n');
+
+  it('strips streaming fences in get() with choiceCardStreaming while preserving raw draft in active chat and extracts choiceCard on stop()', () => fixture(async store => {
+    const service = new SuperAgentConversations(store);
+    const created = await service.create({
+      engine: 'codex',
+      intent: 'game',
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+    });
+    const storedChat = await (service as unknown as { readChat: (id: string, hydrate: boolean) => Promise<typeof created> })
+      .readChat(created.id, false);
+    storedChat.state = 'running';
+    storedChat.interactionTrack = 'creative-align';
+    storedChat.supportsChoiceCard = true;
+    storedChat.messages.push(
+      {
+        id: 'u-1',
+        role: 'user',
+        text: 'Make a cozy game',
+        createdAt: Date.now(),
+        interactionTrack: 'creative-align',
+        supportsChoiceCard: true,
+      },
+      {
+        id: 'pilot:turn-1:0',
+        role: 'assistant',
+        text: 'Before I build, pick your direction:\n\n```opendesign-choice-card\n{"id":"card-cloud-1","title":"Pick',
+        status: 'streaming',
+        createdAt: Date.now() + 1,
+      },
+    );
+
+    const active = (service as unknown as {
+      newActiveTurn: (chat: typeof created, init: Record<string, unknown>) => Record<string, unknown>;
+      active: Map<string, Record<string, unknown>>;
+    }).newActiveTurn(storedChat, {
+      startedAt: Date.now(),
+      attachedDesignComments: [],
+      runtime,
+      limitMs: 60_000,
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+    });
+    active.turnUserMessageId = 'u-1';
+    (service as unknown as { active: Map<string, Record<string, unknown>> }).active.set(created.id, active);
+
+    // Client read strips partial choice-card fence and exposes ephemeral choiceCardStreaming flag,
+    // while leaving raw text intact on active.chat so resumePilotTurn keeps exact draft prefix parity.
+    const liveView = await service.get(created.id);
+    const liveAssistant = liveView.messages.find(m => m.id === 'pilot:turn-1:0');
+    assert.equal(liveAssistant?.text, 'Before I build, pick your direction:');
+    assert.equal(liveAssistant?.choiceCardStreaming, true);
+    assert.equal(liveAssistant?.choiceCard, undefined);
+    assert.match(storedChat.messages[1].text, /opendesign-choice-card/);
+
+    // Complete the turn with a full fenced Choice Card and verify extraction strips conceptArtOption.
+    storedChat.messages[1].text = sampleCardFence;
+    const finished = await service.stop(created.id, undefined, 'idle');
+    const finalAssistant = finished.messages.find(m => m.id === 'pilot:turn-1:0');
+    assert.equal(finalAssistant?.text, 'Before I build, pick your direction:');
+    assert.equal(finalAssistant?.choiceCardStreaming, undefined);
+    assert.equal(finalAssistant?.choiceCard?.id, 'card-cloud-1');
+    assert.equal(finalAssistant?.choiceCard?.conceptArtOption, undefined);
+  }));
+
+  it('strips choice-card fences without attaching choiceCard when a turn mutated a project or ran on direct track', () => fixture(async store => {
+    const service = new SuperAgentConversations(store);
+    const created = await service.create({
+      engine: 'codex',
+      intent: 'game',
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+    });
+    const storedChat = await (service as unknown as { readChat: (id: string, hydrate: boolean) => Promise<typeof created> })
+      .readChat(created.id, false);
+    storedChat.state = 'running';
+    storedChat.messages.push(
+      { id: 'u-1', role: 'user', text: 'Make a game', createdAt: Date.now(), interactionTrack: 'creative-align', supportsChoiceCard: true },
+      { id: 'pilot:turn-2:0', role: 'assistant', text: sampleCardFence, status: 'streaming', createdAt: Date.now() + 1 },
+    );
+
+    const active = (service as unknown as {
+      newActiveTurn: (chat: typeof created, init: Record<string, unknown>) => Record<string, unknown>;
+      active: Map<string, Record<string, unknown>>;
+    }).newActiveTurn(storedChat, {
+      startedAt: Date.now(),
+      attachedDesignComments: [],
+      runtime,
+      limitMs: 60_000,
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+    });
+    active.turnUserMessageId = 'u-1';
+    active.deliveredGameRevisions = new Map([['game-1', 'rev-1']]);
+    (service as unknown as { active: Map<string, Record<string, unknown>> }).active.set(created.id, active);
+
+    const finished = await service.stop(created.id, undefined, 'idle');
+    const finalAssistant = finished.messages.find(m => m.id === 'pilot:turn-2:0');
+    assert.equal(finalAssistant?.text, 'Before I build, pick your direction:');
+    assert.equal(finalAssistant?.choiceCard, undefined);
+  }));
+});

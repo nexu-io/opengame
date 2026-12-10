@@ -1048,6 +1048,33 @@ test('server headless capture/playtest use isolated clients and canvas-only outp
   }catch(error){if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}throw error;}
 }));
 
+test('a cloud revision copy loads its /motion-api playUrl in the headless browser (OPEND-6533)',async t=>{
+  if(!await browserExecutable().catch(()=>undefined)){t.skip('Local Chrome is unavailable; no browser download attempted');return;}
+  const previousMode=runtimeEnv.raw('deploymentMode');
+  runtimeEnv.set('deploymentMode','cloud');
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-cloud-capture-'));
+  const sources:Record<string,string>={
+    'index.html':'<!doctype html><canvas id="game" width="1280" height="720"></canvas><script src="./client.js"></script>',
+    'client.js':"const c=document.querySelector('canvas'),x=c.getContext('2d');window.__omGame={getState:()=>({running:true})};(function f(){x.fillStyle='#246';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fbbf24';x.fillRect(240,180,320,240);requestAnimationFrame(f);})();",
+  };
+  const gameId='cloud-capture';
+  const now=new Date().toISOString();
+  const metadata={id:gameId,title:'Cloud capture',description:'',genre:'casual',orientation:'landscape',multiplayer:false,maxPlayers:1,status:'ready',cover:null,playUrl:`/api/games/${gameId}/play/index.html`,source:'mine',remixOf:null,controls:'',createdAt:now,updatedAt:now};
+  let copy:Awaited<ReturnType<typeof copyGameRevision>>|undefined;
+  try{
+    copy=await copyGameRevision({gameId,metadata,files:Object.keys(sources).map(file=>({path:file})),tmpDir:tmp,read:async relative=>Buffer.from(sources[relative])});
+    assert.match((await copy.service.get(gameId)).playUrl,/^\/motion-api\/games\//,'cloud cards point playUrl at /motion-api');
+    const cover=await copy.service.captureCover(gameId,{delayMs:300});
+    assert.deepEqual(gameCoverDimensions(await readFile(cover.screenshotPath),'.png'),{width:1280,height:720});
+    assert.equal(cover.diagnostics.failedRequests.length,0,JSON.stringify(cover.diagnostics.failedRequests));
+  }catch(error){if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}throw error;}
+  finally{
+    await copy?.dispose();
+    runtimeEnv.set('deploymentMode',previousMode);
+    await rm(tmp,{recursive:true,force:true});
+  }
+});
+
 test('procedural enemy geometry and instanced eyes build from the actual client source without WebGL',async()=>{
   const THREE=await import(new URL('vendor/three.module.min.js',kitRoot).href);
   const {mergeGeometries}=await import(new URL('vendor/BufferGeometryUtils.js',kitRoot).href);

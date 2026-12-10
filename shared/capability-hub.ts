@@ -4,6 +4,7 @@ import {
   type SuperAgentArtifact,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
+  type SuperAgentInteractionTrack,
   type SuperAgentResourceAttachment,
 } from './super-agent.ts';
 
@@ -266,6 +267,9 @@ export type SuperAgentHandoffPayload = {
   existingChatId?: string;
   /** Route to `existingChatId` when another view is showing, instead of dropping the handoff. */
   openExistingChat?: boolean;
+  /** Optional session/turn dual-track binding for this handoff (templates/resources/quick-starts lock to 'direct'). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
 };
 
 export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgentResourceAttachment | null {

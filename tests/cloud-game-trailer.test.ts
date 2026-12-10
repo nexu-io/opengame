@@ -327,8 +327,8 @@ test('a finished export is kept with the game in Shelf, earlier clips are droppe
   await runner.idle();
   const ready = trailers.current;
   assert.equal(ready.status, 'ready');
-  assert.equal(ready.videoUrl, `/api/games/${GAME}/play/trailer/trailer.mp4`);
-  assert.deepEqual(ready.clips, [1, 2, 3].map(index => `/api/games/${GAME}/play/trailer/clips/${runId}-${index}.mp4`));
+  assert.equal(ready.videoUrl, `/motion-api/games/${GAME}/play/trailer/trailer.mp4`);
+  assert.deepEqual(ready.clips, [1, 2, 3].map(index => `/motion-api/games/${GAME}/play/trailer/clips/${runId}-${index}.mp4`));
   assert.equal(ready.exportJobId, undefined);
   assert.equal(kept.get('trailer/trailer.mp4')?.toString(), 'mp4');
   assert.ok(!kept.has('trailer/clips/old-run-1.mp4'));

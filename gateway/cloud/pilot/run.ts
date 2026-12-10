@@ -1124,6 +1124,9 @@ export async function runPilotTurn(
         hasAttachments: Boolean(turnUserMessage?.attachments?.length),
         hasPublishSelection: Boolean(publish),
         hasCompactedHistory,
+        supportsChoiceCard:
+          turnUserMessage?.supportsChoiceCard === true
+          && turnUserMessage?.interactionTrack === 'creative-align',
       });
       return formatTurnContext(
         conversationEntryMode(chat),

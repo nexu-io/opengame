@@ -6,11 +6,72 @@ import { designScenarios, findDesignScenario, isDesignScenario, type DesignScena
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
+import {
+  DEFAULT_CHOICE_CARD_ACTION_LABEL,
+  DEFAULT_CONCEPT_ART_LABEL,
+  MAX_CHOICE_CARD_GROUPS,
+  MAX_CHOICE_CARD_OPTIONS_PER_GROUP,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
+  hasReferenceUrl,
+  hasStreamingChoiceCardFence,
+  isClearClassicGenrePrompt,
+  isSuperAgentInteractionTrack,
+  resolveChoiceCardDefaultSelections,
+  resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
+  sanitizeChoiceCardSelections,
+  sanitizeSuperAgentChoiceCard,
+  stripStreamingChoiceCardFence,
+  summarizeChoiceCardSelections,
+  type ResolveTurnTrackInput,
+  type ResolvedTurnTrack,
+  type SuperAgentChoiceCard,
+  type SuperAgentChoiceCardResponse,
+  type SuperAgentChoiceCardSubmission,
+  type SuperAgentChoiceGroup,
+  type SuperAgentChoiceOption,
+  type SuperAgentConceptArtOption,
+  type SuperAgentInteractionTrack,
+} from './super-agent-choice-card.ts';
 import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
-export type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary };
+export type {
+  ExternalMcpOrigin,
+  SuperAgentExternalHandoff,
+  SuperAgentExternalTaskSummary,
+  ResolveTurnTrackInput,
+  ResolvedTurnTrack,
+  SuperAgentChoiceCard,
+  SuperAgentChoiceCardResponse,
+  SuperAgentChoiceCardSubmission,
+  SuperAgentChoiceGroup,
+  SuperAgentChoiceOption,
+  SuperAgentConceptArtOption,
+  SuperAgentInteractionTrack,
+};
+
+export {
+  DEFAULT_CHOICE_CARD_ACTION_LABEL,
+  DEFAULT_CONCEPT_ART_LABEL,
+  MAX_CHOICE_CARD_GROUPS,
+  MAX_CHOICE_CARD_OPTIONS_PER_GROUP,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
+  hasReferenceUrl,
+  hasStreamingChoiceCardFence,
+  isClearClassicGenrePrompt,
+  isSuperAgentInteractionTrack,
+  resolveChoiceCardDefaultSelections,
+  resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
+  sanitizeChoiceCardSelections,
+  sanitizeSuperAgentChoiceCard,
+  stripStreamingChoiceCardFence,
+  summarizeChoiceCardSelections,
+};
 
 export const SUPER_AGENT_API = `${CLOUD_API_PREFIX}/super-agent`;
 
@@ -646,6 +707,14 @@ export type SuperAgentMessage = {
   mode?: SuperAgentModeId;
   /** User turns only: canonical Tracking v2 turn_id when it differs from message.id (e.g. Pilot turns). */
   trackingTurnId?: string;
+  /** User turns only: resolved interaction track (`direct` vs `creative-align`). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** User turns only: whether this client/turn supports rendering an interactive Choice Card. */
+  supportsChoiceCard?: boolean;
+  /** Assistant turns only: optional structured Choice Card for Turn 1 creative alignment. */
+  choiceCard?: SuperAgentChoiceCard;
+  /** Ephemeral live-snapshot flag: true while an assistant message is actively streaming a Choice Card fence. */
+  choiceCardStreaming?: boolean;
   toolEvent?: SuperAgentToolEvent;
   artifactIds?: string[];
 };
@@ -800,6 +869,8 @@ export type SuperAgentQueuedMessage = {
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
   activeArtifactId?: string;
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -949,6 +1020,10 @@ export type SuperAgentChat = {
   turnFeedback?: Record<string, SuperAgentTurnFeedback>;
   /** Monotonic user turn counter persisted independently of message pruning. */
   turnCount?: number;
+  /** Resolved conversation-level interaction track for Turn 1 creative alignment vs direct execution. */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** Whether this conversation's active client supports interactive Choice Cards on Turn 1. */
+  supportsChoiceCard?: boolean;
   pinned?: boolean;
   runtimeId?: string;
   engine: SuperAgentEngine;
@@ -1137,6 +1212,12 @@ export type SuperAgentTurnInput = {
   paidGenerationPolicy?: PaidGenerationPolicy;
   /** Optional per-turn override to fail fast instead of entering 'waiting' state on approvals. */
   failFastOnApproval?: boolean;
+  /** Optional per-turn interaction track hint (`creative-align` on interactive blank 0->1 Studio turns; `direct` everywhere else). */
+  interactionTrack?: SuperAgentInteractionTrack;
+  /** Whether the calling client can render an interactive Choice Card for Turn 1 alignment. */
+  supportsChoiceCard?: boolean;
+  /** Structured Turn 2 response submitted from an interactive Choice Card. */
+  choiceCardResponse?: SuperAgentChoiceCardResponse;
 };
 
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
