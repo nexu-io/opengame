@@ -882,6 +882,51 @@ it('shares the exact entry_id between SignInGuide and UpgradeGuide element_viewe
     } finally {
       act(() => remountRoot.unmount());
     }
+
+    // 4. Emitting A earlier in the visit, then setting pending attribution B and remounting emits B's gate view and keeps click paired to B
+    const { setPendingAttribution } = await import('./entitlementAttribution');
+    sent.length = 0;
+    hooks.request.mockClear();
+    const pendingSignInB = '11111111-1111-4111-8111-111111111111';
+    const pendingSubB = '22222222-2222-4222-8222-222222222222';
+    setPendingAttribution('sign_in', 'studio_generate', pendingSignInB);
+    const pendingRoot = createRoot(host);
+    try {
+      hooks.request.mockResolvedValue({ state: 'signed-out', connections: [] });
+      await act(async () => pendingRoot.render(<SignInHarness />));
+      hooks.request.mockResolvedValueOnce({ state: 'authorizing', connections: [] });
+      const pendingSignInBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Sign in with OpenDesign'));
+      await act(async () => pendingSignInBtn!.click());
+      await flushTrackingV2();
+      const pendingLoginCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/login');
+      expect((pendingLoginCall?.[2] as { entryId: string }).entryId).toBe(pendingSignInB);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'settings_signin').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: pendingSignInB },
+      ]);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in').map(e => e.properties)).toMatchObject([
+        { page: 'settings', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: pendingSignInB },
+      ]);
+
+      sent.length = 0;
+      hooks.request.mockClear();
+      setPendingAttribution('subscription', 'model_hub_upgrade', pendingSubB);
+      hooks.request.mockResolvedValue({ state: 'signed-in', plan: 'free', connections: [] });
+      await act(async () => pendingRoot.render(<UpgradeHarness />));
+      hooks.request.mockResolvedValueOnce({ url: 'https://open-design.ai/pricing', opened: true });
+      const pendingUpgradeBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Upgrade to Plus'));
+      await act(async () => pendingUpgradeBtn!.click());
+      await flushTrackingV2();
+      const pendingSubCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/subscription');
+      expect((pendingSubCall?.[2] as { entryId: string }).entryId).toBe(pendingSubB);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'workspace_upgrade').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: pendingSubB },
+      ]);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
+        { page: 'settings', element: 'view_plans', hook_id: 'plan_tier_gate', entry_id: pendingSubB },
+      ]);
+    } finally {
+      act(() => pendingRoot.unmount());
+    }
   } finally {
     act(() => localRoot.unmount());
     host.remove();

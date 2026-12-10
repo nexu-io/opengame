@@ -284,17 +284,20 @@ function GuideOffer({ callout = false }: { callout?: boolean }) {
 }
 
 /** Sign-in benefits shown in the OpenDesign provider settings. */
-export function SignInGuide({ action, entryId, onEntryIdResolved }: { action: ReactNode; entryId?: string; onEntryIdResolved?: (resolved: string) => void }) {
+export function SignInGuide({ action, entryId, viewKey, onEntryIdResolved }: { action: ReactNode; entryId?: string; viewKey?: string; onEntryIdResolved?: (resolved: string) => void }) {
   const { t } = useI18n();
   const fallbackEntryIdRef = useRef<string | undefined>(undefined);
   const resolvedEntryId = entryId ?? (fallbackEntryIdRef.current ??= tracking.newTrackingId());
   useEffect(() => {
-    const result = trackV2ElementViewedWithEntryId({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: resolvedEntryId });
+    const result = trackV2ElementViewedWithEntryId(
+      { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: resolvedEntryId },
+      viewKey ? { viewKey } : undefined,
+    );
     if (result.status === 'duplicate' && result.entryId && result.entryId !== resolvedEntryId) {
       onEntryIdResolved?.(result.entryId);
     }
     tracking.reportEntitlementGateView('settings', 'settings_signin');
-  }, [resolvedEntryId, onEntryIdResolved]);
+  }, [resolvedEntryId, viewKey, onEntryIdResolved]);
   return <section className="om-card om-plan-guide" data-guide="sign-in">
     <div className="om-plan-guide-head"><h2 className="om-title">{t('Sign in to start multimodal generation')}</h2><span className="om-badge">{t('Plus and above')}</span></div>
     <p className="om-muted" data-quiet>{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
@@ -354,7 +357,10 @@ export function UpgradeGuide({ plan, subscription }: UpgradeGuideProps) {
   const [resolvedEntryId, setResolvedEntryId] = useState<string>(() => pendingEntryId ?? tracking.newTrackingId());
   const v1GateReportedRef = useRef(false);
   useEffect(() => {
-    const result = trackV2ElementViewedWithEntryId({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: resolvedEntryId });
+    const result = trackV2ElementViewedWithEntryId(
+      { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: resolvedEntryId },
+      pendingEntryId ? { viewKey: pendingEntryId } : undefined,
+    );
     if (!pendingEntryId && result.status === 'duplicate' && result.entryId && result.entryId !== resolvedEntryId) {
       setResolvedEntryId(result.entryId);
     }
@@ -1103,7 +1109,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   const browserLink = authUrl && <a className="om-button" data-primary={account.browserOpened === false || undefined} href={authUrl} target="_blank" rel="noreferrer" onClick={() => (onOpenBrowserSignIn ? onOpenBrowserSignIn() : tracking.reportSettingsClick('account', 'open_browser_signin'))}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   const copyAuthLinkButton = authUrl && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyAuthorizationUrl()}><RemixIcon name={linkCopied ? 'check-line' : 'file-copy-line'} size={15} />{t(linkCopied ? 'Sign-in link copied' : 'Copy sign-in link')}</Button>;
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
-  if (showSignInGuide) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} entryId={signInGuideEntryId} onEntryIdResolved={handleSignInGuideEntryIdResolved} />;
+  if (showSignInGuide) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} entryId={signInGuideEntryId} viewKey={pendingSignInEntryId} onEntryIdResolved={handleSignInGuideEntryIdResolved} />;
   const signedInSubtitle = modelProvidersEnabled
     ? 'Account models and your own providers can be selected side by side.'
     : 'One account. Your models, together.';
