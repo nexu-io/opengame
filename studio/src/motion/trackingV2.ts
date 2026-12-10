@@ -180,7 +180,7 @@ function hasIdentitySensitiveEntityProps(properties: Record<string, unknown>): b
 }
 
 const queue: V2ClientPacket[] = [];
-const seenViewsByVisit = new Map<string, Set<string>>();
+const seenViewsByVisit = new Map<string, Map<string, string | null>>();
 const activationListeners = new Set<() => void>();
 
 export function onTrackingV2Activated(listener: () => void): () => void {
@@ -948,11 +948,13 @@ export function trackV2PageViewed(
   return enqueueV2Event('page_viewed', clean, { ctx });
 }
 
-export function trackV2ElementViewed(
+function recordV2ElementViewed(
   props: V2ElementViewedProps,
   ctx?: V2ClientEventContext & { viewKey?: string },
-): V2TrackStatus {
-  if (!isTrackingV2Active()) return 'disabled';
+): { status: V2TrackStatus; entryId: string | undefined } {
+  if (!isTrackingV2Active()) {
+    return { status: 'disabled', entryId: sanitizeV2EntityId(props.entry_id) };
+  }
   const visitId = getV2VisitId();
   const validWorkId = sanitizeV2EntityId(props.work_id);
   const validTemplateId = sanitizeV2EntityId(props.template_id);
@@ -972,10 +974,19 @@ export function trackV2ElementViewed(
   ].join('|');
   let seen = seenViewsByVisit.get(visitId);
   if (!seen) {
-    seen = new Set<string>();
+    seen = new Map<string, string | null>();
     seenViewsByVisit.set(visitId, seen);
   }
-  if (seen.has(dedupKey)) return 'duplicate';
+  if (seen.has(dedupKey)) {
+    return {
+      status: 'duplicate',
+      entryId: seen.get(dedupKey) ?? sanitizeV2EntityId(props.entry_id),
+    };
+  }
+
+  const resolvedEntryId = props.hook_id
+    ? (sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid())
+    : sanitizeV2EntityId(props.entry_id);
 
   const clean: Record<string, unknown> = {
     page: props.page,
@@ -989,18 +1000,33 @@ export function trackV2ElementViewed(
   if (validWorkId) clean.work_id = validWorkId;
   if (validTemplateId) clean.template_id = validTemplateId;
   if (validShareId) clean.share_id = validShareId;
-  if (props.hook_id) {
-    clean.hook_id = props.hook_id;
-    clean.entry_id = sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid();
-  } else if (props.entry_id) {
-    clean.entry_id = sanitizeV2EntityId(props.entry_id);
-  }
+  if (props.hook_id) clean.hook_id = props.hook_id;
+  if (resolvedEntryId) clean.entry_id = resolvedEntryId;
 
   const status = enqueueV2Event('element_viewed', clean, { ctx });
   if (status === 'queued') {
-    seen.add(dedupKey);
+    seen.set(dedupKey, resolvedEntryId ?? null);
   }
-  return status;
+  return { status, entryId: resolvedEntryId };
+}
+
+export function trackV2ElementViewed(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): V2TrackStatus {
+  return recordV2ElementViewed(props, ctx).status;
+}
+
+/**
+ * Emits a per-visit deduplicated `element_viewed` event and returns the `entry_id`
+ * associated with the emitted impression (reusing the previously emitted `entry_id`
+ * when the view is deduplicated within the same visit).
+ */
+export function trackV2ElementViewedWithEntryId(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): { status: V2TrackStatus; entryId: string | undefined } {
+  return recordV2ElementViewed(props, ctx);
 }
 
 export function trackV2ElementClicked(

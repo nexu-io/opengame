@@ -845,6 +845,43 @@ it('shares the exact entry_id between SignInGuide and UpgradeGuide element_viewe
     expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
       { page: 'settings', element: 'view_plans', hook_id: 'workspace_upgrade', entry_id: subAttr.entryId },
     ]);
+
+    // 3. Remounting SignInGuide / UpgradeGuide in the same visit reuses the previously emitted entry_id on click
+    sent.length = 0;
+    hooks.request.mockClear();
+    act(() => localRoot.unmount());
+    const remountRoot = createRoot(host);
+    try {
+      hooks.request.mockResolvedValue({ state: 'signed-out', connections: [] });
+      await act(async () => remountRoot.render(<SignInHarness />));
+      hooks.request.mockResolvedValueOnce({ state: 'authorizing', connections: [] });
+      const remountedSignIn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Sign in with OpenDesign'));
+      await act(async () => remountedSignIn!.click());
+      await flushTrackingV2();
+      const remountLoginCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/login');
+      expect((remountLoginCall?.[2] as { entryId: string }).entryId).toBe(loginAttr.entryId);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'settings_signin')).toHaveLength(0);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in').map(e => e.properties)).toMatchObject([
+        { page: 'settings', element: 'sign_in', hook_id: 'settings_signin', entry_id: loginAttr.entryId },
+      ]);
+
+      sent.length = 0;
+      hooks.request.mockClear();
+      hooks.request.mockResolvedValue({ state: 'signed-in', plan: 'free', connections: [] });
+      await act(async () => remountRoot.render(<UpgradeHarness />));
+      hooks.request.mockResolvedValueOnce({ url: 'https://open-design.ai/pricing', opened: true });
+      const remountedUpgrade = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Upgrade to Plus'));
+      await act(async () => remountedUpgrade!.click());
+      await flushTrackingV2();
+      const remountSubCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/subscription');
+      expect((remountSubCall?.[2] as { entryId: string }).entryId).toBe(subAttr.entryId);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'workspace_upgrade')).toHaveLength(0);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
+        { page: 'settings', element: 'view_plans', hook_id: 'workspace_upgrade', entry_id: subAttr.entryId },
+      ]);
+    } finally {
+      act(() => remountRoot.unmount());
+    }
   } finally {
     act(() => localRoot.unmount());
     host.remove();

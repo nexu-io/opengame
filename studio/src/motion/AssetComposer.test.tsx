@@ -999,6 +999,86 @@ it('shares the exact entry_id between AssetComposer sign-in gate element_viewed 
   }
 });
 
+it('keeps dock collapse/expand sign-in clicks paired with the emitted gate impression and suppresses hidden keep-alive renders', async () => {
+  const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+
+  const v2Events: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Array<{ event_name: string; properties: Record<string, unknown> }> };
+    if (Array.isArray(body.events)) v2Events.push(...body.events);
+    return Response.json({ ok: true, accepted: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    env: 'test',
+    surface: 'cloud_web',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    appVersion: '2.0.0',
+    appCommit: '1234567',
+    testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  try {
+    const missingDedicatedModel: CapabilityDefinition = {
+      ...defaultCapabilities.find(capability => capability.id === 'remove-background')!,
+      executor: { kind: 'dedicated-model', models: ['dedicated-cutout'], recommendedModel: 'dedicated-cutout', providers: ['opendesign'] },
+    };
+    const studioProp: ComponentProps<typeof AssetComposer>['studio'] = {
+      catalog: {
+        catalog: {
+          models: [],
+          capabilities: [missingDedicatedModel],
+          mode: undefined,
+          status: {
+            routes: {},
+            providers: [{ ...unifiedCloudProvider, available: false, configured: false, credentialSource: 'none', mediaEntitlement: undefined }],
+            agents: [],
+            capabilities: [],
+          },
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('remove-background', 'opendesign:previous-model'),
+      guestPreview: false,
+    };
+
+    // 1. Hidden keep-alive render (`active={false}`) must not emit gate element_viewed.
+    await act(async () => root.render(<AssetComposer {...props} active={false} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+    await flushTrackingV2();
+    expect(v2Events.filter(e => e.event_name === 'element_viewed' && e.properties.area === 'entitlement_gate')).toHaveLength(0);
+
+    // 2. Activating emits one gate impression, and collapsing + re-expanding the dock reuses that emitted entry_id on click.
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={true} studio={studioProp} />));
+    await act(async () => root.render(<AssetComposer {...props} active={true} composerLayout="dock" dockCollapsed={false} studio={studioProp} />));
+
+    const notice = container.querySelector('.om-creation-model [role="status"]')!;
+    const [, signIn] = [...notice.querySelectorAll('button')];
+    await act(async () => signIn.click());
+    await flushTrackingV2();
+
+    const gateViews = v2Events.filter(
+      e => e.event_name === 'element_viewed' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    const gateClicks = v2Events.filter(
+      e => e.event_name === 'element_clicked' && e.properties.area === 'entitlement_gate' && e.properties.hook_id === 'onboarding_signin',
+    );
+    expect(gateViews).toHaveLength(1);
+    expect(gateClicks).toHaveLength(1);
+    expect(gateViews[0].properties.entry_id).toMatch(uuid);
+    expect(gateClicks[0].properties.entry_id).toBe(gateViews[0].properties.entry_id);
+  } finally {
+    resetTrackingV2ForTests();
+    vi.stubGlobal('fetch', origFetch);
+  }
+});
+
 it('removes an image reference only when its remove button is activated', async () => {
   const references = [reference('first'), reference('second')];
   await renderFeature('image-blend', { references });

@@ -58,7 +58,7 @@ import { saveUpgradeIntent } from './upgradeIntent';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -847,7 +847,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     !hasNb3Notice && unconfiguredPreferred && preferred?.provider === 'account' && !accountGuideOwned,
   );
   const signInGateVisible = Boolean(
-    !(isDock && dockCollapsed)
+    active
+    && !(isDock && dockCollapsed)
     && !hostedGuest
     && (openDesignSignInVisible || accountSignInVisible),
   );
@@ -855,19 +856,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const signInGateEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (signInGateVisible && !prevSignInGate.current) {
-      const gateEntryId = tracking.newTrackingId();
-      signInGateEntryIdRef.current = gateEntryId;
-      trackV2ElementViewed(
+      const { entryId } = trackV2ElementViewedWithEntryId(
         {
           page: v2Page,
           scene: v2Scene,
           area: 'entitlement_gate',
           element: 'gate',
           hook_id: normalizeHookId('studio_generate'),
-          entry_id: gateEntryId,
+          entry_id: tracking.newTrackingId(),
         },
         v2StudioCtx,
       );
+      signInGateEntryIdRef.current = entryId ?? null;
       tracking.reportEntitlementGateView(trackingPage, 'studio_generate', { studio_id: effectiveStudioId, modality: draft.modality });
     } else if (!signInGateVisible) {
       signInGateEntryIdRef.current = null;

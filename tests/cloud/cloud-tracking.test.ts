@@ -7677,7 +7677,7 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
           },
         ],
       },
-      { requestHost: 'opengame-cloud.powerformer.net', surface: 'cloud_web' },
+      { host: 'opengame-cloud.powerformer.net', surface: 'cloud_web' },
     );
     assert.equal(accepted, 1);
     await tracking.flush();

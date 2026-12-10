@@ -16,7 +16,7 @@ import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
-import { trackV2ElementViewed } from './trackingV2';
+import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -284,14 +284,17 @@ function GuideOffer({ callout = false }: { callout?: boolean }) {
 }
 
 /** Sign-in benefits shown in the OpenDesign provider settings. */
-export function SignInGuide({ action, entryId }: { action: ReactNode; entryId?: string }) {
+export function SignInGuide({ action, entryId, onEntryIdResolved }: { action: ReactNode; entryId?: string; onEntryIdResolved?: (resolved: string) => void }) {
   const { t } = useI18n();
   const fallbackEntryIdRef = useRef<string | undefined>(undefined);
   const resolvedEntryId = entryId ?? (fallbackEntryIdRef.current ??= tracking.newTrackingId());
   useEffect(() => {
-    trackV2ElementViewed({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: resolvedEntryId });
+    const result = trackV2ElementViewedWithEntryId({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: resolvedEntryId });
+    if (result.status === 'duplicate' && result.entryId && result.entryId !== resolvedEntryId) {
+      onEntryIdResolved?.(result.entryId);
+    }
     tracking.reportEntitlementGateView('settings', 'settings_signin');
-  }, [resolvedEntryId]);
+  }, [resolvedEntryId, onEntryIdResolved]);
   return <section className="om-card om-plan-guide" data-guide="sign-in">
     <div className="om-plan-guide-head"><h2 className="om-title">{t('Sign in to start multimodal generation')}</h2><span className="om-badge">{t('Plus and above')}</span></div>
     <p className="om-muted" data-quiet>{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
@@ -347,18 +350,25 @@ function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgra
 /** Free / Go guide shared by the account page and the OpenDesign provider: what upgrading to Plus unlocks. */
 export function UpgradeGuide({ plan, subscription }: UpgradeGuideProps) {
   const { t } = useI18n();
-  const entryIdRef = useRef<string | undefined>(undefined);
-  const entryId = (entryIdRef.current ??= peekPendingAttribution('subscription')?.entryId ?? tracking.newTrackingId());
+  const pendingEntryId = peekPendingAttribution('subscription')?.entryId;
+  const [resolvedEntryId, setResolvedEntryId] = useState<string>(() => pendingEntryId ?? tracking.newTrackingId());
+  const v1GateReportedRef = useRef(false);
   useEffect(() => {
-    trackV2ElementViewed({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: entryId });
-    tracking.reportEntitlementGateView('settings', 'settings_subscription');
-  }, [entryId]);
+    const result = trackV2ElementViewedWithEntryId({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: resolvedEntryId });
+    if (!pendingEntryId && result.status === 'duplicate' && result.entryId && result.entryId !== resolvedEntryId) {
+      setResolvedEntryId(result.entryId);
+    }
+    if (!v1GateReportedRef.current) {
+      v1GateReportedRef.current = true;
+      tracking.reportEntitlementGateView('settings', 'settings_subscription');
+    }
+  }, [resolvedEntryId, pendingEntryId]);
   return <section className="om-card om-plan-guide" data-guide="upgrade">
     <div className="om-plan-guide-head"><h2 className="om-title om-plan-name">{plan === 'free' ? t('Free plan') : 'Go'}</h2><span className="om-badge">{t('Current plan')}</span></div>
     <p className="om-muted">{t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.')}</p>
     <GuideCapabilities />
     <GuideOffer />
-    <div className="om-settings-actions">{subscription.button('view_plans', true, entryId)}{subscription.button('manage_subscription', false, entryId)}{subscription.link}</div>
+    <div className="om-settings-actions">{subscription.button('view_plans', true, resolvedEntryId)}{subscription.button('manage_subscription', false, resolvedEntryId)}{subscription.link}</div>
   </section>;
 }
 
@@ -1043,10 +1053,14 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   const syncing = pending && account.syncing, failure = !pending && !signedIn ? account.errorCode : undefined;
   const authUrl = pending && !syncing ? account.authorizationUrl : undefined;
   const showSignInGuide = !signedIn && !pending && !expired && !failure;
+  const pendingSignInEntryId = showSignInGuide ? peekPendingAttribution('sign_in')?.entryId : undefined;
   if (!showSignInGuide) signInGuideEntryIdRef.current = undefined;
   const signInGuideEntryId = showSignInGuide
-    ? (signInGuideEntryIdRef.current ??= peekPendingAttribution('sign_in')?.entryId ?? tracking.newTrackingId())
+    ? (signInGuideEntryIdRef.current ??= pendingSignInEntryId ?? tracking.newTrackingId())
     : undefined;
+  const handleSignInGuideEntryIdResolved = useCallback((resolved: string) => {
+    if (!pendingSignInEntryId) signInGuideEntryIdRef.current = resolved;
+  }, [pendingSignInEntryId]);
   useEffect(() => {
     setLinkCopied(false);
     if (copyTimerRef.current !== undefined) {
@@ -1061,7 +1075,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   const signInIcon = expired || failure
     ? <RemixIcon name={retry ? 'refresh-line' : 'login-box-line'} size={17} />
     : <span className="om-opendesign-mark" aria-hidden="true" />;
-  const signIn = <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void action('login', undefined, signInGuideEntryId)}>{signInIcon}{t(retry ? 'Retry' : expired || failure ? 'Sign in again' : 'Sign in with OpenDesign')}</Button>;
+  const signIn = <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void action('login', undefined, signInGuideEntryIdRef.current ?? signInGuideEntryId)}>{signInIcon}{t(retry ? 'Retry' : expired || failure ? 'Sign in again' : 'Sign in with OpenDesign')}</Button>;
   // When the service cannot install the sign-in component itself, this command installs it where the service looks,
   // independent of the terminal's PATH; Retry then finds it without a restart.
   const command = failure === 'connector_unavailable' ? account.connectorInstall?.command : undefined;
@@ -1089,7 +1103,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   const browserLink = authUrl && <a className="om-button" data-primary={account.browserOpened === false || undefined} href={authUrl} target="_blank" rel="noreferrer" onClick={() => (onOpenBrowserSignIn ? onOpenBrowserSignIn() : tracking.reportSettingsClick('account', 'open_browser_signin'))}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   const copyAuthLinkButton = authUrl && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyAuthorizationUrl()}><RemixIcon name={linkCopied ? 'check-line' : 'file-copy-line'} size={15} />{t(linkCopied ? 'Sign-in link copied' : 'Copy sign-in link')}</Button>;
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
-  if (showSignInGuide) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} entryId={signInGuideEntryId} />;
+  if (showSignInGuide) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} entryId={signInGuideEntryId} onEntryIdResolved={handleSignInGuideEntryIdResolved} />;
   const signedInSubtitle = modelProvidersEnabled
     ? 'Account models and your own providers can be selected side by side.'
     : 'One account. Your models, together.';

@@ -25,6 +25,7 @@ import {
   setTrackingV2IdentityPending,
   trackV2ElementClicked,
   trackV2ElementViewed,
+  trackV2ElementViewedWithEntryId,
   trackV2PageViewed,
   trackV2SearchFinished,
   trackV2WorkLoadFinished,
@@ -284,6 +285,15 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         entry_id: 'ent_1',
       }),
     ).toBe('duplicate');
+    expect(
+      trackV2ElementViewedWithEntryId({
+        page: 'explore',
+        area: 'onetap_prompt',
+        element: 'prompt',
+        hook_id: 'onetap_prompt',
+        entry_id: 'ent_2_ignored',
+      }),
+    ).toEqual({ status: 'duplicate', entryId: 'ent_1' });
 
     // 3. Direct click
     expect(
