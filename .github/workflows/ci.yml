@@ -351,20 +351,6 @@ jobs:
           node-version: '26.11.1'
           # Keep internal npm tarballs on the ephemeral runner.
           package-manager-cache: false
-      - name: Build standalone Chromium test image
-        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
-        timeout-minutes: 6
-        env:
-          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
-          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
-        run: |
-          if [[ "$WARP_FETCHED" == true ]]; then
-            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
-            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
-          else
-            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
-          fi
-          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env
@@ -632,20 +618,6 @@ jobs:
           node-version: '26.11.1'
           # Keep internal npm tarballs on the ephemeral runner.
           package-manager-cache: false
-      - name: Build standalone Chromium test image
-        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
-        timeout-minutes: 6
-        env:
-          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
-          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
-        run: |
-          if [[ "$WARP_FETCHED" == true ]]; then
-            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
-            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
-          else
-            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
-          fi
-          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env

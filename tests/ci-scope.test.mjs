@@ -228,6 +228,9 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
   assert(!checks.includes('fetch-depth: 0'), 'checks only compares HEAD^1 and HEAD^2');
+  assert(!studio.includes('docker build'), 'studio regression must not build docker images');
+  assert(!jobBody(ci, 'cloud').includes('docker build'), 'cloud backend job must not build docker images');
+  assert(!distribution.includes('docker build'), 'distribution runtime keeps docker smoke in checks');
 });
 
 test('CI timing budget fails pull_request jobs over 10 minutes and stays informational on push', () => {
