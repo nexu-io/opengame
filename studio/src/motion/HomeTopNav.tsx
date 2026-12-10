@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
@@ -31,6 +32,9 @@ function communityTarget() {
 
 /** Studios shown on the global top bar, in this order. */
 const PRIMARY_STUDIOS = ['game', 'motion', 'design'] as const;
+
+/** Remember the last active pill geometry across route remounts so tab switches still glide smoothly. */
+let lastNavIndicator: { left: number; width: number } | null = null;
 
 /**
  * Persistent global horizontal navigation bar across Explore, Studios, media editors, Community, and MCP.
@@ -73,7 +77,7 @@ export function HomeTopNav({
   sidebarDocked?: boolean;
   sidebarOpen?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
   const pathname = useLocation().pathname.replace(/\/$/, '');
@@ -116,6 +120,81 @@ export function HomeTopNav({
   const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
   const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onPlugins && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
 
+  const activeStudioId = primary.find(isStudioActive)?.id;
+  const activeNavKey = onExplore
+    ? 'explore'
+    : activeStudioId
+      ? `studio:${activeStudioId}`
+      : onImage
+        ? 'image'
+        : onVideo
+          ? 'video'
+          : onAudio
+            ? 'audio'
+            : isOnCommunity
+              ? 'community'
+              : onMcp
+                ? 'mcp'
+                : onPlugins
+                  ? 'plugins'
+                  : '';
+
+  const navRef = useRef<HTMLElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const positionedRef = useRef(false);
+  const [hasIndicator, setHasIndicator] = useState(false);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const indicator = indicatorRef.current;
+    if (!nav || !indicator) return;
+    const active = nav.querySelector<HTMLElement>('.om-home-topnav-link[aria-current="page"]');
+    if (!active || active.offsetWidth === 0) {
+      indicator.style.opacity = '0';
+      if (!active) lastNavIndicator = null;
+      return;
+    }
+    const target = { left: active.offsetLeft, width: active.offsetWidth };
+    setHasIndicator(true);
+    const prev = lastNavIndicator;
+    const moved = Boolean(prev && (prev.left !== target.left || prev.width !== target.width));
+
+    if (!positionedRef.current && moved && prev) {
+      indicator.dataset.animate = 'false';
+      indicator.style.transform = `translate3d(${prev.left}px, 0, 0)`;
+      indicator.style.width = `${prev.width}px`;
+      indicator.style.opacity = '1';
+      void indicator.offsetWidth;
+      indicator.dataset.animate = 'true';
+      indicator.style.transform = `translate3d(${target.left}px, 0, 0)`;
+      indicator.style.width = `${target.width}px`;
+    } else {
+      indicator.dataset.animate = positionedRef.current && moved ? 'true' : 'false';
+      indicator.style.transform = `translate3d(${target.left}px, 0, 0)`;
+      indicator.style.width = `${target.width}px`;
+      indicator.style.opacity = '1';
+    }
+    positionedRef.current = true;
+    lastNavIndicator = target;
+  }, [activeNavKey, locale]);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const indicator = indicatorRef.current;
+      const active = nav.querySelector<HTMLElement>('.om-home-topnav-link[aria-current="page"]');
+      if (!indicator || !active || active.offsetWidth === 0) return;
+      const target = { left: active.offsetLeft, width: active.offsetWidth };
+      indicator.dataset.animate = 'false';
+      indicator.style.transform = `translate3d(${target.left}px, 0, 0)`;
+      indicator.style.width = `${target.width}px`;
+      lastNavIndicator = target;
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, []);
+
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
     ? mediaEditorDestination(destination.scene, destination.model)
@@ -132,7 +211,8 @@ export function HomeTopNav({
       <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={brand.editorName} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
         <BrandLogo variant="editor" compact />
       </Button>
-      <nav className="om-home-topnav-links" aria-label={t('Home navigation')}>
+      <nav ref={navRef} className="om-home-topnav-links" data-has-indicator={hasIndicator || undefined} aria-label={t('Home navigation')}>
+        <span ref={indicatorRef} className="om-home-topnav-indicator" aria-hidden="true" />
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
           {t('Explore')}
         </Button>
@@ -144,6 +224,7 @@ export function HomeTopNav({
             type="button"
             className="om-home-topnav-link"
             data-studio={studio.id}
+            data-badge={studio.id === 'game' ? 'HOT' : undefined}
             aria-current={isStudioActive(studio) ? 'page' : undefined}
             onClick={() => chooseStudio(studio)}
           >

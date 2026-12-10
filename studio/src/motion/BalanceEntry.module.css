@@ -1,4 +1,4 @@
-/* Remaining plan credits: a ring on the header avatar and a row in the account menu. */
+/* Remaining plan credits: a concentric full-circle progress ring on the avatar and a row in the account menu. */
 .ring {
   position: absolute;
   inset: 0;
@@ -7,21 +7,42 @@
   overflow: visible;
   pointer-events: none;
 }
-.ringTrack { fill: none; stroke: var(--motion-border); stroke-width: 2; }
-.ringFill { fill: none; stroke: var(--motion-brand); stroke-width: 2; stroke-linecap: round; }
+.ringTrack {
+  fill: none;
+  stroke: color-mix(in srgb, var(--motion-text) 30%, transparent);
+  stroke-width: 2.7;
+}
+.ringFill {
+  fill: none;
+  stroke: var(--motion-brand);
+  stroke-width: 2.7;
+  stroke-linecap: round;
+}
 .ringFill[data-low] { stroke: var(--motion-warning); }
-/* The initial on a quiet grey disc, inset so the ring keeps a gap; the ring carries the only colour. */
+/* The initial on a quiet grey disc, even-pixel sized (20px inside 28px) for exact concentric spacing. */
 .face {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--motion-hover);
-  color: var(--motion-text);
-  font-size: var(--motion-text-xs);
+  background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-panel));
+  color: var(--motion-strong);
+  font-size: 11px;
   font-weight: var(--motion-weight-semibold);
   line-height: 1;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+:global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
+  background: color-mix(in srgb, var(--motion-text) 18%, var(--motion-panel));
+}
+:global([data-theme="paper"]) .face {
+  background: color-mix(in srgb, var(--motion-text) 9%, var(--motion-bg));
+  color: var(--motion-strong);
+}
+:global([data-theme="paper"]) :global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
+  background: color-mix(in srgb, var(--motion-text) 14%, var(--motion-bg));
 }
 
 .item.item { display: block; padding-block: var(--motion-space-10); }

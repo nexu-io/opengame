@@ -45,20 +45,19 @@
 /* The credits ring is laid over the avatar (position: absolute), so every header that shows it needs this anchor. */
 .om-account-trigger .om-avatar { position: relative; width: 30px; height: 30px; border-radius: var(--motion-radius-step-9); }
 [data-motion-studio] .om-app-header .motion-github-link {
-  height: 30px;
-  min-height: 30px;
-  border: 1px solid color-mix(in srgb, var(--motion-black-friday-ink-light) 18%, transparent);
-  border-radius: var(--motion-radius-step-9) !important;
-  background: transparent;
-  color: color-mix(in srgb, var(--motion-black-friday-ink-light) 72%, transparent);
+  height: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--motion-radius-full) !important;
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: color-mix(in srgb, var(--motion-text) 86%, transparent);
   box-sizing: border-box;
-  transition: background var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
 [data-motion-studio] .om-app-header .motion-github-link > svg { color: currentColor; transition: color var(--motion-duration-fast) var(--motion-ease-out); }
 [data-motion-studio] .om-app-header .motion-github-link:is(:hover, :focus-visible) {
-  background: var(--motion-header-pill-hover-bg);
-  border-color: color-mix(in srgb, var(--motion-black-friday-ink-light) 34%, transparent);
-  color: var(--motion-black-friday-ink-light);
+  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  color: var(--motion-strong);
 }
 [data-motion-studio] .om-app-header .om-nav-item.om-account-trigger { min-height: 30px; border-radius: var(--motion-radius-step-9) !important; }
 [data-motion-studio] .om-app-header .om-account-trigger .om-avatar {
@@ -78,20 +77,32 @@
 }
 [data-motion-studio] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-default-avatar-icon-outline { display: none; }
 [data-motion-studio] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-default-avatar-icon-solid { display: block; }
-[data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link { border-color: var(--color-border-input); color: var(--motion-dim); }
-[data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link:is(:hover, :focus-visible),
+[data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link { background: color-mix(in srgb, var(--motion-text) 6%, transparent); color: var(--motion-dim); }
+[data-motion-studio][data-theme="paper"] .om-app-header .motion-github-link:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--motion-text) 11%, transparent); color: var(--motion-strong); }
 [data-motion-studio][data-theme="paper"] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar { background: var(--color-hover); border-color: var(--motion-border-strong); color: var(--motion-strong); }
 .om-account-menu { width: 258px; max-width: calc(100vw - 24px); }
-/* Signed in: a round avatar framed by the remaining-credits ring, with no tile behind it in any state. */
-[data-motion-studio] .om-app-header .om-account-trigger .om-avatar[data-round],
-[data-motion-studio] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
+/* Signed in: a round avatar framed by the remaining-credits ring, with exact concentric alignment and no outer border. */
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger .om-avatar[data-round],
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
+  position: relative;
   display: grid;
   place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
   border-radius: 50% !important;
+  overflow: visible;
   background: transparent;
 }
-[data-motion-studio] .om-app-header .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) { border-radius: 50% !important; }
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50% !important;
+}
 .om-application .motion-workspace { min-width: 0; }
 .om-project-navigation { flex: 0 0 var(--om-project-navigation-width); min-width: 0; overflow: hidden; }
 .om-project-navigation[data-collapsed="true"] { flex-basis: 0; }

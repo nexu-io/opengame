@@ -49,13 +49,59 @@
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
 }
 .om-home-topnav-brand { flex: none; }
-.om-home-topnav-links { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.om-home-topnav-links { position: relative; display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.om-home-topnav-indicator {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 32px;
+  margin-top: -16px;
+  border-radius: 8px;
+  background: var(--motion-hover);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 0;
+  will-change: transform, width;
+}
+.om-home-topnav-indicator[data-animate='true'] {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms var(--motion-ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .om-home-topnav-indicator[data-animate='true'] {
+    transition: none;
+  }
+}
 .om-home-topnav-link {
-  display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 12px;
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px;
   border-radius: 8px; font-size: 14px; white-space: nowrap; color: var(--motion-muted);
+  transition: color 180ms var(--motion-ease-out), background 160ms var(--motion-ease-out);
+}
+.om-home-topnav-link[data-badge]::after {
+  content: attr(data-badge);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, color-mix(in srgb, var(--motion-game-hero-red) 64%, var(--motion-warning)) 20%, transparent);
+  color: color-mix(in srgb, var(--motion-game-hero-red) 64%, var(--motion-warning));
+  font-size: 9.5px;
+  font-weight: var(--motion-weight-bold);
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+[data-theme='paper'] .om-home-topnav-link[data-badge]::after {
+  background: color-mix(in srgb, color-mix(in srgb, var(--motion-danger) 62%, var(--motion-warning)) 14%, transparent);
+  color: color-mix(in srgb, var(--motion-danger) 68%, var(--motion-warning));
 }
 .om-home-topnav-link:hover { color: var(--motion-text); background: var(--motion-hover); }
 .om-home-topnav-link[aria-current='page'] { color: var(--motion-strong); background: var(--motion-hover); font-weight: var(--motion-weight-medium); }
+.om-home-topnav-links[data-has-indicator='true'] .om-home-topnav-link[aria-current='page'] { background: transparent; }
 .om-home-topnav-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--motion-border); flex: none; }
 .om-home-topnav-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
