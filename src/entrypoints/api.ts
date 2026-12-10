@@ -434,8 +434,10 @@ function normalizeCspOrigin(raw: string | null | undefined): string | null {
  * `previewOrigin`, server-derived embeddable game origins (embeddable community games plus
  * approved external playable H5 embed hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
- * config without a frontend or desktop release. Framing is always denied; the full policy
- * is enforced in test deployments and after production evidence and approval.
+ * config without a frontend or desktop release. Framing is denied by default (`'none'` /
+ * `DENY`) and relaxed to same-origin (`'self'` / `SAMEORIGIN`) only when
+ * `allowSameOriginEmbed` is explicitly enabled for Studio's own `?embed=1` frames; the full
+ * policy is enforced in test deployments and after production evidence and approval.
  */
 export function buildStudioDocumentSecurityHeaders(
   options: {
@@ -444,6 +446,7 @@ export function buildStudioDocumentSecurityHeaders(
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
     enforce?: boolean;
+    allowSameOriginEmbed?: boolean;
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
@@ -473,8 +476,10 @@ export function buildStudioDocumentSecurityHeaders(
   const imgSrc = uniqueSources(["'self'", 'data:', 'blob:', 'https:', storageOrigin]);
   const mediaSrc = uniqueSources(["'self'", 'data:', 'blob:', 'https:', storageOrigin]);
   const fontSrc = uniqueSources(["'self'", 'data:', 'https:', storageOrigin]);
+  const frameAncestors = options.allowSameOriginEmbed ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+  const xFrameOptions = options.allowSameOriginEmbed ? 'SAMEORIGIN' : 'DENY';
   return {
-    ...(!options.enforce ? { 'Content-Security-Policy': "frame-ancestors 'none'" } : {}),
+    ...(!options.enforce ? { 'Content-Security-Policy': frameAncestors } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
@@ -491,12 +496,12 @@ export function buildStudioDocumentSecurityHeaders(
       "base-uri 'self'",
       "form-action 'self'",
       "object-src 'none'",
-      "frame-ancestors 'none'",
+      frameAncestors,
       `report-uri ${STUDIO_CSP_REPORT_PATH}`,
       "report-to studio-csp",
     ].join('; '),
     'Reporting-Endpoints': `studio-csp="${normalizeCspOrigin(options.appOrigin) ?? ''}${STUDIO_CSP_REPORT_PATH}"`,
-    'X-Frame-Options': 'DENY',
+    'X-Frame-Options': xFrameOptions,
     'Permissions-Policy': 'identity-credentials-get=(self "https://accounts.google.com")',
     'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -4207,12 +4212,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       rejected: parsedExtraFrameOrigins.rejected,
     });
   }
-  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+  const studioDocumentSecurityHeaderOptions = {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     enforce: config.STUDIO_CSP_ENFORCE,
+  };
+  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
+  const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
+    ...studioDocumentSecurityHeaderOptions,
+    allowSameOriginEmbed: true,
   });
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);
@@ -6111,6 +6121,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   }
   app.use('/api/render/*', authWithWelcome);
+  app.use('/api/exports/*', authWithWelcome);
+  app.route('/api', createExportRoutes({ exportService: exportsService, exportsOnly: true }));
   app.use('/api/media-jobs/*', authWithWelcome);
   app.use('/api/fonts/*', fontsAuthMiddleware);
   app.use('/api/events', authWithWelcome);
@@ -6304,11 +6316,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
         Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
       };
+      const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
+      const documentSecurityHeaders = allowSameOriginEmbed
+        ? studioEmbeddedDocumentSecurityHeaders
+        : studioDocumentSecurityHeaders;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
         return new Response(null, {
           status: 304,
           headers: {
-            ...studioDocumentSecurityHeaders,
+            ...documentSecurityHeaders,
             ETag: etag,
             ...htmlCacheHeaders,
             'X-Content-Type-Options': 'nosniff',
@@ -6319,7 +6335,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return new Response(headOnly ? null : bytes, {
         status: notFoundRoute ? 404 : 200,
         headers: {
-          ...studioDocumentSecurityHeaders,
+          ...documentSecurityHeaders,
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': String(bytes.byteLength),
           ...htmlCacheHeaders,

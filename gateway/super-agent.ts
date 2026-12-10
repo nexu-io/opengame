@@ -11355,6 +11355,7 @@ export class SuperAgentConversations {
           ? value.job
           : null;
     if (motionExportJob) {
+      const encodedJobId = encodeURIComponent(motionExportJob.id);
       const stored = this.upsertTurnArtifact(active, {
         id: `export:${motionExportJob.id}`,
         kind: 'motion-export',
@@ -11363,7 +11364,14 @@ export class SuperAgentConversations {
         jobId: motionExportJob.id,
         exportRequestedAt: motionExportJob.createdAt,
         projectId: value.projectId ?? motionExportJob.projectId,
-        downloadUrl: `/api/exports/${encodeURIComponent(motionExportJob.id)}/file`,
+        ...(isCloudPilotTurn
+          ? {
+              url: `/motion-api/exports/${encodedJobId}/view`,
+              downloadUrl: `/motion-api/exports/${encodedJobId}/download`,
+            }
+          : {
+              downloadUrl: `/api/exports/${encodedJobId}/file`,
+            }),
         mimeType: 'video/mp4',
         createdAt: now,
         updatedAt: now,

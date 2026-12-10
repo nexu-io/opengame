@@ -9,6 +9,7 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
@@ -3774,8 +3775,13 @@ export function ArtifactBrowserPane({
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
     : undefined;
-  const downloadHref = activeArtifact?.downloadUrl
-    ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+  const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportPlayUrl(activeArtifact, cloud)
+    : undefined;
+  const downloadHref = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
+    : activeArtifact?.downloadUrl
+      ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
 
   const isGameStudio = studioMode === 'game';
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
@@ -5418,9 +5424,9 @@ export function ArtifactBrowserPane({
               : undefined}
             onNotify={onNotify}
           />
-        ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
+        ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.downloadUrl} />
+            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ModelAssetPreview

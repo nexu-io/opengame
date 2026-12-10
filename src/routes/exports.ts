@@ -10,6 +10,11 @@ export interface ExportRoutesDeps {
   readonly exportService: ExportService;
   readonly getAuth?: (c: Context) => AuthContext | undefined;
   readonly sseKeepaliveMs?: number;
+  /**
+   * When true, mount only `/exports/:jobId*` routes (skipping `/projects/*` and `/render/*`
+   * aliases) so compatibility mounts under `/api` never shadow Diskless Studio routes.
+   */
+  readonly exportsOnly?: boolean;
 }
 
 const TERMINAL_STATES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled']);
@@ -104,6 +109,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
   const app = new Hono();
   const { exportService } = deps;
   const keepaliveMs = deps.sseKeepaliveMs ?? 20_000;
+  const exportsOnly = deps.exportsOnly === true;
 
   app.onError((error, c) => {
     if (isCloudError(error)) {
@@ -157,8 +163,10 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
       started.replayed ? 200 : 202,
     );
   };
-  app.post('/projects/:projectId/exports', handleStartExport);
-  app.post('/projects/:projectId/render', handleStartExport);
+  if (!exportsOnly) {
+    app.post('/projects/:projectId/exports', handleStartExport);
+    app.post('/projects/:projectId/render', handleStartExport);
+  }
 
   // GET /projects/:projectId/exports & /projects/:projectId/renders — list project exports
   const handleListExports = async (c: Context) => {
@@ -172,13 +180,16 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     });
     return c.json({ exports: exportsList, renders: exportsList }, 200);
   };
-  app.get('/projects/:projectId/exports', handleListExports);
-  app.get('/projects/:projectId/renders', handleListExports);
+  if (!exportsOnly) {
+    app.get('/projects/:projectId/exports', handleListExports);
+    app.get('/projects/:projectId/renders', handleListExports);
+  }
 
   // GET & HEAD /projects/:projectId/renders/file/:filename
   // NOTE: Hono routes HEAD through GET handlers (`c.req.method === 'HEAD'`).
   // Answer HEAD directly from PG metadata (NEVER redirect HEAD to a GET-signed S3 URL!).
-  app.get('/projects/:projectId/renders/file/:filename', async (c) => {
+  if (!exportsOnly) {
+    app.get('/projects/:projectId/renders/file/:filename', async (c) => {
     const auth = resolveAuth(c, deps);
     assertAuthorized(auth, 'projects:read');
     const projectId = requireParam(c, 'projectId');
@@ -222,7 +233,8 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
         ETag: meta.etag,
       },
     });
-  });
+    });
+  }
 
   // GET /exports/:jobId — job status JSON
   app.get('/exports/:jobId', async (c) => {
@@ -333,7 +345,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     });
   };
   app.get('/exports/:jobId/progress', handleProgressSse);
-  app.get('/render/:jobId/progress', handleProgressSse);
+  if (!exportsOnly) app.get('/render/:jobId/progress', handleProgressSse);
 
   // POST /exports/:jobId/cancel & /render/:jobId/cancel
   const handleCancel = async (c: Context) => {
@@ -343,7 +355,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     return c.json({ jobId: job.id, state: job.state, status: mapStudioProgressStatus(job.state), job }, 200);
   };
   app.post('/exports/:jobId/cancel', handleCancel);
-  app.post('/render/:jobId/cancel', handleCancel);
+  if (!exportsOnly) app.post('/render/:jobId/cancel', handleCancel);
 
   // POST /exports/:jobId/archive — save a completed export's video to the asset library, or retry a failed save
   const handleArchive = async (c: Context) => {
@@ -354,7 +366,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     return c.json({ jobId: job.id, archive: job.archive ?? null, job }, 202);
   };
   app.post('/exports/:jobId/archive', handleArchive);
-  app.post('/render/:jobId/archive', handleArchive);
+  if (!exportsOnly) app.post('/render/:jobId/archive', handleArchive);
 
   // DELETE /exports/:jobId & /render/:jobId
   const handleDelete = async (c: Context) => {
@@ -364,7 +376,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     return c.json({ ok: true, ...result }, 200);
   };
   app.delete('/exports/:jobId', handleDelete);
-  app.delete('/render/:jobId', handleDelete);
+  if (!exportsOnly) app.delete('/render/:jobId', handleDelete);
 
   // GET & HEAD /exports/:jobId/download & /render/:jobId/download
   // Answer HEAD directly from PG metadata (NO S3 redirect); GET returns 302 Presigned GET (attachment).
@@ -400,7 +412,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     });
   };
   app.get('/exports/:jobId/download', handleDownloadFile);
-  app.get('/render/:jobId/download', handleDownloadFile);
+  if (!exportsOnly) app.get('/render/:jobId/download', handleDownloadFile);
 
   // GET & HEAD /exports/:jobId/view & /render/:jobId/view
   // Answer HEAD directly from PG metadata (NO S3 redirect); GET returns 302 Presigned GET (inline).
@@ -441,7 +453,20 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
     });
   };
   app.get('/exports/:jobId/view', handleViewFile);
-  app.get('/render/:jobId/view', handleViewFile);
+  if (!exportsOnly) app.get('/render/:jobId/view', handleViewFile);
+
+  // GET & HEAD /exports/:jobId/file & /render/:jobId/file
+  // Compatibility alias for legacy persisted cards and desktop-format export links:
+  // defaults to inline playback (`view`), and switches to attachment download when
+  // `?download=1` / `?download=true` (any value other than `0` or `false`) is passed.
+  const handleExportFile = async (c: Context) => {
+    const downloadParam = c.req.query('download');
+    const wantsDownload =
+      downloadParam !== undefined && downloadParam !== '0' && downloadParam !== 'false';
+    return wantsDownload ? handleDownloadFile(c) : handleViewFile(c);
+  };
+  app.get('/exports/:jobId/file', handleExportFile);
+  if (!exportsOnly) app.get('/render/:jobId/file', handleExportFile);
 
   return app;
 }

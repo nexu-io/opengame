@@ -221,4 +221,72 @@ describe('Studio document CSP frame-src allowlist', () => {
     }
   });
 
+  it('allows same-origin framing only for valid ?embed=1 Studio documents while keeping non-embed routes denied', async () => {
+    const options = { appOrigin: 'https://app.open-design.ai', previewOrigin: 'https://preview.open-design.ai' };
+    const reportOnlyEmbed = buildStudioDocumentSecurityHeaders({ ...options, allowSameOriginEmbed: true });
+    assert.equal(reportOnlyEmbed['Content-Security-Policy'], "frame-ancestors 'self'");
+    assert.match(reportOnlyEmbed['Content-Security-Policy-Report-Only']!, /frame-ancestors 'self'/);
+    assert.equal(reportOnlyEmbed['X-Frame-Options'], 'SAMEORIGIN');
+
+    const enforcedEmbed = buildStudioDocumentSecurityHeaders({ ...options, enforce: true, allowSameOriginEmbed: true });
+    assert.match(enforcedEmbed['Content-Security-Policy']!, /frame-ancestors 'self'/);
+    assert.equal(enforcedEmbed['Content-Security-Policy-Report-Only'], undefined);
+    assert.equal(enforcedEmbed['X-Frame-Options'], 'SAMEORIGIN');
+
+    const root = await mkdtemp(path.join(os.tmpdir(), 'om-embed-csp-'));
+    try {
+      await mkdir(path.join(root, 'studio', 'build'), { recursive: true });
+      await writeFile(path.join(root, 'studio', 'build', 'index.html'), '<!doctype html><html><head></head><body>studio</body></html>');
+      const { app } = createApiApp({
+        config: makeConfig({ STUDIO_CSP_ENFORCE: 'true' }),
+        logger: createLogger({ level: 'error' }),
+        db: {} as never, storage: {} as never, queues: {} as never, eventBus: {} as never,
+        authStore: new InMemoryAuthStore(), authCache: new InMemoryAuthCache(), disableWelcomeBootstrap: true, runtimeRoot: root,
+      });
+
+      const pid = '11111111-1111-4111-8111-111111111111';
+      for (const embedPath of [
+        `/?project=${pid}&embed=1&hostChrome=1&superAgent=1`,
+        `/editor/${pid}?embed=1`,
+      ]) {
+        const res = await app.request(`https://app.open-design.ai${embedPath}`);
+        assert.equal(res.status, 200, `Expected 200 for ${embedPath}`);
+        assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
+        assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+
+        const headRes = await app.request(`https://app.open-design.ai${embedPath}`, { method: 'HEAD' });
+        assert.equal(headRes.status, 200);
+        assert.match(headRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
+        assert.equal(headRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+
+        const notModified = await app.request(`https://app.open-design.ai${embedPath}`, {
+          headers: { 'If-None-Match': res.headers.get('etag')! },
+        });
+        assert.equal(notModified.status, 304);
+        assert.match(notModified.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
+        assert.equal(notModified.headers.get('x-frame-options'), 'SAMEORIGIN');
+      }
+
+      for (const deniedPath of [
+        '/',
+        '/agent/5f622283-fe14-42a2-b14d-78168652f98a',
+        '/explore',
+        '/?embed=0',
+        '/?embed=true',
+      ]) {
+        const res = await app.request(`https://app.open-design.ai${deniedPath}`);
+        assert.equal(res.status, 200, `Expected 200 for ${deniedPath}`);
+        assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+        assert.equal(res.headers.get('x-frame-options'), 'DENY');
+      }
+
+      const notFoundEmbed = await app.request('https://app.open-design.ai/nonexistent-route-xyz?embed=1');
+      assert.equal(notFoundEmbed.status, 404);
+      assert.match(notFoundEmbed.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+      assert.equal(notFoundEmbed.headers.get('x-frame-options'), 'DENY');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 });

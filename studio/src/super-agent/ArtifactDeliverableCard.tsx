@@ -15,6 +15,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -283,9 +284,9 @@ function formatArtifactCardSubtitle(artifact: SuperAgentArtifact, t: (key: strin
   return orientationTag ? `${t(meta.typeLabel)} · ${orientationTag}` : t(meta.typeLabel);
 }
 
-function resolveMediaDownloadUrl(artifact: SuperAgentArtifact): string | undefined {
+function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): string | undefined {
   if (artifact.kind === 'motion-export') {
-    return artifact.downloadUrl || artifact.url;
+    return resolveMotionExportDownloadUrl(artifact, cloud);
   }
   if (artifact.kind === 'workspace-file' && artifact.downloadUrl) {
     return artifact.downloadUrl;
@@ -526,7 +527,11 @@ export function ArtifactDeliverableCard({
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = coverCandidates[coverIdx] ?? null;
   const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
-    ? (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/') ?? null
+    ? (artifact.kind === 'motion-export'
+        ? (cloud
+            ? resolveMotionExportPlayUrl(artifact, true)
+            : (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/'))
+        : (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/')) ?? null
     : null;
   const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);
   const isPortraitCover = Boolean(thumbUrl && artifact.kind === 'game-project' && artifact.scenario === 'portrait');
@@ -620,13 +625,13 @@ export function ArtifactDeliverableCard({
   }, [exportBusy, onNotify, t]);
 
   const handleDownloadMediaArtifact = useCallback((target: SuperAgentArtifact) => {
-    const url = resolveMediaDownloadUrl(target);
+    const url = resolveMediaDownloadUrl(target, cloud);
     if (!url) return;
     const ext = mediaDownloadExtension(target.kind);
     void handleDirectDownload(url, `${safeFilenameSlug(target.title, target.id)}.${ext}`);
-  }, [handleDirectDownload]);
+  }, [cloud, handleDirectDownload]);
 
-  const mediaDownloadUrl = resolveMediaDownloadUrl(artifact);
+  const mediaDownloadUrl = resolveMediaDownloadUrl(artifact, cloud);
 
   const isExternalWebUrl = artifact.kind === 'web' && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
 
@@ -1007,7 +1012,7 @@ export function ArtifactDeliverableCard({
           artifact={artifact}
           gallery={previewGallery}
           formatSubtitle={item => formatArtifactCardSubtitle(item, t)}
-          resolveDownloadUrl={resolveMediaDownloadUrl}
+          resolveDownloadUrl={target => resolveMediaDownloadUrl(target, cloud)}
           downloadBusy={exportBusy}
           onDownload={handleDownloadMediaArtifact}
           onOpenInAssets={onOpenInAssets}
