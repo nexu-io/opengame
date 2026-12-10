@@ -28,9 +28,10 @@ Build, iterate, and verify playable HTML5 browser games using the active host's 
 3. **Build the playable loop in parallel while media generates:** While submitted media jobs run in the background, author responsive controls, clear objective, immediate hit/score feedback, win/loss state, clean restart, and local auto-save when progression is requested.
 4. **Await media in batch & wire completed files:** Wait for submitted media jobs together in batch (`wait_all`) rather than polling one-by-one; cancel or resume/retry-save without re-billing when recovering. Never treat queued or running jobs as completed assets. Wire completed `./assets/...` files cleanly and confirm every referenced asset exists on disk.
 5. **Expose deterministic self-test hook:** Every new or gameplay-modified game MUST expose `window.__omGame.runSelfTests()` returning a non-empty map of named `{ pass: boolean, detail?: string }` checks covering startup/ready state, core input/rule transitions, win/loss/restart, and finite state (zero `NaN`, zero console errors).
-6. **Verify before marking ready:**
-   - Run static validation on the project.
-   - Run the game in the host headless browser (or host verification runner), exercise real inputs, inspect viewport fit (no horizontal/vertical clipping), and execute `window.__omGame.runSelfTests()`. Treat missing, malformed, or failing assertions as failed verification—fix and re-verify before delivery.
+6. **Verify before marking ready (validate first, cap visual loops):**
+   - Run static validation **first**, immediately after writing the runnable build and before launching any browser or visual polish pass; fix every validation diagnostic before continuing.
+   - Run **one consolidated** headless browser verification pass: exercise real inputs, inspect viewport fit (no horizontal/vertical clipping), execute `window.__omGame.runSelfTests()`, and inspect a single contact sheet or at most 3–4 keyframe screenshots. Treat missing, malformed, or failing assertions as failed verification—fix all hard defects before delivery.
+   - Once playable with zero hard defects, allow **at most 1 focused visual polish pass** (then stop; never run multi-round screenshot-read-tweak loops).
    - Submit the self-test report through the verification flow so the server binds the playable-source fingerprint. If the sandbox browser environment is genuinely unavailable, explicitly report degraded status (`unverified_env`) with the real reason—never claim unrun checks passed.
    - Pure copy, title, tuning, or cover-only edits skip redundant gameplay re-testing when playable source files did not change.
 7. **Cover, present & delivery:**

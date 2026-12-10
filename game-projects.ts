@@ -6911,6 +6911,9 @@ server.listen(port, '127.0.0.1', () => {
   }
 }
 
+/** Required named ESM exports for deterministic server-side game logic modules. */
+const REQUIRED_LOGIC_EXPORTS = ['meta', 'setup', 'validateAction', 'applyAction', 'isGameOver', 'viewFor'] as const;
+
 /** Each call runs inside a context with no host objects, loaders, clock or random source. */
 export class GameRuntime {
   private context: vm.Context;
@@ -6922,7 +6925,7 @@ export class GameRuntime {
       if (!node || typeof node !== 'object') return;
       const member = node.type === 'MemberExpression' && node.object?.type === 'Identifier';
       const property = node.computed ? node.property?.value : node.property?.name;
-      if (node.type === 'ImportDeclaration' || node.type === 'ImportExpression' || node.type === 'Identifier' && node.name === 'require' || member && (node.object.name === 'Math' && property === 'random' || node.object.name === 'Date' && property === 'now')) throw new GameError('logic.js cannot import/require, Math.random or Date.now', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      if (node.type === 'ImportDeclaration' || node.type === 'ImportExpression' || node.type === 'Identifier' && node.name === 'require' || member && (node.object.name === 'Math' && property === 'random' || node.object.name === 'Date' && property === 'now')) throw new GameError('logic.js cannot import/require, Math.random or Date.now (use ctx.random() and ctx.now instead)', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
       for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(inspect); else if (value && typeof value === 'object') inspect(value);
     };
     inspect(ast);
@@ -6930,16 +6933,30 @@ export class GameRuntime {
     const exports: string[] = [];
     for (const node of ast.body as any[]) {
       if (node.type === 'ExportNamedDeclaration') {
-        if (node.source) throw new GameError('Re-exports are unavailable', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+        if (node.source) throw new GameError('Re-exports are unavailable in logic.js; define named exports directly', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
         if (node.declaration) {
           const decl = node.declaration;
           exports.push(...(decl.id ? [decl.id.name] : decl.declarations.map((d: any) => d.id.name)));
           replacements.push({ start: node.start, end: decl.start, text: '' });
         } else { exports.push(...node.specifiers.map((s: any) => s.exported.name)); replacements.push({ start: node.start, end: node.end, text: node.specifiers.map((s: any) => `const ${s.exported.name} = ${s.local.name};`).filter((_: string, i: number) => node.specifiers[i].exported.name !== node.specifiers[i].local.name).join('\n') }); }
-      } else if (node.type === 'ExportDefaultDeclaration' || node.type === 'ImportDeclaration') throw new GameError('Use the six named logic exports', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      } else if (node.type === 'ExportAllDeclaration') {
+        throw new GameError('Re-exports are unavailable in logic.js; define named exports directly', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      } else if (node.type === 'ExportDefaultDeclaration') {
+        throw new GameError(`logic.js cannot use export default; remove it and use named exports only (required: ${REQUIRED_LOGIC_EXPORTS.join(', ')})`, 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      } else if (node.type === 'ImportDeclaration') {
+        throw new GameError('logic.js cannot import/require, Math.random or Date.now (use ctx.random() and ctx.now instead)', 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+      }
     }
     this.optionalExports = new Set(exports);
-    for (const name of ['meta','setup','validateAction','applyAction','isGameOver','viewFor']) if (!exports.includes(name)) throw new GameError(`Missing logic export: ${name}`, 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
+    const missingExports = REQUIRED_LOGIC_EXPORTS.filter(name => !exports.includes(name));
+    if (missingExports.length > 0) {
+      throw new GameError(
+        `Missing logic export${missingExports.length > 1 ? 's' : ''}: ${missingExports.join(', ')} (required named exports: ${REQUIRED_LOGIC_EXPORTS.join(', ')})`,
+        400,
+        'GAME_LOGIC_RUNTIME_ERROR',
+        false,
+      );
+    }
     for (const replacement of replacements.sort((a,b) => b.start-a.start)) source = source.slice(0,replacement.start) + replacement.text + source.slice(replacement.end);
     this.context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' });
     const hash = createHash('sha256').update(seed).digest().readUInt32LE();
