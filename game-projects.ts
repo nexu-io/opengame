@@ -2986,7 +2986,12 @@ export class GameProjects {
       if (intent.shelfRequestId && !expectedShelfRequestId) {
         throw new GameError('Shelf is unavailable for the pending game', 503);
       }
-      if (intent.shelfRequestId !== expectedShelfRequestId) {
+      const matchesLegacySaltedShelf = Boolean(
+        intent.shelfRequestId
+        && expectedShelfRequestId
+        && intent.shelfRequestId === shelfProjectRequestId(this.shelfOwnerKey, intent.gameId),
+      );
+      if (intent.shelfRequestId !== expectedShelfRequestId && !matchesLegacySaltedShelf) {
         throw new GameError('Game storage changed since the original request', 409);
       }
     };
@@ -3040,7 +3045,7 @@ export class GameProjects {
           let keepStage = false;
           try {
             const { result, stored } = await this.prepareNewGame(
-              id, effectiveBrief, rawPrompt, effectiveTitle, effectiveBriefFingerprint, now, key, stage, intent,
+              intent.gameId, effectiveBrief, rawPrompt, effectiveTitle, effectiveBriefFingerprint, now, key, stage, intent,
             );
             keepStage = true;
             const winner = await this.games.complete(
@@ -3116,8 +3121,8 @@ export class GameProjects {
     }
     const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
     const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, (dir, intent) =>
-      this.prepareNewGame(id, brief, rawPrompt, title, createRequest, now, key, dir, intent));
-    this.emitWorkCreated(id, raw.refShareId, now);
+      this.prepareNewGame(intent.gameId, brief, rawPrompt, title, createRequest, now, key, dir, intent));
+    this.emitWorkCreated(committed.game.id, raw.refShareId, now);
     return committed;
   }); }
   /**
@@ -3281,6 +3286,7 @@ export class GameProjects {
         .map(([filePath, body]) => ({ path: filePath, body }));
 
       const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, async (dir, intent) => {
+        game.id = intent.gameId;
         if (shelf && intent.shelfRequestId) {
           const project = await shelf
             .createProject({ requestId: intent.shelfRequestId, title: game.title, files: sortedFiles })
@@ -3748,7 +3754,12 @@ export class GameProjects {
       if (completed) return this.finishRecordedGame(completed, key);
     }
     if (intent.shelfRequestId && !candidate.shelfRequestId) throw new GameError('Shelf is unavailable for the pending game', 503);
-    if (intent.shelfRequestId !== candidate.shelfRequestId) throw new GameError('Game storage changed since the original request', 409);
+    const matchesLegacySaltedShelf = Boolean(
+      intent.shelfRequestId
+      && candidate.shelfRequestId
+      && intent.shelfRequestId === shelfProjectRequestId(this.shelfOwnerKey, intent.gameId),
+    );
+    if (intent.shelfRequestId !== candidate.shelfRequestId && !matchesLegacySaltedShelf) throw new GameError('Game storage changed since the original request', 409);
     idPart(intent.gameId);
     const attemptId = randomUUID(), stage = path.join(this.root, '.remix-stage-' + attemptId);
     await mkdir(stage, { mode: 0o700 });

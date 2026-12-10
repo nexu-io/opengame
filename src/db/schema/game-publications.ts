@@ -20,6 +20,7 @@ export const gameWebPublications = pgTable('game_web_publications', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, table => [
   unique('game_web_publications_workspace_owner_game_target_unique').on(table.workspaceId, table.ownerId, table.gameId, table.targetKind),
+  index('idx_game_web_publications_game_target').on(table.gameId, table.targetKind),
   check('game_web_publications_status', sql`${table.status} in ('published', 'stopped')`),
   index('idx_game_web_publications_published_id').on(table.publishedAt.desc(), table.id.desc()),
   index('idx_game_web_publications_updated_id').on(table.updatedAt.asc(), table.id.asc()),

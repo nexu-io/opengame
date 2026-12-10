@@ -202,6 +202,61 @@ test('Shelf creates and copies stay independent for each workspace and user shar
   assert.equal(remixedIds.size, owners.length, 'each tenant receives a distinct salted gameId for identical remix requestId');
 }));
 
+test('a pending pre-salt creation receipt retries cleanly after tenant-salted gameId rollout', () => fixture(async store => {
+  const owner = { workspaceId: WS_A, userId: USER_1 };
+  const ownerKey = `ws/${owner.workspaceId}/u/${owner.userId}`;
+  const requestId = 'og-first:pre-salt-pending';
+  const legacyGameId = uuidForRequest('og-game', requestId);
+  const games = gameProjectsFor(cloudDataDir(store.directory, owner));
+
+  // Simulate an initial attempt that failed after recording a pending receipt.
+  games.setShelfClient(fakeShelf({ fail: true }).client, store.directory);
+  await assert.rejects(games.create({ ...brief, requestId }), { status: 503 });
+
+  // Rewrite the pending intent to the pre-rollout format (unsalted gameId + owner-scoped shelfRequestId).
+  const intentFiles = (await readdir(games.root)).filter(name => name.startsWith('.remix-') && name.endsWith('.json'));
+  assert.equal(intentFiles.length, 1);
+  const intentPath = path.join(games.root, intentFiles[0]!);
+  const intent = JSON.parse(await fs.readFile(intentPath, 'utf8')) as {
+    fingerprint: string;
+    gameId: string;
+    shelfRequestId?: string;
+  };
+  assert.notEqual(intent.gameId, legacyGameId, 'new creates use the tenant-salted gameId');
+  const legacyShelfRequestId = `og-game:${ownerKey}:${legacyGameId}`;
+  await writeFile(intentPath, JSON.stringify({ ...intent, gameId: legacyGameId, shelfRequestId: legacyShelfRequestId }));
+
+  // Retrying after Shelf recovers must complete using the pre-salt gameId rather than failing with 409.
+  const shelf = fakeShelf();
+  games.setShelfClient(shelf.client, store.directory);
+  const retried = await games.create({ ...brief, requestId });
+  assert.equal(retried.game.id, legacyGameId);
+  assert.equal(shelf.calls.length, 1);
+  assert.equal(shelf.calls[0]?.requestId, legacyShelfRequestId);
+  assert.equal(await games.getShelfBinding(legacyGameId), 'p-1');
+
+  // A pending receipt belonging to a different Shelf owner key must still fail with 409.
+  const wrongOwnerRequestId = 'og-first:wrong-owner-pending';
+  games.setShelfClient(fakeShelf({ fail: true }).client, store.directory);
+  await assert.rejects(games.create({ ...brief, requestId: wrongOwnerRequestId }), { status: 503 });
+  const wrongFiles = (await readdir(games.root)).filter(
+    name => name.startsWith('.remix-') && name.endsWith('.json') && name !== intentFiles[0],
+  );
+  assert.equal(wrongFiles.length, 1);
+  const wrongPath = path.join(games.root, wrongFiles[0]!);
+  const wrongIntent = JSON.parse(await fs.readFile(wrongPath, 'utf8')) as {
+    fingerprint: string;
+    gameId: string;
+    shelfRequestId?: string;
+  };
+  await writeFile(wrongPath, JSON.stringify({
+    ...wrongIntent,
+    shelfRequestId: `og-game:ws/${WS_B}/u/${USER_2}:${wrongIntent.gameId}`,
+  }));
+  games.setShelfClient(shelf.client, store.directory);
+  await assert.rejects(games.create({ ...brief, requestId: wrongOwnerRequestId }), { status: 409 });
+}));
+
 test('a first-send remix copies one remote revision into an independent Shelf project', t => fixture(async store => {
   const { client, calls } = fakeShelf();
   const edited = Buffer.from('<title>Edited in Shelf</title>');
