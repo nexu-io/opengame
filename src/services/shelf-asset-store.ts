@@ -5,7 +5,8 @@
  * committed to one library project per workspace at `<assetId>/<versionId>/<filename>`; files found in a game stay
  * in the game's project and files uploaded in a conversation stay in the attachments project. PostgreSQL keeps only
  * the index: each version records the project, path, revision and etag of its file, and reads are pinned to that
- * revision so a game changing the file later never changes a library version.
+ * revision so a game changing the file later never changes a library version. When Shelf has pruned that revision,
+ * the latest one is read as long as the file there still has the recorded etag (OPEND-6655).
  *
  * Versions written before the move have no Shelf location; their bytes are still read from the S3 blob store until
  * they are moved. Moving is lazy: reading such a version's file queues a `library_move` job, and attaching one to an
@@ -16,7 +17,7 @@ import { createWriteStream } from 'node:fs';
 import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
-import { loadShelfSdk } from '../../gateway/cloud/shelf/client.ts';
+import { loadShelfSdk, readRecordedShelfFile } from '../../gateway/cloud/shelf/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas } from '../db/cas.ts';
@@ -297,21 +298,23 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
     const client = this.shelf();
     const start = range?.start ?? 0;
     const end = range?.end ?? location.size - 1;
+    // The revision the pieces are read at: the recorded one, or the latest one when Shelf pruned it (OPEND-6655).
+    let revision = location.revision;
     for (let offset = start; offset <= end; offset += LIBRARY_READ_CHUNK_BYTES) {
       const last = Math.min(end, offset + LIBRARY_READ_CHUNK_BYTES - 1);
       let result;
       try {
-        result = await client.read({
-          projectId: location.projectId,
-          path: location.path,
-          revision: location.revision,
-          range: `bytes=${offset}-${last}`,
-        });
+        result = await readRecordedShelfFile(
+          client,
+          { projectId: location.projectId, path: location.path, revision, etag: location.etag },
+          `bytes=${offset}-${last}`,
+        );
       } catch (error) {
         throw libraryShelfFailure(error);
       }
       if (result.status !== 'ok') throw libraryFileGone();
       if (location.etag && result.etag && result.etag !== location.etag) throw libraryFileGone();
+      revision = result.revision;
       yield result.body;
     }
   }

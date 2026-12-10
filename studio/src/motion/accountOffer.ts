@@ -1,3 +1,4 @@
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
 import { appendV2CheckoutParams } from './trackingV2';
@@ -37,6 +38,7 @@ export function buildSubscriptionUrl(
     targetPath?: string;
     requireAuth?: boolean;
     expectedAppUserId?: string | null;
+    expectedExternalWorkspaceId?: string | null;
     persistAuthContext?: boolean;
   },
 ): string {
@@ -48,6 +50,7 @@ export function buildSubscriptionUrl(
     od_entry_id: entryId,
     od_entry_at: new Date().toISOString(),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: entrySource,
     entryId,
@@ -67,6 +70,9 @@ export function buildSubscriptionUrl(
       if (options.expectedAppUserId) {
         handoff.searchParams.set('expectedAppUserId', options.expectedAppUserId);
       }
+      if (options.expectedExternalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', options.expectedExternalWorkspaceId);
+      }
     }
     for (const [key, value] of params.entries()) {
       handoff.searchParams.set(key, value);
@@ -83,6 +89,7 @@ export interface HostedSubscriptionAccount {
   authMode?: 'oidc' | 'dev';
   appUserId?: string | null;
   consoleUrl?: string | null;
+  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;
@@ -93,6 +100,20 @@ export function setHostedSubscriptionAccount(account: HostedSubscriptionAccount 
 
 export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null {
   return hostedSubscriptionAccount;
+}
+
+/** Model-catalog upgrade links share the hosted billing handoff, rather than opening an unbound console tab. */
+export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudWeb: boolean, persistAuthContext = false): string {
+  const account = getHostedSubscriptionAccount();
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  return buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
+    useUpgradeHandoff: handoff,
+    requireAuth: handoff,
+    targetPath: '/dashboard',
+    expectedAppUserId: account?.state === 'signed-in' ? account.appUserId : undefined,
+    expectedExternalWorkspaceId: account?.state === 'signed-in' ? account.activeWorkspace?.externalWorkspaceId : undefined,
+    persistAuthContext,
+  });
 }
 
 /**
@@ -124,6 +145,7 @@ export function buildCloudSubscriptionUrl(
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: attribution.hookId,
     entryId: attribution.entryId,
@@ -144,6 +166,9 @@ export function buildCloudSubscriptionUrl(
       handoff.searchParams.set('requireAuth', '1');
       if (account?.appUserId && !freshSignIn) {
         handoff.searchParams.set('expectedAppUserId', account.appUserId);
+      }
+      if (account?.state === 'signed-in' && account.activeWorkspace?.externalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', account.activeWorkspace.externalWorkspaceId);
       }
     }
     for (const [key, value] of params.entries()) {

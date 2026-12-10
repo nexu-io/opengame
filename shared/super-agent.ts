@@ -2,7 +2,7 @@ import { CLOUD_API_PREFIX } from './api-paths.ts';
 import type { AudioKind } from './audio-kind.ts';
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
-import { findDesignScenario, type DesignScenarioId } from './design-project.ts';
+import { designScenarios, findDesignScenario, isDesignScenario, type DesignScenarioId } from './design-project.ts';
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
@@ -75,21 +75,15 @@ export {
 
 export const SUPER_AGENT_API = `${CLOUD_API_PREFIX}/super-agent`;
 
-export const SUPER_AGENT_DESIGN_MODULES = [
-  'image',
-  'prototype',
-  'mobile-app',
-  'deck',
-  'document',
-  'web-clone',
-  'live-artifact',
-  'webgl',
-] as const;
-
 export type SuperAgentDesignModuleId = DesignScenarioId | 'image';
 
+export const SUPER_AGENT_DESIGN_MODULES: readonly SuperAgentDesignModuleId[] = [
+  'image',
+  ...designScenarios.map(scenario => scenario.id),
+];
+
 export function isSuperAgentDesignModule(value: unknown): value is SuperAgentDesignModuleId {
-  return typeof value === 'string' && (SUPER_AGENT_DESIGN_MODULES as readonly string[]).includes(value);
+  return value === 'image' || isDesignScenario(value);
 }
 
 /**
@@ -224,6 +218,9 @@ export type SuperAgentFollowUpMode = 'steer' | 'queue';
 
 export type PaidGenerationPolicy = 'auto' | 'ask' | 'forbid';
 
+/** Versioned, per-input paid media policy understood by Pilot. */
+export type PilotMediaPolicy = { version: 1; mode: PaidGenerationPolicy };
+
 export const DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const MIN_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 100;
 export const MAX_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -354,10 +351,12 @@ export type SuperAgentResourceAttachment = {
   id: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
-  publishTarget?: 'taptap' | HostedPackageTarget;
-  publishAction?: 'guide' | 'sdk' | 'fix';
-  /** Source labels of failed Studio checks. Pilot recognizes only known check labels. */
+  publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
+  publishAction?: 'guide' | 'sdk' | 'fix' | 'remake';
+  /** Source labels of failed Studio checks (or allowlisted compliance rule IDs for publishTarget='compliance'). */
   publishChecks?: string[];
+  /** Whether China store compliance checks are included when publishTarget='compliance'. */
+  publishChinaStore?: boolean;
   title: string;
   subtitle?: string;
   playableAd?: boolean;
@@ -603,7 +602,7 @@ export type SuperAgentActionCard = {
 
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
 export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
 export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
@@ -648,7 +647,7 @@ export type SuperAgentToolEvent = {
   callId: string;
   tool: string;
   label: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'completed' | 'failed' | 'blocked';
   category?: SuperAgentToolCategory;
   /** Structured UI semantics emitted by backend so timeline rendering does not parse tool names. */
   domain?: string;
@@ -732,7 +731,85 @@ export type SuperAgentIntent =
   | 'game'
   | 'website'
   | 'slides'
+  | 'document'
+  | 'poster'
   | 'brand';
+
+export const SUPER_AGENT_INTENTS: readonly SuperAgentIntent[] = [
+  'chat',
+  'coding',
+  'design',
+  'research',
+  'visualization',
+  'image',
+  'video',
+  'audio',
+  'game',
+  'website',
+  'slides',
+  'document',
+  'poster',
+  'brand',
+];
+
+const SUPER_AGENT_INTENT_SET = new Set<string>(SUPER_AGENT_INTENTS);
+
+export function normalizeSuperAgentIntent(value: unknown): SuperAgentIntent | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (SUPER_AGENT_INTENT_SET.has(normalized)) return normalized as SuperAgentIntent;
+  switch (normalized) {
+    case 'deck':
+    case 'slide':
+    case 'slide-deck':
+    case 'slidedeck':
+    case 'ppt':
+    case 'pptx':
+    case 'presentation':
+      return 'slides';
+    case 'doc':
+    case 'docs':
+      return 'document';
+    case 'motion':
+    case 'media':
+      return 'video';
+    case 'prototype':
+    case 'web':
+    case 'web-clone':
+    case 'mobile-app':
+    case 'live-artifact':
+    case 'webgl':
+      return 'website';
+    default:
+      return undefined;
+  }
+}
+
+export function designScenarioToSuperAgentIntent(scenario: unknown): SuperAgentIntent | undefined {
+  if (typeof scenario !== 'string') return undefined;
+  const normalized = scenario.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (
+    normalized === 'deck'
+    || normalized === 'slides'
+    || normalized === 'slide'
+    || normalized === 'slide-deck'
+    || normalized === 'slidedeck'
+    || normalized === 'ppt'
+    || normalized === 'pptx'
+    || normalized === 'presentation'
+  ) {
+    return 'slides';
+  }
+  if (normalized === 'document' || normalized === 'doc' || normalized === 'docs') {
+    return 'document';
+  }
+  if (normalized === 'poster') {
+    return 'poster';
+  }
+  return 'website';
+}
 
 export type SuperAgentModeId =
   | 'coding'
@@ -785,6 +862,9 @@ export type SuperAgentQueuedMessage = {
   model?: string;
   reasoning?: string;
   permissionMode?: SuperAgentPermissionMode;
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  approvalTimeoutMs?: number;
+  failFastOnApproval?: boolean;
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
@@ -874,14 +954,37 @@ export type SuperAgentPilotSession = {
 export type SuperAgentPilotInput = {
   /** The Pilot input request ID, `og-turn:<chat ID>:<turn request ID>`. */
   requestId: string;
+  /** The initial Pilot request ID when a restricted policy required a new input for the same user turn. */
+  originalRequestId?: string;
   sessionId: string;
   startedAt: number;
+  /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
+  mediaPolicy?: PilotMediaPolicy;
+  /** A newly created session still needs the preceding conversation summary on its first input. */
+  needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */
   stopRequested?: boolean;
   /** How many of this input's replies have settled; after a restart the next reply's message is numbered from it. */
   settledReplies?: number;
+};
+
+/**
+ * Model-switch sequence and in-flight request metadata for Pilot `updateSettings` during a running turn (OPEND-6402).
+ * `pending` is written before calling Pilot and cleared on a terminal answer so retries reuse the same `requestId`.
+ */
+export type SuperAgentPilotModelSwitch = {
+  /** Monotonic model-switch counter within the conversation, starting at 1. */
+  seq: number;
+  /** Set before calling Pilot and cleared once Pilot gives a definitive answer. */
+  pending?: {
+    requestId: string;
+    sessionId: string;
+    modelProvider: string;
+    modelId: string;
+    clientRequestId?: string;
+  };
 };
 
 /** State of the conversation on the cloud Agent service (Pilot). */
@@ -891,6 +994,8 @@ export type SuperAgentRemoteState = {
   session?: SuperAgentPilotSession;
   /** The turn input Pilot may still be running; cleared once the turn has a known outcome. */
   activeInput?: SuperAgentPilotInput;
+  /** Model switch deduplication state for active-turn Pilot `updateSettings` calls (OPEND-6402). */
+  modelSwitch?: SuperAgentPilotModelSwitch;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
   /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
@@ -993,33 +1098,54 @@ export type SuperAgentChatSummary = {
 export function superAgentChatPresentation(chat: SuperAgentChat): Pick<SuperAgentChatSummary, 'intent' | 'designScenario' | 'isGeneratedVideo'> {
   const prompt = chat.messages.find(message => message.role === 'user');
   const mode = prompt?.contextTags?.find(tag => tag.kind === 'mode');
-  if (mode?.icon === 'book-open-line') return { intent: 'research' };
-  if (mode?.icon === 'bar-chart-box-line') return { intent: 'visualization' };
-
-  const primaryArtifact = [...chat.artifacts].reverse().find(item => PRIMARY_PROJECT_ARTIFACT_KINDS.has(item.kind));
+  const primaryArtifact = latestPrimaryProjectArtifact(chat.artifacts);
   const primaryArtifactIntent = primaryArtifact ? artifactToSuperAgentIntent(primaryArtifact) : undefined;
-  let intent = chat.intent;
+  if (mode?.icon === 'book-open-line' && (!primaryArtifact || primaryArtifact.kind === 'design-project')) {
+    return { intent: 'research' };
+  }
+  if (mode?.icon === 'bar-chart-box-line' && (!primaryArtifact || primaryArtifact.kind === 'design-project')) {
+    return { intent: 'visualization' };
+  }
+
+  let intent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   if (primaryArtifactIntent) {
-    intent = primaryArtifactIntent;
+    if (!(primaryArtifact?.kind === 'design-project' && (intent === 'research' || intent === 'visualization'))) {
+      intent = primaryArtifactIntent;
+    }
+  } else if (chat.projectKind === 'game') {
+    intent = 'game';
+  } else if (chat.projectKind === 'motion') {
+    intent = 'video';
+  } else if (chat.projectKind === 'design' && (!intent || intent === 'chat' || intent === 'image' || intent === 'audio')) {
+    intent = 'design';
   } else if (!intent || intent === 'audio' || intent === 'image') {
-    if (chat.projectKind === 'game') {
-      intent = 'game';
-    } else if (chat.projectKind === 'motion') {
-      intent = 'video';
-    } else if (chat.projectKind === 'design') {
-      intent = 'design';
-    } else if (prompt) {
+    if (prompt) {
       const promptIntent = detectIntentFromPrompt(prompt.text, prompt.attachments);
       if (PRIMARY_PROJECT_INTENTS.has(promptIntent) || promptIntent === 'video') {
         intent = promptIntent;
       }
     }
+  } else if (
+    (PRIMARY_PROJECT_INTENTS.has(intent) || intent === 'video')
+    && !isSuperAgentProjectIntentGrounded(chat, intent)
+  ) {
+    intent = inferSuperAgentIntent(chat);
   }
 
   if (intent === 'video') {
     return { intent, ...(isSuperAgentGeneratedVideo(chat) ? { isGeneratedVideo: true } : {}) };
   }
-  if (intent && intent !== 'chat' && intent !== 'design' && intent !== 'website' && intent !== 'slides') return { intent };
+  if (
+    intent
+    && intent !== 'chat'
+    && intent !== 'design'
+    && intent !== 'website'
+    && intent !== 'slides'
+    && intent !== 'document'
+    && intent !== 'poster'
+  ) {
+    return { intent };
+  }
 
   const projects = chat.artifacts.filter(item => item.kind === 'design-project' && findDesignScenario(item.scenario));
   const project = projects.find(item => item.id === chat.activeArtifactId) ?? projects.at(-1);
@@ -1196,7 +1322,15 @@ export function resolveStructuredToolEventMeta(
         return { domain: 'media', operation: action || 'read', readOnly: true, progressKey: `asset_read:${action || 'read'}`, healKey: `asset_read:${action || 'read'}` };
       case 'opendesign_verify': {
         const op = verifier || 'verify';
-        return { domain: studio || (['validate', 'playtest', 'simulate'].includes(op) ? 'game' : op === 'lint' ? 'motion' : 'design'), operation: op, readOnly: true, progressKey: `verify:${op}`, healKey: `verify:${op}` };
+        const inferredDomain = studio
+          || (['validate', 'playtest', 'simulate', 'compliance'].includes(op)
+            ? 'game'
+            : ['lint', 'info'].includes(op)
+              ? 'motion'
+              : verifier === 'check' || verifier === 'verify'
+                ? 'design'
+                : 'workspace');
+        return { domain: inferredDomain, operation: op, readOnly: true, progressKey: `verify:${op}`, healKey: `verify:${op}` };
       }
       case 'opendesign_project_write':
         return { domain: studio || 'workspace', operation: action || 'write', readOnly: false, progressKey: `project_write:${action || 'write'}`, healKey: `project_write:${studio || 'any'}:${action || 'write'}` };
@@ -1209,6 +1343,8 @@ export function resolveStructuredToolEventMeta(
         const effectiveArgs = normalizedActionArgs && typeof normalizedActionArgs === 'object' && !Array.isArray(normalizedActionArgs)
           ? normalizedActionArgs as Record<string, unknown>
           : args;
+        const effectiveStudio = typeof effectiveArgs.studio === 'string' ? effectiveArgs.studio : studio;
+        const effectiveAction = typeof effectiveArgs.action === 'string' ? effectiveArgs.action : action;
         const params = effectiveArgs.params && typeof effectiveArgs.params === 'object' && !Array.isArray(effectiveArgs.params)
           ? effectiveArgs.params as Record<string, unknown>
           : {};
@@ -1216,14 +1352,39 @@ export function resolveStructuredToolEventMeta(
           ? params.subAction
           : typeof params.action === 'string'
             ? params.action
-            : '';
-        const inferredSub = !explicitSub && studio === 'game' && action === 'tune'
+            : typeof params.command === 'string'
+              ? params.command
+              : '';
+        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio) && effectiveAction === 'tune'
           ? (inferGameTuneSubAction(params) ?? '')
           : '';
         const sub = explicitSub || inferredSub;
-        const readOnly = action === 'open_in' || (action === 'trailer' && sub === 'status') || (action === 'tune' && sub === 'get') || (action === 'comments' && sub === 'list');
-        const op = sub ? `${action}:${sub}` : action || 'action';
-        return { domain: studio || (['capture_cover', 'trailer', 'tune'].includes(action) ? 'game' : action === 'comments' ? 'design' : 'motion'), operation: op, readOnly, progressKey: `studio_action:${action || 'action'}`, healKey: `studio_action:${op}` };
+        const readOnly =
+          effectiveAction === 'open_in'
+          || effectiveAction === 'search_game_props'
+          || (effectiveAction === 'trailer' && sub === 'status')
+          || (effectiveAction === 'tune' && sub === 'get')
+          || (effectiveAction === 'customize' && sub === 'get')
+          || (effectiveAction === 'comments' && sub === 'list')
+          || (effectiveAction === 'captions' && ['get', 'list', 'caption_tracks', 'caption_export'].includes(sub));
+        const op = sub ? `${effectiveAction}:${sub}` : effectiveAction || 'action';
+        const format = typeof params.format === 'string' ? params.format.toLowerCase() : '';
+        // Never default studio-less studio actions to 'motion'; infer only unambiguous actions.
+        const inferredDomain = effectiveStudio
+          || (['capture_cover', 'trailer', 'tune', 'customize', 'search_game_props', 'import_game_prop'].includes(effectiveAction)
+            ? 'game'
+            : effectiveAction === 'comments' || effectiveAction === 'open_in'
+              ? 'design'
+              : ['canvas', 'captions', 'work_round', 'archive'].includes(effectiveAction)
+                ? 'motion'
+                : effectiveAction === 'export'
+                  ? (['request', 'cancel', 'record_review', 'save_to_library'].includes(sub)
+                    ? 'motion'
+                    : ['pdf', 'pptx', 'png', 'html', 'open-design'].includes(format)
+                      ? 'design'
+                      : 'workspace')
+                  : 'workspace');
+        return { domain: inferredDomain, operation: op, readOnly, progressKey: `studio_action:${effectiveAction || 'action'}`, healKey: `studio_action:${op}` };
       }
       case 'opendesign_capability_run':
         return { domain: 'media', operation: typeof args.capabilityId === 'string' ? args.capabilityId : 'run', readOnly: args.dryRun === true, progressKey: 'capability_run', healKey: `capability_run:${typeof args.capabilityId === 'string' ? args.capabilityId : 'model'}` };
@@ -1248,6 +1409,19 @@ export function resolveStructuredToolEventMeta(
     }
   }
 
+  if (normalized === 'list_skills') {
+    return { domain: 'workspace', operation: 'skills:list', readOnly: true, progressKey: 'catalog:skills', healKey: 'catalog:skills' };
+  }
+  if (normalized === 'read_skill') {
+    return { domain: 'workspace', operation: 'skills:get', readOnly: true, progressKey: 'catalog:workflows', healKey: 'catalog:workflows' };
+  }
+  if (normalized === 'list_media_models') {
+    return { domain: 'media', operation: 'models', readOnly: true, progressKey: 'discover:models', healKey: 'discover:models' };
+  }
+  if (normalized === 'generate_media') {
+    return { domain: 'media', operation: 'generate', readOnly: false, progressKey: 'capability_run', healKey: 'capability_run:generate_media' };
+  }
+
   // Legacy openmotion_* / motion_* structured semantics
   const canonical = normalized.replace(/^motion_/, 'openmotion_');
   if (canonical === 'openmotion_game_validate') return { domain: 'game', operation: 'validate', readOnly: true, progressKey: 'verify:validate', healKey: 'verify:validate' };
@@ -1255,7 +1429,9 @@ export function resolveStructuredToolEventMeta(
   if (canonical === 'openmotion_game_playtest') return { domain: 'game', operation: 'playtest', readOnly: true, progressKey: 'verify:playtest', healKey: 'verify:playtest' };
   if (canonical.startsWith('openmotion_game_')) {
     const op = canonical.slice(16);
-    const readOnly = op === 'get' || op === 'read_file' || op === 'community' || (op === 'wechat' && action === 'status') || (op === 'trailer' && action === 'status') || (op === 'tune' && action === 'get');
+    const readOnly = op === 'get' || op === 'read_file' || op === 'community' || op === 'compliance_audit' || op === 'search_game_props'
+      || (op === 'wechat' && action === 'status') || (op === 'trailer' && action === 'status')
+      || (op === 'tune' && action === 'get') || (op === 'customize' && action === 'get');
     return { domain: 'game', operation: op, readOnly, progressKey: `game:${op}`, healKey: `game:${op}` };
   }
   if (canonical === 'openmotion_design_verify') return { domain: 'design', operation: 'verify', readOnly: true, progressKey: 'verify:verify', healKey: 'verify:verify' };
@@ -1317,7 +1493,19 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       case 'opendesign_asset_read':
         return action === 'read' ? 'Inspected workspace asset' : action.startsWith('brand_kit') ? 'Read brand kit' : 'Listed workspace assets';
       case 'opendesign_verify':
-        return verifier === 'playtest' ? 'Playtested game in headless browser' : verifier === 'simulate' ? 'Simulated game rules' : verifier === 'lint' ? 'Linted motion composition' : verifier === 'verify' ? 'Verified design layout & visuals' : 'Validated project';
+        return verifier === 'playtest'
+          ? 'Playtested game in headless browser'
+          : verifier === 'simulate'
+            ? 'Simulated game rules'
+            : verifier === 'compliance'
+              ? 'Audited game originality & store compliance'
+              : verifier === 'lint'
+                ? 'Linted motion composition'
+                : verifier === 'info'
+                  ? 'Inspected motion composition'
+                  : verifier === 'verify'
+                    ? 'Verified design layout & visuals'
+                    : 'Validated project';
       case 'opendesign_project_write':
         if (args?.studio === 'game') {
           return action === 'create'
@@ -1362,6 +1550,11 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
                   : 'Tuned game feel parameters';
         }
         if (action === 'comments') return 'Updated design annotations';
+        if (action === 'customize') return 'Updated game customization';
+        if (action === 'search_game_props') return 'Searched 3D prop catalog';
+        if (action === 'import_game_prop') return 'Imported 3D prop into game';
+        if (action === 'canvas') return 'Updated canvas layout';
+        if (action === 'work_round') return 'Updated composition progress';
         if (action === 'export') return args?.studio === 'game' ? 'Exported game package' : 'Requested export';
         return `Ran studio action (${action || 'action'})`;
       }
@@ -1382,6 +1575,14 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
     }
   }
   switch (normalized) {
+    case 'list_skills':
+      return 'Browsed skills';
+    case 'read_skill':
+      return 'Read workflow guide';
+    case 'list_media_models':
+      return 'Listed media models';
+    case 'generate_media':
+      return 'Generated media';
     case 'openmotion_workspace_resources':
       return 'Scanned workspace resources';
     case 'openmotion_asset_models':
@@ -1848,6 +2049,22 @@ export function classifySuperAgentTool(
     return { ...semantics, category: 'mcp', label: humanLabel, ...(defaultSummary ? { summary: defaultSummary } : {}) };
   }
 
+  // 0b. Cloud Pilot built-in skill & legacy media tools
+  if (normalized === 'list_skills' || normalized === 'read_skill' || normalized === 'list_media_models' || normalized === 'generate_media') {
+    const humanLabel = formatSuperAgentToolLabel(normalized, args);
+    const summary = normalized === 'read_skill'
+      ? firstString(args.name, args.skill, args.id, args.path)
+      : normalized === 'generate_media'
+        ? firstString(args.filename, args.kind, args.model)
+        : undefined;
+    return {
+      ...semantics,
+      category: 'mcp',
+      label: humanLabel,
+      ...(summary ? { summary } : {}),
+    };
+  }
+
   // 1. OpenMotion first-class MCP tools
   if (normalized.startsWith('openmotion_')) {
     const humanLabel = formatSuperAgentToolLabel(normalized, args);
@@ -2158,7 +2375,7 @@ export function classifySuperAgentTool(
   };
 }
 
-export function modeToSuperAgentIntent(mode?: SuperAgentModeId): SuperAgentIntent | undefined {
+export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentIntent): SuperAgentIntent | undefined {
   switch (mode) {
     case 'coding':
       return 'coding';
@@ -2180,10 +2397,13 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId): SuperAgentInten
     case 'website':
       return 'website';
     case 'deck':
-    case 'document':
       return 'slides';
+    case 'document':
+      return 'document';
+    case 'poster':
+      return 'poster';
     default:
-      return undefined;
+      return normalizeSuperAgentIntent(mode);
   }
 }
 
@@ -2204,7 +2424,7 @@ export function artifactToSuperAgentIntent(
     case 'brand-kit':
       return 'brand';
     case 'design-project':
-      return artifact.scenario === 'deck' || artifact.scenario === 'document' ? 'slides' : 'website';
+      return designScenarioToSuperAgentIntent(artifact.scenario) ?? 'website';
     default:
       return undefined;
   }
@@ -2219,13 +2439,29 @@ const CODING_TOOL_CATEGORIES = new Set<SuperAgentToolCategory>([
   'search',
 ]);
 
+const GREETING_OR_SMALL_TALK_RE = /^(?:hi|hello|hey|yo|sup|hola|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|thx|test|testing|ping|who\s+are\s+you|what\s+can\s+you\s+do|help|你好|您好|你好呀|你好啊|嗨|嗨呀|哈喽|哈罗|喂|在吗|在不在|请问在吗|早上好|早安|上午好|中午好|下午好|晚上好|晚安|谢谢|感谢|测试|试试|你是谁|你能做什么|你可以做什么|介绍一下你自己)$/i;
+
+/** Returns true when a prompt is a standalone greeting or small-talk turn with no creative task brief. */
+export function isGreetingOrSmallTalkPrompt(text: string): boolean {
+  const normalized = (text || '')
+    .trim()
+    .replace(/^[!！?？.。,，~～…\s]+|[!！?？.。,，~～…\s]+$/g, '');
+  if (!normalized || normalized.length > 40) return false;
+  return GREETING_OR_SMALL_TALK_RE.test(normalized);
+}
+
+const EXPLICIT_IMAGE_CREATION_RE = /(?:\b(?:generate|create|make|design|draw|paint|sketch|render|illustrate|edit|remove background|relight)\b(?:(?!\b(?:website|landing page|web app|mobile app|dashboard|slides?|deck|presentation|motion video|video reel)\b).){0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail|cover(?!\s+letter\b))\b|^(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}\b(?:poster|illustration|artwork|thumbnail|cover\s+(?:image|art|artwork)|(?:game|book|album|magazine|podcast|article)\s+cover)\b|(?:生成|制作|做|设计).*?(?:图片|海报|插画|封面)|生图|画一张|画一只|画一个|画一幅|做一张.*?(?:图|海报)|修图|海报)/i;
+const EXPLICIT_GAME_CREATION_RE = /(?:\b(?:make|build|create|code|develop|design)\b(?:(?!\b(?:for|of|about|from|with)\b)[^,.;:!?]){0,32}\bgame\b(?!\s+(?:cover|poster|image|illustration|artwork|photo|thumbnail|icon|sprite|banner|logo|art|asset|assets|ui|hud|mockup)\b)|(?:做|写|开发|制作|打造|来)(?:(?!海报|封面|配图|插画|图片|图|图标|立绘|壁纸|张|幅)[^，。！？,.!?]){0,16}(?:小游戏|游戏)(?!\s*(?:封面|海报|配图|插画|图片|图|图标|头像|立绘|壁纸)))/i;
+
 export function detectIntentFromPrompt(
   text: string,
   attachments?: SuperAgentResourceAttachment[],
 ): SuperAgentIntent {
   const source = (text || '').trim();
   if (/^\[Mode:\s*Design Studio\s*·\s*Image Artwork/i.test(source)) return 'image';
-  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*(?:Slide deck|Document)\b/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Slide deck\b/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Document\b/i.test(source)) return 'document';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Poster\b/i.test(source)) return 'poster';
   if (/^\[Mode:\s*Design Studio\b/i.test(source)) return 'design';
   if (/^\[Mode:\s*Research a topic\b/i.test(source)) return 'research';
   if (/^\[Mode:\s*Visualization\b/i.test(source)) return 'visualization';
@@ -2237,6 +2473,8 @@ export function detectIntentFromPrompt(
   if (/^\[Mode:\s*HTML Game/i.test(source)) return 'game';
   if (/^\[Mode:\s*Website & App/i.test(source)) return 'website';
   if (/^\[Mode:\s*Slides & Docs/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Document\b/i.test(source)) return 'document';
+  if (/^\[Mode:\s*Poster\b/i.test(source)) return 'poster';
 
   // Explicit OpenMotion / OpenDesign tool names or attached game projects always map to their creative domain first
   if (
@@ -2257,6 +2495,12 @@ export function detectIntentFromPrompt(
     return 'coding';
   }
 
+  // Explicit image requests mentioning a game as visual subject (e.g. "Generate a cover image for a farming game")
+  // must resolve to image rather than game unless the user explicitly asks to build a game.
+  if (EXPLICIT_IMAGE_CREATION_RE.test(source) && !EXPLICIT_GAME_CREATION_RE.test(source)) {
+    return 'image';
+  }
+
   // Creative deliverables
   if (/(?:\b(?:arcade|shooter|puzzle|webgl|playable)\s+)?\bgame\b|小游戏|写个游戏|做个游戏|游戏|射击游戏|闯关|联机游戏/i.test(source)) {
     return 'game';
@@ -2267,10 +2511,10 @@ export function detectIntentFromPrompt(
   if (/(?:pitch deck|\bslides?\b|presentation|\bpptx\b|幻灯片|演示文稿|\bppt\b|商业计划书)/i.test(source)) {
     return 'slides';
   }
-  if (/(?:\b(?:motion video|hyperframes|seedance|cinema)\b|\bmp4\b|video reel|视频|短片|动效|宣传片|剪辑|动画)/i.test(source)) {
+  if (/(?:\b(?:motion video|hyperframes|seedance|cinema)\b|\bmp4\b|video reel|\bvideos?\b|视频|短片|动效|宣传片|剪辑|动画)/i.test(source)) {
     return 'video';
   }
-  if (/(?:\b(?:generate|create|edit|remove background|relight)\b.{0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail)\b|生成.*?(?:图|海报|插画)|生图|画一张|修图|海报)/i.test(source)) {
+  if (EXPLICIT_IMAGE_CREATION_RE.test(source)) {
     return 'image';
   }
   if (/(?:\b(?:soundtrack|music|audio|voiceover|sfx|tts|narration|podcast)\b|音乐|配乐|音效|配音|旁白|音频|播客)/i.test(source)) {
@@ -2293,7 +2537,7 @@ export function detectIntentFromPrompt(
     if (first.modality === 'audio') return 'audio';
     if (first.kind === 'brand-kit') return 'brand';
     if (first.kind === 'design-project' || first.kind === 'design-template') {
-      return first.scenario === 'deck' || first.scenario === 'document' ? 'slides' : 'website';
+      return designScenarioToSuperAgentIntent(first.scenario) ?? 'website';
     }
   }
 
@@ -2312,15 +2556,323 @@ const PRIMARY_PROJECT_INTENTS = new Set<SuperAgentIntent>([
   'design',
   'website',
   'slides',
+  'document',
+  'poster',
   'coding',
   'research',
   'visualization',
   'brand',
 ]);
 
+const STUDIO_PRIOR_MODES = new Set<SuperAgentModeId>([
+  'game',
+  'motion',
+  'design',
+  'website',
+  'deck',
+  'document',
+  'image',
+  'media',
+  'audio',
+]);
+
+function isCompatiblePromptIntent(
+  chatIntent: SuperAgentIntent,
+  promptIntent: SuperAgentIntent,
+): boolean {
+  if (promptIntent === chatIntent) return true;
+  if (chatIntent === 'design' && (promptIntent === 'website' || promptIntent === 'slides' || promptIntent === 'document' || promptIntent === 'poster')) return true;
+  if ((chatIntent === 'website' || chatIntent === 'slides' || chatIntent === 'document' || chatIntent === 'poster') && promptIntent === 'design') return true;
+  return false;
+}
+
+export function hasSuperAgentPrimaryProject(
+  chat: Pick<SuperAgentChat, 'artifacts' | 'projectKind'>,
+): boolean {
+  if (chat.projectKind === 'game' || chat.projectKind === 'motion' || chat.projectKind === 'design') {
+    return true;
+  }
+  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+}
+
+const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([
+  'game',
+  'design',
+  'website',
+  'slides',
+  'document',
+  'poster',
+  'video',
+]);
+
+/**
+ * Determines whether a studio project intent (`game`, `design`, `website`, `slides`, `video`) is
+ * backed by an actual project binding or a matching user prompt.
+ * Project-less conversations stamped with a studio entry mode whose user sent a greeting or
+ * standalone media request (or only produced a standalone media artifact) are ungrounded and may
+ * downgrade cleanly. Non-studio modes (`coding`, `research`, `visualization`, `brand`) have no
+ * mandatory managed project artifact and stay grounded.
+ */
+export function isSuperAgentProjectIntentGrounded(
+  chat: Pick<SuperAgentChat, 'artifacts' | 'messages'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
+  intent: SuperAgentIntent | undefined,
+): boolean {
+  if (!intent) return false;
+  if (!DOWNGRADABLE_STUDIO_PROJECT_INTENTS.has(intent)) return true;
+  if (hasSuperAgentPrimaryProject(chat)) return true;
+
+  const messages = chat.messages ?? [];
+  const userMessages = messages.filter(m => m.role === 'user');
+  const artifacts = chat.artifacts ?? [];
+
+  // An empty chat before its first message keeps its initial intent.
+  if (userMessages.length === 0) return true;
+
+  // Supporting media inside a conversation whose user explicitly asked for this project domain
+  // (e.g. a game brief that also requests BGM/cover art) must keep the project intent locked.
+  for (const msg of userMessages) {
+    const promptIntent = detectIntentFromPrompt(msg.text, msg.attachments);
+    if (isCompatiblePromptIntent(intent, promptIntent)) return true;
+  }
+
+  // If no standalone deliverable artifact exists yet and the user wrote a non-greeting ambiguous brief
+  // (e.g. "Race gliders through a canyon" started in Game Studio), retain the entry prior.
+  const hasNonWebArtifact = artifacts.some(a => a.kind !== 'web');
+  if (!hasNonWebArtifact) {
+    const firstUser = userMessages[0];
+    const firstIntent = detectIntentFromPrompt(firstUser.text, firstUser.attachments);
+    const hasAttachments = Boolean(firstUser.attachments?.length);
+    if (firstIntent === 'chat' && (hasAttachments || !isGreetingOrSmallTalkPrompt(firstUser.text))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Resolves the conversation intent when starting a user turn.
+ * - Established bound-project conversations keep their project intent unless explicitly switched.
+ * - For project-less conversations, explicit text/attachment intent and pure greetings take
+ *   precedence over creative studio entry priors, while ambiguous creative briefs inherit the prior.
+ */
+export function resolveTurnChatIntent(input: {
+  currentIntent?: SuperAgentIntent;
+  mode?: SuperAgentModeId;
+  text: string;
+  attachments?: SuperAgentResourceAttachment[];
+  hasPrimaryProject?: boolean;
+  projectKind?: SuperAgentChat['projectKind'];
+  workingDir?: string;
+  messages?: SuperAgentChat['messages'];
+}): SuperAgentIntent {
+  const hasBoundProject = Boolean(
+    input.hasPrimaryProject
+    || input.projectKind === 'game'
+    || input.projectKind === 'motion'
+    || input.projectKind === 'design',
+  );
+  const modeIntent = modeToSuperAgentIntent(input.mode);
+  const promptIntent = detectIntentFromPrompt(input.text, input.attachments);
+  const hasAttachments = Boolean(input.attachments?.length);
+  const pureGreeting = !hasAttachments && isGreetingOrSmallTalkPrompt(input.text);
+
+  if (hasBoundProject) {
+    if (modeIntent && (!input.mode || !STUDIO_PRIOR_MODES.has(input.mode))) {
+      return modeIntent;
+    }
+    if (input.currentIntent && input.currentIntent !== 'chat') {
+      return input.currentIntent;
+    }
+    return modeIntent ?? (pureGreeting ? 'chat' : promptIntent);
+  }
+
+  if (modeIntent) {
+    // Explicit non-studio modes (coding, research, visualization) always honor the user's mode pick.
+    if (!input.mode || !STUDIO_PRIOR_MODES.has(input.mode)) {
+      return modeIntent;
+    }
+    if (pureGreeting) {
+      return 'chat';
+    }
+    if (promptIntent !== 'chat') {
+      return promptIntent;
+    }
+    const hasSpecificDesignIntent =
+      input.currentIntent === 'slides' || input.currentIntent === 'document' || input.currentIntent === 'poster' || input.currentIntent === 'website';
+    if (modeIntent === 'design' && hasSpecificDesignIntent) {
+      return input.currentIntent!;
+    }
+    return modeIntent;
+  }
+
+  // No mode passed on this turn.
+  if (!input.currentIntent || input.currentIntent === 'chat') {
+    return pureGreeting ? 'chat' : promptIntent;
+  }
+  // Standalone media intents (image/audio) yield to explicit creative/project text on follow-up turns.
+  if (input.currentIntent === 'image' || input.currentIntent === 'audio') {
+    if (promptIntent !== 'chat') {
+      return promptIntent;
+    }
+    return input.currentIntent;
+  }
+  // If a project-less chat already has a grounded intent from an earlier explicit prompt (e.g. an
+  // in-progress game chat asking for supporting BGM on turn 2), keep that intent intact.
+  const priorGrounded = isSuperAgentProjectIntentGrounded(
+    { artifacts: [], messages: input.messages ?? [], projectKind: input.projectKind, workingDir: input.workingDir },
+    input.currentIntent,
+  );
+  if (priorGrounded) {
+    return input.currentIntent;
+  }
+  if (pureGreeting) {
+    return 'chat';
+  }
+  if (promptIntent !== 'chat') {
+    return promptIntent;
+  }
+  return input.currentIntent;
+}
+
+function latestPrimaryProjectArtifact(
+  artifacts: readonly SuperAgentArtifact[],
+): SuperAgentArtifact | undefined {
+  let best: SuperAgentArtifact | undefined;
+  let bestTime = -1;
+  for (const artifact of artifacts) {
+    if (!PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifact.kind)) continue;
+    const ts = Math.max(artifact.presentedAt ?? 0, artifact.updatedAt ?? 0, artifact.createdAt ?? 0);
+    if (!best || ts >= bestTime) {
+      best = artifact;
+      bestTime = ts;
+    }
+  }
+  return best;
+}
+
+const NON_MUTATING_PROJECT_WRITE_ACTIONS = new Set([
+  'archive',
+  'trash',
+  'delete',
+  'remove',
+  'list',
+  'get',
+  'versions',
+]);
+
+const NON_MUTATING_STUDIO_ACTIONS = new Set([
+  'action',
+  'open_in',
+  'search_game_props',
+  'archive',
+]);
+
+/**
+ * Resolve a session intent from a completed, write-class project-mutating tool event.
+ * Running, failed, read-only, and non-project-mutating tool calls always return `undefined`.
+ */
+export function resolveProjectMutationIntentFromTool(
+  ev: Pick<SuperAgentToolEvent, 'tool' | 'category' | 'domain' | 'operation' | 'readOnly' | 'status'>,
+  args?: Record<string, unknown>,
+): SuperAgentIntent | undefined {
+  if (ev.status === 'running' || ev.status === 'failed') return undefined;
+  if (ev.readOnly === true) return undefined;
+
+  const clean = normalizeOpenMotionToolName((ev.tool || '').trim());
+  if (!clean) return undefined;
+
+  const isOpenDesignTool = clean.startsWith('opendesign_') || clean.startsWith('openmotion_') || clean.startsWith('motion_');
+  if (!isOpenDesignTool) return undefined;
+
+  const semantics = resolveStructuredToolEventMeta(clean, args ?? {});
+  if (args && semantics.readOnly) return undefined;
+  const domain = args ? semantics.domain : (ev.domain ?? semantics.domain);
+  const operation = (args ? semantics.operation : (ev.operation ?? semantics.operation)) || '';
+  const baseOp = operation.split(':')[0] || '';
+
+  if (clean.startsWith('opendesign_')) {
+    if (
+      clean === 'opendesign_discover'
+      || clean === 'opendesign_catalog'
+      || clean === 'opendesign_project_read'
+      || clean === 'opendesign_file_read'
+      || clean === 'opendesign_asset_read'
+      || clean === 'opendesign_verify'
+      || clean === 'opendesign_job_read'
+      || clean === 'opendesign_job_write'
+      || clean === 'opendesign_present'
+      || clean === 'opendesign_asset_write'
+      || clean === 'opendesign_capability_run'
+    ) {
+      return undefined;
+    }
+    if (clean === 'opendesign_project_write') {
+      if (NON_MUTATING_PROJECT_WRITE_ACTIONS.has(baseOp)) return undefined;
+    } else if (clean === 'opendesign_file_write') {
+      // Write-class project file mutation for an explicit studio.
+    } else if (clean === 'opendesign_studio_action') {
+      if (NON_MUTATING_STUDIO_ACTIONS.has(baseOp)) return undefined;
+      if (
+        (baseOp === 'trailer' && operation === 'trailer:status')
+        || (baseOp === 'tune' && operation === 'tune:get')
+        || (baseOp === 'customize' && operation === 'customize:get')
+        || (baseOp === 'comments' && operation === 'comments:list')
+        || (baseOp === 'captions' && ['captions:get', 'captions:list', 'captions:caption_tracks', 'captions:caption_export'].includes(operation))
+      ) {
+        return undefined;
+      }
+    } else if (clean === 'opendesign_publish') {
+      if (baseOp === 'status' || baseOp === 'deploy_status' || baseOp === 'list') return undefined;
+    } else {
+      return undefined;
+    }
+
+    if (domain === 'game') return 'game';
+    if (domain === 'motion') return 'video';
+    if (domain === 'design') return designScenarioToSuperAgentIntent(args?.scenario) ?? 'website';
+    return undefined;
+  }
+
+  // Legacy openmotion_* / motion_* tools
+  const canonical = clean.replace(/^motion_/, 'openmotion_');
+  const subOp = typeof args?.action === 'string'
+    ? args.action
+    : (operation.includes(':') ? operation.split(':')[1] : operation);
+  if (canonical.startsWith('openmotion_game_')) {
+    const op = canonical.slice(16);
+    const readOnlyGame = op === 'get' || op === 'read_file' || op === 'validate' || op === 'simulate' || op === 'playtest'
+      || op === 'community' || op === 'compliance_audit' || op === 'search_game_props'
+      || (op === 'wechat' && subOp === 'status')
+      || (op === 'trailer' && subOp === 'status')
+      || (op === 'tune' && subOp === 'get')
+      || (op === 'customize' && subOp === 'get');
+    return readOnlyGame ? undefined : 'game';
+  }
+  if (canonical.startsWith('openmotion_design_')) {
+    const op = canonical.slice(18);
+    const readOnlyDesign = op === 'catalog' || op === 'verify'
+      || (op === 'edit' && (subOp === 'read_file' || subOp === 'list_versions'))
+      || (op === 'project' && (subOp === 'list' || subOp === 'get' || subOp === 'deploy_status' || subOp === 'open' || subOp === 'trash'))
+      || (op === 'comments' && subOp === 'list');
+    return readOnlyDesign ? undefined : (designScenarioToSuperAgentIntent(args?.scenario) ?? 'website');
+  }
+  if (
+    canonical === 'openmotion_create_project'
+    || canonical === 'openmotion_edit_project'
+    || canonical === 'openmotion_export_request'
+    || canonical === 'openmotion_restore_version'
+    || canonical === 'openmotion_import_assets'
+  ) {
+    return 'video';
+  }
+  return undefined;
+}
+
 export function resolveArtifactChatIntent(
   currentIntent: SuperAgentIntent | undefined,
   artifact: Pick<SuperAgentArtifact, 'kind' | 'scenario' | 'title'>,
+  options?: { allowDowngrade?: boolean },
 ): SuperAgentIntent | undefined {
   const artIntent = artifactToSuperAgentIntent(artifact);
   if (!artIntent) return undefined;
@@ -2330,24 +2882,39 @@ export function resolveArtifactChatIntent(
     }
     return artIntent;
   }
-  if (currentIntent && (PRIMARY_PROJECT_INTENTS.has(currentIntent) || (currentIntent === 'video' && artifact.kind !== 'asset-video'))) {
+  if (
+    !options?.allowDowngrade
+    && currentIntent
+    && (PRIMARY_PROJECT_INTENTS.has(currentIntent) || (currentIntent === 'video' && artifact.kind !== 'asset-video'))
+  ) {
     return undefined;
   }
   return artIntent;
 }
 
 export function inferSuperAgentIntent(
-  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>,
+  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
 ): SuperAgentIntent {
+  const normalizedChatIntent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   const artifacts = chat.artifacts ?? [];
-  const primaryProjectArtifact = [...artifacts].reverse().find(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+  const primaryProjectArtifact = latestPrimaryProjectArtifact(artifacts);
   if (primaryProjectArtifact) {
+    if (
+      primaryProjectArtifact.kind === 'design-project'
+      && (normalizedChatIntent === 'research' || normalizedChatIntent === 'visualization')
+    ) {
+      return normalizedChatIntent;
+    }
     const fromPrimary = artifactToSuperAgentIntent(primaryProjectArtifact);
     if (fromPrimary) return fromPrimary;
   }
 
-  if (chat.intent && (PRIMARY_PROJECT_INTENTS.has(chat.intent) || chat.intent === 'video')) {
-    return chat.intent;
+  if (
+    normalizedChatIntent
+    && (PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) || normalizedChatIntent === 'video')
+    && isSuperAgentProjectIntentGrounded(chat, normalizedChatIntent)
+  ) {
+    return normalizedChatIntent;
   }
 
   if (artifacts.length > 0) {
@@ -2356,35 +2923,40 @@ export function inferSuperAgentIntent(
     if (fromArtifact) return fromArtifact;
   }
 
-  if (chat.intent && chat.intent !== 'chat') {
-    return chat.intent;
+  if (normalizedChatIntent && normalizedChatIntent !== 'chat' && !PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) && normalizedChatIntent !== 'video') {
+    return normalizedChatIntent;
   }
 
   let sawCodingTool = false;
-  for (const msg of chat.messages ?? []) {
+  const messages = chat.messages ?? [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
     if (msg.role !== 'tool' || !msg.toolEvent) continue;
-    const rawTool = normalizeOpenMotionToolName(msg.toolEvent.tool);
-    if (rawTool.startsWith('openmotion_game_') || msg.toolEvent.domain === 'game') return 'game';
-    if (rawTool.startsWith('openmotion_design_') || msg.toolEvent.domain === 'design') return 'website';
+    const ev = msg.toolEvent;
+    if (ev.status === 'running' || ev.status === 'failed') continue;
+    const mutatedIntent = resolveProjectMutationIntentFromTool(ev);
+    if (mutatedIntent) return mutatedIntent;
+    const rawTool = normalizeOpenMotionToolName(ev.tool);
     if (
-      rawTool === 'openmotion_create_project'
-      || rawTool === 'openmotion_edit_project'
-      || rawTool === 'openmotion_export_request'
-      || msg.toolEvent.domain === 'motion'
+      !rawTool.startsWith('openmotion_')
+      && !rawTool.startsWith('opendesign_')
+      && !rawTool.startsWith('motion_')
+      && ev.category
+      && CODING_TOOL_CATEGORIES.has(ev.category)
     ) {
-      return 'video';
-    }
-    if (!rawTool.startsWith('openmotion_') && !rawTool.startsWith('opendesign_') && msg.toolEvent.category && CODING_TOOL_CATEGORIES.has(msg.toolEvent.category)) {
       sawCodingTool = true;
     }
   }
   if (sawCodingTool) return 'coding';
 
-  const firstUser = (chat.messages ?? []).find(m => m.role === 'user');
+  const firstUser = messages.find(m => m.role === 'user');
   if (firstUser) {
+    if (!firstUser.attachments?.length && isGreetingOrSmallTalkPrompt(firstUser.text)) {
+      return 'chat';
+    }
     return detectIntentFromPrompt(firstUser.text, firstUser.attachments);
   }
-  return chat.intent ?? 'chat';
+  return normalizedChatIntent ?? 'chat';
 }
 
 const GENERIC_TITLES = new Set([
@@ -2513,7 +3085,11 @@ export function superAgentIntentMeta(
 } {
   const scenario = findDesignScenario(designScenario);
   if (scenario) {
-    const tone = scenario.id === 'deck' || scenario.id === 'document' ? 'audio' : 'agent';
+    const tone = scenario.id === 'deck' || scenario.id === 'document'
+      ? 'audio'
+      : (scenario.id as string) === 'poster'
+        ? 'image'
+        : 'agent';
     return { icon: scenario.icon, tone, label: scenario.label };
   }
   switch (intent) {
@@ -2539,6 +3115,10 @@ export function superAgentIntentMeta(
       return { icon: 'layout-line', tone: 'agent', label: 'Website & App' };
     case 'slides':
       return { icon: 'slideshow-line', tone: 'audio', label: 'Slides & Docs' };
+    case 'document':
+      return { icon: 'file-text-line', tone: 'audio', label: 'Document' };
+    case 'poster':
+      return { icon: 'file-image-line', tone: 'image', label: 'Poster' };
     case 'brand':
       return { icon: 'brush-line', tone: 'image', label: 'Brand Kit' };
     case 'chat':

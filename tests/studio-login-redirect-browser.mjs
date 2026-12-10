@@ -222,10 +222,13 @@ test('Home and Game Studio use one full-page sign-in round trip and restore the 
         const page = await context.newPage();
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
-        const input = home ? page.getByRole('textbox', { name: 'Create a game' }) : page.locator('.om-sa-composer-editor');
+        const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
         const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
         if (await promo.isVisible()) await promo.click();
         await input.fill(prompt);
+        // The lazily mounted campaign modal consumes this one-shot fixture flag.
+        // Capture the authentication return URL only after that history update.
+        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
         const actual = new URL(page.url());
         returnTo = actual.pathname + actual.search + actual.hash;
         const documentMarker = await page.evaluate(() => window.__documentMarker);

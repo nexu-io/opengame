@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
-import { createPilotEventTranslator } from '../gateway/cloud/pilot/events.ts';
+import { createPilotEventTranslator, type PilotMediaJobUpdate } from '../gateway/cloud/pilot/events.ts';
 import { previewJson } from '../gateway/super-agent.ts';
 import { followPilotTurn, type PilotInputClient } from '../gateway/cloud/pilot/run.ts';
 import { checkPilotDelivery, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
@@ -98,6 +98,28 @@ test('pilot progress: media the Agent generated into the game is listed as a cre
   assert.deepEqual(finished[1].fileOp, { action: 'create', path: 'assets/jump.mp3', binary: true, sizeBytes: 900 });
   assert.equal(finished[2].fileOp, undefined);
   assert.equal(finished[3].fileOp, undefined);
+});
+
+test('pilot media policy: only denied generate_media results with recognized codes are blocked', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
+  const cases = [
+    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: 'PAID_MEDIA_FORBIDDEN: unrelated tool', name: 'bash', outcome: 'failed', blocked: false },
+    { text: 'PAID_MEDIA_FORBIDDEN: successful result', name: 'generate_media', outcome: 'ok', blocked: false },
+    { text: '[media_error:insufficient_quota] Insufficient credits', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: 'Unexpected error in text mentioning PAID_MEDIA_FORBIDDEN', name: 'generate_media', outcome: 'failed', blocked: false },
+  ];
+  for (const [index, item] of cases.entries()) {
+    await translator.apply({ kind: 'settled', event: settled(String(index), {
+      type: 'tool', callId: String(index), name: item.name, text: item.text, outcome: item.outcome,
+    }) });
+  }
+  const finished = events.filter(event => event.type === 'tool.finished');
+  assert.deepEqual(finished.map(event => event.policyBlocked === true), cases.map(item => item.blocked));
+  assert.match(finished[1].summary ?? '', /Always allow/);
 });
 
 test('tool card output preview: a missing output previews as empty, not as the text "undefined"', () => {
@@ -364,4 +386,297 @@ test('pilot delivery: changed game media is handed to the library; unchanged fil
   });
   assert.equal(result, 'delivered');
   assert.ok(logged.some(message => /library/.test(message)));
+});
+
+test('pilot progress: opendesign_capability_run, live ToolProgress.details, and opendesign_job_read wait_all stream live media jobs without leaking JSON titles', async () => {
+  const events: AgentRunEvent[] = [];
+  const mediaSnapshots: Array<{ source: string; jobs: PilotMediaJobUpdate[] }> = [];
+  const translator = createPilotEventTranslator(
+    event => { events.push(event); },
+    'turn-media',
+    undefined,
+    {
+      getGameId: () => 'g-1',
+      onMediaJobs: (jobs, source) => { mediaSnapshots.push({ source, jobs: [...jobs] }); },
+    },
+  );
+
+  const progressPayload = {
+    kind: 'media_job_progress',
+    jobs: [
+      {
+        id: 'job-img-1',
+        requestId: 'req-img-1',
+        state: 'running',
+        phase: 'generating',
+        modality: 'image',
+        capabilityId: 'text-to-image',
+        title: 'Hero sprite',
+        targetFilename: 'assets/hero.png',
+      },
+    ],
+  };
+
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('1', '', [{
+      id: 'c-run',
+      name: 'opendesign_capability_run',
+      arguments: {
+        requestId: 'req-img-1',
+        capabilityId: 'text-to-image',
+        modality: 'image',
+        filename: 'assets/hero.png',
+        prompt: 'Pixel knight hero',
+      },
+    }]),
+  });
+
+  await translator.apply({
+    kind: 'settled',
+    event: settled('2', {
+      type: 'tool',
+      entryId: 2,
+      callId: 'c-run',
+      name: 'opendesign_capability_run',
+      outcome: 'ok',
+      text: JSON.stringify({
+        ok: true,
+        job: {
+          id: 'job-img-1',
+          requestId: 'req-img-1',
+          state: 'queued',
+          phase: 'queued',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          targetFilename: 'assets/hero.png',
+        },
+      }),
+    }),
+  });
+
+  // Two identical progress drafts (structured details + NDJSON text) must emit only once and never expose JSON as tool title.
+  const progressDraft = {
+    kind: 'draft' as const,
+    text: '',
+    tools: [{
+      callId: 'c-wait',
+      name: 'opendesign_job_read',
+      status: 'running' as const,
+      text: `${JSON.stringify(progressPayload)}\n`,
+      details: progressPayload,
+    }],
+    reset: false,
+  };
+  await translator.apply(progressDraft as StreamUpdate);
+  await translator.apply(progressDraft as StreamUpdate);
+
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('3', '', [{
+      id: 'c-wait',
+      name: 'opendesign_job_read',
+      arguments: { action: 'wait_all', jobIds: ['job-img-1', 'job-bgm-1'] },
+    }]),
+  });
+
+  await translator.apply({
+    kind: 'settled',
+    event: settled('4', {
+      type: 'tool',
+      entryId: 4,
+      callId: 'c-wait',
+      name: 'opendesign_job_read',
+      outcome: 'ok',
+      text: JSON.stringify({
+        ok: true,
+        jobs: [
+          {
+            id: 'job-img-1',
+            requestId: 'req-img-1',
+            state: 'completed',
+            phase: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            title: 'Hero sprite',
+            path: 'assets/hero.png',
+            bytes: 4096,
+            mimeType: 'image/png',
+          },
+          {
+            id: 'job-bgm-1',
+            requestId: 'req-bgm-1',
+            state: 'completed',
+            phase: 'completed',
+            modality: 'audio',
+            capabilityId: 'music',
+            title: 'Dungeon theme',
+            path: 'assets/bgm.mp3',
+            bytes: 12000,
+            mimeType: 'audio/mpeg',
+          },
+        ],
+      }),
+    }),
+  });
+
+  const waitStarted = events.find(ev => ev.type === 'tool.started' && ev.callId === 'c-wait') as Extract<AgentRunEvent, { type: 'tool.started' }> | undefined;
+  assert.ok(waitStarted);
+  assert.equal(waitStarted.title, undefined, 'structured JSON progress text must not leak into the tool card title');
+
+  const waitFinished = events.find(ev => ev.type === 'tool.finished' && ev.callId === 'c-wait') as Extract<AgentRunEvent, { type: 'tool.finished' }> | undefined;
+  assert.ok(waitFinished);
+  assert.equal(waitFinished.fileOp?.path, 'assets/hero.png');
+  assert.equal(waitFinished.fileOp?.previewUrl, '/motion-api/games/g-1/play/assets/hero.png');
+  assert.deepEqual(waitFinished.files?.map(f => [f.path, f.previewUrl]), [
+    ['assets/hero.png', '/motion-api/games/g-1/play/assets/hero.png'],
+    ['assets/bgm.mp3', undefined],
+  ]);
+
+  assert.equal(mediaSnapshots.filter(s => s.source === 'started').length, 1);
+  assert.equal(mediaSnapshots.filter(s => s.source === 'progress').length, 1, 'identical progress snapshots are deduplicated');
+  const finishedWait = mediaSnapshots.at(-1);
+  assert.equal(finishedWait?.source, 'finished');
+  assert.deepEqual(
+    finishedWait?.jobs.map(j => [j.id, j.state, j.modality, j.previewUrl]),
+    [
+      ['job-img-1', 'completed', 'image', '/motion-api/games/g-1/play/assets/hero.png'],
+      ['job-bgm-1', 'completed', 'audio', '/motion-api/games/g-1/play/assets/bgm.mp3'],
+    ],
+  );
+});
+
+test('pilot progress: mid-turn opendesign_project_write discovers gameId and NDJSON fallback + job_write update live media', async () => {
+  const mediaSnapshots: Array<{ source: string; jobs: PilotMediaJobUpdate[] }> = [];
+  const translator = createPilotEventTranslator(
+    () => {},
+    'turn-discover',
+    undefined,
+    {
+      onMediaJobs: (jobs, source) => { mediaSnapshots.push({ source, jobs: [...jobs] }); },
+    },
+  );
+
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('1', '', [{
+      id: 'c-create',
+      name: 'opendesign_project_write',
+      arguments: { studio: 'game', action: 'create', title: 'New Runner' },
+    }]),
+  });
+  await translator.apply({
+    kind: 'settled',
+    event: settled('2', {
+      type: 'tool',
+      entryId: 2,
+      callId: 'c-create',
+      name: 'opendesign_project_write',
+      outcome: 'ok',
+      text: JSON.stringify({ game: { id: 'game-new', title: 'New Runner', status: 'draft' } }),
+    }),
+  });
+
+  // Fallback NDJSON progress text without structured details.
+  const line1 = JSON.stringify({ kind: 'media_job_progress', jobs: [{ id: 'j3d', state: 'queued', phase: 'queued', modality: '3d', targetFilename: 'assets/boss.glb' }] });
+  const line2 = JSON.stringify({ kind: 'media_job_progress', jobs: [{ id: 'j3d', state: 'running', phase: 'base', modality: '3d', targetFilename: 'assets/boss.glb' }] });
+  await translator.apply({
+    kind: 'draft',
+    text: '',
+    tools: [{ callId: 'c-poll', name: 'opendesign_job_read', status: 'running', text: `${line1}\n${line2}` }],
+    reset: false,
+  });
+
+  await translator.apply({
+    kind: 'settled',
+    event: assistant('3', '', [{
+      id: 'c-cancel',
+      name: 'opendesign_job_write',
+      arguments: { action: 'cancel', jobId: 'j3d' },
+    }]),
+  });
+  await translator.apply({
+    kind: 'settled',
+    event: settled('4', {
+      type: 'tool',
+      entryId: 4,
+      callId: 'c-cancel',
+      name: 'opendesign_job_write',
+      outcome: 'ok',
+      text: JSON.stringify({ ok: true, job: { id: 'j3d', state: 'cancelled', phase: 'cancelled', modality: '3d', path: 'assets/boss.glb' } }),
+    }),
+  });
+
+  const progress = mediaSnapshots.find(s => s.source === 'progress');
+  assert.equal(progress?.jobs[0]?.stage, 'base');
+  const cancelled = mediaSnapshots.at(-1);
+  assert.equal(cancelled?.source, 'finished');
+  assert.equal(cancelled?.jobs[0]?.state, 'cancelled');
+  assert.equal(cancelled?.jobs[0]?.previewUrl, '/motion-api/games/game-new/play/assets/boss.glb');
+});
+
+test('pilot delivery: excludes hidden dot-prefixed paths like .pilot-tmp from digest and library indexing', async () => {
+  const baseFiles = ['assets/ship.png', 'index.html'];
+  const withHidden = [...baseFiles, '.pilot-tmp/scratch.png', 'assets/.hidden/tmp.wav'];
+  assert.equal(
+    shelfFilesDigest(baseFiles.map(path => ({ path, size: 10, etag: `e-${path}` }))),
+    shelfFilesDigest(withHidden.map(path => ({ path, size: 10, etag: `e-${path}` }))),
+  );
+  const indexed: Array<{ files: Array<{ path: string }> }> = [];
+  assert.equal(
+    await checkPilotDelivery({
+      gameId: 'g',
+      games: fakeGames({ projectId: 'p-1' }).games,
+      shelf: shelfWith(withHidden),
+      indexLibrary: async input => { indexed.push(input as { files: Array<{ path: string }> }); },
+    }),
+    'delivered',
+  );
+  assert.deepEqual(indexed[0]?.files.map(file => file.path), ['assets/ship.png']);
+});
+
+test('pilot progress: maps Pilot 3D rigging, retargeting, and 3d-world phases onto Studio live media stage labels', async () => {
+  const mediaSnapshots: Array<{ source: string; jobs: PilotMediaJobUpdate[] }> = [];
+  const translator = createPilotEventTranslator(
+    () => {},
+    'turn-3d-stages',
+    undefined,
+    {
+      getGameId: () => 'g-3d',
+      onMediaJobs: (jobs, source) => { mediaSnapshots.push({ source, jobs: [...jobs] }); },
+    },
+  );
+
+  await translator.apply({
+    kind: 'draft',
+    text: '',
+    tools: [{
+      callId: 'c-wait-3d',
+      name: 'opendesign_job_read',
+      status: 'running',
+      text: 'Waiting for 3D jobs',
+      details: {
+        kind: 'media_job_progress',
+        jobs: [
+          { id: 'j-rig', state: 'running', phase: 'rigging', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/hero.glb' },
+          { id: 'j-ret', state: 'running', phase: 'retargeting', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/hero-walk.glb' },
+          { id: 'j-world', state: 'running', phase: 'running', modality: '3d', kind: 'world_generations', capabilityId: '3d-world', targetFilename: 'assets/arena.spz' },
+          { id: 'j-mesh', state: 'running', phase: 'running', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/prop.glb' },
+        ],
+      },
+    }],
+    reset: false,
+  } as StreamUpdate);
+
+  const progress = mediaSnapshots.find(s => s.source === 'progress');
+  assert.ok(progress);
+  assert.deepEqual(
+    progress.jobs.map(job => [job.id, job.modality, job.stage]),
+    [
+      ['j-rig', '3d', 'rig'],
+      ['j-ret', '3d', 'retarget'],
+      ['j-world', '3d', 'world'],
+      ['j-mesh', '3d', 'base'],
+    ],
+  );
 });

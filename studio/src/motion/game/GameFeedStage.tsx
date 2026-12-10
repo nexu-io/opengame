@@ -54,7 +54,8 @@ import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
 import { newTrackingId, send as sendMotionReport } from '../reporting';
-import { trackV2ElementClicked } from '../trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { GameFeedFramePool } from './GameFeedFramePool';
 import { useGameStageOverride } from './gameStageOverride';
 import { GameFeedNudgeCarousel, type FeedNudgeItem } from './GameFeedNudgeCarousel';
@@ -1144,10 +1145,36 @@ export function GameFeedStage({
     [bfEntryId, locale],
   );
 
+  useEffect(() => {
+    if (!bfActive || !carouselVisible || !highIntentReached) return;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'campaign_banner',
+        element: 'banner',
+        hook_id: 'campaign_cta',
+        entry_id: bfEntryId,
+        work_id: sanitizeV2EntityId(game.id),
+      },
+      { studio: 'game', workType: 'game' },
+    );
+  }, [bfActive, carouselVisible, highIntentReached, bfEntryId, game.id]);
+
   const handleBlackFridayClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedEntryId = bfEntryId;
     markCheckoutReturn(clickedEntryId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'campaign_banner',
+        element: 'cta_primary',
+        hook_id: 'campaign_cta',
+        entry_id: clickedEntryId,
+        work_id: sanitizeV2EntityId(game.id),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, {
       studioId: 'game',
       modality: 'all',
@@ -1169,7 +1196,7 @@ export function GameFeedStage({
       }),
     });
     window.setTimeout(() => setBfEntryId(newCampaignEntryId()), 0);
-  }, [bfEntryId, locale, markCheckoutReturn]);
+  }, [bfEntryId, game.id, locale, markCheckoutReturn]);
 
   const nudgeItems = useMemo<FeedNudgeItem[]>(() => {
     const list: FeedNudgeItem[] = [];

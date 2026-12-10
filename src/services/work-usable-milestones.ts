@@ -200,7 +200,17 @@ export class WorkUsableMilestoneService {
         .values(asInsert(trackingWorks, {
           workId: input.workId,
           workType: input.workType,
-          studio: input.workType === 'game' ? 'game' : input.workType === 'motion' ? 'motion' : 'none',
+          studio:
+            input.workType === 'game'
+              ? 'game'
+              : input.workType === 'motion'
+                ? 'motion'
+                : input.workType === 'prototype' ||
+                    input.workType === 'ppt' ||
+                    input.workType === 'website' ||
+                    input.workType === 'design'
+                  ? 'design'
+                  : 'none',
           createMode: 'blank',
           firstUsableAt: now,
           usableCount: usableSeq,

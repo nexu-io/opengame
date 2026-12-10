@@ -9,6 +9,8 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { ExploreShelf } from '../../motion/ExploreShelf';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
+import { trackV2ElementClicked } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { designClient } from '../designClient';
@@ -136,6 +138,15 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     onCategory={next => {
       if (next === scenario) return;
       setScenario(next);
+      trackV2ElementClicked(
+        {
+          page: 'explore',
+          area: 'home_design_shelf',
+          element: 'filter',
+          option_value: sanitizeSnakeEnum(next),
+        },
+        { studio: 'design', workType: 'design' },
+      );
       send('ui_click', { page_name: 'explore', area: 'explore_feed', element: 'category_select', studio_id: 'design', filter_group: 'uses', ...optionId(next) });
     }}
     action="All templates" onOpen={openAll}>

@@ -1,10 +1,11 @@
 import { isDesignScenario } from './design-project.ts';
-import type {
-  SuperAgentArtifact,
-  SuperAgentContextTag,
-  SuperAgentDesignModuleId,
-  SuperAgentInteractionTrack,
-  SuperAgentResourceAttachment,
+import {
+  resourceAttachmentKey,
+  type SuperAgentArtifact,
+  type SuperAgentContextTag,
+  type SuperAgentDesignModuleId,
+  type SuperAgentInteractionTrack,
+  type SuperAgentResourceAttachment,
 } from './super-agent.ts';
 
 export type CapabilityDomainId =
@@ -171,6 +172,7 @@ export type CapabilityResourceRef =
       title: string;
       subtitle?: string;
       tags?: string[];
+      studio?: 'game' | 'motion' | 'design';
     }
   | {
       kind: 'design-skill';
@@ -238,6 +240,11 @@ export type CapabilityResourceRef =
       attachments?: SuperAgentResourceAttachment[];
     };
 
+export type SuperAgentMotionHandoffOptions = {
+  aspect?: '16:9' | '9:16' | '1:1' | '4:5';
+  duration?: '5s' | '10s' | '15s' | '20s' | '30s';
+};
+
 export type SuperAgentHandoffPayload = {
   prompt: string;
   /** Optional Skill/workflow execution context passed to the Agent behind the scenes without cluttering the user's visible message. */
@@ -248,8 +255,11 @@ export type SuperAgentHandoffPayload = {
   initialArtifact?: Partial<SuperAgentArtifact>;
   mode?: 'game' | 'design' | 'website' | 'motion' | 'deck' | 'image' | 'media' | 'audio';
   designModule?: SuperAgentDesignModuleId;
+  motionOptions?: SuperAgentMotionHandoffOptions;
   title?: string;
   autoSend?: boolean;
+  /** Caller-owned idempotency key for deduplicating new-chat sends and manual retries. */
+  requestId?: string;
   /** Submit a new game brief through the Game Studio composer, reusing this key after sign-in. */
   gameBriefRequestId?: string;
   newChat?: boolean;
@@ -378,14 +388,21 @@ export function buildResourceMcpPrompt(
         customPrompt ? `Brief: ${customPrompt}` : null,
         localeLine || null,
       ].filter(Boolean).join('\n');
-    case 'skill':
+    case 'skill': {
+      const skillStudio = skillCatalogStudio(ref);
+      const createLine = skillStudio === 'design'
+        ? `2. Create a design project with opendesign_project_write(action="create", studio="design", params={scenario:"prototype"}) and apply the skill via opendesign_file_write(action="write", studio="design", ...).`
+        : skillStudio === 'game'
+          ? '2. Build or update the game with opendesign_project_write(action="create", studio="game", ...) and opendesign_file_write(action="write", studio="game", ...).'
+          : '2. Create a native project with opendesign_project_write(action="create", studio="motion", params={projectType:"natural_language"}) and build it via opendesign_file_write(action="write", studio="motion", ...).';
       return [
         `Use OpenDesign MCP tools to apply Creative Skill "${ref.title}" (${ref.id}).`,
-        `1. Call opendesign_catalog(kind="skills", action="get", studio="motion", id="${ref.id}") and read its instructions carefully.`,
-        '2. Create a native project with opendesign_project_write(action="create", studio="motion", params={projectType:"natural_language"}) and build it via opendesign_file_write(action="write", studio="motion", ...).',
+        `1. Call opendesign_catalog(kind="skills", action="get", studio="${skillStudio}", id="${ref.id}") and read its instructions carefully.`,
+        createLine,
         customPrompt ? `Brief: ${customPrompt}` : null,
         localeLine || null,
       ].filter(Boolean).join('\n');
+    }
     case 'design-skill':
       return [
         `Use OpenDesign MCP tools to apply Design Skill "${ref.title}" (${ref.id}).`,
@@ -464,6 +481,31 @@ function defaultDesignModuleForRef(ref: CapabilityResourceRef): SuperAgentDesign
   }
 }
 
+function inferSkillMode(ref: Extract<CapabilityResourceRef, { kind: 'skill' }>): SuperAgentHandoffPayload['mode'] {
+  if (ref.studio) return ref.studio;
+  const id = ref.id.trim().toLowerCase();
+  if (/^(?:openmotion-game|opengame-)/.test(id) || /(?:^|[-_])game(?:$|[-_])/.test(id)) return 'game';
+  if (id === 'motionmaxxing' || /^openmotion-motion/.test(id)) return 'motion';
+  const tags = (ref.tags ?? []).map(tag => tag.trim().toLowerCase());
+  if (tags.some(tag => tag === 'game' || tag === 'game studio')) return 'game';
+  if (tags.some(tag => tag === 'motion techniques' || tag === 'motion' || tag === 'motion studio')) return 'motion';
+  return undefined;
+}
+
+function skillCatalogStudio(ref: Extract<CapabilityResourceRef, { kind: 'skill' }>): 'game' | 'motion' | 'design' {
+  if (ref.studio) return ref.studio;
+  const inferred = inferSkillMode(ref);
+  return inferred === 'game' || inferred === 'design' ? inferred : 'motion';
+}
+
+function inferWorkflowMode(ref: Extract<CapabilityResourceRef, { kind: 'workflow' }>): SuperAgentHandoffPayload['mode'] {
+  const id = ref.id.trim().toLowerCase();
+  if (id.startsWith('motion-')) return 'motion';
+  if (id.startsWith('design-')) return 'design';
+  if (id.startsWith('game-')) return 'game';
+  return undefined;
+}
+
 function defaultModeForRef(ref: CapabilityResourceRef): SuperAgentHandoffPayload['mode'] {
   switch (ref.kind) {
     case 'design-template':
@@ -471,16 +513,17 @@ function defaultModeForRef(ref: CapabilityResourceRef): SuperAgentHandoffPayload
     case 'brand-kit':
       return 'design';
     case 'motion-template':
-    case 'skill':
       return 'motion';
+    case 'skill':
+      return inferSkillMode(ref);
     case 'game-project':
       return 'game';
     case 'asset':
     case 'model':
     case 'scene-prompt':
-      return ref.modality === '3d' ? 'game' : ref.modality === 'audio' ? 'audio' : ref.modality === 'video' ? 'media' : 'image';
+      return ref.modality === '3d' ? undefined : ref.modality === 'audio' ? 'audio' : ref.modality === 'video' ? 'media' : 'image';
     case 'workflow':
-      return 'motion';
+      return inferWorkflowMode(ref);
   }
 }
 
@@ -490,8 +533,10 @@ function buildCompactResourceDirective(ref: CapabilityResourceRef): string {
       return `Use Motion Studio template "${ref.title}" (id="${ref.id}"). Read workflow "${ref.workflow || 'template'}" if needed, build an editable Motion project inspired by this template, and present it with opendesign_present(target="artifact", studio="motion", ...).`;
     case 'design-template':
       return `Use Design Studio template "${ref.title}" (id="${ref.id}", scenario="${ref.scenario || 'prototype'}"). Create the design project from it with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title, scenario="${ref.scenario || 'prototype'}", templateId="${ref.id}"), edit the project's files, and present the finished design project.`;
-    case 'skill':
-      return `Apply OpenDesign library Skill "${ref.title}" (id="${ref.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
+    case 'skill': {
+      const skillStudio = skillCatalogStudio(ref);
+      return `Apply OpenDesign library Skill "${ref.title}" (id="${ref.id}") via opendesign_catalog(kind="skills", action="get", studio="${skillStudio}", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
+    }
     case 'design-skill':
       return `Apply Design Studio Skill "${ref.title}" (id="${ref.id}"${ref.scenario ? `, scenario="${ref.scenario}"` : ''}): read it via opendesign_catalog(kind="skills", action="get", studio="design", id="${ref.id}") first, then create the design project with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title${ref.scenario ? `, scenario="${ref.scenario}"` : ''}), edit the project's files, and present the finished design project.`;
     case 'brand-kit': {
@@ -523,7 +568,9 @@ export function buildSuperAgentHandoff(
   options: {
     prompt?: string;
     hiddenInstructions?: string;
+    attachments?: SuperAgentResourceAttachment[];
     contextTags?: SuperAgentContextTag[];
+    motionOptions?: SuperAgentMotionHandoffOptions;
     locale?: string;
     autoSend?: boolean;
     newChat?: boolean;
@@ -536,10 +583,18 @@ export function buildSuperAgentHandoff(
   const extraAttachments = ref.kind === 'workflow' || ref.kind === 'scene-prompt'
     ? (ref.attachments ?? [])
     : [];
-  const attachments = [
+  const attachments: SuperAgentResourceAttachment[] = [];
+  const seenAttachmentKeys = new Set<string>();
+  for (const item of [
     ...(baseAttachment ? [baseAttachment] : []),
     ...extraAttachments,
-  ];
+    ...(options.attachments ?? []),
+  ]) {
+    const key = resourceAttachmentKey(item);
+    if (seenAttachmentKeys.has(key)) continue;
+    seenAttachmentKeys.add(key);
+    attachments.push(item);
+  }
 
   let prompt = custom || '';
   if (!prompt) {
@@ -604,6 +659,7 @@ export function buildSuperAgentHandoff(
   const hiddenInstructions = hiddenParts.join('\n');
 
   const designModule = defaultDesignModuleForRef(ref);
+  const mode = defaultModeForRef(ref);
 
   return {
     prompt,
@@ -611,8 +667,9 @@ export function buildSuperAgentHandoff(
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(options.contextTags?.length ? { contextTags: options.contextTags } : {}),
     ...(options.initialArtifact ? { initialArtifact: options.initialArtifact } : {}),
-    mode: defaultModeForRef(ref),
+    ...(mode ? { mode } : {}),
     ...(designModule ? { designModule } : {}),
+    ...(options.motionOptions ? { motionOptions: options.motionOptions } : {}),
     title: ref.title,
     autoSend: options.autoSend,
     ...(options.newChat !== undefined ? { newChat: options.newChat } : {}),

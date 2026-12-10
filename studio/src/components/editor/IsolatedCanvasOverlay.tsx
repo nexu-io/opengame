@@ -20,6 +20,7 @@ import { beginStudioManualEditGesture, endStudioManualEditGesture, scopeStudioMa
 import { supportsOrderedTextEdits, supportsProjectTextEdits } from "../../utils/confirmedTextSources";
 import { watchCanvasTarget } from "./remoteCanvasTargets";
 import { saveCanvasDrag } from "./saveCanvasDrag";
+import { isStudioConflictReported } from "../../utils/studioSaveDiagnostics";
 import type { DomEditSelection } from "./domEditingTypes";
 
 interface Drag {
@@ -347,7 +348,8 @@ export function IsolatedCanvasOverlay() {
       if (!saved && gestureSession === session.current) reportUnapplied();
       committed = saved?.durable === true;
       changed = saved?.changed === true;
-    }, () => { if (gestureSession === session.current) showToast(t("Preview unavailable"), "error"); }).catch(() => {
+    }, () => { if (gestureSession === session.current) showToast(t("Preview unavailable"), "error"); }).catch((error) => {
+      if (isStudioConflictReported(error)) committed = true;
       // The shared save queue reports the error and reloads the authoritative preview.
     }).finally(() => {
       active.unwatch?.();

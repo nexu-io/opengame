@@ -22,7 +22,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
   onBrandKits?: () => void;
 }) {
   const { t } = useI18n();
-  const { kind, query, setQuery, source, setSource, sort, setSort } = browser;
+  const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort } = browser;
   const sources = useAssetSourceOptions();
   const sorts = [{ value: 'newest', label: t('Newest') }, { value: 'oldest', label: t('Oldest first') }, { value: 'name', label: t('Name') }];
   return <div className="om-asset-gallery-toolbar">
@@ -54,7 +54,21 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
       </div></>}
     </div>
     <div className="om-asset-gallery-tools">
-      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input type="search" aria-label={t(games ? 'Search games' : 'Search library assets')} placeholder={t(games ? 'Search games' : 'Search library assets')} value={query} onChange={event => setQuery(event.target.value)} maxLength={200} /></label>
+      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+        type="search"
+        aria-label={t(games ? 'Search games' : 'Search library assets')}
+        placeholder={t(games ? 'Search games' : 'Search library assets')}
+        value={query}
+        onChange={event => setQuery(event.currentTarget.value)}
+        onBlur={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (games) setQuery(event.currentTarget.value);
+            else submitQuery(event.currentTarget.value);
+          }
+        }}
+        maxLength={200}
+      /></label>
       <Tooltip label={t('Trash')}><IconButton size="lg" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
     </div>
     {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}

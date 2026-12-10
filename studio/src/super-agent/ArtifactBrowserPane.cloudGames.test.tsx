@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { gameApi } from '../motion/game/gameCatalog';
 import * as gameTracking from '../motion/game/gameTracking';
 import { ArtifactBrowserPane, NEW_VIEWER_TAB_ID } from './ArtifactBrowserPane';
@@ -635,6 +637,86 @@ describe('ArtifactBrowserPane cloud quick-open games', () => {
 });
 
 describe('cloud game preview error fallback and narrow mobile viewport scaling (OPEND-6589, OPEND-6660)', () => {
+  it('automatically reauthorizes a pending public trial after account hydration', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity(null);
+    const pane = ownedGamePane('ready');
+    pane.game.source = 'template';
+    pane.game.templatePublicationId = 'fixture-publication';
+    pane.artifact.url = pane.game.playUrl + '?templatePublicationId=fixture-publication';
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let finishFirstGrant!: (value: Response) => void;
+    let requests = 0;
+    const previewResponse = (label: string) => Response.json({
+      url: '/motion-api/games/owned-runner/play/~t/om_gpt_fixture_' + label + '.sig/index.html',
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (!String(input).includes('/preview-url')) return Response.json({});
+      if (++requests === 1) return new Promise<Response>(resolve => { finishFirstGrant = resolve; });
+      return previewResponse('second');
+    });
+    try {
+      await pane.render();
+      expect(requests).toBe(1);
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'fixture', workspaceId: 'workspace' });
+        finishFirstGrant(previewResponse('first'));
+      });
+      expect(requests).toBe(2);
+      expect(pane.frame()?.src).toContain('fixture_second');
+      expect(pane.container.textContent).not.toContain('Could not load game files');
+      const loadedFrame = pane.frame();
+      await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+      expect(pane.frame()).toBe(loadedFrame);
+      expect(requests).toBe(2);
+    } finally {
+      await act(async () => pane.root.unmount());
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('retires a standalone private game frame before the new account grant resolves', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'fixture-a', workspaceId: 'workspace' });
+    const pane = ownedGamePane('ready');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let finishNewGrant!: (value: Response) => void;
+    let requests = 0;
+    const previewResponse = (label: string) => Response.json({
+      url: '/motion-api/games/owned-runner/play/~t/om_gpt_fixture_' + label + '.sig/index.html',
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (!url.pathname.endsWith('/preview-url')) return Response.json({});
+      if (++requests === 1) return previewResponse('first');
+      return new Promise<Response>(resolve => { finishNewGrant = resolve; });
+    });
+    try {
+      await pane.render();
+      expect(pane.frame()?.src).toContain('fixture_first');
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'fixture-b', workspaceId: 'workspace' });
+      });
+      expect(pane.frame()?.src ?? '').not.toContain('fixture_first');
+      await act(async () => { finishNewGrant(previewResponse('second')); });
+      expect(pane.frame()?.src).toContain('fixture_second');
+      await act(async () => {
+        setPrivateSwrIdentity(null);
+        dispatchCloudSignOutAccountChanged();
+      });
+      expect(pane.frame()?.src ?? '').not.toContain('fixture_second');
+    } finally {
+      await act(async () => pane.root.unmount());
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('shows a retryable error state instead of falling back to an unauthenticated main-origin URL when preview-url fails (OPEND-6589)', async () => {
     const pane = ownedGamePane('ready');
     vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);

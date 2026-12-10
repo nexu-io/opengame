@@ -85,7 +85,7 @@ export type PilotAttachmentSources = {
    * deployment has no cloud library.
    */
   libraryVersion?(assetId: string, versionId: string): Promise<{
-    filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string };
+    filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string; etag?: string };
   } | null>;
   /**
    * A catalog entry by its kind and ID, from the catalog the Agent's tools read; null when there is none, and
@@ -209,6 +209,10 @@ function annotationEntry(
     ...(project.motionProjectId ? { studio: 'motion', projectId: project.motionProjectId } : {}),
     ...(annotation.artifactId ? { artifactId: annotation.artifactId } : {}),
     ...(annotation.revision ? { revision: annotation.revision } : {}),
+    ...(annotation.compositionPath ? { compositionPath: clip(annotation.compositionPath, 200) } : {}),
+    ...(typeof annotation.timeSec === 'number' ? { timeSec: annotation.timeSec } : {}),
+    ...(typeof annotation.durationSec === 'number' ? { durationSec: annotation.durationSec } : {}),
+    ...(annotation.timeRange ? { timeRange: annotation.timeRange } : {}),
     ...(annotation.comment ? { comment: clip(annotation.comment, Math.max(max, 2000)) } : {}),
     ...(annotation.pageTitle ? { pageTitle: clip(annotation.pageTitle, 200) } : {}),
     ...(element ? {
@@ -224,6 +228,26 @@ function annotationEntry(
         rect: element.rect,
       },
     } : {}),
+    ...(annotation.selectedElements?.length ? {
+      selectedElements: annotation.selectedElements.slice(0, 10).map(item => ({
+        label: clip(item.label, max),
+        tagName: item.tagName,
+        selector: clip(item.selector, max),
+        ...(item.hfId ? { hfId: item.hfId } : {}),
+        ...(item.sourceFile ? { sourceFile: item.sourceFile } : {}),
+        ...(item.text ? { text: clip(item.text, max) } : {}),
+      })),
+    } : {}),
+    ...(annotation.timelineClips?.length ? {
+      timelineClips: annotation.timelineClips.slice(0, 15).map(item => ({
+        id: item.id,
+        label: clip(item.label, 200),
+        start: item.start,
+        duration: item.duration,
+        ...(item.track !== undefined ? { track: item.track } : {}),
+        ...(item.kind ? { kind: item.kind } : {}),
+      })),
+    } : {}),
     ...(annotation.region ? { region: annotation.region } : {}),
     ...(annotation.viewport ? { viewport: annotation.viewport } : {}),
     ...(annotation.strokeCount ? { strokeCount: annotation.strokeCount, strokeBounds: annotation.strokeBounds } : {}),
@@ -238,7 +262,7 @@ function annotationEntry(
  * A stored file of the turn: an upload, an annotation screenshot or a library asset. A library file is pinned to
  * its revision and copied to `target`, so files of different games with the same path never collide.
  */
-type Stored = { shelf: (ShelfLocation & { revision?: string }) | null; mimeType: string; sizeBytes?: number; target?: string };
+type Stored = { shelf: (ShelfLocation & { revision?: string; etag?: string }) | null; mimeType: string; sizeBytes?: number; target?: string };
 
 /** Where a library version's file goes under the game's attachments folder. */
 export function libraryAttachmentPath(assetId: string, versionId: string, filename: string): string {

@@ -1,10 +1,10 @@
 import { finishFileProjections, hasProjectedFile, presentAcceptedFiles, projectedFileSource, stageFileProjection,
   type PresentFiles } from './projectedTextEdits';
-import { supportsOrderedTextEdits } from './confirmedTextSources';
+import { recentConfirmedSource, supportsOrderedTextEdits } from './confirmedTextSources';
 import { reconcileFileEdit } from './rebasedFileEdit';
 import { isolatedEditVersion } from './isolatedEditVersions';
 import { enqueueProjectEdit, type DraftSource, type EditFile } from './orderedProjectEdits';
-import { readStudioAssetVersion, readStudioEditSource } from './studioTextEdits';
+import { readHistoryBlob, readStudioAssetVersion, readStudioEditSource } from './studioTextEdits';
 import { saveProjectFilesWithHistory, cloudHistoryForWrite, type RecordEditInput } from './studioFileHistory';
 import { StudioFileConflictError } from './studioSaveDiagnostics';
 
@@ -28,11 +28,41 @@ function displayedSource(project: string, path: string) {
   return projectedFileSource(project, path) ?? readStudioEditSource(project, path);
 }
 
-function checkBase(project: string, path: string, source: DraftSource, shown: string | null | undefined, attempted: string, observed?: string) {
-  if (shown === undefined || source.version === shown || (shown === null ? source.content === observed : source.version === isolatedEditVersion(project, path, shown))) return;
-  reconcileFileEdit(project, path, source.version);
+function matchesBase(project: string, path: string, source: DraftSource, shown: string | null | undefined, observed?: string) {
+  return shown === undefined || source.version === shown ||
+    (shown === null ? source.content === observed : source.version === isolatedEditVersion(project, path, shown));
+}
+
+function checkBase(project: string, path: string, source: DraftSource, shown: string | null | undefined,
+  attempted: string, observed?: string, reconcile = true) {
+  if (matchesBase(project, path, source, shown, observed)) return;
+  // A speculative projection defers this to the queue rejection, so a debounced
+  // gesture never reconciles the preview before its save is actually refused.
+  if (reconcile) reconcileFileEdit(project, path, source.version);
   throw new StudioFileConflictError({ filePath: path, currentVersion: source.version, currentContent: source.content,
     attemptedContent: attempted, syncLatest: true });
+}
+
+/**
+ * The bytes this gesture would have authored over the revision Studio displayed.
+ * The effective displayed revision, not the raw frame value, owns those bytes: a surviving
+ * frame still names the revision an acknowledged local save started from. The shown revision's
+ * own source is the only honest base; applying the transform to whatever storage holds now, or
+ * to a pre-save revision the user no longer sees, would report a merge they never authored.
+ */
+async function authoredDraft(project: string, path: string, base: DraftSource, shown: string | null | undefined,
+  apply: Transform['apply'], sources: ReadonlyMap<string, string>) {
+  const displayedVersion = typeof shown === 'string' ? isolatedEditVersion(project, path, shown) : undefined;
+  const displayedContent = displayedVersion
+    ? recentConfirmedSource(project, path, displayedVersion)?.content ?? await readHistoryBlob(project, displayedVersion)
+    : undefined;
+  if (displayedContent === undefined) return '';
+  try {
+    const after = await apply(displayedContent, sources);
+    return after === displayedContent || after === base.content ? '' : after;
+  } catch {
+    return '';
+  }
 }
 
 function snapshots(items: readonly EditFile<string | null>[]): Changes {
@@ -56,7 +86,12 @@ export async function saveOrderedTimeline(
   const projections = transforms.map(({ path, apply, shownVersion }) => {
     const captured = displayedSource(project, path);
     const projected = Promise.all([captured, inputs]).then(async ([base, sources]) => {
-      checkBase(project, path, base, shownVersion, base.content);
+      if (!matchesBase(project, path, base, shownVersion)) {
+        // A stale conditional base still carries the user's authored draft, so the
+        // conflict can offer the choice banner instead of a toast and auto-reconcile.
+        const attempted = await authoredDraft(project, path, base, shownVersion, apply, sources);
+        checkBase(project, path, base, shownVersion, attempted, undefined, false);
+      }
       return {path, before: base.content, after: await apply(base.content, sources), version: base.version};
     });
     return stageFileProjection(project, path, captured, projected, onSaved);
@@ -68,11 +103,15 @@ export async function saveOrderedTimeline(
   let accepted: EditFile<string | null>[] = [];
   try {
     const saved = await enqueueProjectEdit(project, transforms[0]!.path, async drafts => {
-      const projected = await view;
+      // Reconcile only when the queue actually refuses this gesture, not while it debounces.
+      const projected = await view.catch(error => {
+        if (error instanceof StudioFileConflictError) reconcileFileEdit(project, error.filePath, error.currentVersion);
+        throw error;
+      });
       const observed = await reads;
       const guards = await Promise.all(observed.map(async file => {
         const current = drafts.get(file.path) ?? await readStudioEditSource(project, file.path);
-        checkBase(project, file.path, current, file.version, file.content, file.content);
+        checkBase(project, file.path, current, file.version, '', file.content);
         return { path: file.path, before: current.content, after: current.content, version: current.version };
       }));
       const changedInput = guards.some((file, i) => file.before !== observed[i]!.content);

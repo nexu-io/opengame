@@ -729,6 +729,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     await storage.putObject('catalog/blobs/' + sha, Buffer.from('abc'), 'text/plain', 3);
     s3Mode = '404';
     assert.equal(await storage.headObject('catalog/blobs/' + sha), null);
+    assert.equal(await storage.getObjectStreamIfExists('catalog/blobs/' + sha), null);
     s3Mode = '412';
     assert.deepEqual(await storage.putBlobIfAbsent('catalog/blobs/' + sha, Buffer.from('abc'), 'text/plain', '*'), {
       uploaded: false,
@@ -744,6 +745,22 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     assert.equal(
       await getMetricValue('opengame_dependency_operations_total', { dep: 's3', op: 'head_object', outcome: 'ok' }),
       1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_dependency_operations_total', {
+        dep: 's3',
+        op: 'get_object_stream',
+        outcome: 'ok',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_dependency_operations_total', {
+        dep: 's3',
+        op: 'get_object_stream',
+        outcome: 'error',
+      }),
+      undefined,
     );
     assert.equal(
       await getMetricValue('opengame_dependency_operations_total', {

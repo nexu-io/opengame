@@ -19,6 +19,8 @@ resources:
   - worker-render-deployment.yaml
   - worker-metrics-services.yaml
   - worker-render-keda.yaml
+  - tracking-reconcile-cronjob.yaml
+  - tracking-label-cronjob.yaml
   - networkpolicy.yaml
 
 labels:

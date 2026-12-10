@@ -23,8 +23,14 @@ import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { exportArchiveGeneration } from '../services/export-archive.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import {
+  libraryCopyName,
+  type ExtractAssetReadJobResult,
+  type MediaIngestJobName,
+  type MediaIngestPayloadMap,
+} from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -78,6 +84,13 @@ import {
   isHardenedPublicIp,
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
+import {
+  renderImageThumbnailBuffer,
+  thumbnailContentTypeForSpec,
+  thumbnailFormatForSpec,
+  type ThumbnailFormat,
+} from '../services/image-thumbnail.ts';
+import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
 import {
   deterministicUuid,
   locationColumns,
@@ -251,11 +264,26 @@ async function enqueueDerivedMediaJobs(
     sizeBytes: number;
     probed: ProbedMediaInfo;
     projectId?: string;
+    /** A project upload whose media is also copied into the workspace library (OPEND-6773). */
+    libraryCopy?: { sourceId: string; name: string };
   },
 ): Promise<void> {
   if (!deps.queues) return;
   const queues = deps.queues;
   const tasks: Array<{ name: MediaIngestJobName; run: () => Promise<unknown> }> = [];
+  const libraryCopy = params.libraryCopy;
+  if (libraryCopy && isLibraryModality(params.probed.modality)) {
+    tasks.push({
+      name: 'library_copy',
+      run: () =>
+        queues.enqueueMediaIngest('library_copy', {
+          workspaceId: params.workspaceId,
+          sha256: params.sha256,
+          sourceId: libraryCopy.sourceId,
+          name: libraryCopy.name,
+        }),
+    });
+  }
   if (params.probed.modality === 'audio' || (params.probed.modality === 'video' && params.probed.hasAudio !== false)) {
     tasks.push({
       name: 'extract_waveform_peaks',
@@ -430,7 +458,7 @@ export interface MediaIngestDeps {
   readonly generateThumbnailBuffer?: (
     filePath: string,
     media: ProbedMediaInfo,
-    options: { width: number; height?: number; timestampSec?: number },
+    options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   ) => Promise<Buffer | null>;
   readonly runFfmpegCommand?: (
     binary: 'ffmpeg' | 'ffprobe',
@@ -661,13 +689,13 @@ export async function normalizeSdrPngFileIfApplicable(
 }
 
 /**
- * Generate a JPEG thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
+ * Generate a JPEG or WebP thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
  * extract + `sharp` resize for videos).
  */
 export async function defaultGenerateThumbnailBuffer(
   filePath: string,
   media: ProbedMediaInfo,
-  options: { width: number; height?: number; timestampSec?: number },
+  options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   runCmd: NonNullable<MediaIngestDeps['runFfmpegCommand']> = defaultRunFfmpegCommand,
 ): Promise<Buffer | null> {
   if (media.modality === 'audio') return null;
@@ -688,16 +716,11 @@ export async function defaultGenerateThumbnailBuffer(
       sourceImagePath = tempFramePath;
     }
 
-    return await sharp(sourceImagePath)
-      .rotate()
-      .resize({
-        width: options.width,
-        ...(options.height ? { height: options.height } : {}),
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toBuffer();
+    return await renderImageThumbnailBuffer(sourceImagePath, {
+      width: options.width,
+      height: options.height,
+      format: options.format,
+    });
   } finally {
     if (tempFramePath) {
       await rm(tempFramePath, { force: true }).catch(() => {});
@@ -1007,6 +1030,97 @@ export async function detectFontBinary(filePath: string, targetPath?: string): P
   return null;
 }
 
+/** The library takes image, video and audio; fonts and other project files stay in their project. */
+function isLibraryModality(modality: AssetModality): boolean {
+  return modality === 'image' || modality === 'video' || modality === 'audio';
+}
+
+/** The library version of this content a user picks in another project: an asset's current one, not in the trash. */
+async function findLibraryCopy(
+  executor: Pick<Database, 'select'>,
+  workspaceId: string,
+  sha256: string,
+): Promise<{ assetId: string; versionId: string } | undefined> {
+  const [row] = await executor
+    .select({ assetId: assetVersions.assetId, versionId: assetVersions.id })
+    .from(assetVersions)
+    .innerJoin(assets, eq(assets.currentVersionId, assetVersions.id))
+    .where(and(eq(assetVersions.workspaceId, workspaceId), eq(assetVersions.sha256, sha256), eq(assets.trashed, false)))
+    .limit(1);
+  return row;
+}
+
+/** Records a library file as an upload version, creating its asset when it is new, and makes it current. */
+async function insertLibraryVersion(
+  tx: DbExecutor,
+  input: {
+    workspaceId: string;
+    assetId: string;
+    versionId: string;
+    createAsset: boolean;
+    name: string;
+    probed: ProbedMediaInfo;
+    location: LibraryFileLocation;
+    sha256: string;
+    sizeBytes: number;
+    parentVersionId: string | null;
+    jobId: string | null;
+    requestId: string | null;
+    requestHash: string | null;
+    now: Date;
+    /** A rendered export records its source project and frozen project version (OPEND-6767). */
+    renderSource?: { projectId: string; projectVersionId: string };
+  },
+): Promise<void> {
+  if (input.createAsset) {
+    await tx.insert(assets).values(
+      asInsert(assets, {
+        id: input.assetId,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        modality: input.probed.modality,
+        trashed: false,
+        trashedAt: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      }),
+    );
+  }
+  await tx.insert(assetVersions).values(
+    asInsert(assetVersions, {
+      id: input.versionId,
+      workspaceId: input.workspaceId,
+      assetId: input.assetId,
+      source: input.renderSource ? 'render' : 'upload',
+      ...(input.renderSource
+        ? {
+            sourceProjectId: input.renderSource.projectId,
+            sourceProjectVersionId: input.renderSource.projectVersionId,
+          }
+        : {}),
+      filename: `media.${input.probed.extension}`,
+      ...locationColumns(input.location),
+      displayName: input.name,
+      sha256: input.sha256,
+      sizeBytes: input.sizeBytes,
+      mimeType: input.probed.mimeType,
+      width: input.probed.width ?? null,
+      height: input.probed.height ?? null,
+      durationSec: input.probed.durationSec ?? null,
+      references: [],
+      parentVersionId: input.parentVersionId,
+      jobId: input.jobId,
+      requestId: input.requestId,
+      requestHash: input.requestHash,
+      createdAt: input.now,
+    }),
+  );
+  await tx
+    .update(assets)
+    .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
+    .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+}
+
 async function promoteFileToLibraryOrProject(
   deps: MediaIngestDeps,
   params: {
@@ -1027,6 +1141,10 @@ async function promoteFileToLibraryOrProject(
     sourceSha256?: string;
     sourceStagingKey?: string;
     ingestSource?: 'mcp_upload' | 'mcp_url' | 'web_upload';
+    /** A library save of a cloud export: the version is a `render` version of this project version. */
+    renderSource?: { projectId: string; projectVersionId: string };
+    /** Seeds the library asset and version IDs instead of the job ID, for a job that saves more than once. */
+    libraryIdSeed?: string;
   },
 ): Promise<{
   assetId?: string;
@@ -1137,8 +1255,9 @@ async function promoteFileToLibraryOrProject(
   // The asset and version IDs are fixed before the write so a retried job writes the same Shelf file once.
   const toLibrary = params.purpose === 'library_asset';
   let libraryLocation: LibraryFileLocation | undefined;
-  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${params.jobId}:asset`) : undefined;
-  const libraryVersionId = toLibrary ? deterministicUuid(`${params.jobId}:version`) : undefined;
+  const libraryIdSeed = params.libraryIdSeed ?? params.jobId;
+  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${libraryIdSeed}:asset`) : undefined;
+  const libraryVersionId = toLibrary ? deterministicUuid(`${libraryIdSeed}:version`) : undefined;
   if (toLibrary) {
     if (!probed) {
       throw new CloudError('INVALID_ARGUMENT', 'Library assets must be image, video, or audio media', {
@@ -1490,6 +1609,7 @@ async function promoteFileToLibraryOrProject(
         committedProjectRevision = nextRevision;
         committedProjectVersionId = projectVersionId;
         committedProjectVersionNumber = nextVersionNumber;
+
       } else {
         // Library asset creation or new version append; the file is already in Shelf, so no CAS reference.
         if (!probed || !libraryLocation || !libraryAssetId || !libraryVersionId) {
@@ -1532,55 +1652,28 @@ async function promoteFileToLibraryOrProject(
               });
             }
           }
-        } else {
-          assetId = libraryAssetId;
-          await tx.insert(assets).values(
-            asInsert(assets, {
-              id: assetId,
-              workspaceId: params.workspaceId,
-              name: params.name,
-              modality: probed.modality,
-              trashed: false,
-              trashedAt: null,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
         }
 
-        const versionId = libraryVersionId;
-        const filename = `media.${probed.extension}`;
-        await tx.insert(assetVersions).values(
-          asInsert(assetVersions, {
-            id: versionId,
-            workspaceId: params.workspaceId,
-            assetId,
-            source: 'upload',
-            filename,
-            ...locationColumns(libraryLocation),
-            displayName: params.name,
-            sha256,
-            sizeBytes,
-            mimeType: probed.mimeType,
-            width: probed.width ?? null,
-            height: probed.height ?? null,
-            durationSec: probed.durationSec ?? null,
-            references: [],
-            parentVersionId: params.parentVersionId ?? null,
-            jobId: params.jobId,
-            requestId: params.requestId ?? null,
-            requestHash,
-            createdAt: now,
-          }),
-        );
+        await insertLibraryVersion(tx, {
+          workspaceId: params.workspaceId,
+          assetId: assetId ?? libraryAssetId,
+          versionId: libraryVersionId,
+          createAsset: !assetId,
+          name: params.name,
+          probed,
+          location: libraryLocation,
+          sha256,
+          sizeBytes,
+          parentVersionId: params.parentVersionId ?? null,
+          jobId: params.jobId,
+          requestId: params.requestId ?? null,
+          requestHash,
+          now,
+          ...(params.renderSource ? { renderSource: params.renderSource } : {}),
+        });
 
-        await tx
-          .update(assets)
-          .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
-          .where(and(eq(assets.id, assetId), eq(assets.workspaceId, params.workspaceId)));
-
-        createdAssetId = assetId;
-        createdVersionId = versionId;
+        createdAssetId = assetId ?? libraryAssetId;
+        createdVersionId = libraryVersionId;
       }
 
       const resultPayload = {
@@ -1704,6 +1797,14 @@ async function promoteFileToLibraryOrProject(
       sizeBytes,
       probed,
       projectId: params.targetProjectId,
+      ...(params.purpose === 'project_asset' && committed.projectPath
+        ? {
+            libraryCopy: {
+              sourceId: params.jobId,
+              name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
+            },
+          }
+        : {}),
     });
   }
 
@@ -1900,6 +2001,139 @@ export async function handleUploadCommitJob(
           ]
         : []),
     ]);
+    throw error;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Save a finished cloud export to the asset library (OPEND-6767): read the rendered file from the export's S3 key and
+ * commit it as a `render` version of the frozen project version it was rendered from. The asset and version IDs derive
+ * from the archive job, which derives from the export job, so a retry or a repeated request saves one version.
+ */
+export async function handleExportArchiveJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['export_archive'],
+): Promise<Record<string, unknown>> {
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
+  try {
+    const [archiveJob] = await deps.db
+      .select({ state: jobs.state, resultJson: jobs.resultJson, inputPayload: jobs.inputPayload })
+      .from(jobs)
+      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)))
+      .limit(1);
+    if (!archiveJob) {
+      throw new CloudError('NOT_FOUND', `Export archive job ${payload.jobId} not found`, { status: 404 });
+    }
+    if (archiveJob.state === 'completed' && archiveJob.resultJson) return archiveJob.resultJson;
+    const generation = exportArchiveGeneration(archiveJob.inputPayload);
+
+    const [exportJob] = await deps.db
+      .select({
+        projectId: jobs.projectId,
+        versionId: jobs.versionId,
+        state: jobs.state,
+        resultJson: jobs.resultJson,
+        deletedAt: jobs.deletedAt,
+      })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.id, payload.exportJobId),
+          eq(jobs.workspaceId, payload.workspaceId),
+          eq(jobs.kind, 'export_render'),
+        ),
+      )
+      .limit(1);
+    const result = (exportJob?.resultJson ?? {}) as Record<string, unknown>;
+    const s3Key = typeof result.s3Key === 'string' ? result.s3Key : null;
+    if (!exportJob || exportJob.deletedAt || exportJob.state !== 'completed' || !s3Key) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'Only a completed export can be saved to the library', { status: 404 });
+    }
+    if (!exportJob.projectId || !exportJob.versionId) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'The export no longer records its project version', { status: 404 });
+    }
+    if (typeof result.bytes === 'number' && result.bytes > MAX_ASSET_BYTES) {
+      throw new CloudError('ASSET_TOO_LARGE', `The video exceeds the ${MAX_ASSET_BYTES}-byte asset library limit`, {
+        status: 413,
+      });
+    }
+    assertTenantScopedKey(payload.workspaceId, s3Key);
+
+    const now = new Date();
+    await deps.db
+      .update(jobs)
+      .set(
+        asUpdate(jobs, {
+          state: 'running',
+          stage: 'export_archive',
+          progress: 20,
+          workerId: deps.workerId,
+          startedAt: now,
+          updatedAt: now,
+        }),
+      )
+      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
+
+    await mkdir(workDir, { recursive: true, mode: 0o700 });
+    const filePath = path.join(workDir, 'export.bin');
+    const streamed = await streamS3ObjectToFile(deps.storage, s3Key, filePath, MAX_ASSET_BYTES).catch((error: unknown) => {
+      // The streamed check is the limit that holds when the export records no size or an understated one; record it
+      // under the same code as the pre-check so Studio does not offer a retry for a permanent failure.
+      if (isCloudError(error) && error.status === 413) {
+        throw new CloudError('ASSET_TOO_LARGE', `The video exceeds the ${MAX_ASSET_BYTES}-byte asset library limit`, {
+          status: 413,
+          cause: error,
+        });
+      }
+      throw error;
+    });
+    if (typeof result.sha256 === 'string' && result.sha256 !== streamed.sha256) {
+      throw new CloudError('STORAGE_ERROR', 'The exported file does not match its recorded SHA-256');
+    }
+
+    const outputName = typeof result.outputName === 'string' ? result.outputName : 'export';
+    const name = (path.parse(outputName).name || outputName).slice(0, 200);
+    return await promoteFileToLibraryOrProject(deps, {
+      jobId: payload.jobId,
+      workspaceId: payload.workspaceId,
+      filePath,
+      name,
+      purpose: 'library_asset',
+      sourceSha256: streamed.sha256,
+      renderSource: { projectId: exportJob.projectId, projectVersionId: exportJob.versionId },
+      // A save after the earlier saved version was deleted writes a new asset and version.
+      ...(generation > 0 ? { libraryIdSeed: `${payload.jobId}:${generation}` } : {}),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Saving the export to the library failed';
+    const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
+    const now = new Date();
+    try {
+      await deps.db
+        .update(jobs)
+        .set(
+          asUpdate(jobs, {
+            state: 'failed',
+            stage: 'failed',
+            failureStage: 'export_archive',
+            errorCode,
+            errorMessage: message,
+            terminalAt: now,
+            updatedAt: now,
+          }),
+        )
+        .where(
+          and(
+            eq(jobs.id, payload.jobId),
+            eq(jobs.workspaceId, payload.workspaceId),
+            sql`${jobs.state} <> 'completed'`,
+          ),
+        );
+    } catch {
+      // Keep the original error; the queue retry or a later save request records the failure again.
+    }
     throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -2123,7 +2357,7 @@ export async function handleImageThumbnailJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
 
   try {
@@ -2137,17 +2371,20 @@ export async function handleImageThumbnailJob(
     }
 
     const media = await probe(localFile);
+    const format = thumbnailFormatForSpec(payload.spec);
+    const contentType = thumbnailContentTypeForSpec(payload.spec);
     const buffer = await thumbFn(localFile, media, {
       width: payload.width,
       height: payload.height,
       timestampSec: payload.timestampSec,
+      format,
     });
     if (!buffer || buffer.byteLength === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Could not generate thumbnail for this media asset', { status: 400 });
     }
 
     const destKey = thumbnailKey(payload.workspaceId, payload.sha256, payload.spec);
-    await deps.storage.putObject(destKey, buffer, 'image/jpeg', buffer.byteLength);
+    await deps.storage.putObject(destKey, buffer, contentType, buffer.byteLength);
     if (payload.blobScope === 'workspace' && payload.spec === 'w320') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
         thumbnailReady: true,
@@ -3527,7 +3764,7 @@ export async function handleShelfIndexJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -3559,6 +3796,15 @@ export async function handleShelfIndexJob(
       if (!(await deps.storage.headObject(thumbKey))) {
         const thumb = await thumbFn(localFile, probed, { width: 320 }).catch(() => null);
         if (thumb && thumb.byteLength > 0) await deps.storage.putObject(thumbKey, thumb, 'image/jpeg', thumb.byteLength);
+      }
+      if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
+        const galleryThumbKey = thumbnailKey(payload.workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC);
+        if (!(await deps.storage.headObject(galleryThumbKey))) {
+          const galleryThumb = await thumbFn(localFile, probed, { width: 640, format: 'webp' }).catch(() => null);
+          if (galleryThumb && galleryThumb.byteLength > 0) {
+            await deps.storage.putObject(galleryThumbKey, galleryThumb, 'image/webp', galleryThumb.byteLength);
+          }
+        }
       }
     }
 
@@ -3649,6 +3895,104 @@ export async function handleLibraryMoveJob(
   return { status: result.status };
 }
 
+export type LibraryCopyResult =
+  | { status: 'copied' | 'reused'; assetId: string; versionId: string }
+  | { status: 'skipped'; reason: 'no_library' | 'not_media' };
+
+/**
+ * `library_copy` (OPEND-6773): copy media a project upload committed into the workspace library, so other projects
+ * can reuse it. Queued after the project commit, so the upload never waits for or fails on Shelf; the queue retries a
+ * failed copy. Content the library already has is reused, and uploads of the same content add one asset between them.
+ */
+export async function handleLibraryCopyJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['library_copy'],
+): Promise<LibraryCopyResult> {
+  const library = deps.library;
+  if (!library) {
+    deps.logger.warn('Project upload not copied to the library: Shelf is not configured for this worker', {
+      workspaceId: payload.workspaceId,
+      sourceId: payload.sourceId,
+    });
+    return { status: 'skipped', reason: 'no_library' };
+  }
+  const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256);
+  if (existing) return { status: 'reused', ...existing };
+
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
+  const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
+  const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
+  try {
+    await mkdir(workDir, { recursive: true, mode: 0o700 });
+    const localFile = path.join(workDir, 'source.bin');
+    const streamed = await streamS3ObjectToFile(
+      deps.storage,
+      workspaceBlobKey(payload.workspaceId, payload.sha256),
+      localFile,
+      MAX_ASSET_BYTES,
+    );
+    if (streamed.sha256 !== payload.sha256) {
+      throw new CloudError('STORAGE_ERROR', 'The S3 blob of this project file does not match its SHA-256', { status: 500 });
+    }
+    let probed: ProbedMediaInfo;
+    try {
+      probed = await probe(localFile);
+    } catch {
+      return { status: 'skipped', reason: 'not_media' };
+    }
+    if (!isLibraryModality(probed.modality)) return { status: 'skipped', reason: 'not_media' };
+
+    const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
+    const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
+    // Like a library upload, Shelf takes the whole file in one request.
+    const location = await library.put({
+      workspaceId: payload.workspaceId,
+      assetId,
+      versionId,
+      filename: `media.${probed.extension}`,
+      body: await readFile(localFile),
+      contentType: probed.mimeType,
+    });
+    // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
+    // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
+    const outcome = await deps.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
+      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
+      if (same) return { status: 'reused' as const, ...same };
+      await insertLibraryVersion(tx, {
+        workspaceId: payload.workspaceId,
+        assetId,
+        versionId,
+        createAsset: true,
+        name: payload.name,
+        probed,
+        location,
+        sha256: payload.sha256,
+        sizeBytes: streamed.bytes,
+        parentVersionId: null,
+        jobId: null,
+        requestId: null,
+        requestHash: null,
+        now: new Date(),
+      });
+      return { status: 'copied' as const, assetId, versionId };
+    });
+    // Another upload of the same content recorded its copy first; a retry of this job finds its own.
+    if (outcome.versionId !== versionId) {
+      await library.remove(payload.workspaceId, location, versionId).catch((error: unknown) => {
+        deps.logger.warn('Unrecorded library copy left in Shelf', {
+          workspaceId: payload.workspaceId,
+          versionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    return outcome;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function processMediaIngestJob<K extends MediaIngestJobName>(
   deps: MediaIngestDeps,
   name: K,
@@ -3667,6 +4011,10 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleShelfIndexJob(deps, payload as MediaIngestPayloadMap['shelf_index']);
     case 'library_move':
       return handleLibraryMoveJob(deps, payload as MediaIngestPayloadMap['library_move']);
+    case 'export_archive':
+      return handleExportArchiveJob(deps, payload as MediaIngestPayloadMap['export_archive']);
+    case 'library_copy':
+      return handleLibraryCopyJob(deps, payload as MediaIngestPayloadMap['library_copy']);
     case 'generate_video_sprite':
       return handleGenerateVideoSpriteJob(deps, payload as MediaIngestPayloadMap['generate_video_sprite']);
     case 'extract_waveform_peaks':

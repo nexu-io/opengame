@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
-import { assertWorkspaceWritable, hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { CatalogTemplateKind } from '../db/schema/blobs-assets.ts';
 import type { Logger } from '../infra/logger.ts';
@@ -49,6 +49,7 @@ const cloneBodySchema = z
     workspaceId: z.string().optional(),
     expectedRevision: z.string().optional(),
     expectedProjectId: z.string().optional(),
+    refShareId: z.string().max(128).optional(),
   })
   .strict();
 
@@ -460,9 +461,16 @@ export function createCatalogRoutes(deps: CatalogRoutesDeps): Hono<CatalogRouteE
           : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
             ? 'external_client'
             : 'user';
-      const clientApp = caller === 'external_client' ? normalizeClientApp(auth.clientId).clientApp : undefined;
+      const clientApp =
+        caller === 'external_client'
+          ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+          : undefined;
       const accountId = auth.appUserId ?? auth.userId;
       const templateId = sanitizeV2EntityId(c.req.param('id'));
+      const refShareId =
+        typeof body.refShareId === 'string'
+          ? sanitizeV2EntityId(body.refShareId.trim() || undefined)
+          : undefined;
       const createMode = templateId ? 'template' : 'blank';
 
       void deps.workUsableMilestones
@@ -492,6 +500,7 @@ export function createCatalogRoutes(deps: CatalogRoutesDeps): Hono<CatalogRouteE
           work_id: cloned.projectId,
           create_mode: createMode,
           ...(createMode === 'template' && templateId ? { template_id: templateId } : {}),
+          ...(refShareId ? { ref_share_id: refShareId } : {}),
           ...(cloned.sessionId ? { chat_id: cloned.sessionId } : {}),
           caller,
           ...(clientApp ? { client_app: clientApp } : {}),

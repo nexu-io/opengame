@@ -1,7 +1,7 @@
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
-import { currentReturnToPath } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, currentReturnToPath } from './authRecoveryStore';
 import type { EntryAttribution } from './entitlementAttribution';
 import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
@@ -44,7 +44,8 @@ export function buildLoginUrl(
   return `/auth/login?${params.toString()}`;
 }
 
-export async function startAccountLogin(attribution: EntryAttribution): Promise<AccountSummary | undefined> {
+export async function startAccountLogin(attribution: EntryAttribution & { workType?: string }): Promise<AccountSummary | undefined> {
+  if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);

@@ -158,6 +158,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
         NODE_ENV: 'production',
         WORKER_ROLE: 'api',
         APP_PUBLIC_ORIGIN: `https://${trackingEnv}.opengame.example.test`,
+        PREVIEW_PUBLIC_ORIGIN: `https://preview-${trackingEnv}.opengame.example.test`,
         AUTH_MODE: 'dev',
         ALLOW_INSECURE_DEV_AUTH: 'true',
         PAT_AUTH_ENABLED: 'true',
@@ -169,6 +170,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
         REDIS_URL: 'redis://127.0.0.1:6379',
       });
       assert.equal(nonProdCloud.APP_DEPLOYMENT_MODE, 'cloud', trackingEnv);
+      assert.equal(nonProdCloud.STUDIO_CSP_ENFORCE, trackingEnv === 'test', trackingEnv);
       assert.equal(nonProdCloud.AUTH_MODE, 'dev', trackingEnv);
       assert.equal(nonProdCloud.ALLOW_INSECURE_DEV_AUTH, true, trackingEnv);
       assert.equal(nonProdCloud.PAT_AUTH_ENABLED, true, trackingEnv);
@@ -245,6 +247,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
         APP_DEPLOYMENT_MODE: 'cloud',
         WORKER_ROLE: 'api',
         APP_PUBLIC_ORIGIN: 'https://opengame.example.test',
+        PREVIEW_PUBLIC_ORIGIN: 'https://preview.opengame.example.test',
         AUTH_MODE: 'oidc',
         OIDC_ISSUER: 'https://idp.example.test',
         OIDC_CLIENT_ID: 'opengame-cloud',
@@ -335,6 +338,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
         }),
       );
       assert.equal(parsed.APP_DEPLOYMENT_MODE, 'cloud', context);
+      assert.equal(parsed.STUDIO_CSP_ENFORCE, baseOverrides.APP_TRACKING_ENV === 'test' && parsed.NODE_ENV !== 'test', context);
       assert.equal(parsed.AUTH_MODE, 'dev', context);
       assert.equal(parsed.ALLOW_INSECURE_DEV_AUTH, true, context);
       assert.equal(parsed.PAT_AUTH_ENABLED, true, context);

@@ -12,12 +12,13 @@ import {
   normalizeWorkType,
   normalizeWorkspaceType,
 } from '../../tracking/v2/contract.ts';
-import type {
-  V2AttachmentKind,
-  V2BillingRoute,
-  V2Caller,
-  V2ExportFormat,
-  V2Modality,
+import {
+  V2_EXPORT_FORMATS,
+  type V2AttachmentKind,
+  type V2BillingRoute,
+  type V2Caller,
+  type V2ExportFormat,
+  type V2Modality,
 } from '../../tracking/v2/enums.ts';
 
 export const DEFAULT_TURN_LOST_TIMEOUT_MS = 90 * 60_000;
@@ -92,19 +93,7 @@ function normalizeBillingRoute(raw: string | undefined): V2BillingRoute {
 }
 
 function normalizeExportFormat(raw: string | undefined): V2ExportFormat {
-  const allowed: readonly V2ExportFormat[] = [
-    'mp4',
-    'webm',
-    'gif',
-    'pptx',
-    'pdf',
-    'png',
-    'html_bundle',
-    'wechat_package',
-    'playable_ad',
-    'source_zip',
-  ];
-  return raw && (allowed as readonly string[]).includes(raw) ? (raw as V2ExportFormat) : 'mp4';
+  return raw && (V2_EXPORT_FORMATS as readonly string[]).includes(raw) ? (raw as V2ExportFormat) : 'mp4';
 }
 
 /**

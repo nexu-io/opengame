@@ -19,12 +19,15 @@ export type LibraryIndexInput = {
 
 export type LibraryIndexer = (input: LibraryIndexInput) => Promise<unknown>;
 
-/** A library version's file in Shelf; reads are pinned to `revision`. */
+/**
+ * A library version's file in Shelf; reads are pinned to `revision`, or to the latest one when Shelf pruned it and the
+ * file there still has `etag` (`readRecordedShelfFile`).
+ */
 export type LibraryVersionFile = {
   filename: string;
   mimeType: string;
   sizeBytes: number;
-  shelf: { projectId: string; path: string; revision: string };
+  shelf: { projectId: string; path: string; revision: string; etag?: string };
 };
 
 export type LibraryAccess = {

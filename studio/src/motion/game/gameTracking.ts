@@ -20,6 +20,7 @@ function toV2FilterCategory(raw?: string): V2FilterCategory | undefined {
 function mapLegacyGameClickToV2Element(element: string): V2Element | null {
   switch (element) {
     case 'like_game':
+    case 'dislike_game':
     case 'like_post':
     case 'react_post':
       return 'like';
@@ -30,7 +31,11 @@ function mapLegacyGameClickToV2Element(element: string): V2Element | null {
     case 'remix_again':
       return 'remix';
     case 'open_game':
+    case 'open_trailer_project':
+    case 'open_game_studio':
       return 'open';
+    case 'view_all_games':
+      return 'view_all';
     case 'play':
     case 'play_game':
     case 'play_new_version':
@@ -39,6 +44,7 @@ function mapLegacyGameClickToV2Element(element: string): V2Element | null {
     case 'filter_option':
     case 'collection_tab':
     case 'category_select':
+    case 'game_option':
       return 'filter';
     case 'sort_option':
       return 'sort';
@@ -51,6 +57,18 @@ function mapLegacyGameClickToV2Element(element: string): V2Element | null {
       return 'copy_link';
     case 'try_prompt':
       return 'create';
+    case 'submit_game':
+      return 'submit_game';
+    case 'create_trailer':
+    case 'regenerate_trailer':
+      return 'create_trailer';
+    case 'fullscreen_game':
+    case 'fullscreen_toggle':
+      return 'fullscreen_toggle';
+    case 'reload_game':
+      return 'preview_refresh';
+    case 'game_tab':
+      return 'nav_item';
     case 'copy_instruction':
     case 'surprise_me':
     case 'continue_in_agent':
@@ -137,12 +155,15 @@ export function reportGameClick(area: GameArea, element: Click['element'] | 'pla
   const v2Element = mapLegacyGameClickToV2Element(element);
   if (v2Element) {
     const optionValue =
-      v2Element === 'like' && typeof extra.selected === 'boolean'
-        ? (extra.selected ? 'like_add' : 'like_remove')
-        : v2Element === 'favorite' && typeof extra.selected === 'boolean'
-          ? (extra.selected ? 'favorite_add' : 'favorite_remove')
-          : [extra.filter_value, extra.collection_id, extra.hub_id, extra.leaderboard_id]
-              .map(sanitizeSnakeEnum).find(Boolean);
+      element === 'dislike_game' && typeof extra.selected === 'boolean'
+        ? (extra.selected ? 'dislike_add' : 'dislike_remove')
+        : v2Element === 'like' && typeof extra.selected === 'boolean'
+          ? (extra.selected ? 'like_add' : 'like_remove')
+          : v2Element === 'favorite' && typeof extra.selected === 'boolean'
+            ? (extra.selected ? 'favorite_add' : 'favorite_remove')
+            : [extra.filter_value, extra.collection_id, extra.hub_id, extra.leaderboard_id, extra.game_view, extra.game_option_kind]
+                .map(sanitizeSnakeEnum).find(Boolean)
+              ?? (element === 'regenerate_trailer' ? 'regenerate' : undefined);
     trackV2ElementClicked(
       gameElementProps(v2ClickAreas[area], v2Element, game, optionValue, extra.position),
       v2GameContext,
@@ -178,6 +199,10 @@ export function reportGameCollectionBannerView(collectionId: string) {
     ...slugField('collection_id', collectionId),
     ...slugField('hub_id', collectionId),
   });
+  trackV2ElementViewed(
+    gameElementProps('game_gallery', 'banner'),
+    { ...v2GameContext, viewKey: sanitizeSnakeEnum(collectionId) },
+  );
 }
 
 export type GameBrief = { genre: string | null; style: string | null; setting: string | null; orientation: 'landscape' | 'portrait'; multiplayer: boolean; playableAd: boolean; hasPrompt: boolean };
@@ -221,6 +246,10 @@ export function reportGamePreviewRefresh(
   rememberGameTemplate(game);
   const id = fallbackGameId && gameId.test(fallbackGameId) ? { game_id: fallbackGameId } : {};
   send('game_action_result', { ...studio, action, outcome: 'success', ...(game ? gameFields(game) : id) });
+  trackV2ElementClicked(
+    gameElementProps('game_detail', 'preview_refresh', game ?? fallbackGameId, action),
+    v2GameContext,
+  );
 }
 
 export function reportGameDetailShown(game: GameCard) {
@@ -236,6 +265,19 @@ export function reportGameHandoffShown(game: GameCard) {
 
 export function reportGameAssetClick(element: Extract<Click['element'], 'open_game' | 'view_all_games' | 'open_game_studio'>, game?: GameCard | null) {
   send('ui_click', { page_name: 'assets', area: 'assets_library', element, ...(game ? gameFields(game) : {}) });
+  const v2Element: V2Element = element === 'open_game' ? 'open' : element === 'view_all_games' ? 'view_all' : 'nav_item';
+  const workId = game && gameId.test(game.id) ? sanitizeV2EntityId(game.id) : undefined;
+  trackV2ElementClicked(
+    {
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: v2Element,
+      ...(workId ? { work_id: workId } : {}),
+      ...(element === 'open_game_studio' ? { nav_target: 'studio' } : {}),
+    },
+    v2GameContext,
+  );
 }
 
 /** Wait after the last keystroke before recording an implicit market search. */
@@ -366,11 +408,19 @@ type CommunityItem = { id: string; type: NonNullable<Click['news_type']>; source
  * and how many of them arrived since this browser last opened the tab (0 on a first visit). */
 export function reportCommunityShown(itemCount: number, newCount: number) {
   send('surface_view', { ...studio, area: 'game_community', element: 'library', news_item_count: itemCount, news_new_count: newCount });
+  trackV2ElementViewed(
+    { ...gameElementProps('game_community', 'community_post'), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A Community filter changed. `filter_value` is `<kind>-<value>` from fixed lists (for example `type-earnings`, `region-cn`). */
 export function reportCommunityFilter(kind: 'type' | 'platform' | 'region' | 'scope' | 'topic' | 'board' | 'range', value: string) {
   send('ui_click', { ...studio, area: 'game_community', element: 'filter_option', ...slugField('filter_value', `${kind}-${value}`) });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'filter', null, `${kind}_${value}`), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** The original post of a Community item was opened; `position` is its 1-based place in the filtered feed. */
@@ -379,6 +429,10 @@ export function reportCommunitySourceClick(item: CommunityItem, position: number
     ...studio, area: 'game_community', element: 'open_news_source', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'open_news_source', null, item.sourceType, position), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** "Make one like this" on a Community item seeded the composer. Only the item id and its kind are sent, never the prompt. */
@@ -387,21 +441,37 @@ export function reportCommunityCreateClick(item: CommunityItem, position: number
     ...studio, area: 'game_community', element: 'try_prompt', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'create', null, item.type, position), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** The next page of the Community feed was requested. */
 export function reportCommunityShowMore() {
   send('ui_click', { ...studio, area: 'game_community', element: 'load_more' });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'load_more'), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A hot topic was picked from the ranked list; `position` is its 1-based rank. The topic is a fixed catalogue slug. */
 export function reportCommunityTopicClick(topicId: string, position: number) {
   send('ui_click', { ...studio, area: 'game_community', element: 'open_news_topic', position, ...slugField('filter_value', topicId) });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'community_topic', null, topicId, position), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A community was followed (`selected: true`) or unfollowed. The community is a game platform id from a fixed list. */
 export function reportCommunityFollow(communityId: string, followed: boolean) {
   send('ui_click', { ...studio, area: 'game_community', element: 'follow_community', selected: followed, ...slugField('filter_value', communityId) });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'follow_creator', null, `${communityId}_${followed ? 'on' : 'off'}`), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A post was liked (`selected: true`) or unliked on OpenGame. Only the item id and its kind are sent. */
@@ -410,6 +480,10 @@ export function reportCommunityLike(item: CommunityItem, position: number, liked
     ...studio, area: 'game_community', element: 'like_post', position, selected: liked,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'like', null, liked ? 'like_add' : 'like_remove', position), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A post was opened inside the Community tab; `position` is its 1-based place in the list it was opened from. */
@@ -418,6 +492,10 @@ export function reportCommunityPostOpen(item: CommunityItem, position: number) {
     ...studio, area: 'game_community', element: 'open_post', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'community_post', null, item.type, position), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** An emoji reaction was added (`selected: true`) or removed on a post. The reaction is an id from a fixed list. */
@@ -426,6 +504,10 @@ export function reportCommunityReaction(item: CommunityItem, reaction: string, o
     ...studio, area: 'game_community', element: 'react_post', selected: on,
     ...slugField('news_item_id', item.id), news_type: item.type, ...slugField('filter_value', reaction),
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'react_post', null, `${reaction}_${on ? 'on' : 'off'}`), scene: 'community' },
+    v2GameContext,
+  );
 }
 
 /** A game suggested beside a post was opened to play; `position` is its 1-based place in the suggestions. */
@@ -434,4 +516,8 @@ export function reportCommunityRelatedGame(item: CommunityItem, game: GameCard, 
     ...studio, area: 'game_community', element: 'open_game', position, ...gameFields(game),
     ...slugField('news_item_id', item.id), news_type: item.type,
   });
+  trackV2ElementClicked(
+    { ...gameElementProps('game_community', 'open', game, item.type, position), scene: 'community' },
+    v2GameContext,
+  );
 }

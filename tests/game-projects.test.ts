@@ -1229,6 +1229,7 @@ function sharedTrailerStores(){
     read:async gameId=>trailers.get(gameId)??null,
     begin:async(gameId,trailer)=>{const current=trailers.get(gameId);if(current&&['recording','composing','rendering'].includes(current.status)&&alive.has(current.runId))return current;trailers.set(gameId,trailer);return trailer;},
     save:async(gameId,trailer)=>{trailers.set(gameId,trailer);},
+    replace:async(gameId,expected,next)=>{const current=trailers.get(gameId);if(current?.runId!==expected.runId||current.updatedAt!==expected.updatedAt)return false;trailers.set(gameId,next);return true;},
     ownerAlive:async(_gameId,trailer)=>alive.has(trailer.runId),
     keepAlive:(_gameId,runId)=>{alive.add(runId);return()=>alive.delete(runId);},
     remove:async gameId=>{trailers.delete(gameId);},
@@ -1240,6 +1241,25 @@ function sharedTrailerStores(){
   };
   return {trailers,media,alive,trailerStore,mediaStore};
 }
+
+test('with a trailer runner, the run is handed off instead of recorded here, and status reads move it on (OPEND-6533)',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const started:Array<{gameId:string;publicId:string;mode:string;files:string[]}>=[],advanced:string[]=[];let failStart=false;
+  service.setTrailerRunner({
+    start:async run=>{if(failStart)throw Error('queue down');started.push({gameId:run.gameId,publicId:run.publicId,mode:run.mode,files:(await readdir(run.gameDir)).sort()});},
+    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1',claimedAt:new Date().toISOString(),retrying:{step:'rendering',since:new Date().toISOString()}};await shared.trailerStore.save(gameId,next);return next;},
+  });
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  const start=await service.startTrailer(game.id,{mode:'playable_fail_close'});
+  assert.equal(start.status,'recording');assert.deepEqual(service.stages,[],'nothing is recorded in this process');
+  assert.equal(started.length,1);assert.equal(started[0].mode,'playable_fail_close');assert(started[0].files.includes('game.json'),'the runner gets the game folder');
+  const status=await service.trailer(game.id);assert.equal(status.status,'rendering');assert.deepEqual(advanced,['recording']);
+  for(const field of ['exportJobId','claimedAt','retrying'])assert.equal((status as any)[field],undefined,`${field} stays private`);assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
+  // A run the runner could not take fails at once, with the reason.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,status:'failed'});failStart=true;
+  const failed=await service.startTrailer(game.id);assert.equal(failed.status,'failed');assert.match(failed.error!,/^Recording failed: queue down/);
+}));
 
 test('cloud trailers are recorded in the trailer store and their files kept in the media store, so another server serves them',()=>fixture(async(_,workspace)=>{
   const shared=sharedTrailerStores();
@@ -1310,6 +1330,57 @@ test('a Shelf-bound game records a trailer on a server whose disk never held its
   await writeFile(path.join(dir,'stale.js'),'fetch("https://tracker.invalid/collect")');
   await service.startTrailer(game.id);job=await waitTrailer(service,game.id);
   assert.equal(job.status,'ready',job.error);
+}));
+
+test('a Shelf-bound game is validated against a Shelf revision and becomes ready only when that revision passes (OPEND-6782)',()=>fixture(async(_,workspace)=>{
+  const projectId='validate-shelf-project';
+  const service=new GameProjects(workspace,path.join(workspace,'templates'),legacyKits);
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const {game}=await service.create({...brief,requestId:'validate-shelf'});
+  assert.equal(game.status,'draft');
+  // Each revision holds the files of the same brief built on a local disk, edited so it is no longer the starter kit.
+  const plain=new GameProjects(path.join(workspace,'plain'),path.join(workspace,'templates'),legacyKits);
+  const local=path.join(plain.root,(await plain.create(brief)).game.id);
+  const starter=new Map<string,Buffer>();
+  for(const relative of (await readdir(local,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.relative(local,path.join(entry.parentPath,entry.name)).split(path.sep).join('/')))
+    if(relative!=='game.json'&&!relative.startsWith('.'))starter.set(relative,await readFile(path.join(local,relative)));
+  const entry=starter.get('index.html')!.toString();
+  const revisions=new Map<string,Map<string,Buffer>>([
+    ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
+    ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
+    ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
+    ['case-clash',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- clash --></html>'))],['INDEX.html',Buffer.from(entry)]])],
+  ]);
+  let latest='broken',readFails=false;
+  const reads:(string|undefined)[]=[];
+  service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    if(readFails)throw Object.assign(new Error('Shelf is unavailable'),{status:503});
+    const bytes=revisions.get(revision!)?.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
+    async(id,revision)=>{assert.equal(id,projectId);const name=revision??latest;
+      return {revision:name,files:[...revisions.get(name)!].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
+  // The server folder holds only the game's metadata, so its files are read from the revision.
+  assert.deepEqual((await readdir(path.join(service.root,game.id))).filter(name=>!name.startsWith('.')),['game.json']);
+  assert.equal((await service.validate(game.id,{revision:'passing'})).passed,true);
+  assert(reads.length>0&&reads.every(revision=>revision==='passing'),'every file is read at the requested revision');
+  assert.equal((await service.validate(game.id)).passed,false,'without a revision the latest one is validated');
+  // A delivery of failing files leaves the game unready; one that passes makes it ready.
+  await service.recordShelfDelivery(game.id,'digest-broken',true,'broken');
+  assert.equal((await service.get(game.id)).status,'draft');
+  assert.equal((await service.promoteIfValid(game.id,'broken')).status,'draft');
+  // Files that cannot be read are not failing files: the error reaches the caller so it can check them again.
+  readFails=true;
+  await assert.rejects(service.promoteIfValid(game.id,'passing'),{status:503});
+  assert.equal((await service.get(game.id)).status,'draft');
+  readFails=false;
+  // Files Shelf holds in a form a game cannot use fail the check instead of looking unreadable, so nothing retries them.
+  assert.equal((await service.promoteIfValid(game.id,'case-clash')).status,'draft');
+  // Files without an entry replace the delivered revision: it is not validated in their place.
+  await service.recordShelfDelivery(game.id,'digest-no-entry',false,'no-entry');
+  assert.equal((await service.get(game.id)).deliveredShelfRevision,undefined);
+  // Only the revision that was delivered last becomes ready.
+  await service.recordShelfDelivery(game.id,'digest-passing',true,'passing');
+  assert.equal((await service.promoteIfValid(game.id,'earlier')).status,'draft','a passing revision older than the delivery is not promoted');
+  assert.equal((await service.promoteIfValid(game.id,'passing')).status,'ready');
 }));
 
 test('a revision copy that fails to read a file leaves nothing behind and stops reading (OPEND-6399)',async()=>{
@@ -1553,7 +1624,19 @@ test('both bundled starter logic modules simulate and inert determinism examples
     const run=await service.simulate(game.id,{players:1,scripts:'idle',maxTicks:3});assert.equal(run.result.tick,3);
   }
   new GameRuntime(starterLogic+'\n// Math.random Date.now require import\nconst examples=["Math.random()",`Date.now()`,/require/];','examples');
-  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require/);
+  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require.*ctx\.random\(\)/);
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport default { meta };','reject-default'),
+    /cannot use export default.*meta, setup, validateAction, applyAction, isGameOver, viewFor/,
+  );
+  assert.throws(
+    ()=>new GameRuntime('export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };','reject-missing'),
+    /Missing logic exports: setup, validateAction, applyAction, isGameOver, viewFor \(required named exports: meta, setup, validateAction, applyAction, isGameOver, viewFor\)/,
+  );
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport * from "./other.js";','reject-reexport'),
+    /Re-exports are unavailable in logic\.js/,
+  );
 }));
 
 test('empty continuation floods, unfinished messages and oversized receive buffers disconnect',t=>fixture(async(_,workspace)=>{

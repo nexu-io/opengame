@@ -36,6 +36,7 @@ import { readProjectFileContent, studioHistoryForWrite, type ProjectFileWriter }
 import { applyUndoRestoreToPreview } from "../utils/gsapUndoRestore";
 import { syncRestoredTimelineFromPreview } from "../player/lib/timelineRestoreSync";
 import { usePlayerStore } from "../player/store/playerStore";
+import { markStudioConflictReported, StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 
 import type { RecordEditInput } from "../utils/studioFileHistory";
 export type { RecordEditInput } from "../utils/studioFileHistory";
@@ -57,6 +58,7 @@ export interface UseDomEditPersistParams {
     targetPath: string,
     options?: { label?: string; coalesceKey?: string; skipRefresh?: boolean },
   ) => Promise<CutoverResult>;
+  onFileConflict?: (error: StudioFileConflictError, conflictProjectId?: string) => boolean;
 }
 
 /** Studio's one DOM-edit writer: patches the source file, records history, then reloads or reseeks the preview. */
@@ -71,6 +73,7 @@ export function useDomEditPersist({
   reloadPreview,
   forceReloadSdkSession,
   onTrySdkPersist,
+  onFileConflict,
 }: UseDomEditPersistParams): PersistDomEditOperations {
   const reportedUnresolvableRef = useRef(new Set<string>());
 
@@ -311,7 +314,22 @@ export function useDomEditPersist({
       const expectedProjectId = projectIdRef.current;
       if (!expectedProjectId) return Promise.reject(new Error("No active project"));
       // Counted, so a preview reload requested before this save settles is not shown over it.
-      const perform = () => performPersistDomEditOperations(selection, operations, options, expectedProjectId);
+      const perform = () =>
+        performPersistDomEditOperations(selection, operations, options, expectedProjectId).catch(
+          (error) => {
+            if (
+              error instanceof StudioFileConflictError &&
+              error.attemptedContent.length > 0 &&
+              // A 409 can settle after the editor moved to another project; that project
+              // must never inherit this draft's conflict choice.
+              projectIdRef.current === expectedProjectId &&
+              onFileConflict?.(error, expectedProjectId)
+            ) {
+              markStudioConflictReported(error);
+            }
+            throw error;
+          },
+        );
       const ordered = getCachedCloudDisklessMode();
       const save = () => {
         if (!ordered) return queueDomEditSave(perform);
@@ -321,7 +339,7 @@ export function useDomEditPersist({
       };
       return selection.element ? countStudioManualEditSave(selection.element, save) : save();
     },
-    [performPersistDomEditOperations, projectIdRef, queueDomEditSave],
+    [onFileConflict, performPersistDomEditOperations, projectIdRef, queueDomEditSave],
   );
 
   return persistDomEditOperations;

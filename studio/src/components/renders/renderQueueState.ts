@@ -30,6 +30,29 @@ export function readRenderStatus(value: unknown): RenderJob["status"] | undefine
     ? value as RenderJob["status"] : undefined;
 }
 
+/** The asset library save of a cloud export, as `/api/projects/:id/renders` and `/motion-api/exports` report it. */
+export interface RenderArchive {
+  state: "queued" | "running" | "completed" | "failed";
+  assetId?: string;
+  versionId?: string;
+  errorCode?: string;
+  updatedAt: number;
+}
+
+export function readRenderArchive(value: unknown): RenderArchive | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const state = record.state;
+  if (state !== "queued" && state !== "running" && state !== "completed" && state !== "failed") return undefined;
+  return {
+    state,
+    ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
+    ...(typeof record.versionId === "string" ? { versionId: record.versionId } : {}),
+    ...(typeof record.errorCode === "string" ? { errorCode: record.errorCode } : {}),
+    updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : Date.now(),
+  };
+}
+
 export function serverRenderJobs(value: unknown): RenderJob[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(record => {
@@ -51,6 +74,8 @@ export function serverRenderJobs(value: unknown): RenderJob[] {
       lastCheckedAt: typeof record.lastCheckedAt === "number" ? record.lastCheckedAt : undefined,
       fileAvailable: typeof record.fileAvailable === "boolean" ? record.fileAvailable : undefined,
       settings: record.settings && typeof record.settings === "object" ? record.settings : undefined,
+      // `archive: null` from the server means checked and never saved; an absent key means not reported.
+      ...(record.archive === null ? { archive: null } : readRenderArchive(record.archive) ? { archive: readRenderArchive(record.archive) } : {}),
     }];
   });
 }

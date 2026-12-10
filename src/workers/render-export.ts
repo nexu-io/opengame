@@ -59,6 +59,7 @@ import { jobs } from '../db/schema/jobs.ts';
 import { projectFiles, projectVersionFiles } from '../db/schema/project-files.ts';
 import { workRounds } from '../db/schema/projects.ts';
 import type { Logger } from '../infra/logger.ts';
+import { processGameTrailerRecordJob, type RecordGameTrailerFn } from './game-trailer-record.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
   compThumbnailKey,
@@ -66,6 +67,8 @@ import {
 } from '../infra/storage.ts';
 import { resolveBlobStorageKey } from '../services/project-files-service.ts';
 import type { BlobScope } from '../contracts/storage.ts';
+import type { QueueService } from '../infra/queues.ts';
+import { requestExportArchive } from '../services/export-archive.ts';
 import { mimeTypeForExportFormat } from '../services/export-service.ts';
 import {
   assertRenderSubprocessEnvClean,
@@ -215,6 +218,8 @@ export function selectReferencedMediaCandidates(
 export interface RenderExportDeps {
   readonly db: Database;
   readonly storage: StoragePort;
+  /** Queues the asset library save of each completed export (OPEND-6767); without it, exports are not saved. */
+  readonly queues?: Pick<QueueService, 'enqueueMediaIngest'>;
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe' | 'publishRenderWorkerHealth'>;
   readonly logger: Logger;
   readonly workerId: string;
@@ -229,6 +234,7 @@ export interface RenderExportDeps {
   readonly shouldYieldCatalogBake?: BakeCatalogFilmstripsDeps['shouldYield'];
   readonly fetchImpl?: typeof fetch;
   readonly renderCatalogCompositionsFn?: BakeCatalogFilmstripsDeps['renderCompositionsFn'];
+  readonly recordGameTrailerFn?: RecordGameTrailerFn;
   readonly runRenderCommand?: (
     runtimeRoot: string,
     projectDir: string,
@@ -349,7 +355,14 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
-/** Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*`, and `/tmp/om-filmstrip-*` folders left by hard OOM kills. */
+const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
+const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
+
+/**
+ * Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*` and `/tmp/om-filmstrip-*` folders, and the game copies
+ * and browser profiles of game trailer recordings (`opengame-revision-*`, `openmotion-game-chrome-*`, once an hour old),
+ * left by hard OOM kills.
+ */
 export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger): Promise<number> {
   let removed = 0;
   try {
@@ -359,9 +372,15 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
       if (
         !entry.name.startsWith('om-render-') &&
         !entry.name.startsWith('om-thumb-') &&
-        !entry.name.startsWith('om-filmstrip-')
+        !entry.name.startsWith('om-filmstrip-') &&
+        !TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
       ) {
         continue;
+      }
+      // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
+      if (TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) {
+        const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
+        if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
       }
       await rm(path.join(tmpBaseDir, entry.name), { recursive: true, force: true }).catch(() => {});
       removed += 1;
@@ -1654,6 +1673,15 @@ export async function processExportRenderJob(
       return { jobId, state: 'cancelled' };
     }
 
+    // The video is also saved to the asset library by the media worker. A failed request leaves the export complete;
+    // the user or Agent can save it again from the export, without rendering again.
+    if (deps.queues) {
+      await requestExportArchive({ db: deps.db, queues: deps.queues }, { workspaceId, exportJobId: jobId })
+        .catch((error: unknown) => {
+          deps.logger.warn('Failed to request saving the export to the asset library', { jobId, workspaceId, error });
+        });
+    }
+
     await publishProgress('completed', 'completed', 100, { resultJson });
     await emitExportTerminalTelemetry({
       jobState: 'completed',
@@ -1937,6 +1965,9 @@ export async function processRenderExportQueueJob<K extends RenderExportJobName>
       },
       payload as RenderExportPayloadMap['bake_catalog_filmstrips'],
     );
+  }
+  if (name === 'game_trailer_record') {
+    return processGameTrailerRecordJob(deps, payload as RenderExportPayloadMap['game_trailer_record']);
   }
   throw new Error(`Unknown render-export job: ${String(name)}`);
 }

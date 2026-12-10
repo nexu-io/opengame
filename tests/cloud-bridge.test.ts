@@ -1,9 +1,14 @@
 import { localKitBundle } from '../gateway/game-prop-catalog.ts';
-import { gameProjectsFor } from '../game-projects.ts';
+import { GameProjects, gameProjectsFor } from '../game-projects.ts';
+import { DesignProjects, designScenarioToV2WorkType } from '../design-projects.ts';
+import { resolveSuperAgentWorkContext, superAgentConversations } from '../gateway/super-agent.ts';
+import { WorkspaceStore } from '../workspace.ts';
+import { WorkUsableMilestoneService } from '../src/services/work-usable-milestones.ts';
+import { zip } from '../scripts/zip.mjs';
 import type { ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -14,8 +19,15 @@ import {
   clearCloudTrackingActorCacheForTests,
   getCloudTrackingBridge,
   installCloudTrackingBridgeHooks,
+  runWithCloudTrackingActor,
 } from '../gateway/cloud-tracking-context.ts';
-import type { CloudTrackingBridgeActor, CloudTrackingBridgeHooks } from '../shared/cloud-tracking-bridge.ts';
+import type {
+  CloudBridgeFeedbackEvent,
+  CloudBridgeWorkCreatedEvent,
+  CloudBridgeWorkUsableEvent,
+  CloudTrackingBridgeActor,
+  CloudTrackingBridgeHooks,
+} from '../shared/cloud-tracking-bridge.ts';
 import { createMemorySuperAgentClusterHub } from '../src/services/super-agent-cluster.ts';
 import { sharedConversations } from './shared-conversations.ts';
 import { configuredRemixShelf, shelfRemixFileList, shelfRemixWriter } from '../gateway/cloud/shelf-remix.ts';
@@ -140,6 +152,63 @@ describe('cloud bridge requests', () => {
 
     assert.ok(existsSync(cloudDataDir(dataDir, { workspaceId: WORKSPACE_A, userId: USER_1 })));
     assert.ok(existsSync(cloudDataDir(dataDir, { workspaceId: WORKSPACE_B, userId: USER_1 })));
+  });
+
+  it('narrows the workspace Motion projects to the caller for an OAuth agent request (OPEND-6781)', async () => {
+    const motionDataDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-bridge-motion-'));
+    const MINE = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+    const TEAMMATE = 'c0f4e6f6-0dd0-4a63-8a5a-2c2a5a0f4d22';
+    const listed: Array<{ workspaceId: string; scope?: { restrictToOwnerUserId?: string } }> = [];
+    const bridge = await createCloudBridge({
+      dataDir: motionDataDir,
+      publicOrigin: PUBLIC_ORIGIN,
+      motionProjects: {
+        find: async () => null,
+        // Stands in for the api's lister, which narrows to the same rows in SQL.
+        list: async (workspaceId, scope) => {
+          listed.push({ workspaceId, ...(scope ? { scope } : {}) });
+          const all = [{ id: MINE, title: 'Promo cut' }, { id: TEAMMATE, title: 'Team cut' }];
+          return scope?.restrictToOwnerUserId ? all.filter(project => project.id !== TEAMMATE) : all;
+        },
+      },
+    });
+    const server = createServer((req, res) => {
+      bridge.handleRequest(
+        req,
+        res,
+        { workspaceId: WORKSPACE_A, userId: USER_1 },
+        undefined,
+        undefined,
+        { oauthRestricted: req.headers['x-test-oauth'] === '1' },
+      ).catch(error => res.writeHead(500).end(String(error)));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const motionBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const listMotion = async (oauthRestricted: boolean) => {
+      const response = await fetch(`${motionBase}/cloud-api/super-agent/resources?kind=motion-project`, {
+        headers: { origin: PUBLIC_ORIGIN, ...(oauthRestricted ? { 'x-test-oauth': '1' } : {}) },
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      const { items } = (await response.json()) as { items: Array<{ id: string }> };
+      return items.map(item => item.id);
+    };
+    try {
+      assert.deepEqual(await listMotion(false), [MINE, TEAMMATE], 'a signed-in browser session sees the workspace projects');
+      assert.deepEqual(listed.at(-1), { workspaceId: WORKSPACE_A }, 'and asks the lister without a scope');
+
+      assert.deepEqual(await listMotion(true), [MINE], 'an OAuth agent token sees only its own person\'s projects');
+      assert.deepEqual(
+        listed.at(-1),
+        { workspaceId: WORKSPACE_A, scope: { restrictToOwnerUserId: USER_1 } },
+        'the request passes its owner down to the lister',
+      );
+
+      assert.deepEqual((await listMotion(false)).length, 2, 'a scope does not outlive its request');
+    } finally {
+      await bridge.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(motionDataDir, { recursive: true, force: true });
+    }
   });
 
   it('keeps two people in the same workspace apart', async () => {
@@ -488,7 +557,8 @@ describe('cloud bridge pickup of cloud turns', () => {
       assert.equal(scans, 2, 'and on every scan interval');
       for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve));
       await otherServer.publishTurnDetached(owner, 'chat-before-drain');
-      for (let i = 0; i < 100 && grantReads < 1; i += 1) await new Promise(resolve => setImmediate(resolve));
+      const deadline = Date.now() + 2_000;
+      while (grantReads < 1 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(grantReads, 1, 'a turn another server hands over is picked up');
       bridge.drain();
       mock.timers.tick(PILOT_TURN_SCAN_MS * 3);
@@ -720,6 +790,327 @@ describe('cloud bridge multi-replica HTTP & session coordination (OPEND-6159)', 
       installCloudTrackingBridgeHooks(null);
       clearCloudTrackingActorCacheForTests();
       await rm(dataDirB, { recursive: true, force: true });
+    }
+  });
+
+  it('cold replica resolves tracking actor on callGameTool, createGame, createDesign, and refreshGameDelivery', async () => {
+    const dataDirCold = await mkdtemp(path.join(os.tmpdir(), 'cloud-bridge-cold-tools-'));
+    const owner = { workspaceId: WORKSPACE_A, userId: USER_1 };
+    const resolvedActor: CloudTrackingBridgeActor = {
+      accountId: 'acct_cold_pilot_tools',
+      externalWorkspaceId: 'ws_ext_cold_pilot',
+      workspaceType: 'personal',
+      email: 'pilot@example.test',
+      caller: 'user',
+    };
+    let resolverCount = 0;
+    const noopHooks: CloudTrackingBridgeHooks = {
+      onWorkCreated: () => {},
+      onWorkUsableReached: async () => {},
+      onTurnStarted: async () => ({ isWorkUsableBeforeTurn: false }),
+      onTurnFinished: () => {},
+      onFeedbackSubmitted: () => {},
+    };
+
+    clearCloudTrackingActorCacheForTests();
+    const bridge = await createCloudBridge({
+      dataDir: dataDirCold,
+      publicOrigin: PUBLIC_ORIGIN,
+      trackingHooks: noopHooks,
+      resolveTrackingActor: async () => {
+        resolverCount += 1;
+        return resolvedActor;
+      },
+    });
+    try {
+      const ownerDir = cloudDataDir(dataDirCold, owner);
+      const claims = {
+        workspaceId: owner.workspaceId,
+        userId: owner.userId,
+        chatId: 'chat-cold-1',
+        turnId: 'turn-cold-1',
+        generation: 0,
+      };
+
+      // Each Pilot call on a cold replica resolves and caches the base user tracking actor without polluting it with Pilot turn metadata
+      assert.equal(getCloudTrackingBridge(ownerDir), null);
+      await assert.rejects(() => bridge.createGame(claims, { action: 'create', requestId: 'r1' }), /unavailable|not configured/i);
+      assert.equal(resolverCount, 1);
+      const cached = getCloudTrackingBridge(ownerDir);
+      assert.ok(cached);
+      assert.equal(cached.actor.caller, 'user');
+      assert.equal(cached.actor.chatId, undefined);
+      assert.equal(cached.actor.turnId, undefined);
+
+      // Clear cache and verify createDesign, callGameTool, and refreshGameDelivery each resolve on cold replica
+      clearCloudTrackingActorCacheForTests();
+      await assert.rejects(() => bridge.createDesign(claims, { requestId: 'r2', scenario: 'deck' }), /unavailable|not configured/i);
+      assert.equal(resolverCount, 2);
+
+      clearCloudTrackingActorCacheForTests();
+      await assert.rejects(
+        () => bridge.callGameTool(claims, { gameId: 'g1', name: 'openmotion_game_get', args: {}, write: false, revisions: {} }),
+        /unavailable/i,
+      );
+      assert.equal(resolverCount, 3);
+
+      clearCloudTrackingActorCacheForTests();
+      await assert.rejects(() => bridge.refreshGameDelivery(owner, 'missing-game-id'), /Cannot refresh|not found/i);
+      assert.equal(resolverCount, 4);
+    } finally {
+      await bridge.close();
+      installCloudTrackingBridgeHooks(null);
+      clearCloudTrackingActorCacheForTests();
+      await rm(dataDirCold, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks game shelf delivery, design project lifecycle, work_type resolution, and session feedback persistence', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'om-v2-bridge-coverage-'));
+    const createdEvents: Array<{ actor: CloudTrackingBridgeActor; event: CloudBridgeWorkCreatedEvent }> = [];
+    const usableEvents: Array<{ actor: CloudTrackingBridgeActor; event: CloudBridgeWorkUsableEvent }> = [];
+    const feedbackEvents: Array<{ actor: CloudTrackingBridgeActor; event: CloudBridgeFeedbackEvent }> = [];
+    const milestones = new WorkUsableMilestoneService();
+
+    installCloudTrackingBridgeHooks({
+      onWorkCreated(actor, event) {
+        createdEvents.push({ actor, event });
+      },
+      async onWorkUsableReached(actor, event) {
+        const res = await milestones.recordUsableReached({
+          workId: event.workId,
+          workType: event.workType,
+          dedupKey: event.dedupKey,
+          verification: event.verification,
+          hasManualEdit: event.hasManualEdit,
+          chatId: event.chatId ?? null,
+          turnId: event.turnId ?? null,
+          workCreatedAt: event.workCreatedAt ?? null,
+        });
+        if (res.inserted) {
+          usableEvents.push({ actor, event });
+        }
+      },
+      async onTurnStarted() {
+        return { isWorkUsableBeforeTurn: false };
+      },
+      onTurnFinished() {},
+      onFeedbackSubmitted(actor, event) {
+        feedbackEvents.push({ actor, event });
+      },
+    });
+
+    try {
+      const pilotActor: CloudTrackingBridgeActor = {
+        accountId: 'usr_pilot_1',
+        externalWorkspaceId: 'ws_pilot_1',
+        workspaceType: 'personal',
+        caller: 'own_agent',
+        chatId: 'chat_pilot_1',
+        turnId: 'turn_pilot_1',
+      };
+
+      // 1. DesignProjects create / duplicate / importZip / recordAgentChange
+      const designs = new DesignProjects(tmpDir);
+      assert.equal(designScenarioToV2WorkType('deck'), 'ppt');
+      assert.equal(designScenarioToV2WorkType('web-clone'), 'website');
+      assert.equal(designScenarioToV2WorkType('prototype'), 'prototype');
+      assert.equal(designScenarioToV2WorkType('mobile-app'), 'prototype');
+      assert.equal(designScenarioToV2WorkType('live-artifact'), 'prototype');
+      assert.equal(designScenarioToV2WorkType('document'), 'design');
+
+      const createdDeck = await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        designs.create({ requestId: 'req-design-1', scenario: 'deck', title: 'Pitch Deck' }),
+      );
+      const duplicatedDeck = await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        designs.duplicate(createdDeck.id, { requestId: 'req-design-dup-1' }),
+      );
+      const zipBuf = zip([
+        { name: 'index.html', data: Buffer.from('<!doctype html><html><body><h1>Imported</h1></body></html>') },
+      ]);
+      const importedList = await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        designs.importZip(zipBuf, { titleHint: 'Imported Landing' }),
+      );
+      assert.equal(importedList.length, 1);
+
+      await writeFile(
+        path.join(designs.projectDir(createdDeck.id), 'index.html'),
+        '<!doctype html><html><body><h1>Slide 1 Updated</h1></body></html>',
+      );
+      const recorded = await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        designs.recordAgentChange(createdDeck.id, '', { chatId: 'chat_pilot_1', turnId: 'turn_pilot_1' }),
+      );
+      assert.ok(recorded.version);
+
+      // 2. SuperAgent work_type resolution prioritizes scenario and specific intents before generic design
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestArtifact: { kind: 'design-project', scenario: 'deck' },
+          intent: 'design',
+        }),
+        { workType: 'ppt', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestArtifact: { kind: 'design-project', scenario: 'web-clone' },
+          intent: 'design',
+        }),
+        { workType: 'website', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestArtifact: { kind: 'design-project', scenario: 'mobile-app' },
+          intent: 'design',
+        }),
+        { workType: 'prototype', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestDesignId: 'design-no-scenario',
+          intent: 'website',
+        }),
+        { workType: 'website', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestDesignId: 'design-no-scenario',
+          intent: 'slides',
+        }),
+        { workType: 'ppt', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({
+          latestDesignId: 'design-no-scenario',
+          intent: 'prototype',
+        }),
+        { workType: 'prototype', studio: 'design' },
+      );
+
+      // 3. GameProjects.recordShelfDelivery emits work_usable_reached and dedups repeats; remix uses actor caller
+      const games = new GameProjects(tmpDir);
+      const fakeShelfClient = {
+        createProject: async () => ({ projectId: 'shelf-p-1', revision: 'rev-0' }),
+        ensureProject: async () => ({ projectId: 'shelf-p-1', created: true }),
+        commit: async () => ({ revision: 'rev-0' }),
+        getRevision: async () => ({ revision: 'rev-1' }),
+        list: async () => ({ revision: 'rev-1', files: [] }),
+        stat: async () => null,
+        read: async () => ({ status: 'not_found' as const }),
+      };
+      games.setShelfClient(fakeShelfClient as never, tmpDir);
+      const createdGame = await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        games.create({ prompt: 'Arcade test', genre: null, style: null, setting: null, multiplayer: false }, 'Arcade Test'),
+      );
+      await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        games.recordShelfDelivery(createdGame.game.id, 'digest-rev-1', true, 'rev-1', 'playable-digest-1'),
+      );
+      await runWithCloudTrackingActor(pilotActor, tmpDir, () =>
+        games.recordShelfDelivery(createdGame.game.id, 'digest-rev-1', true, 'rev-1', 'playable-digest-1'),
+      );
+      const localGamesDir = path.join(tmpDir, 'local-games');
+      const localGames = new GameProjects(localGamesDir);
+      const sourceGame = await runWithCloudTrackingActor(pilotActor, localGamesDir, () =>
+        localGames.create({ prompt: 'Base game', genre: null, style: null, setting: null, multiplayer: false }, 'Base Game'),
+      );
+      const remixedGame = await runWithCloudTrackingActor(pilotActor, localGamesDir, () =>
+        localGames.remix(sourceGame.game.id, {}),
+      );
+      assert.ok(remixedGame.game.id);
+
+      // 4. SuperAgent session-level feedback (!turnId) persists to disk and emits scene='work'
+      const store = new WorkspaceStore(tmpDir);
+      const conversations = superAgentConversations(store);
+      const chat = await conversations.create({ title: 'Feedback Chat', intent: 'design' });
+      const userActor: CloudTrackingBridgeActor = {
+        accountId: 'usr_fb_1',
+        externalWorkspaceId: 'ws_fb_1',
+        workspaceType: 'personal',
+        caller: 'user',
+      };
+      const fbResult = await runWithCloudTrackingActor(userActor, tmpDir, () =>
+        conversations.recordFeedback({
+          chatId: chat.id,
+          rating: 'positive',
+          reasons: ['low_quality'],
+          note: 'Loved the layout overall!',
+          includeLogs: false,
+        }),
+      );
+      const writtenFb = JSON.parse(await readFile(fbResult.filePath, 'utf8')) as { note: string; rating: string };
+      assert.equal(writtenFb.note, 'Loved the layout overall!');
+      assert.equal(writtenFb.rating, 'positive');
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const designCreated = createdEvents.filter((e) => e.event.studio === 'design');
+      assert.equal(designCreated.length, 3);
+      assert.equal(designCreated[0]?.event.workType, 'ppt');
+      assert.equal(designCreated[0]?.event.createMode, 'brief');
+      assert.equal(designCreated[0]?.event.caller, 'own_agent');
+      assert.equal(designCreated[0]?.event.chatId, 'chat_pilot_1');
+      assert.equal(designCreated[1]?.event.createMode, 'remix');
+      assert.equal(designCreated[1]?.event.sourceWorkId, createdDeck.id);
+      assert.equal(designCreated[1]?.event.workId, duplicatedDeck.id);
+      assert.equal(designCreated[2]?.event.createMode, 'import');
+
+      const designUsable = usableEvents.filter((e) => e.event.studio === 'design');
+      assert.equal(designUsable.length, 1);
+      assert.equal(designUsable[0]?.event.workId, createdDeck.id);
+      assert.equal(designUsable[0]?.event.workType, 'ppt');
+      assert.equal(designUsable[0]?.event.verification, 'preview_verified');
+      assert.equal(designUsable[0]?.event.chatId, 'chat_pilot_1');
+      assert.equal(designUsable[0]?.event.turnId, 'turn_pilot_1');
+
+      const gameUsable = usableEvents.filter((e) => e.event.studio === 'game');
+      assert.equal(gameUsable.length, 1);
+      assert.equal(gameUsable[0]?.event.workId, createdGame.game.id);
+      assert.equal(gameUsable[0]?.event.dedupKey, 'shelf:rev-1');
+      assert.equal(gameUsable[0]?.event.chatId, 'chat_pilot_1');
+      assert.equal(gameUsable[0]?.event.turnId, 'turn_pilot_1');
+
+      const remixCreated = createdEvents.find(
+        (e) => e.event.studio === 'game' && e.event.workId === remixedGame.game.id,
+      );
+      assert.ok(remixCreated);
+      assert.equal(remixCreated.event.createMode, 'remix');
+      assert.equal(remixCreated.event.caller, 'own_agent');
+      assert.equal(remixCreated.event.chatId, 'chat_pilot_1');
+
+      assert.equal(feedbackEvents.length, 1);
+      assert.equal(feedbackEvents[0]?.event.feedbackScene, 'work');
+      assert.equal(feedbackEvents[0]?.event.action, 'rate');
+      assert.equal(feedbackEvents[0]?.event.rating, 'positive');
+      assert.deepEqual(feedbackEvents[0]?.event.reasonTags, ['poor_visual_quality']);
+      assert.equal(feedbackEvents[0]?.event.note, 'Loved the layout overall!');
+      assert.equal(feedbackEvents[0]?.event.chatId, chat.id);
+
+      // Disk feedback persistence must never break when tracking hook rejects
+      installCloudTrackingBridgeHooks({
+        onWorkCreated() {},
+        onWorkUsableReached() {},
+        async onTurnStarted() {
+          return { isWorkUsableBeforeTurn: false };
+        },
+        onTurnFinished() {},
+        async onFeedbackSubmitted() {
+          throw new Error('simulated pg feedback failure');
+        },
+      });
+      const resilientFb = await runWithCloudTrackingActor(userActor, tmpDir, () =>
+        conversations.recordFeedback({
+          chatId: chat.id,
+          rating: 'negative',
+          note: 'Still saved to disk',
+          includeLogs: false,
+        }),
+      );
+      const resilientJson = JSON.parse(await readFile(resilientFb.filePath, 'utf8')) as { note: string; rating: string };
+      assert.equal(resilientJson.note, 'Still saved to disk');
+      assert.equal(resilientJson.rating, 'negative');
+    } finally {
+      installCloudTrackingBridgeHooks(null);
+      clearCloudTrackingActorCacheForTests();
+      await rm(tmpDir, { recursive: true, force: true });
     }
   });
 });

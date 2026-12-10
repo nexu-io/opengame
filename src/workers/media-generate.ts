@@ -44,6 +44,8 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
+import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
 import {
   defaultGenerateThumbnailBuffer,
   normalizeSdrPngFileIfApplicable,
@@ -137,7 +139,7 @@ export interface MediaGenerateDeps {
   readonly generateThumbnailBuffer?: (
     filePath: string,
     media: ProbedMediaInfo,
-    options: { width: number },
+    options: { width: number; format?: ThumbnailFormat },
   ) => Promise<Buffer | null>;
   /** Library files in Shelf (OPEND-6234): generated results are committed here and references read from here. */
   readonly library?: LibraryFileStore | null;
@@ -398,6 +400,82 @@ async function defaultProbeGeneratedMedia(filePath: string, modality: AssetModal
  *    then commit `assets` + `asset_versions` + `jobs`, publish progress on `om:job:{jobId}`,
  *    and ALWAYS clean up `/tmp` in `finally`.
  */
+export function classifyMediaGenerationFailure(
+  rawCode?: string,
+  stage?: string,
+  savePending = false,
+): {
+  failureStage: V2GenerationFailureStage;
+  failureCode: V2GenerationFailureCode;
+  failureCategory: V2FailureCategory;
+} {
+  const code = (rawCode ?? '').toUpperCase();
+  const mappedStage: V2GenerationFailureStage =
+    stage === 'saving' || savePending
+      ? 'save'
+      : stage === 'downloading'
+        ? 'download'
+        : stage === 'validation'
+          ? 'validation'
+          : stage === 'enqueue' || stage === 'queue'
+            ? 'queue'
+            : 'upstream';
+
+  if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
+    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  }
+  if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (
+    code.includes('ENTITLEMENT') ||
+    code.includes('NOT_ENTITLED') ||
+    code.includes('TIER_MODEL_NOT_ENTITLED') ||
+    code.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
+    code.includes('MODEL_ACCESS_DENIED') ||
+    code.includes('PLAN_REQUIRED') ||
+    code.includes('UPGRADE')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (
+    code.includes('RATE_LIMIT') ||
+    code.includes('TOO_MANY') ||
+    code.includes('CONCURRENCY_LIMIT') ||
+    code.includes('CONCURRENCY_EXCEEDED') ||
+    code.includes('TIER_LIMIT') ||
+    code.includes('TIER_LIMIT_EXCEEDED') ||
+    code.includes('VIDEO_CONCURRENCY_LIMIT_EXCEEDED') ||
+    code.includes('PROVIDER_CONCURRENCY_EXCEEDED')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
+  }
+  if (code.includes('INVALID')) {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
+  }
+  if (code.includes('TIMEOUT')) {
+    return {
+      failureStage: mappedStage,
+      failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
+      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+    };
+  }
+  if (mappedStage === 'download') {
+    return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
+  }
+  if (mappedStage === 'save') {
+    return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('STORAGE')) {
+    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  return {
+    failureStage: mappedStage,
+    failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
+    failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+  };
+}
+
 export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   deps: MediaGenerateDeps,
   name: K,
@@ -429,56 +507,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => {
-    const code = (rawCode ?? '').toUpperCase();
-    const mappedStage: V2GenerationFailureStage =
-      stage === 'saving' || savePending
-        ? 'save'
-        : stage === 'downloading'
-          ? 'download'
-          : stage === 'validation'
-            ? 'validation'
-            : stage === 'enqueue' || stage === 'queue'
-              ? 'queue'
-              : 'upstream';
-
-    if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
-      return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
-    }
-    if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('ENTITLEMENT') || code.includes('PLAN_REQUIRED') || code.includes('UPGRADE')) {
-      return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (code.includes('RATE_LIMIT') || code.includes('TOO_MANY')) {
-      return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
-    }
-    if (code.includes('INVALID')) {
-      return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
-    }
-    if (code.includes('TIMEOUT')) {
-      return {
-        failureStage: mappedStage,
-        failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
-        failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-      };
-    }
-    if (mappedStage === 'download') {
-      return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
-    }
-    if (mappedStage === 'save') {
-      return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('STORAGE')) {
-      return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
-      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-    };
-  };
+  } => classifyMediaGenerationFailure(rawCode, stage, savePending);
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
@@ -884,7 +913,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const probeFn = deps.probeMedia ?? defaultProbeGeneratedMedia;
     const thumbFn =
       deps.generateThumbnailBuffer ??
-      ((file: string, media: ProbedMediaInfo, opts: { width: number }) =>
+      ((file: string, media: ProbedMediaInfo, opts: { width: number; format?: ThumbnailFormat }) =>
         defaultGenerateThumbnailBuffer(file, media, opts));
 
     for (const [index, output] of outputs.entries()) {
@@ -899,6 +928,17 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
       if (thumbBuf && thumbBuf.byteLength > 0) {
         await deps.storage.putObject(thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg', thumbBuf.byteLength);
+      }
+      if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
+        const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => null);
+        if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
+          await deps.storage.putObject(
+            thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC),
+            galleryThumbBuf,
+            'image/webp',
+            galleryThumbBuf.byteLength,
+          );
+        }
       }
 
       preparedOutputs.push({ sha256, sizeBytes: bytes.byteLength, bytes, probed });

@@ -2,10 +2,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
+import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
 import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
+import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
+import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -17,7 +21,7 @@ type Args = Record<string, unknown>;
 const TEXT_TEMPLATE_FILE = /\.(md|markdown|txt|json|html?|css|js|mjs|svg|py|ts|ya?ml)$/i;
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
 const MOTION_PROJECT_TYPES = new Set(['natural_language', 'template', 'reference_video']);
-const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel']);
+const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel', 'save_to_library']);
 const MOTION_WORK_ROUND_SUB_ACTIONS = new Set(['begin', 'complete_generation', 'record_display', 'record_review', 'open']);
 
 const CLOUD_GAME_SKILLS = Object.freeze([
@@ -118,7 +122,8 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
   const catalog = designCatalog();
   const action = String(args.action ?? 'list_scenarios');
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const q = typeof args.q === 'string' ? args.q : typeof args.query === 'string' ? args.query : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -338,7 +343,8 @@ export async function dispatchCloudCatalog(
   const studio = typeof args.studio === 'string' ? (args.studio as 'game' | 'design' | 'motion') : undefined;
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim() ? args.referencePath.trim() : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -353,7 +359,8 @@ export async function dispatchCloudCatalog(
     const scenarios = design.scenarios();
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for scenarios get.', 'id', 'missing');
-      const found = scenarios.find(item => item.id === id);
+      const scenarioId = normalizeDesignScenario(id) ?? id;
+      const found = scenarios.find(item => item.id === scenarioId);
       if (!found) throw new CloudError('NOT_FOUND', `Design scenario '${id}' not found`, { status: 404, applied: false });
       return { studio: 'design', scenario: found };
     }
@@ -617,6 +624,74 @@ export async function dispatchCloudCatalog(
         templates: gamePage.items,
         nextCursor: gamePage.nextCursor,
       },
+    };
+  }
+
+  if (isGameAssetCatalogKind(kind)) {
+    if (studio && studio !== 'game') {
+      throw new ToolInputError(`kind="${kind}" belongs to studio="game" (got "${studio}").`, 'studio', 'invalid_combination');
+    }
+    if (action === 'get') {
+      throw new ToolInputError(
+        `kind="${kind}" supports action="list" or action="search"; use opendesign_asset_write(action="acquire_catalog", catalogId=...) to import a catalog item.`,
+        'action',
+        'invalid_enum',
+      );
+    }
+    const items: Args[] = [];
+    const seen = new Set<string>();
+    if (kind === 'models_3d') {
+      const { matchBuiltInKits } = await import('../../gateway/game-prop-catalog.ts');
+      const kits = await matchBuiltInKits(query?.trim() || 'opengame-kits');
+      for (const kit of kits) {
+        if (seen.has(kit.id)) continue;
+        seen.add(kit.id);
+        items.push(kit as unknown as Args);
+      }
+    }
+    // Merge curated Prism game asset catalog items when Prism is configured (graceful offline fallback).
+    const prismConfigured = Boolean(runtimeEnv.raw('prismAssetsEnv') || runtimeEnv.raw('prismEnv'));
+    if (prismConfigured && (kind !== 'models_3d' || query?.trim().toLowerCase() !== 'opengame-kits')) {
+      try {
+        const catalog = await loadPrismGameAssets({ locale: 'en' });
+        const matchesKind = (asset: PrismGameAssetItem): boolean => {
+          if (kind === 'textures') return asset.assetType === 'texture';
+          if (kind === 'audio') return asset.assetType === 'audio';
+          if (kind === 'models_2d') return asset.assetType === '2d' || asset.assetType === 'ui';
+          return asset.assetType === '3d';
+        };
+        const matched = (catalog?.assets ?? []).filter(asset =>
+          matchesKind(asset)
+          && matchesQuery([asset.id, asset.name, asset.summary, asset.provider, ...(asset.tags ?? [])], query),
+        );
+        for (const asset of matched) {
+          const catalogId = `cms:${asset.id}`;
+          if (seen.has(catalogId)) continue;
+          seen.add(catalogId);
+          items.push({
+            id: catalogId,
+            title: asset.name,
+            provider: asset.provider,
+            author: asset.author,
+            license: asset.license,
+            sourceUrl: asset.sourceUrl,
+            ...(asset.previewUrl ? { thumbnailUrl: asset.previewUrl } : {}),
+            downloadable: asset.downloadable,
+            kind: asset.assetType,
+          });
+        }
+      } catch {
+        // Keep built-in kits and offline catalog queries resilient when Prism is unreachable.
+      }
+    }
+    const page = sliceCatalogItems(items, limit, cursor);
+    return {
+      kind,
+      studio: 'game',
+      total: page.total,
+      models: page.items,
+      items: page.items,
+      nextCursor: page.nextCursor,
     };
   }
 
@@ -1176,9 +1251,14 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         if (subAction === 'request' && !requestId) {
           throw new ToolInputError('requestId is required to request a Motion export.', 'requestId', 'missing');
         }
+        if (subAction === 'save_to_library' && (typeof rest.jobId !== 'string' || !rest.jobId.trim())) {
+          throw new ToolInputError('params.jobId is required to save a Motion export to the library.', 'params', 'missing');
+        }
         return {
           write: true,
-          scopes: [subAction === 'record_review' ? 'projects:write' : 'exports:write'],
+          scopes: subAction === 'record_review' ? ['projects:write']
+            : subAction === 'save_to_library' ? ['exports:write', 'assets:write']
+              : ['exports:write'],
           async execute(auth, ports) {
             if (!ports.exports) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });

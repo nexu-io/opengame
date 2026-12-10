@@ -1,3 +1,4 @@
+import { MODEL_HUB_LOCALES, injectLocalizedModelHubSeo, localizedModelHubRedirect } from '../shared/localized-model-hub.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -199,4 +200,54 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/templates'), '?templates=1');
   assert.equal(spaPathnameToSearch('/editor/proj-1'), '?page=editor&project=proj-1');
   assert.equal(spaPathnameToSearch('/', '?page=assets'), '?page=assets');
+});
+
+test('only allowlisted locale and NB3 slug pairs are standalone SPA routes', () => {
+  for (const locale of [...MODEL_HUB_LOCALES, 'zh']) {
+    const path = `/${locale}/models/nano-banana-3`;
+    assert.equal(isSpaRoutePath(path), true);
+    assert.equal(isStandaloneSpaPath(path, '?session=conversation'), true);
+    assert.equal(isNotFoundSpaPath(path), false);
+    const query = new URLSearchParams(spaPathnameToSearch(path, '?prompt=hello&page=model&hub=other'));
+    assert.equal(query.get('page'), 'model-hub');
+    assert.equal(query.get('hub'), 'nano-banana-3');
+    assert.equal(query.get('prompt'), 'hello');
+  }
+  for (const path of ['/en/models/other', '/xx/models/nano-banana-3', '/zh-cn/models/nano-banana-3',
+    '/en/models/nano-banana-3/extra', '/en/models/nano-banana-3//', '/en/explore', '/en/api', '/apps/en/models/nano-banana-3']) {
+    assert.equal(isSpaRoutePath(path), false, path);
+    assert.equal(isNotFoundSpaPath(path), true, path);
+  }
+  assert.equal(spaPathnameToSearch('/models/nano-banana-3'), '?page=model&model=nano-banana-3');
+  assert.equal(spaPathnameToSearch('/model-hub/happywan'), '?page=model-hub&hub=happywan');
+});
+
+test('NB3 canonical replacement preserves the original search and hash bytes', () => {
+  const search = '?prompt=hello%20world&ref=a&ref=b&empty=&utm_source=old';
+  const hash = '#draft%2F123';
+  assert.equal(localizedModelHubRedirect('/model-hub/nano-banana-3', search, hash, 'pt-BR'),
+    `/pt-BR/models/nano-banana-3${search}${hash}`);
+  assert.equal(localizedModelHubRedirect('/models/hub/nano-banana-3', search, hash, 'en'),
+    `/en/models/nano-banana-3${search}${hash}`);
+  assert.equal(localizedModelHubRedirect('/zh/models/nano-banana-3', search, hash, 'en'),
+    `/zh-CN/models/nano-banana-3${search}${hash}`);
+  assert.equal(localizedModelHubRedirect('/model-hub/happywan', search, hash, 'en'), null);
+  assert.equal(localizedModelHubRedirect('/models/nano-banana-3', search, hash, 'en'), null);
+});
+
+test('NB3 HTML advertises canonical and reciprocal language alternates without changing other pages', () => {
+  const html = '<html lang="en"><head><title>Studio</title></head></html>';
+  const origin = 'https://studio.example.test';
+  for (const locale of MODEL_HUB_LOCALES) {
+    const localized = injectLocalizedModelHubSeo(html, `/${locale}/models/nano-banana-3`, origin);
+    assert.ok(localized.includes(`<html lang="${locale}">`));
+    assert.ok(localized.includes(`rel="canonical" href="${origin}/${locale}/models/nano-banana-3"`));
+    for (const other of MODEL_HUB_LOCALES) {
+      assert.ok(localized.includes(`rel="alternate" href="${origin}/${other}/models/nano-banana-3" hreflang="${other}"`));
+    }
+    assert.ok(localized.includes(`href="${origin}/en/models/nano-banana-3" hreflang="x-default"`));
+    assert.equal([...localized.matchAll(/hreflang=/g)].length, MODEL_HUB_LOCALES.length + 1);
+  }
+  assert.equal(injectLocalizedModelHubSeo(html, '/models/nano-banana-3', origin), html);
+  assert.equal(injectLocalizedModelHubSeo(html, '/model-hub/happywan', origin), html);
 });

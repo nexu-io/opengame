@@ -9,8 +9,19 @@
 import type { PilotSessionGame, PilotTurn } from './sessions.ts';
 import { CloudTurnError } from './models.ts';
 import { gamePublishPath, taptapPublishInstructions } from '../../../shared/taptap-publish.ts';
-import { isHostedPackageTarget, type HostedPackageTarget, type SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
-import { type SuperAgentChat } from '../../../shared/super-agent.ts';
+import {
+  complianceReasonGuidance,
+  filterKnownComplianceReasons,
+  isChinaStoreComplianceReason,
+} from '../../../shared/game-audit-summary.ts';
+import {
+  isHostedPackageTarget,
+  type HostedPackageTarget,
+  type SuperAgentChat,
+  type SuperAgentContextTag,
+  type SuperAgentMessage,
+  type SuperAgentResourceAttachment,
+} from '../../../shared/super-agent.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
 import {
@@ -40,11 +51,151 @@ function wrap(tag: string, body: string): string {
   return `<${tag}>\n${body}\n</${tag}>`;
 }
 
-/** How the user started the conversation: the studio of its project, else the mode it was created in. */
-export function conversationEntryMode(chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>): EntryMode {
+type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & { designScenario?: string };
+type EntryModeMessage = Pick<SuperAgentMessage, 'role'> & {
+  mode?: SuperAgentMessage['mode'] | 'poster';
+  contextTags?: readonly EntryModeContextTag[];
+};
+
+export type EntryModeChat = Pick<SuperAgentChat, 'projectKind'> & {
+  intent?: SuperAgentChat['intent'] | 'document' | 'poster';
+  messages?: readonly EntryModeMessage[];
+};
+
+const FINE_GRAINED_DESIGN_MODES = new Set<EntryMode>([
+  'slides',
+  'document',
+  'poster',
+  'website',
+  'visualization',
+  'research',
+  'brand',
+]);
+
+function normalizeIntentToEntryMode(raw: string | undefined): EntryMode | undefined {
+  switch (raw?.trim().toLowerCase()) {
+    case 'game':
+      return 'game';
+    case 'video':
+    case 'motion':
+    case 'media':
+      return 'motion';
+    case 'design':
+      return 'design';
+    case 'slides':
+    case 'slide':
+    case 'slide-deck':
+    case 'slidedeck':
+    case 'deck':
+    case 'ppt':
+    case 'pptx':
+    case 'presentation':
+      return 'slides';
+    case 'document':
+    case 'doc':
+    case 'docs':
+      return 'document';
+    case 'poster':
+      return 'poster';
+    case 'website':
+    case 'web':
+      return 'website';
+    case 'visualization':
+      return 'visualization';
+    case 'coding':
+      return 'coding';
+    case 'research':
+      return 'research';
+    case 'image':
+      return 'image';
+    case 'audio':
+      return 'audio';
+    case 'brand':
+      return 'brand';
+    default:
+      return undefined;
+  }
+}
+
+function designScenarioToEntryMode(scenario: string | undefined): EntryMode | undefined {
+  switch (scenario?.trim().toLowerCase()) {
+    case 'deck':
+    case 'slides':
+    case 'slide':
+    case 'slide-deck':
+    case 'slidedeck':
+    case 'ppt':
+    case 'pptx':
+    case 'presentation':
+      return 'slides';
+    case 'document':
+    case 'doc':
+    case 'docs':
+      return 'document';
+    case 'poster':
+      return 'poster';
+    case 'prototype':
+    case 'web-clone':
+    case 'website':
+    case 'web':
+      return 'website';
+    case 'mobile-app':
+    case 'live-artifact':
+    case 'webgl':
+      return 'design';
+    default:
+      return undefined;
+  }
+}
+
+function userMessageEntryMode(message: EntryModeMessage | undefined): EntryMode | undefined {
+  if (!message || message.role !== 'user') return undefined;
+  const modeTag = message.contextTags?.find(tag => tag.kind === 'mode');
+  const fromScenario = designScenarioToEntryMode(modeTag?.designScenario);
+  if (fromScenario) return fromScenario;
+  return normalizeIntentToEntryMode(message.mode);
+}
+
+function lastTaggedUserEntryMode(messages: readonly EntryModeMessage[] | undefined): EntryMode | undefined {
+  if (!messages?.length) return undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const resolved = userMessageEntryMode(messages[i]);
+    if (resolved) return resolved;
+  }
+  return undefined;
+}
+
+/**
+ * How the user started the conversation (studio or fine-grained composer mode).
+ * Preserves fine-grained modes (`slides`, `document`, `poster`, `website`, `visualization`, `coding`, `research`,
+ * `image`, `audio`, `brand`) instead of flattening them to `super-agent` or coarse `design`.
+ */
+export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   const kind = chat.projectKind;
-  if (kind === 'game' || kind === 'motion' || kind === 'design') return kind;
-  return chat.intent === 'game' ? 'game' : chat.intent === 'video' ? 'motion' : chat.intent === 'design' ? 'design' : 'super-agent';
+  const intentMode = normalizeIntentToEntryMode(chat.intent);
+  const lastUser = chat.messages ? [...chat.messages].reverse().find(item => item.role === 'user') : undefined;
+  const latestTurnMode = userMessageEntryMode(lastUser);
+
+  // A fine-grained mode selected explicitly on the current user turn takes precedence over coarse `design` or unset intent.
+  if (latestTurnMode && latestTurnMode !== 'design') return latestTurnMode;
+
+  if (kind === 'game' || kind === 'motion') return kind;
+  if (kind === 'design') {
+    if (intentMode && FINE_GRAINED_DESIGN_MODES.has(intentMode)) return intentMode;
+    const priorTagged = lastTaggedUserEntryMode(chat.messages);
+    if (priorTagged && FINE_GRAINED_DESIGN_MODES.has(priorTagged)) return priorTagged;
+    return 'design';
+  }
+
+  if (intentMode === 'design') {
+    const priorTagged = lastTaggedUserEntryMode(chat.messages);
+    if (priorTagged && FINE_GRAINED_DESIGN_MODES.has(priorTagged)) return priorTagged;
+    return 'design';
+  }
+  if (intentMode) return intentMode;
+
+  if (latestTurnMode) return latestTurnMode;
+  return lastTaggedUserEntryMode(chat.messages) ?? 'super-agent';
 }
 
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */
@@ -59,7 +210,7 @@ export type PilotContextProject = {
   game?: PilotGame;
   /** Optional display title for non-game projects (Design / Motion). */
   title?: string;
-  /** Design scenario (`slides | poster | prototype` or Studio scenario ID like `deck` / `image`). */
+  /** Design scenario (`slides | document | poster | prototype` or Studio scenario ID like `deck` / `document` / `poster` / `image`). */
   scenario?: string;
   /** Explicit reference ownership for read-only (`access === 'ro'`) mounts. */
   ownership?: ReferenceOwnership;
@@ -71,10 +222,22 @@ export type PilotContextProject = {
 
 const GAME_PLAY_ASSET_URL_RE = /^\/(?:motion-api|cloud-api|api)\/games\/[^/]+\/play\/(?:\.publication\/[^/]+\/)?(assets\/[^?#]+)$/;
 
-/** Map a Design Studio scenario or L4 category name to one of the 3 Design `ProjectCategory` values. */
-export function resolveDesignProjectCategory(scenario: string | undefined): Extract<ProjectCategory, 'slides' | 'poster' | 'prototype'> {
+/** Map a Design Studio scenario or L4 category name to a Design `ProjectCategory` value. */
+export function resolveDesignProjectCategory(
+  scenario: string | undefined,
+): Extract<ProjectCategory, 'slides' | 'document' | 'poster' | 'prototype'> {
   const normalized = scenario?.trim().toLowerCase();
-  if (normalized === 'slides' || normalized === 'deck' || normalized === 'ppt' || normalized === 'presentation') return 'slides';
+  if (
+    normalized === 'slides'
+    || normalized === 'slide'
+    || normalized === 'slide-deck'
+    || normalized === 'slidedeck'
+    || normalized === 'deck'
+    || normalized === 'ppt'
+    || normalized === 'pptx'
+    || normalized === 'presentation'
+  ) return 'slides';
+  if (normalized === 'document' || normalized === 'doc' || normalized === 'docs') return 'document';
   if (normalized === 'poster' || normalized === 'image' || normalized === 'design-image') return 'poster';
   return 'prototype';
 }
@@ -245,6 +408,43 @@ export async function pilotPublishInstructions(
   if (game?.gameId !== id || (revision !== undefined &&
     (typeof revision !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(revision)))) throw invalidPublishSelection();
   if (target === 'taptap' && action === undefined && origin) return taptapPublishInstructions(id, origin, revision, orientation);
+  if (target === 'compliance') {
+    if (!game.shelfProjectId || (action !== 'fix' && action !== 'remake')) throw invalidPublishSelection();
+    if (revision && await readRevision?.(game.shelfProjectId).catch(() => undefined) !== revision) {
+      throw new CloudTurnError(409, 'publish_revision_changed', 'The selected revision is no longer current or could not be verified. Open the current game revision before requesting edits.');
+    }
+    const reasons = filterKnownComplianceReasons(selection.publishChecks);
+    const chinaStore = selection.publishChinaStore === true || reasons.some(isChinaStoreComplianceReason);
+    const guidanceLines = reasons
+      .map(reason => {
+        const guidance = complianceReasonGuidance(reason);
+        return guidance ? `- ${reason}: ${guidance}` : null;
+      })
+      .filter((line): line is string => Boolean(line));
+    if (action === 'fix') {
+      return [
+        `Use the game Skill reference references/game-original-remake.md (Audit-first triage Yellow path) to perform a surgical in-place compliance fix on game ${id}${revision ? ` at revision ${revision}` : ''}.`,
+        `Compliance audit scope: chinaStore=${chinaStore ? 'true' : 'false'}.`,
+        ...(reasons.length
+          ? [`Studio compliance audit flagged these specific rules: ${reasons.join(', ')}.`, ...guidanceLines]
+          : []),
+        `First call opendesign_verify(studio="game", projectId="${id}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) to inspect the exact failing rules, file paths, and details before editing.`,
+        'Edit ONLY the mounted game files required to resolve those failing findings. Do NOT rewrite core gameplay and do NOT replace the creator’s working art assets.',
+        `After editing, run opendesign_verify(studio="game", projectId="${id}", verifier="validate") AND re-run opendesign_verify(studio="game", projectId="${id}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) until passed is true with zero remaining reasons.`,
+        `Then call opendesign_project_write(action="set_status", studio="game", projectId="${id}", status="ready") and reply with the updated revision, passed status, and remaining reasons.`,
+      ].join('\n');
+    }
+    return [
+      `Use the game Skill reference references/game-original-remake.md for a Clean-Room Original Remake based on game ${id}${revision ? ` at revision ${revision}` : ''}.`,
+      `Compliance audit scope: chinaStore=${chinaStore ? 'true' : 'false'}.`,
+      ...(reasons.length
+        ? [`Studio compliance audit flagged these risks: ${reasons.join(', ')}.`, ...guidanceLines]
+        : []),
+      `NEVER overwrite or edit game ${id} in place: treat it as read-only reference, create a fresh detached clean project via opendesign_project_write(action="create", studio="game", requestId=..., title=..., prompt=...) copying zero template files, and preserve any intentional user theme/balance edits and original user-uploaded assets.`,
+      `Complete all 5 stages end-to-end in this run: author decoupled clean code and original art/audio in the new project's mounted directory, save assets/cover.png and call opendesign_studio_action(studio="game", projectId=newId, action="capture_cover") BEFORE finalizing provenance, call opendesign_verify(studio="game", projectId=newId, verifier="compliance", params={chinaStore:${chinaStore}}) to obtain server fileDigests (covering assets/cover.png) and write provenance.json, then re-run opendesign_verify(studio="game", projectId=newId, verifier="compliance", params={chinaStore:${chinaStore}}) until passed is true (zero skipped pillars), write that passing markdownReport to COMMERCIAL_AUDIT.md, run opendesign_verify(studio="game", projectId=newId, verifier="validate"), and set status to ready via opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready").`,
+      'State clearly that automated compliance checks are technical pre-submission aids rather than legal advice.',
+    ].join('\n');
+  }
   if (!game.shelfProjectId || !isHostedPackageTarget(target) || !(action === 'fix' || (target === 'crazygames' && (action === 'guide' || action === 'sdk')))) {
     throw invalidPublishSelection();
   }

@@ -181,7 +181,7 @@ function stubGameApi(failFirstChat = false) {
   return writes;
 }
 
-it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot without creating a game first after %s', async entry => {
+it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
@@ -191,7 +191,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   else writes = stubGameApi(entry === 'retry');
   history.replaceState(null, '', '/explore');
   await mountApp();
-  const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create a game"]')!;
+  const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
   const prompt = 'Race gliders through a canyon.';
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, prompt);
@@ -204,7 +204,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(returnTo).toBe('/explore');
     expect(input.value).toBe(prompt);
     const pending = readAuthPendingDraft();
-    expect(pending).toMatchObject({ action: 'create_game', instruction: prompt });
+    expect(pending).toMatchObject({ action: 'create_brief', instruction: prompt });
     expect(pending?.autoResume).toBeUndefined();
     expect(window.open).not.toHaveBeenCalled();
     expectedKey = pending!.idempotencyKey;
@@ -230,6 +230,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     const composerSend = () => host.querySelector<HTMLButtonElement>('.om-sa-send-btn');
     await settle(() => writes.length === 1 && composerSend()?.disabled === false);
     expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
+    expect(host.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
     expect(writes.map(write => write.path)).toEqual([`${SUPER_AGENT_API}/chats`]);
     expectedKey = String(writes[0].body.requestId);
     await act(async () => composerSend()!.click());
@@ -237,13 +238,15 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     writes = writes.slice(1);
   }
   await settle(() => writes.length >= 2, 3_000);
-  // The cloud Agent creates the game: the brief and its options are sent without a game made beforehand.
+  // Hosted Explore sends a neutral Super Agent turn without hard-binding game mode or 9:16 options.
   expect(writes.map(write => write.path)).toEqual([`${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${SAMPLE_SESSION}/turn`]);
   expectedKey ??= String(writes[0].body.requestId);
-  expect(writes[0].body).toMatchObject({ intent: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
-  expect(writes[1].body).toMatchObject({ text: prompt, mode: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
+  expect(writes[0].body).toMatchObject({ runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
+  expect(writes[0].body.intent).toBeUndefined();
+  expect(writes[1].body).toMatchObject({ text: prompt, runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
+  expect(writes[1].body.mode).toBeUndefined();
   expect(writes[1].body.attachments ?? []).toEqual([]);
-  expect(writes[1].body.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
+  expect(writes[1].body.contextTags).toBeUndefined();
   expect(readAuthPendingDraft()).toBeNull();
 });
 
@@ -266,7 +269,7 @@ it('restores a legacy Home auto-resume draft without sending or navigating', asy
   expect(writes).toEqual([]);
 });
 
-it('rotates only game examples on hosted Home and opens the selected example as an editable game draft', async () => {
+it('rotates cross-modality examples on hosted Home and opens the selected example as an editable draft', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
@@ -279,12 +282,10 @@ it('rotates only game examples on hosted Home and opens the selected example as 
   expect(first).toBe('Make a Mario-style 2D platformer');
   await act(async () => { vi.advanceTimersByTime(2800); });
   const second = input.placeholder;
-  expect(second).toBe('A match-3 puzzle with fruit');
-  await act(async () => { vi.advanceTimersByTime(2800); });
-  expect(input.placeholder).toBe(first);
+  expect(second).toBe('A 15-second launch video for my product');
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
-  await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="game"] .om-sa-composer-editor')?.textContent));
-  expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(first);
+  await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
+  expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(second);
   expect(writes).toEqual([]);
 });
 
@@ -309,6 +310,9 @@ async function signInFrom(click: () => HTMLButtonElement | undefined) {
 async function returnFromLogin(returnTo: string) {
   act(() => root.unmount());
   host.remove();
+  // A fresh document has no in-memory guest hint or account summary. Keep only
+  // the persisted intent to model the full-page login round trip.
+  resetAccountSummaryCacheForTest();
   history.replaceState(null, '', returnTo);
   const api = stubSignedInApi();
   await mountApp();
@@ -481,4 +485,15 @@ it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in cre
   expect(api.calls.filter(call => call.method === 'POST' && /\/motion-api\/(sessions|projects)/.test(call.path))).toEqual([]);
   expect(api.createdProjects()).toEqual([]);
   expect(location.pathname + location.search).toBe('/explore?template=custom-agents');
+});
+
+it('retains an empty NB3 hub intent across sign-in before a prompt has been entered', async () => {
+  const { savePersistedStudioDraft, readPersistedStudioDrafts, clearPersistedStudioDraft } = await import('./authRecoveryStore');
+  const key = 'test/nb3-empty';
+  try {
+    savePersistedStudioDraft(key, { modality: 'image', prompt: '', references: [], preferredModel: 'hub:nano-banana-3' });
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt: '' });
+  } finally {
+    clearPersistedStudioDraft(key);
+  }
 });

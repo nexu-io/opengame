@@ -1,9 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import type { AuthContext, PatScope, WorkspaceRole } from '../contracts/auth.ts';
+import {
+  resolveAuthClientAppRaw,
+  type AuthContext,
+  type PatScope,
+  type WorkspaceRole,
+} from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
-import type { ProjectArchiveService } from '../services/project-archive-service.ts';
+import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
+import type {
+  ArchiveExportResult,
+  ProjectArchiveService,
+} from '../services/project-archive-service.ts';
+import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import type { V2Caller } from '../../tracking/v2/enums.ts';
 import { assertAuthAccess } from '../studio/context.ts';
 import { PRESIGNED_REDIRECT_HEADERS, buildContentDisposition } from '../studio/etag.ts';
 import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
@@ -11,7 +23,73 @@ import type { ProductRouteVariables } from './projects.ts';
 
 export interface ArchivesRouterDeps {
   readonly archives: ProjectArchiveService;
+  readonly cloudTracking?: CloudTrackingHandle;
+  readonly workUsableMilestones?: WorkUsableMilestoneService;
   readonly resolveAuth?: (c: Context<{ Variables: ProductRouteVariables }>) => AuthContext | Promise<AuthContext>;
+}
+
+export function emitMotionArchiveExportFinished(input: {
+  cloudTracking?: CloudTrackingHandle;
+  auth: AuthContext;
+  requestId?: string;
+  requestedProjectIds?: readonly string[];
+  startedMs: number;
+  outcome: 'success' | 'failure';
+  result?: ArchiveExportResult;
+  error?: unknown;
+  explicitClientName?: string;
+}): void {
+  const { cloudTracking, auth, requestId, requestedProjectIds, startedMs, outcome, result, error, explicitClientName } = input;
+  if (!cloudTracking) return;
+  if (outcome === 'success' && result?.replayed) return;
+  const caller: V2Caller =
+    auth.authMethod === 'pilot_turn'
+      ? 'own_agent'
+      : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
+        ? 'external_client'
+        : 'user';
+  const clientApp =
+    caller === 'external_client'
+      ? normalizeClientApp(resolveAuthClientAppRaw(auth, explicitClientName)).clientApp
+      : undefined;
+  const exportId = sanitizeV2EntityId(result?.archiveId) ?? sanitizeV2EntityId(requestId) ?? randomUUID();
+  const workId =
+    sanitizeV2EntityId(result?.projects[0]?.projectId) ??
+    sanitizeV2EntityId(requestedProjectIds?.[0]) ??
+    exportId;
+  const isUserError =
+    isCloudError(error) && (error.status === 400 || error.status === 404 || error.status === 409);
+
+  cloudTracking.trackExportFinished(
+    {
+      accountId: auth.appUserId ?? auth.userId,
+      workspaceId: auth.externalWorkspaceId ?? null,
+      workspaceType: auth.workspaceType ?? 'personal',
+      email: auth.email ?? null,
+      studio: 'motion',
+      workType: 'motion',
+      surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
+      traceId: sanitizeV2EntityId(requestId) ?? exportId,
+    },
+    {
+      export_id: exportId,
+      attempt_no: 1,
+      work_id: workId,
+      format: 'source_zip',
+      has_manual_edit: false,
+      caller,
+      ...(clientApp ? { client_app: clientApp } : {}),
+      outcome,
+      ...(outcome === 'failure'
+        ? {
+            failure_stage: isUserError ? 'validation' : 'package',
+            failure_code: isUserError ? 'invalid_project' : 'package_failed',
+            failure_category: isUserError ? 'user' : 'infra',
+          }
+        : {}),
+      duration_ms: Math.max(0, Date.now() - startedMs),
+    },
+  );
 }
 
 const READ_REQ = { scope: 'projects:read' } as const;
@@ -56,13 +134,37 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
       all?: boolean;
       expectedRevisions?: Record<string, string>;
     };
-    const result = await deps.archives.exportProjects(auth, {
-      requestId: body.requestId ?? randomUUID(),
-      projectIds: body.projectIds,
-      all: body.all,
-      expectedRevisions: body.expectedRevisions,
-    });
-    return c.json(result);
+    const requestId = body.requestId ?? randomUUID();
+    const startedMs = Date.now();
+    try {
+      const result = await deps.archives.exportProjects(auth, {
+        requestId,
+        projectIds: body.projectIds,
+        all: body.all,
+        expectedRevisions: body.expectedRevisions,
+      });
+      emitMotionArchiveExportFinished({
+        cloudTracking: deps.cloudTracking,
+        auth,
+        requestId,
+        requestedProjectIds: body.projectIds,
+        startedMs,
+        outcome: 'success',
+        result,
+      });
+      return c.json(result);
+    } catch (error) {
+      emitMotionArchiveExportFinished({
+        cloudTracking: deps.cloudTracking,
+        auth,
+        requestId,
+        requestedProjectIds: body.projectIds,
+        startedMs,
+        outcome: 'failure',
+        error,
+      });
+      throw error;
+    }
   });
 
   // POST /motion-api/project-archives/import — Import a ZIP archive (multipart form or raw ZIP body).
@@ -106,6 +208,51 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
         zipBytes,
         filename,
       });
+      if (!result.replayed) {
+        const caller: V2Caller =
+          auth.authMethod === 'pilot_turn'
+            ? 'own_agent'
+            : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
+              ? 'external_client'
+              : 'user';
+        const clientApp =
+          caller === 'external_client'
+            ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+            : undefined;
+        const accountId = auth.appUserId ?? auth.userId;
+        const traceId = sanitizeV2EntityId(requestId);
+        for (const importedProject of result.imported) {
+          void deps.workUsableMilestones
+            ?.recordWorkCreated({
+              workId: importedProject.projectId,
+              workType: 'motion',
+              studio: 'motion',
+              authorAccountId: accountId,
+              workspaceId: auth.externalWorkspaceId ?? null,
+              createMode: 'import',
+            })
+            .catch(() => {});
+          deps.cloudTracking?.trackWorkCreated(
+            {
+              accountId,
+              workspaceId: auth.externalWorkspaceId ?? null,
+              workspaceType: auth.workspaceType ?? 'personal',
+              email: auth.email ?? null,
+              studio: 'motion',
+              workType: 'motion',
+              surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
+              traceId: traceId ?? importedProject.projectId,
+            },
+            {
+              work_id: importedProject.projectId,
+              create_mode: 'import',
+              ...(importedProject.sessionId ? { chat_id: importedProject.sessionId } : {}),
+              caller,
+              ...(clientApp ? { client_app: clientApp } : {}),
+            },
+          );
+        }
+      }
       return c.json(result, result.replayed ? 200 : 201);
     },
   );

@@ -189,13 +189,13 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       const slideClickHandler = slide.hub
         ? (event: MouseEvent<HTMLDivElement>) => {
             if ((event.target as Element).closest('button')) return;
-            track('slide_action', { slide: slide.id, position: i });
+            track('slide_action', { slide: slide.id, position: i + 1 });
             onModelHub(slide.hub!);
           }
         : gameSlide && onOpenGameStudio
           ? (event: MouseEvent<HTMLDivElement>) => {
               if ((event.target as Element).closest('button')) return;
-              track('slide_action', { slide: slide.id, position: i, studio: 'game' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }
           : undefined;
@@ -213,33 +213,33 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
           <h2>{t(slide.title)}</h2><p>{t(slide.hint)}</p>
           <div className="om-hero-actions">
             {showWorkflowPrimary && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, navTarget: 'workflow' });
+              track('slide_action', { slide: slide.id, position: i + 1, navTarget: 'workflow' });
               onStartScenario!(slide.scenario!);
             }}>
               {t('Start workflow')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
             {gameSlide && onBuildGameInSuperAgent && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="game-agent" data-primary="media" onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: 'game', navTarget: 'super_agent' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game', navTarget: 'super_agent' });
               onBuildGameInSuperAgent();
             }}>
               {t('Build with Super Agent')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
             {gameSlide && onOpenGameStudio ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={onBuildGameInSuperAgent ? undefined : 'media'} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: 'game' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }}>
               {t('Open Game Studio')}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : slide.hub ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i }); onModelHub(slide.hub!); }}>
+            </Button> : slide.hub ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i + 1 }); onModelHub(slide.hub!); }}>
               {t('Try {model} now', { model: slide.title })}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : blackFriday ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i }); onOpenBlackFriday(event.currentTarget); }}>
+            </Button> : blackFriday ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i + 1 }); onOpenBlackFriday(event.currentTarget); }}>
               {t('View collection')}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : scene ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, ...destinationTarget(scene.target) });
+              track('slide_action', { slide: slide.id, position: i + 1, ...destinationTarget(scene.target) });
               onNavigate(scene.target, t(scene.prompt));
             }}>
               {t(scene.target.scene.label)}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : motionSlide ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} disabled={motionEditorDisabled} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: motionStudio.id });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: motionStudio.id });
               onOpenMotionEditor();
             }}>
               {t('Open in Motion Editor')}<RemixIcon name="arrow-right-line" size={16} />
@@ -254,7 +254,7 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       </div>;
     })}
     <div className="om-feature-controls om-media-pagination om-media-segments" role="group" aria-label={t('Featured')}>
-      {slides.map((slide, i) => <Button variant="plain" type="button" key={slide.id} aria-label={t('Featured') + ' · ' + t(slide.title)} aria-current={i === index ? 'true' : undefined} onClick={() => { track('slide_select', { slide: slide.id, position: i }); setIndex(i); }}>
+      {slides.map((slide, i) => <Button variant="plain" type="button" key={slide.id} aria-label={t('Featured') + ' · ' + t(slide.title)} aria-current={i === index ? 'true' : undefined} onClick={() => { track('slide_select', { slide: slide.id, position: i + 1 }); setIndex(i); }}>
         <span className="om-media-track" />
       </Button>)}
     </div>

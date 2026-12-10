@@ -41,6 +41,7 @@ import {
 import {
   reportCommunityCreateClick,
   reportCommunityFilter,
+  reportCommunityFollow,
   reportCommunityLike,
   reportCommunityPostOpen,
   reportCommunityShowMore,
@@ -234,6 +235,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     if (on) follows.add(followId); else follows.delete(followId);
     if (followList === 'topics') writeFollowedTopics(follows); else writeFollowedCommunities(follows);
     void saveFollow(followList, followId, on);
+    reportCommunityFollow(followId, on);
   };
   const toggleLike = (item: CommunityFeedItem, position: number) => {
     // Liking is an account action: a signed-out reader is taken to sign-in and the like is not recorded.

@@ -26,6 +26,8 @@ export interface CloudTrackingBridgeActor {
   readonly traceId?: string | null;
   readonly caller?: V2Caller;
   readonly clientApp?: V2ClientApp;
+  readonly chatId?: string;
+  readonly turnId?: string;
 }
 
 export interface CloudBridgeWorkCreatedEvent {

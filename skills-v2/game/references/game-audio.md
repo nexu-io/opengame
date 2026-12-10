@@ -15,7 +15,7 @@ Discover live audio capabilities first (capability discovery `modality:"audio"`,
 | Voice lines / announcer | `speech` (`elevenlabs-v3`, `byteplus-tts-2`) | Exact spoken line only in prompt; pick `parameters.voice` from live listed voices; reuse one voice per speaker and show subtitles |
 | Instant UI/micro-SFX & fallbacks | Web Audio synthesis | Zero-latency procedural SFX (and fallback whenever a live model is unavailable/declined) |
 
-Poll jobs with `action:"status"` until `completed`, never auto-retry failed paid jobs, and wire completed audio by literal `<host-served-asset-url><assetId>/versions/<versionId>/media` URLs via `fetch` + `ctx.decodeAudioData` (with silent fallback to Web Audio on load failure so audio never blocks gameplay).
+Await submitted audio jobs together in batch (`wait_all`) rather than polling single jobs one-by-one, never auto-retry failed paid jobs with a new request ID, and wire completed audio via local `./assets/...` relative paths (or literal `<host-served-asset-url><assetId>/versions/<versionId>/media` URLs on local workspace hosts) using `fetch` + `ctx.decodeAudioData` (with silent fallback to Web Audio on load failure so audio never blocks gameplay).
 
 ## 2. Web Audio SFX & BGM Fallback
 

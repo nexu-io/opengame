@@ -45,11 +45,13 @@ import {
   type DesignSystemSoftWarningItem,
 } from './shared/design-system-audit.ts';
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
+import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
+import type { V2WorkType } from './tracking/v2/enums.ts';
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
 import {
-  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario,
+  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
   type DesignFile, type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignVersion,
 } from './shared/design-project.ts';
@@ -97,6 +99,13 @@ const BLOCKED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:', 'f
 const TEXT_EXTS = new Set(['html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'json', 'md', 'markdown', 'txt', 'svg', 'xml', 'csv', 'yaml', 'yml', 'glsl', 'vert', 'frag']);
 const BINARY_IMPORT_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'ico', 'bmp', 'svg', 'woff', 'woff2', 'ttf', 'otf', 'mp3', 'wav', 'ogg', 'mp4', 'webm']);
 const IMPORT_EXTS = new Set([...TEXT_EXTS, 'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'ico', 'bmp', 'woff', 'woff2', 'ttf', 'otf', 'pdf', 'mp3', 'wav', 'ogg', 'mp4', 'webm', 'wasm', 'map', 'webmanifest']);
+
+export function designScenarioToV2WorkType(scenario: string | null | undefined): V2WorkType {
+  if (scenario === 'deck') return 'ppt';
+  if (scenario === 'web-clone') return 'website';
+  if (scenario === 'prototype' || scenario === 'mobile-app' || scenario === 'live-artifact') return 'prototype';
+  return 'design';
+}
 
 export type DesignAssetResolver = (ref: { assetId: string; versionId: string }) => Promise<{
   asset: { id: string; name: string; modality: string };
@@ -1081,6 +1090,93 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
 </html>`,
     };
   }
+  if (scenario === 'poster') {
+    return {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>${tokensLink}
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px 20px;
+      background: #101319;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .poster-canvas {
+      width: min(720px, 100%);
+      aspect-ratio: 3 / 4;
+      padding: clamp(28px, 6vw, 56px);
+      border-radius: 20px;
+      background:
+        radial-gradient(circle at 82% 20%, rgba(124, 156, 255, 0.36), transparent 46%),
+        radial-gradient(circle at 18% 82%, rgba(244, 114, 182, 0.24), transparent 48%),
+        linear-gradient(160deg, #171c28 0%, #0d1017 100%);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .poster-eyebrow {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #93b4ff;
+    }
+    .poster-hero { display: grid; gap: 18px; }
+    h1 {
+      font-size: clamp(38px, 6.2vw, 74px);
+      line-height: 1.02;
+      letter-spacing: -0.03em;
+      max-width: 12ch;
+    }
+    .poster-lead {
+      font-size: clamp(16px, 2vw, 22px);
+      line-height: 1.45;
+      color: #cbd5e1;
+      max-width: 34ch;
+    }
+    .poster-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    @media print {
+      @page { size: 1080px 1440px; margin: 0; }
+      body { background: #0d1017; padding: 0; min-height: 0; display: block; }
+      .poster-canvas { width: 1080px; height: 1440px; border-radius: 0; border: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main class="poster-canvas" data-scenario="poster">
+    <div class="poster-eyebrow">Campaign Poster</div>
+    <section class="poster-hero">
+      <h1>${safeTitle}</h1>
+      <p class="poster-lead">Editable HTML poster layout ready for visual polish and crisp PNG or PDF export from Design Studio.</p>
+    </section>
+    <footer class="poster-footer">
+      <span>${safeTitle}</span>
+      <span>3:4 Print &amp; Social Ready</span>
+    </footer>
+  </main>
+</body>
+</html>`,
+    };
+  }
   if (scenario === 'live-artifact') {
     const sample = {
       title,
@@ -1242,11 +1338,13 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
 }
 
 function inferScenarioFromFiles(files: Map<string, Buffer>, entry: string, hint?: string): DesignScenarioId {
-  if (hint && isDesignScenario(hint)) return hint;
+  const hinted = normalizeDesignScenario(hint);
+  if (hinted) return hinted;
   const html = files.get(entry)?.toString('utf8') ?? '';
   if (/od:slide|class=["'][^"']*\b(slide|deck-slide|ppt-slide|slide-frame)\b|data-screen-label/.test(html)) return 'deck';
   if (/getContext\(\s*['"]webgl2?['"]\s*\)/.test(html)) return 'webgl';
   if (files.has('data.json') && (files.has('template.html') || /data\.json/.test(html))) return 'live-artifact';
+  if (/data-scenario=["']poster["']|class=["'][^"']*\bposter-canvas\b/.test(html)) return 'poster';
   if (/@media\s+print/.test(html) && /<article\b/i.test(html)) return 'document';
   return 'prototype';
 }
@@ -1749,9 +1847,10 @@ export class DesignProjects {
   }
 
   async list(opts: { scenario?: string; trashed?: boolean } = {}): Promise<DesignProject[]> {
+    const scenarioFilter = opts.scenario ? (normalizeDesignScenario(opts.scenario) ?? opts.scenario) : undefined;
     const filtered = (await this.records.list())
       .filter(p => Boolean(p.trashedAt) === Boolean(opts.trashed))
-      .filter(p => !opts.scenario || p.scenario === opts.scenario)
+      .filter(p => !scenarioFilter || p.scenario === scenarioFilter)
       .sort((a, b) => b.updatedAt - a.updatedAt);
     return Promise.all(filtered.map(p => this.toSummary(p)));
   }
@@ -1769,7 +1868,11 @@ export class DesignProjects {
    * Records the files an Agent committed to the project's files directly, from a mounted cloud session (OPEND-6489),
    * as an Agent version; `version` is null when the latest version already has these files.
    */
-  async recordAgentChange(id: string, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion | null }> {
+  async recordAgentChange(
+    id: string,
+    origin = '',
+    tracking?: { chatId?: string; turnId?: string },
+  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
       const snapshot = await this.files.snapshot(stored);
@@ -1781,7 +1884,24 @@ export class DesignProjects {
       stored.updatedAt = Date.now();
       await this.records.save(stored);
       const version = await this.appendVersion(stored, snapshot, { source: 'agent', summary: 'Agent edit', entry: stored.entry });
-      return { project: await this.hydrate(stored, origin, snapshot), version };
+      const project = await this.hydrate(stored, origin, snapshot);
+      const bridge = getCloudTrackingBridge(this.root);
+      if (bridge) {
+        const chatId = tracking?.chatId ?? bridge.actor.chatId;
+        const turnId = tracking?.turnId ?? bridge.actor.turnId;
+        void Promise.resolve(bridge.hooks.onWorkUsableReached(bridge.actor, {
+          workId: stored.id,
+          workType: designScenarioToV2WorkType(stored.scenario),
+          studio: 'design',
+          dedupKey: `design:${version.id}`.slice(0, 200),
+          verification: 'preview_verified',
+          hasManualEdit: false,
+          ...(chatId ? { chatId } : {}),
+          ...(turnId ? { turnId } : {}),
+          workCreatedAt: Number.isFinite(stored.createdAt) ? new Date(stored.createdAt) : null,
+        })).catch(() => {});
+      }
+      return { project, version };
     });
   }
 
@@ -1793,14 +1913,22 @@ export class DesignProjects {
   }
 
   async create(input: { requestId: string; scenario?: string; title?: string; templateId?: string | null; designSystemId?: string | null }, origin = ''): Promise<DesignProjectDetail> {
-    return this.lock(() => this.idempotent('create', input.requestId, { scenario: input.scenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
+    const normalizedInputScenario = normalizeDesignScenario(input.scenario);
+    if (input.scenario !== undefined && input.scenario !== null && !normalizedInputScenario) {
+      throw new DesignError(
+        'INVALID_ARGUMENT',
+        `Unknown design scenario "${String(input.scenario)}". Expected one of: ${designScenarios.map(s => s.id).join(', ')}`,
+      );
+    }
+    const receiptScenario = normalizedInputScenario;
+    return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
       if (input.templateId && !template) throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found`);
       const system = input.designSystemId ? cat.system(input.designSystemId) : null;
       if (input.designSystemId && !system) throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found`);
 
-      const scenario: DesignScenarioId = template ? template.scenario : isDesignScenario(input.scenario) ? input.scenario : 'prototype';
+      const scenario: DesignScenarioId = template ? template.scenario : normalizedInputScenario ?? 'prototype';
       const defaultTitle = template ? template.title : `Untitled ${findDesignScenario(scenario)!.label}`;
       const title = input.title !== undefined ? validateTitle(input.title) : defaultTitle;
       const files = new Map<string, Buffer>();
@@ -1844,6 +1972,20 @@ export class DesignProjects {
         source: template ? 'template' : 'blank',
         createdAt: now, updatedAt: now, trashedAt: null,
       }, files, { source: 'create', summary: template ? `Created from template ${template.id}` : `Created blank ${scenario}` });
+      const bridge = getCloudTrackingBridge(this.root);
+      if (bridge) {
+        void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+          workId: stored.id,
+          workType: designScenarioToV2WorkType(stored.scenario),
+          studio: 'design',
+          createMode: template ? 'template' : 'brief',
+          ...(template ? { templateId: template.id } : {}),
+          ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+          caller: bridge.actor.caller ?? 'user',
+          ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+          createdAt: new Date(stored.createdAt),
+        })).catch(() => {});
+      }
       return this.hydrate(stored, origin);
     }));
   }
@@ -1878,6 +2020,20 @@ export class DesignProjects {
         source: 'duplicate',
         createdAt: now, updatedAt: now, trashedAt: null,
       }, files, { source: 'create', summary: `Duplicated from ${source.title}` });
+      const bridge = getCloudTrackingBridge(this.root);
+      if (bridge) {
+        void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+          workId: stored.id,
+          workType: designScenarioToV2WorkType(stored.scenario),
+          studio: 'design',
+          createMode: 'remix',
+          sourceWorkId: source.id,
+          ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+          caller: bridge.actor.caller ?? 'user',
+          ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+          createdAt: new Date(stored.createdAt),
+        })).catch(() => {});
+      }
       return this.hydrate(stored, origin);
     }));
   }
@@ -3839,6 +3995,19 @@ export class DesignProjects {
       source: 'import',
       createdAt: now, updatedAt: now, trashedAt: null,
     }, cleaned, { source: 'import', summary: `Imported ${cleaned.size} file(s)` });
+    const bridge = getCloudTrackingBridge(this.root);
+    if (bridge) {
+      void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+        workId: stored.id,
+        workType: designScenarioToV2WorkType(stored.scenario),
+        studio: 'design',
+        createMode: 'import',
+        ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+        caller: bridge.actor.caller ?? 'user',
+        ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+        createdAt: new Date(stored.createdAt),
+      })).catch(() => {});
+    }
     return this.hydrate(stored, origin);
   }
 
@@ -4416,7 +4585,7 @@ export async function dispatchDesignTool(
   if (name === 'motion_design_catalog') {
     switch (args.action) {
       case 'list_scenarios': return { scenarios: catalog.scenarios() };
-      case 'list_templates': return catalog.templates({ scenario: args.scenario, q: args.q, limit: args.limit, cursor: args.cursor });
+      case 'list_templates': return catalog.templates({ scenario: normalizeDesignScenario(args.scenario) ?? args.scenario, q: args.q, limit: args.limit, cursor: args.cursor });
       case 'get_template': {
         if (!args.id) throw new DesignError('INVALID_ARGUMENT', 'id is required');
         const detail = catalog.template(args.id);
@@ -4424,7 +4593,7 @@ export async function dispatchDesignTool(
         const entryContent = await readFile(path.join(detail.dir, detail.entry), 'utf8').catch(() => null);
         return { template: detail, entryContent };
       }
-      case 'list_skills': return { skills: catalog.skills({ scenario: args.scenario, q: args.q }) };
+      case 'list_skills': return { skills: catalog.skills({ scenario: normalizeDesignScenario(args.scenario) ?? args.scenario, q: args.q }) };
       case 'get_skill': {
         if (!args.id) throw new DesignError('INVALID_ARGUMENT', 'id is required');
         if (args.referencePath) {

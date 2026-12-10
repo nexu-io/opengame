@@ -39,6 +39,8 @@ import { useLivePreviewIframe } from "../../player/store/previewIframeStore";
 import { GifLoopInput, isInvalidGifLoop } from "./GifLoopInput";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
+import { trackV2ElementClicked } from "../../motion/trackingV2";
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
 
 export interface CompositionDimensions {
@@ -387,6 +389,17 @@ function FormatExportButton({
           // double-click in the same frame from enqueueing two renders.
           if (exportBlocked) return;
           trackStudioClick("export_panel", "start_export", projectId, clickMethod(event));
+          trackV2ElementClicked(
+            {
+              page: 'studio',
+              scene: 'video',
+              area: 'render_queue',
+              element: 'export_start',
+              work_id: sanitizeV2EntityId(projectId),
+              option_value: sanitizeSnakeEnum(format),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           const outputResolution = resolveResolution(effectiveResolution, compositionDimensions);
           trackStudioEvent("render_start", { format, quality, resolution: outputResolution, fps });
           void startConfiguredRender(onStartRender, {

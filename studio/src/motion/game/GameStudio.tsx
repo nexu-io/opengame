@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
 import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
@@ -44,6 +44,8 @@ import {
   reportEntitlementModalClick,
   reportEntitlementModalView,
 } from '../pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
@@ -955,6 +957,25 @@ export function GameStudio({
     : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { setStyle(style === id ? null : id); setMenu('genre'); } }))
     : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { setSetting(setting === id ? null : id); setMenu('genre'); } }));
 
+  const openGameRef = useRef(open);
+  openGameRef.current = open;
+  const handleOpenGameTile = useCallback((game: GameCard) => {
+    openGameRef.current(game);
+  }, []);
+  const renderGameTile = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
+      <GameTile
+        key={game.id}
+        game={game}
+        coverAspectRatio={coverAspectRatio}
+        preview={preview}
+        locale={locale}
+        onOpen={handleOpenGameTile}
+      />
+    ),
+    [handleOpenGameTile, locale],
+  );
+
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
     <div className="om-game-composer" data-mode={mode} onFocus={() => mode === 'dock' && setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}>
@@ -1081,9 +1102,7 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={(game, coverAspectRatio, preview) => (
-            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-          )} />
+          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
             : searchQuery.trim() ? (
               <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
                 <GameSearchRecovery
@@ -1104,9 +1123,7 @@ export function GameStudio({
                     games={searchOutcome.fallbackGames}
                     active={!opened}
                     minColumn={280}
-                    render={(game, coverAspectRatio, preview) => (
-                      <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-                    )}
+                    render={renderGameTile}
                   />
                 )}
               </div>
@@ -1207,8 +1224,8 @@ const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | '
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
 const statusLabel = (game: GameCard) => gameStatusBadge(game) ?? undefined;
 
-function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
-  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void;
+const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
+  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: (game: GameCard) => void;
 }) {
   const { t } = useI18n();
   const title = useGameTitle()(game);
@@ -1218,7 +1235,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
   const topEarning = isTopEarningGame(game);
   const label = pending(game) || game.status === 'failed' ? t('Show the Agent instruction for {title}', { title }) : t('Play {title}', { title });
   return <article className="om-game-tile" data-status={game.status} data-orientation={game.orientation ?? 'landscape'} data-game-preview-id={game.source !== 'mine' ? game.id : undefined}>
-    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={onOpen} aria-label={label}>
+    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={() => onOpen(game)} aria-label={label}>
       {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <span className="om-game-tile-placeholder">{title}</span>}
       {preview}
       {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RemixIcon name="sparkling-fill" size={12} />{t('Top earning')}</span>}
@@ -1254,7 +1271,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
         : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
-}
+});
 
 /**
  * Project view: details, Agent hand-off and actions on the left; the playable game on the right.
@@ -1751,6 +1768,17 @@ function GameProject({
               className="om-button h-auto"
               onClick={() => {
                 const entryId = newCampaignEntryId();
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'recharge',
+                    hook_id: 'insufficient_balance_gate',
+                    entry_id: entryId,
+                    work_id: sanitizeV2EntityId(game.id),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
                 reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
                   entry_id: entryId,
                   studio_id: 'game',
@@ -1874,7 +1902,7 @@ function GameProject({
                 reactionOrder={reactionOrder}
                 onGameUpdated={onFeedGameUpdated}
               >
-                <div className="om-game-feed-frame-wrap" data-orientation={game.orientation === 'portrait' ? 'portrait' : undefined}>
+                <div className="om-game-feed-frame-wrap">
                   <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
                 </div>
               </GameFeedStage>
@@ -1983,6 +2011,16 @@ function GameGuestGateCard({
   useEffect(() => {
     if (reportedRef.current) return;
     reportedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+        entry_id: entryId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementGateView('creative_studio', 'studio_generate', {
       studio_id: 'game',
       modality: 'all',
@@ -1995,6 +2033,16 @@ function GameGuestGateCard({
   const upgrade = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: normalizeHookId('studio_free_gate'),
+        entry_id: clickedId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'studio_free_gate', {
@@ -2021,6 +2069,16 @@ function GameGuestGateCard({
           className="om-button h-auto"
           data-primary
           onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'studio',
+                area: 'entitlement_gate',
+                element: 'sign_in',
+                hook_id: normalizeHookId('studio_generate'),
+                entry_id: entryId,
+              },
+              { studio: 'game', workType: 'game' },
+            );
             reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
               entry_id: entryId,
               studio_id: 'game',
@@ -2085,10 +2143,24 @@ function GameAuthModal({
     ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
   };
 
+  const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
+  const v2WorkId = sanitizeV2EntityId(safeGameId);
+
   useEffect(() => {
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalView('creative_studio', request.hookId, modalTrackingExtra);
     void refreshAccount();
-  }, [request.hookId, entryId, safeGameId, campaign, refreshAccount]);
+  }, [request.hookId, v2HookId, v2WorkId, entryId, safeGameId, campaign, refreshAccount]);
 
   const finishSignedIn = useCallback(async () => {
     if (resumedRef.current) return;
@@ -2114,6 +2186,17 @@ function GameAuthModal({
   const accountError = !authorizing && account?.state !== 'signed-in' ? account?.error : undefined;
 
   const handleDismiss = () => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'close_modal', request.hookId, modalTrackingExtra);
     onClose();
   };
@@ -2123,11 +2206,34 @@ function GameAuthModal({
     const attribution = { hookId: request.hookId, entryId, studioId: 'game' };
     if (kind === 'login') {
       signInStartedRef.current = true;
+      trackV2ElementClicked(
+        {
+          page: 'studio',
+          area: 'entitlement_gate',
+          element: 'sign_in',
+          hook_id: v2HookId,
+          entry_id: entryId,
+          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, modalTrackingExtra);
       await runAccountAction('login', attribution);
       return;
     }
     signInStartedRef.current = false;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'cancel_sign_in',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'cancel_sign_in', request.hookId, modalTrackingExtra);
     // Pass attribution so useAccountSignIn skips emitting a settings/account click.
     await runAccountAction('cancel', attribution);
@@ -2179,7 +2285,21 @@ function GameAuthModal({
                     href={account.authorizationUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra)}
+                    onClick={() => {
+                      trackV2ElementClicked(
+                        {
+                          page: 'studio',
+                          area: 'entitlement_gate',
+                          element: 'sign_in',
+                          option_value: 'open_browser_signin',
+                          hook_id: v2HookId,
+                          entry_id: entryId,
+                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
+                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                    }}
                   >
                     {t('Open sign-in page')}
                   </a>
@@ -2206,6 +2326,17 @@ function GameAuthModal({
                 className="om-mg-secondary"
                 onClick={() => {
                   setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      area: 'entitlement_gate',
+                      element: 'open_account',
+                      hook_id: v2HookId,
+                      entry_id: entryId,
+                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
                   reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
                     studio_id: 'game',
                     entry_id: entryId,

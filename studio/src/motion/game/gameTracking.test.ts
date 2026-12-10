@@ -296,6 +296,56 @@ describe('Game Studio tracking v2', () => {
       { page: 'studio', area: 'game_gallery', element: 'open', option_value: 'game_hub', work_id: game.id },
     ]);
   });
+
+  it('bridges preview refresh, collection banner, assets clicks, and all community helpers in v2', async () => {
+    const game = card({ id: 'game-v2-1' });
+    const communityItem = { id: 'post-42', type: 'earnings' as const, sourceType: 'reported' as const };
+
+    tracking.reportGamePreviewRefresh('preview_auto_refresh', game);
+    tracking.reportGamePreviewRefresh('preview_manual_refresh', null, 'game-v2-2');
+    tracking.reportGamePreviewRefresh('preview_manual_refresh', null, 'invalid/id with spaces');
+    tracking.reportGameCollectionBannerView('top-picks');
+    tracking.reportGameCollectionBannerView('top-picks');
+    tracking.reportGameAssetClick('open_game', game);
+    tracking.reportGameAssetClick('view_all_games');
+    tracking.reportGameAssetClick('open_game_studio');
+
+    tracking.reportCommunityShown(12, 3);
+    tracking.reportCommunityFilter('type', 'earnings');
+    tracking.reportCommunitySourceClick(communityItem, 1);
+    tracking.reportCommunityCreateClick(communityItem, 2);
+    tracking.reportCommunityShowMore();
+    tracking.reportCommunityTopicClick('mini-games', 3);
+    tracking.reportCommunityFollow('wechat', true);
+    tracking.reportCommunityLike(communityItem, 4, true);
+    tracking.reportCommunityPostOpen(communityItem, 5);
+    tracking.reportCommunityReaction(communityItem, 'fire', true);
+    tracking.reportCommunityRelatedGame(communityItem, game, 6);
+
+    expect(await flushTrackingV2()).toBe('accepted');
+    expect(properties('element_viewed')).toEqual([
+      { page: 'studio', area: 'game_gallery', element: 'banner' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post' },
+    ]);
+    expect(properties('element_clicked')).toEqual([
+      { page: 'studio', area: 'game_detail', element: 'preview_refresh', work_id: 'game-v2-1', option_value: 'preview_auto_refresh' },
+      { page: 'studio', area: 'game_detail', element: 'preview_refresh', work_id: 'game-v2-2', option_value: 'preview_manual_refresh' },
+      { page: 'studio', area: 'game_detail', element: 'preview_refresh', option_value: 'preview_manual_refresh' },
+      { page: 'home', scene: 'my_works', area: 'assets_library', element: 'open', work_id: 'game-v2-1' },
+      { page: 'home', scene: 'my_works', area: 'assets_library', element: 'view_all' },
+      { page: 'home', scene: 'my_works', area: 'assets_library', element: 'nav_item', nav_target: 'studio' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'filter', option_value: 'type_earnings' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'open_news_source', option_value: 'reported', position: 1 },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'create', option_value: 'earnings', position: 2 },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'load_more' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'community_topic', option_value: 'mini_games', position: 3 },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'follow_creator', option_value: 'wechat_on' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'like', option_value: 'like_add', position: 4 },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post', option_value: 'earnings', position: 5 },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'react_post', option_value: 'fire_on' },
+      { page: 'studio', scene: 'community', area: 'game_community', element: 'open', work_id: 'game-v2-1', option_value: 'earnings', position: 6 },
+    ]);
+  });
 });
 
 it('reports same-tab preview auto-refresh and manual refresh actions under game_action_result', () => {

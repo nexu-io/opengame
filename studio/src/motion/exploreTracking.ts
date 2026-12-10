@@ -138,7 +138,8 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
   const filterId = filter === undefined ? {} : optionId(filter);
   const { model_id: modelId } = modelFields(model);
   trackV2ElementClicked({
-    page: 'explore', area, element,
+    // The v2 dictionary names a campaign claim `cta_primary`, as on the campaign banner.
+    page: 'explore', area, element: element === 'claim_offer' ? 'cta_primary' : element,
     position,
     option_value: sanitizeSnakeEnum(filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
     template_id: sanitizeV2EntityId(template), work_id: sanitizeV2EntityId(game?.id),
@@ -149,6 +150,13 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
     ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }), ...(copyStatus ? { copy_status: copyStatus } : {}),
     ...(interactionMethod ? { interaction_method: interactionMethod } : {}) });
+}
+/** The model hub's campaign pill was shown (v2). Its v1 surface_view stays in ModelHub; clicks go through reportHubClick. */
+export function reportHubPromoPillViewV2(hub: string, entryId: string) {
+  trackV2ElementViewed({
+    page: 'explore', area: 'hub_header', element: 'banner',
+    hook_id: normalizeHookId('model_hub_bf_pill'), entry_id: sanitizeV2EntityId(entryId),
+  }, { viewKey: sanitizeSnakeEnum(`${hub}_${entryId}`) });
 }
 export function reportHubCardImpression(hub: string, template: string, position: number, signedIn: boolean, filter?: string) {
   const filterId = filter === undefined ? {} : optionId(filter);

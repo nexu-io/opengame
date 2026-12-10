@@ -89,6 +89,11 @@ data:
   SENTRY_RELEASE: ""
   SENTRY_TRACES_SAMPLE_RATE: "0.1"
 
+  # Backend OTLP/HTTP trace export -> Tempo via refly-observability OTel Collector (empty = disabled)
+  # Cluster default: "http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces"
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ""
+  OTEL_TRACES_SAMPLE_RATE: "1"
+
   # Cloud web & worker analytics (PostHog + optional Tracert; empty = disabled)
   APP_TRACKING_ENABLED: "0"
   # Optional explicit override: "production" | "test" | "development".

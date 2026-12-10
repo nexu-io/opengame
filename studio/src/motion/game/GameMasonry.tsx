@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import { gamePreviewUrl } from './gamePreviewUrl';
 import { findScrollContainer } from '../../utils/scrollActivity';
@@ -21,13 +32,210 @@ export const VIEWPORT_STAGGER_STEP_MS = 60;
 export const VIEWPORT_PREVIEW_SCROLL_SETTLE_MS = 90;
 export const HOVER_AUTOPLAY_DELAY_MS = 150;
 export const MAX_CONCURRENT_PREVIEWS = 12;
+export const DEFAULT_GAME_MASONRY_VIRTUALIZE_THRESHOLD = 16;
+
+const HOVER_VIDEO_CLASS_NAME = 'pointer-events-none absolute inset-0 block h-full w-full object-cover';
+
+export interface MasonryColumnEntry {
+  readonly game: GameCard;
+  readonly index: number;
+  readonly aspectRatio: number;
+  readonly top: number;
+  readonly height: number;
+  readonly bottom: number;
+}
+
+export interface MasonryColumnLayout {
+  readonly entries: readonly MasonryColumnEntry[];
+  readonly totalHeight: number;
+}
+
+export interface MasonryLayout {
+  readonly count: number;
+  readonly columnWidth: number;
+  readonly columns: readonly MasonryColumnLayout[];
+  readonly totalHeight: number;
+}
+
+export interface MasonryColumnWindow {
+  readonly indices: readonly number[];
+  readonly paddingTop: number;
+  readonly paddingBottom: number;
+}
+
+/** Places each cover in the shortest column using its declared game orientation and exact aspect-ratio geometry. */
+export function computeMasonryLayout(
+  games: readonly GameCard[],
+  width: number,
+  minColumn: number,
+  gap: number,
+): MasonryLayout {
+  const count = Math.max(1, Math.floor(((width || minColumn * 2) + gap) / (minColumn + gap)));
+  const columnWidth = width > 0 ? (width - gap * (count - 1)) / count : minColumn;
+  const lists: MasonryColumnEntry[][] = Array.from({ length: count }, () => []);
+  const nextTops = Array(count).fill(0) as number[];
+
+  for (let index = 0; index < games.length; index += 1) {
+    const game = games[index];
+    let shortest = 0;
+    for (let c = 1; c < count; c += 1) {
+      if (nextTops[c] < nextTops[shortest]) shortest = c;
+    }
+    const aspectRatio = getCoverAspectRatio(game);
+    const height = columnWidth / aspectRatio;
+    const top = nextTops[shortest];
+    const bottom = top + height;
+    lists[shortest].push({ game, index, aspectRatio, top, height, bottom });
+    nextTops[shortest] = bottom + gap;
+  }
+
+  let totalHeight = 0;
+  const columns: MasonryColumnLayout[] = lists.map(entries => {
+    const colHeight = entries.length > 0 ? entries[entries.length - 1].bottom : 0;
+    if (colHeight > totalHeight) totalHeight = colHeight;
+    return { entries, totalHeight: colHeight };
+  });
+
+  return { count, columnWidth, columns, totalHeight };
+}
+
+/** Binary-searches the column slice intersecting `[windowTop, windowBottom]` and merges any pinned indices (focus/hover). */
+export function computeColumnWindow(
+  column: MasonryColumnLayout,
+  windowTop: number,
+  windowBottom: number,
+  pinnedIndices?: readonly number[],
+): MasonryColumnWindow {
+  const { entries, totalHeight } = column;
+  const n = entries.length;
+  if (n === 0) {
+    return { indices: [], paddingTop: 0, paddingBottom: 0 };
+  }
+
+  // First index whose bottom >= windowTop.
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (entries[mid].bottom < windowTop) lo = mid + 1;
+    else hi = mid;
+  }
+  const startIdx = lo;
+
+  // Last index whose top <= windowBottom.
+  lo = startIdx;
+  hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (entries[mid].top <= windowBottom) lo = mid + 1;
+    else hi = mid;
+  }
+  const endIdx = lo - 1;
+
+  const indexSet = new Set<number>();
+  for (let i = startIdx; i <= endIdx; i += 1) indexSet.add(i);
+  if (pinnedIndices && pinnedIndices.length > 0) {
+    for (const idx of pinnedIndices) {
+      if (idx >= 0 && idx < n) indexSet.add(idx);
+    }
+  }
+
+  if (indexSet.size === 0) {
+    return { indices: [], paddingTop: totalHeight, paddingBottom: 0 };
+  }
+
+  const indices = [...indexSet].sort((a, b) => a - b);
+  const first = entries[indices[0]];
+  const last = entries[indices[indices.length - 1]];
+  return {
+    indices,
+    paddingTop: first.top,
+    paddingBottom: Math.max(0, totalHeight - last.bottom),
+  };
+}
+
+function masonryOverscan(viewportHeight: number): { above: number; below: number } {
+  return {
+    above: Math.max(320, Math.round(viewportHeight * 0.5)),
+    below: Math.max(480, Math.round(viewportHeight * 0.75)),
+  };
+}
+
+function computeScrollMargin(listEl: HTMLElement, scrollEl: HTMLElement): number {
+  const listRect = listEl.getBoundingClientRect();
+  if (scrollEl === document.documentElement || scrollEl === document.body) {
+    return Math.max(0, Math.round(listRect.top + window.scrollY));
+  }
+  const scrollRect = scrollEl.getBoundingClientRect();
+  return Math.max(0, Math.round(listRect.top - scrollRect.top + scrollEl.scrollTop));
+}
+
+function readWindowBounds(
+  scrollTop: number,
+  scrollMargin: number,
+  viewportHeight: number,
+  totalHeight: number,
+): { windowTop: number; windowBottom: number } {
+  // Clamp against shrunk list height so a filter reset before the next scroll event never renders an empty frame.
+  const maxScrollTop = Math.max(0, scrollMargin + totalHeight - viewportHeight);
+  const effectiveScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
+  const localTop = effectiveScrollTop - scrollMargin;
+  const localBottom = localTop + viewportHeight;
+  const { above, below } = masonryOverscan(viewportHeight);
+  return {
+    windowTop: localTop - above,
+    windowBottom: localBottom + below,
+  };
+}
+
+function rangeSignature(
+  columns: readonly MasonryColumnLayout[],
+  windowTop: number,
+  windowBottom: number,
+): string {
+  let sig = '';
+  for (let c = 0; c < columns.length; c += 1) {
+    const entries = columns[c].entries;
+    const n = entries.length;
+    if (n === 0) {
+      sig += `${c}:;`;
+      continue;
+    }
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (entries[mid].bottom < windowTop) lo = mid + 1;
+      else hi = mid;
+    }
+    const startIdx = lo;
+    lo = startIdx;
+    hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (entries[mid].top <= windowBottom) lo = mid + 1;
+      else hi = mid;
+    }
+    const endIdx = lo - 1;
+    sig += `${c}:${startIdx}-${endIdx};`;
+  }
+  return sig;
+}
 
 function reducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Places each cover in the shortest column using its declared game orientation. */
-export function GameMasonry({
+interface ViewportMetrics {
+  readonly measured: boolean;
+  readonly width: number;
+  readonly scrollElement: HTMLElement | null;
+  readonly viewportHeight: number;
+  readonly scrollMargin: number;
+}
+
+/** Places each cover in the shortest column using its declared game orientation, virtualizing off-screen cards when scrolled. */
+export const GameMasonry = memo(function GameMasonry({
   games,
   render,
   active = true,
@@ -35,17 +243,31 @@ export function GameMasonry({
   gap = 12,
   className = 'om-game-masonry',
   columnClassName = 'om-game-masonry-column',
+  virtualize = true,
+  virtualizeThreshold = DEFAULT_GAME_MASONRY_VIRTUALIZE_THRESHOLD,
 }: {
-  games: GameCard[];
+  games: readonly GameCard[];
   render: (game: GameCard, coverAspectRatio: number, preview: ReactNode) => ReactNode;
   active?: boolean;
   minColumn?: number;
   gap?: number;
   className?: string;
   columnClassName?: string;
+  virtualize?: boolean;
+  virtualizeThreshold?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const [metrics, setMetrics] = useState<ViewportMetrics>({
+    measured: false,
+    width: 0,
+    scrollElement: null,
+    viewportHeight: 0,
+    scrollMargin: 0,
+  });
+  const [scrollTop, setScrollTop] = useState(0);
+  const scrollTopRef = useRef(0);
+  scrollTopRef.current = scrollTop;
+  const [focusedGameId, setFocusedGameId] = useState<string | undefined>();
   const [hoveredPreviewId, setHoveredPreviewId] = useState<string>();
   const [viewportPreviewIds, setViewportPreviewIds] = useState<string[]>([]);
   const [observeGeneration, setObserveGeneration] = useState(0);
@@ -60,6 +282,10 @@ export function GameMasonry({
   const scrollSettleTimer = useRef<number | undefined>(undefined);
   const scrollDirection = useRef<'down' | 'up'>('down');
   const lastScrollTop = useRef(0);
+  const previewObserverRef = useRef<IntersectionObserver | null>(null);
+  const observedCardsRef = useRef<Map<string, HTMLElement>>(new Map());
+  const previewElementsRef = useRef<Map<string, { src: string; element: ReactNode }>>(new Map());
+  const mountedColumnIdsRef = useRef<string[][]>([]);
 
   const clearDwellTimer = useCallback((id: string) => {
     const timer = dwellTimers.current.get(id);
@@ -166,48 +392,220 @@ export function GameMasonry({
     };
   }, [active, clearAllViewportPreviews, resetHover, syncHoveredCard, syncViewportPreviews]);
 
+  // Measure container width, nearest scroll container, viewport height, and scroll margin before paint.
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     const measure = () => {
-      const next = element.clientWidth;
-      if (next > 0) setWidth(prev => (prev === next ? prev : next));
+      const scrollEl = findScrollContainer(element);
+      const nextWidth = Math.round(element.clientWidth);
+      const nextViewportHeight = scrollEl ? Math.round(scrollEl.clientHeight) : 0;
+      const nextScrollMargin = scrollEl ? computeScrollMargin(element, scrollEl) : 0;
+      const nextScrollTop = scrollEl ? Math.round(scrollEl.scrollTop) : 0;
+
+      setMetrics(prev => {
+        // Keep the last valid geometry while temporarily hidden (`display: none`, e.g. KeepAlive background route
+        // or inactive tab panel) so hidden subtrees do not unvirtualize and mount hundreds of off-screen cards.
+        if (
+          prev.width > 0
+          && prev.viewportHeight > 0
+          && (nextWidth === 0 || nextViewportHeight === 0)
+        ) {
+          return prev;
+        }
+        if (
+          prev.measured
+          && prev.width === nextWidth
+          && prev.scrollElement === scrollEl
+          && prev.viewportHeight === nextViewportHeight
+          && prev.scrollMargin === nextScrollMargin
+        ) {
+          return prev;
+        }
+        return {
+          measured: true,
+          width: nextWidth,
+          scrollElement: scrollEl,
+          viewportHeight: nextViewportHeight,
+          scrollMargin: nextScrollMargin,
+        };
+      });
+      if (nextWidth > 0 && nextViewportHeight > 0) {
+        setScrollTop(prev => (prev === nextScrollTop ? prev : nextScrollTop));
+      }
     };
+
     measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = entry?.contentRect.width ?? element.clientWidth;
-      if (next > 0) setWidth(prev => (prev === next ? prev : next));
-    });
-    observer.observe(element);
+    const observer = new ResizeObserver(measure);
+    const scrollEl = findScrollContainer(element);
+    // Observe intermediate wrappers and preceding siblings inside the scroll container so hero/header
+    // height changes above the masonry update `scrollMargin` immediately.
+    let current: HTMLElement | null = element;
+    while (current && current !== scrollEl) {
+      observer.observe(current);
+      let sibling = current.previousElementSibling;
+      while (sibling) {
+        observer.observe(sibling);
+        sibling = sibling.previousElementSibling;
+      }
+      current = current.parentElement;
+    }
+    if (scrollEl) observer.observe(scrollEl);
     return () => observer.disconnect();
   }, []);
 
-  const count = Math.max(1, Math.floor(((width || minColumn * 2) + gap) / (minColumn + gap)));
-  const columns = useMemo(() => {
-    const column = width ? (width - gap * (count - 1)) / count : minColumn;
-    const lists: GameCard[][] = Array.from({ length: count }, () => []);
-    const heights = Array(count).fill(0) as number[];
-    for (const game of games) {
-      const shortest = heights.indexOf(Math.min(...heights));
-      lists[shortest].push(game);
-      heights[shortest] += column / getCoverAspectRatio(game) + gap;
-    }
-    return lists;
-  }, [games, count, width, minColumn, gap]);
+  const layout = useMemo(
+    () => computeMasonryLayout(games, metrics.width, minColumn, gap),
+    [games, metrics.width, minColumn, gap],
+  );
 
-  // Observe every visible game card in the viewport: hold off while flick-scrolling,
-  // then cascade visible 5s preview clips rapidly along the user's scroll direction
-  // (top-to-bottom on load/scroll down, bottom-to-top on scroll up) and release off-screen cards.
+  // Defer mounting cards past the threshold until useLayoutEffect measures real column/viewport geometry
+  // before first paint, avoiding a throwaway full 2-column mount followed by immediate unmount.
+  const pendingMeasure = Boolean(virtualize && games.length > virtualizeThreshold && !metrics.measured);
+
+  const isVirtualized = Boolean(
+    virtualize
+    && games.length > virtualizeThreshold
+    && metrics.width > 0
+    && metrics.viewportHeight > 0
+    && metrics.scrollElement,
+  );
+
+  // Track vertical scroll position, updating React state when a column's visible slice changes
+  // or when a previously clamped scrollTop needs to align with the real scroll container offset.
+  const lastRangeSigRef = useRef<string>('');
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const metricsRef = useRef(metrics);
+  metricsRef.current = metrics;
+
+  const syncScrollRange = useCallback(() => {
+    const scrollEl = metricsRef.current.scrollElement;
+    if (!scrollEl) return;
+    const nextTop = Math.round(scrollEl.scrollTop);
+    const { scrollMargin, viewportHeight } = metricsRef.current;
+    const curLayout = layoutRef.current;
+    const maxScrollTop = Math.max(0, scrollMargin + curLayout.totalHeight - viewportHeight);
+    const wasClamped = scrollTopRef.current > maxScrollTop;
+    const { windowTop, windowBottom } = readWindowBounds(
+      nextTop,
+      scrollMargin,
+      viewportHeight,
+      curLayout.totalHeight,
+    );
+    const nextSig = rangeSignature(curLayout.columns, windowTop, windowBottom);
+    if (nextSig !== lastRangeSigRef.current || (wasClamped && nextTop !== scrollTopRef.current)) {
+      lastRangeSigRef.current = nextSig;
+      setScrollTop(nextTop);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isVirtualized || !metrics.scrollElement) {
+      lastRangeSigRef.current = '';
+      return;
+    }
+    const scrollEl = metrics.scrollElement;
+    const liveTop = Math.round(scrollEl.scrollTop);
+    setScrollTop(prev => (prev === liveTop ? prev : liveTop));
+    scrollEl.addEventListener('scroll', syncScrollRange, { passive: true });
+    return () => scrollEl.removeEventListener('scroll', syncScrollRange);
+  }, [isVirtualized, metrics.scrollElement, syncScrollRange]);
+
+  // Keep React scrollTop aligned after list shrinks so a subsequent list expansion cannot read a stale deep offset.
+  useLayoutEffect(() => {
+    if (!isVirtualized || !metrics.scrollElement) return;
+    const maxScrollTop = Math.max(0, metrics.scrollMargin + layout.totalHeight - metrics.viewportHeight);
+    if (scrollTopRef.current > maxScrollTop) {
+      const clampedTop = Math.min(Math.round(metrics.scrollElement.scrollTop), maxScrollTop);
+      setScrollTop(prev => (prev === clampedTop ? prev : clampedTop));
+    }
+  }, [isVirtualized, metrics.scrollElement, metrics.scrollMargin, metrics.viewportHeight, layout.totalHeight]);
+
+  const columnWindows = useMemo<readonly MasonryColumnWindow[]>(() => {
+    if (pendingMeasure) {
+      return layout.columns.map(() => ({
+        indices: [],
+        paddingTop: 0,
+        paddingBottom: 0,
+      }));
+    }
+    if (!isVirtualized) {
+      return layout.columns.map(column => ({
+        indices: column.entries.map((_, i) => i),
+        paddingTop: 0,
+        paddingBottom: 0,
+      }));
+    }
+    const { windowTop, windowBottom } = readWindowBounds(
+      scrollTop,
+      metrics.scrollMargin,
+      metrics.viewportHeight,
+      layout.totalHeight,
+    );
+    lastRangeSigRef.current = rangeSignature(layout.columns, windowTop, windowBottom);
+    return layout.columns.map(column => {
+      let pinned: number[] | undefined;
+      if (focusedGameId || hoveredPreviewId) {
+        for (let i = 0; i < column.entries.length; i += 1) {
+          const id = column.entries[i].game.id;
+          if (id === focusedGameId || id === hoveredPreviewId) {
+            (pinned ??= []).push(i);
+          }
+        }
+      }
+      return computeColumnWindow(column, windowTop, windowBottom, pinned);
+    });
+  }, [
+    pendingMeasure,
+    isVirtualized,
+    layout.columns,
+    layout.totalHeight,
+    scrollTop,
+    metrics.scrollMargin,
+    metrics.viewportHeight,
+    focusedGameId,
+    hoveredPreviewId,
+  ]);
+
+  // Encode column count and per-column mounted previewable IDs so any card moving across columns
+  // on resize also triggers incremental IntersectionObserver unobserve/observe sync.
+  const mountedPreviewSignature = useMemo(() => {
+    const columnSigs: string[] = [];
+    const columnIds: string[][] = [];
+    for (let c = 0; c < layout.columns.length; c += 1) {
+      const col = layout.columns[c];
+      const win = columnWindows[c];
+      const mounted: string[] = [];
+      const previewIds: string[] = [];
+      for (const idx of win.indices) {
+        const game = col.entries[idx].game;
+        mounted.push(game.id);
+        if (game.source !== 'mine' && gamePreviewUrl(game.id)) {
+          previewIds.push(game.id);
+        }
+      }
+      columnIds.push(mounted);
+      columnSigs.push(`${c}:${previewIds.join(',')}`);
+    }
+    mountedColumnIdsRef.current = columnIds;
+    return `${layout.count}|${columnSigs.join('|')}`;
+  }, [layout.count, layout.columns, columnWindows]);
+
+  // Maintain one persistent IntersectionObserver + scroll cascade listener per active masonry lifecycle
+  // instead of tearing down and re-observing every card on pagination append or virtual window slide.
   useEffect(() => {
     const container = box.current;
     if (!active || !container || typeof IntersectionObserver === 'undefined') {
+      previewObserverRef.current = null;
+      observedCardsRef.current.clear();
       clearAllViewportPreviews();
       return;
     }
     const scrollRoot = findScrollContainer(container);
-    const readScrollTop = () => (scrollRoot ? scrollRoot.scrollTop : window.scrollY);
-    lastScrollTop.current = readScrollTop();
+    const readScrollTopValue = () => (scrollRoot ? scrollRoot.scrollTop : window.scrollY);
+    lastScrollTop.current = readScrollTopValue();
 
     const scheduleCascade = (
       candidates: Array<{ id: string; top: number; left: number }>,
@@ -247,7 +645,7 @@ export function GameMasonry({
     };
 
     const trackScroll = () => {
-      const next = readScrollTop();
+      const next = readScrollTopValue();
       const delta = next - lastScrollTop.current;
       if (Math.abs(delta) >= 2) {
         scrollDirection.current = delta > 0 ? 'down' : 'up';
@@ -272,21 +670,6 @@ export function GameMasonry({
     };
     const scrollTarget: EventTarget = scrollRoot ?? window;
     scrollTarget.addEventListener('scroll', trackScroll, { passive: true });
-
-    const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-game-preview-id]'));
-    const validIds = new Set(cards.map(el => el.dataset.gamePreviewId).filter((id): id is string => Boolean(id)));
-    for (const id of [...dwellTimers.current.keys()]) {
-      if (!validIds.has(id)) clearDwellTimer(id);
-    }
-    for (const id of [...readyViewportIds.current]) {
-      if (!validIds.has(id)) readyViewportIds.current.delete(id);
-    }
-    for (const id of [...visibleRatios.current.keys()]) {
-      if (!validIds.has(id)) {
-        visibleRatios.current.delete(id);
-        visibleElements.current.delete(id);
-      }
-    }
 
     const observer = new IntersectionObserver(entries => {
       if (!active || document.hidden || reducedMotion()) {
@@ -325,18 +708,60 @@ export function GameMasonry({
       if (dirty) syncViewportPreviews();
     }, { root: scrollRoot, threshold: [0, 0.2, 0.5] });
 
-    for (const card of cards) {
-      const id = card.dataset.gamePreviewId;
-      if (id && gamePreviewUrl(id)) observer.observe(card);
-    }
+    previewObserverRef.current = observer;
+    observedCardsRef.current.clear();
 
     return () => {
       observer.disconnect();
+      if (previewObserverRef.current === observer) previewObserverRef.current = null;
+      observedCardsRef.current.clear();
       scrollTarget.removeEventListener('scroll', trackScroll);
       window.clearTimeout(scrollSettleTimer.current);
       scrollSettleTimer.current = undefined;
+      clearPendingDwellTimers();
     };
-  }, [active, columns, observeGeneration, clearAllViewportPreviews, clearDwellTimer, clearPendingDwellTimers, syncViewportPreviews]);
+  }, [
+    active,
+    observeGeneration,
+    clearAllViewportPreviews,
+    clearDwellTimer,
+    clearPendingDwellTimers,
+    syncViewportPreviews,
+  ]);
+
+  // Incrementally observe newly mounted previewable cards and unobserve cards that left the DOM.
+  useEffect(() => {
+    const container = box.current;
+    const observer = previewObserverRef.current;
+    if (!active || !container || !observer) return;
+
+    const currentCards = new Map<string, HTMLElement>();
+    for (const el of container.querySelectorAll<HTMLElement>('[data-game-preview-id]')) {
+      const id = el.dataset.gamePreviewId;
+      if (id && gamePreviewUrl(id)) currentCards.set(id, el);
+    }
+
+    let dirty = false;
+    for (const [id, prevEl] of [...observedCardsRef.current.entries()]) {
+      if (currentCards.get(id) !== prevEl) {
+        observer.unobserve(prevEl);
+        observedCardsRef.current.delete(id);
+        visibleRatios.current.delete(id);
+        visibleElements.current.delete(id);
+        clearDwellTimer(id);
+        if (readyViewportIds.current.delete(id)) dirty = true;
+      }
+    }
+
+    for (const [id, el] of currentCards.entries()) {
+      if (observedCardsRef.current.get(id) !== el) {
+        observer.observe(el);
+        observedCardsRef.current.set(id, el);
+      }
+    }
+
+    if (dirty) syncViewportPreviews();
+  }, [active, observeGeneration, mountedPreviewSignature, clearDwellTimer, syncViewportPreviews]);
 
   const activePreviewSet = useMemo(() => {
     const next = new Set<string>();
@@ -348,10 +773,71 @@ export function GameMasonry({
     return next;
   }, [hoveredPreviewId, viewportPreviewIds]);
 
+  // Reuse identical AssetHoverVideo element references per active (id, src) so memoized tiles do not re-render
+  // when unrelated cards start or stop preview playback.
+  const activePreviewElements = useMemo(() => {
+    const cache = previewElementsRef.current;
+    for (const id of [...cache.keys()]) {
+      if (!active || !activePreviewSet.has(id)) cache.delete(id);
+    }
+    const map = new Map<string, ReactNode>();
+    if (!active) return map;
+    for (const id of activePreviewSet) {
+      const src = gamePreviewUrl(id);
+      if (!src) continue;
+      const existing = cache.get(id);
+      if (existing && existing.src === src) {
+        map.set(id, existing.element);
+      } else {
+        const element = <AssetHoverVideo src={src} className={HOVER_VIDEO_CLASS_NAME} />;
+        cache.set(id, { src, element });
+        map.set(id, element);
+      }
+    }
+    return map;
+  }, [active, activePreviewSet]);
+
+  const handleFocusCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const root = box.current;
+    if (!root || !(event.target instanceof HTMLElement)) return;
+    const columns = root.children;
+    for (let c = 0; c < columns.length; c += 1) {
+      const colEl = columns[c];
+      if (!colEl.contains(event.target)) continue;
+      let direct: HTMLElement | null = event.target;
+      while (direct && direct.parentElement !== colEl) {
+        direct = direct.parentElement;
+      }
+      if (!direct) return;
+      let itemPosition = 0;
+      for (let i = 0; i < colEl.children.length; i += 1) {
+        const child = colEl.children[i];
+        if (child.hasAttribute('data-masonry-spacer')) continue;
+        if (child === direct) {
+          const id = mountedColumnIdsRef.current[c]?.[itemPosition];
+          if (id) setFocusedGameId(prev => (prev === id ? prev : id));
+          return;
+        }
+        itemPosition += 1;
+      }
+      return;
+    }
+  }, []);
+
+  const handleBlurCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (!(next instanceof Node) || !box.current?.contains(next)) {
+      setFocusedGameId(undefined);
+    }
+  }, []);
+
   return (
     <div
       ref={box}
       className={className}
+      data-virtualized={isVirtualized ? 'true' : undefined}
+      onFocusCapture={handleFocusCapture}
+      onBlurCapture={handleBlurCapture}
       onPointerOver={event => {
         if (rememberPointer(event)) syncHoveredCard(gameCardAt(event.target));
       }}
@@ -368,21 +854,44 @@ export function GameMasonry({
       onPointerCancel={resetHover}
       onClickCapture={resetHover}
     >
-      {columns.map((list, index) => (
-        <div key={index} className={columnClassName}>
-          {list.map(game => {
-            const src = active && game.source !== 'mine' && activePreviewSet.has(game.id)
-              ? gamePreviewUrl(game.id)
-              : undefined;
-            return render(game, getCoverAspectRatio(game), src && (
-              <AssetHoverVideo
-                src={src}
-                className="pointer-events-none absolute inset-0 block h-full w-full object-cover"
-              />
-            ));
-          })}
-        </div>
-      ))}
+      {!pendingMeasure && layout.columns.map((column, colIndex) => {
+        const win = columnWindows[colIndex];
+        const colStyle = isVirtualized && (win.paddingTop > 0 || win.paddingBottom > 0)
+          ? {
+              paddingTop: win.paddingTop > 0 ? win.paddingTop : undefined,
+              paddingBottom: win.paddingBottom > 0 ? win.paddingBottom : undefined,
+            }
+          : undefined;
+        const children: ReactNode[] = [];
+        for (let i = 0; i < win.indices.length; i += 1) {
+          const entryIdx = win.indices[i];
+          if (i > 0) {
+            const prevIdx = win.indices[i - 1];
+            if (entryIdx > prevIdx + 1) {
+              const spacerHeight = Math.max(
+                0,
+                column.entries[entryIdx].top - column.entries[prevIdx].bottom - 2 * gap,
+              );
+              children.push(
+                <div
+                  key={`spacer-${prevIdx}-${entryIdx}`}
+                  data-masonry-spacer=""
+                  aria-hidden="true"
+                  style={{ height: spacerHeight, flexShrink: 0 }}
+                />,
+              );
+            }
+          }
+          const entry = column.entries[entryIdx];
+          const preview = entry.game.source !== 'mine' ? activePreviewElements.get(entry.game.id) : undefined;
+          children.push(render(entry.game, entry.aspectRatio, preview));
+        }
+        return (
+          <div key={colIndex} className={columnClassName} style={colStyle}>
+            {children}
+          </div>
+        );
+      })}
     </div>
   );
-}
+});

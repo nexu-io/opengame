@@ -37,7 +37,7 @@ export type StudioCreation = {
   reuseInScene?: (sceneId: StudioScene['id'], draft: AssetDraft, model?: string | null) => void;
   chooseModel: (model: string) => void;
   /** Opens the scene's generation page, optionally with a prompt already filled in. */
-  openCreate?: (prompt?: string, tab?: SoundLiveTabId) => void;
+  openCreate?: (prompt?: string, tab?: SoundLiveTabId, modelId?: string) => void;
   /** Scene switcher rendered directly above the floating dock in Image Studio. */
   dockSceneSwitcher?: ReactNode;
 };
@@ -78,13 +78,18 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   const persistedDraft = !drafts.current.has(draftKey)
     ? readPersistedStudioDrafts<AssetDraft>()[draftKey]
     : undefined;
-  const initialDraft: AssetDraft | undefined = drafts.current.get(draftKey) ?? persistedDraft ?? (cinemaTemplate && {
-    modality: 'video',
-    prompt: (locale === 'zh-CN' ? cinemaTemplate.zh : cinemaTemplate.en).prompt,
-    preferredModel: cinemaTemplate.model.id,
-    shotPreferences: { aspect: cinemaTemplate.aspect, duration: cinemaTemplate.duration },
-    references: [],
-  });
+  const storedDraft = drafts.current.get(draftKey) ?? persistedDraft;
+  const initialDraft: AssetDraft | undefined = storedDraft
+    ? (cinemaTemplate && !storedDraft.preferredModel
+      ? { ...storedDraft, preferredModel: cinemaTemplate.model.id }
+      : storedDraft)
+    : (cinemaTemplate && {
+      modality: 'video',
+      prompt: (locale === 'zh-CN' ? cinemaTemplate.zh : cinemaTemplate.en).prompt,
+      preferredModel: cinemaTemplate.model.id,
+      shotPreferences: { aspect: cinemaTemplate.aspect, duration: cinemaTemplate.duration },
+      references: [],
+    });
   const firstFrameScene = studio.scenes.find(id => id === 'image-to-video');
   const useAsFirstFrame = scene.modality === 'image' ? (reference: AssetDraft['references'][number]) => {
     const next = destination.landing || !firstFrameScene ? mediaEditorDestination('image-to-video') : studioDestination(studio, firstFrameScene);
@@ -99,13 +104,19 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     onNavigate(next);
   };
   const pinned = catalog.catalog?.models.find(model => model.id === destination.model);
-  const openCreate = destination.home ? (prompt?: string, targetTab: SoundLiveTabId = scene.id === 'speech' ? 'speech' : 'music') => {
+  const openCreate = destination.home ? (prompt?: string, targetTab: SoundLiveTabId = scene.id === 'speech' ? 'speech' : 'music', modelId?: string) => {
     const resolvedTab: SoundLiveTabId = !soundEffectsEnabled && targetTab === 'sfx' ? 'music' : targetTab;
     const next = mediaEditorDestination(findSoundTab(resolvedTab)!.backingScene, prompt === undefined ? destination.model : null);
     if (prompt !== undefined) {
       const key = `sound/${resolvedTab}`;
       const previous = drafts.current.get(key) ?? readPersistedStudioDrafts<AssetDraft>()[key];
-      const draft: AssetDraft = { ...previous, modality: 'audio', prompt, references: previous?.references ?? [] };
+      const draft: AssetDraft = {
+        ...previous,
+        modality: 'audio',
+        prompt,
+        references: previous?.references ?? [],
+        ...(modelId && resolvedTab === targetTab ? { preferredModel: modelId, model: undefined, parameters: undefined } : {}),
+      };
       drafts.current.set(key, draft);
       savePersistedStudioDraft(key, draft);
     }

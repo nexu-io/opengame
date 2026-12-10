@@ -17,6 +17,8 @@ import { HyperframesLogo } from "./ui/HyperframesLogo";
 import { ShowThemeToggle, ThemeToggle } from "./ThemeToggle";
 import { useStudioHost } from "../motion/StudioHost";
 import { clickMethod, trackStudioClick } from "../motion/editorTracking";
+import { trackV2ElementClicked } from "../motion/trackingV2";
+import { sanitizeV2EntityId } from "../../../tracking/v2/contract.ts";
 
 interface StudioHeaderProps {
   captureFrameHref: string;
@@ -186,11 +188,31 @@ export const StudioHeader = memo(function StudioHeader({
             onClick={(event) => {
               if (host?.mvpEditor) {
                 trackStudioClick("header", "export", projectId, clickMethod(event));
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'studio_toolbar',
+                    element: 'export',
+                    work_id: sanitizeV2EntityId(projectId),
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
                 setExportOpen(true);
                 return;
               }
               if (exportBusy) return;
               trackStudioClick("header", "export", projectId, clickMethod(event));
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'video',
+                  area: 'render_queue',
+                  element: 'export_start',
+                  work_id: sanitizeV2EntityId(projectId),
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
               setRightPanelTab("renders");
               setRightCollapsed(false);
               // Without an encoder this render cannot finish, so the click

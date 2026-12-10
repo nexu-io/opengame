@@ -288,6 +288,8 @@ Failed MCP jobs may return `lintFindings` beside `error` when queried by `projec
 
 action=record_review 要求 projectId/requestId/jobId/review；只能对本项目已完成任务及其 versionId 记录依据，不重新渲染。
 
+云端：每个完成的导出自动存入工作区素材库，成为来源为 render 的视频版本，记录来源工程和导出时冻结的工程版本；get_project 的 exportJobId 返回 job.archive（state、assetId、versionId）。action=save_to_library 要求 projectId/requestId/jobId，重试失败的存入或补存更早的导出，不重新渲染；之后用 openmotion_import_assets 的 source.kind=library_asset 导入任意工程。本地安装不提供该动作。
+
 ### openmotion_list_versions
 
 必填 projectId，可选 cursor。返回 currentVersionId/currentVersionNumber、versions、pageSize=5、hasMore、nextCursor。每条有 versionId、versionNumber、createdAt、source、summary、revision、restorable/unavailableFiles；filePaths 是完整文件路径清单，不等同精确逐行 diff。首次读取建立现有工程基线；仅实际内容变化产生后续 vN。

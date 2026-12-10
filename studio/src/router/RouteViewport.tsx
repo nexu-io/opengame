@@ -656,7 +656,6 @@ export function RouteViewport({
             onOpenAccountSettings={() => openSettings('account')}
             onOpenMcp={() => openMcp(undefined, undefined, true)}
             // "Play while you wait" opens a community game on the game templates page.
-            onPlayCommunityGame={gameStudioEnabled ? openGameStudioDetail : undefined}
             onOpenGameStudio={gameStudioEnabled ? openGameStudioDetail : undefined}
           />
         </RouteSurface>
@@ -708,6 +707,7 @@ export function RouteViewport({
               hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}
+              onHome={openHome}
               onSection={openSettings}
               openConnections={entry => openSettings('mcp', entry)}
               mcp={mcpPage}

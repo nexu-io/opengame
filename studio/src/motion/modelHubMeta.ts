@@ -11,6 +11,7 @@ export type ModelHubId = keyof typeof MODEL_HUB_LATEST_MODELS;
 export const MODEL_HUB_MATCHERS: Record<ModelHubId, { modelPattern: RegExp; preferredPattern?: RegExp }> = {
   'nano-banana-3': {
     modelPattern: /nano[\s._/-]*banana[\s._/-]*3(?!\d|\.\d)/i,
+    preferredPattern: /nano[\s._/-]*banana[\s._/-]*3(?!\d|\.\d)(?!.*lite)/i,
   },
   'happywan': {
     modelPattern: /happy[\s._/-]*wan/i,

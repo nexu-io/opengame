@@ -41,13 +41,13 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
-import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
+import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
-import { normalizeHookId } from '../../../tracking/v2/contract.ts';
+import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
-import { presentedAssetIds } from './assetPresentation';
+import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
@@ -118,7 +118,7 @@ function isWorkItem(message: SuperAgentMessage): boolean {
 }
 
 function isFailedGameValidation(event?: SuperAgentToolEvent): boolean {
-  if (!event || event.status === 'running') return false;
+  if (!event || event.status === 'running' || event.status === 'blocked') return false;
   if (event.validation !== undefined) return event.validation.passed === false;
   const parsedArgs = parseToolInputArgs(event.inputPreview);
   return (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview, parsedArgs)) === false;
@@ -128,6 +128,26 @@ function toolHealKey(event?: SuperAgentToolEvent): string {
   if (!event) return '';
   if (event.healKey) return event.healKey;
   return normalizeOpenMotionToolName(event.tool ?? '');
+}
+
+function localizeToolLabel(rawLabel: string, t: Translate): string {
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return rawLabel;
+  const direct = t(trimmed);
+  if (direct !== trimmed) return direct;
+  const dynamicTarget = /^(Created|Edited|Deleted|Read|Listed|Searched) (.+)$/.exec(trimmed);
+  if (dynamicTarget) {
+    return t(`${dynamicTarget[1]} {target}`, { target: dynamicTarget[2] });
+  }
+  const studioAction = /^Ran studio action \((.+)\)$/.exec(trimmed);
+  if (studioAction) {
+    return t('Ran studio action ({action})', { action: studioAction[1] });
+  }
+  const automation = /^Ran automation \((.+)\)$/.exec(trimmed);
+  if (automation) {
+    return t('Ran automation ({kind})', { kind: automation[1] });
+  }
+  return direct;
 }
 
 function resolveLiveTurnStatusText(
@@ -149,13 +169,18 @@ function resolveLiveTurnStatusText(
   if (activeMediaJob) {
     return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
   }
-  if (phase === 'tool') return t(activity?.label || 'Running {tool}…', { tool: activity?.activeToolName || 'tool' });
+  if (phase === 'tool') {
+    return activity?.label
+      ? localizeToolLabel(activity.label, t)
+      : t('Running {tool}…', { tool: activity?.activeToolName || 'tool' });
+  }
   return t('Thinking…');
 }
 
 function categoryIcon(category: SuperAgentToolCategory | undefined, status: SuperAgentToolEvent['status']): string {
   if (status === 'running') return 'loader-4-line';
   if (status === 'failed') return 'error-warning-line';
+  if (status === 'blocked') return 'shield-check-line';
   switch (category) {
     case 'command':
       return 'terminal-box-fill';
@@ -324,9 +349,11 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
         claimedArtifactIds.add(artifact.id);
       }
     }
-    const artifacts = [...artifactIds]
-      .map(id => artifactsById.get(id))
-      .filter((a): a is SuperAgentArtifact => Boolean(a));
+    const artifacts = dedupeTurnProjectArtifacts(
+      [...artifactIds]
+        .map(id => artifactsById.get(id))
+        .filter((a): a is SuperAgentArtifact => Boolean(a)),
+    );
     const actionCardsByKey = new Map<string, SuperAgentActionCard>();
     const tuningCardsByGame = new Map<string, SuperAgentTuningCard>();
     for (const item of workItems) {
@@ -713,6 +740,9 @@ function isReadOnlyPrepTool(
     || tool === 'opendesign_project_read'
     || tool === 'opendesign_file_read'
     || tool === 'opendesign_asset_read'
+    || tool === 'list_skills'
+    || tool === 'read_skill'
+    || tool === 'list_media_models'
     || tool === 'openmotion_read_workflow'
     || tool === 'openmotion_capability_discover'
     || tool === 'openmotion_asset_models'
@@ -765,7 +795,7 @@ function isReadOnlyPrepTool(
       || (action === 'tune' && (sub === 'get' || event.operation === 'tune:get'))
       || (action === 'comments' && sub === 'list');
   }
-  return event.category === 'file_read';
+  return event.category === 'file_read' || event.category === 'search';
 }
 
 function presentProgressiveToolStatus(
@@ -786,6 +816,9 @@ function presentProgressiveToolStatus(
     || normalized === 'opendesign_project_read'
     || normalized === 'opendesign_file_read'
     || normalized === 'opendesign_asset_read'
+    || normalized === 'list_skills'
+    || normalized === 'read_skill'
+    || normalized === 'list_media_models'
     || normalized === 'openmotion_read_workflow'
     || normalized === 'openmotion_capability_discover'
     || normalized === 'openmotion_asset_models'
@@ -846,6 +879,13 @@ function presentProgressiveToolStatus(
   }
 
   switch (normalized) {
+    case 'opendesign_capability_run':
+    case 'openmotion_capability_run':
+      return args?.dryRun === true
+        ? t('Preparing workflow guides & environment…')
+        : t('Generating media assets…');
+    case 'generate_media':
+      return t('Generating media assets…');
     case 'openmotion_media_use':
       if (action === 'generate') return t('Generating media assets…');
       return t('Preparing workflow guides & environment…');
@@ -910,6 +950,19 @@ function presentProgressiveToolStatus(
       }
       return t('Working on your request…');
     default:
+      if (
+        event?.category === 'file_write'
+        || event?.category === 'file_edit'
+        || event?.category === 'file_delete'
+      ) {
+        return t('Updating project files…');
+      }
+      if (event?.category === 'command') {
+        return t('Running workspace command…');
+      }
+      if (event?.category === 'search' || event?.category === 'file_read') {
+        return t('Preparing workflow guides & environment…');
+      }
       return t('Working on your request…');
   }
 }
@@ -945,14 +998,12 @@ function resolveConsumerLiveActivity(
     return tool === 'opendesign_capability_run'
       || tool === 'opendesign_job_read'
       || tool === 'opendesign_job_write'
+      || tool === 'generate_media'
       || tool === 'openmotion_capability_run'
       || tool === 'openmotion_media_use'
       || tool === 'openmotion_assets'
       || tool === 'openmotion_assets_use'
-      || tool === 'openmotion_job_manage'
-      || tool === 'opendesign_capability_run'
-      || tool === 'opendesign_job_read'
-      || tool === 'opendesign_job_write';
+      || tool === 'openmotion_job_manage';
   };
   const runningNonMediaSubstantive = [...runningTools].reverse().find(
     ev => !isReadOnlyPrepTool(ev, { includeRunning: true, includeFailed: true }) && !isMediaGenerationTool(ev),
@@ -1037,10 +1088,10 @@ function ToolStepRow({
     ? t('Game validation failed')
     : isMemoryProbe
       ? t('Checked workspace memory')
-      : t(ev.label || message.text);
+      : localizeToolLabel(ev.label || message.text, t);
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
-    : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
+    : ev.status === 'blocked' && ev.summary ? t(ev.summary) : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
   const showExitPill = ev.exitCode !== undefined && !(isMemoryProbe && ev.exitCode === 0);
 
   const headerContent = (
@@ -1194,23 +1245,32 @@ function ProgressNoteStepRow({
   );
 }
 
-function PrepStepsGroupRow({
+function CollapsibleStepsGroupRow({
+  icon,
+  category,
+  title,
+  summary,
+  groupKind,
   items,
   selfHealedIds,
   isConsumerCreativeTurn = false,
   onOpenArtifactId,
 }: {
+  icon: string;
+  category: SuperAgentToolCategory;
+  title: string;
+  summary: string;
+  groupKind: 'prep' | 'file_edits' | 'commands';
   items: SuperAgentMessage[];
   selfHealedIds: ReadonlySet<string>;
   isConsumerCreativeTurn?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
 }) {
-  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const totalMs = items.reduce((sum, item) => sum + (item.toolEvent?.durationMs ?? 0), 0);
   const showGroupDuration = totalMs > 0 && (!isConsumerCreativeTurn || totalMs >= 1000);
   return (
-    <div className="om-sa-prep-group" data-open={open || undefined}>
+    <div className="om-sa-prep-group" data-group-kind={groupKind} data-open={open || undefined}>
       <Button
         variant="plain"
         type="button"
@@ -1218,15 +1278,11 @@ function PrepStepsGroupRow({
         aria-expanded={open}
         onClick={() => setOpen(prev => !prev)}
       >
-        <span className="om-sa-tool-status" data-status="completed" data-category="search">
-          <RemixIcon name="book-open-line" size={14} />
+        <span className="om-sa-tool-status" data-status="completed" data-category={category}>
+          <RemixIcon name={icon} size={14} />
         </span>
-        <span className="om-sa-tool-label">
-          {t('Reviewed workflow guides & project context')}
-        </span>
-        <span className="om-sa-tool-summary">
-          {t('{count} checks', { count: items.length })}
-        </span>
+        <span className="om-sa-tool-label">{title}</span>
+        <span className="om-sa-tool-summary">{summary}</span>
         <span className="om-sa-step-trail">
           {showGroupDuration && <span className="om-sa-step-time">{formatElapsedDuration(totalMs)}</span>}
           <span className="om-sa-step-chevron" aria-hidden="true">
@@ -1250,6 +1306,33 @@ function PrepStepsGroupRow({
         </div>
       )}
     </div>
+  );
+}
+
+function PrepStepsGroupRow({
+  items,
+  selfHealedIds,
+  isConsumerCreativeTurn = false,
+  onOpenArtifactId,
+}: {
+  items: SuperAgentMessage[];
+  selfHealedIds: ReadonlySet<string>;
+  isConsumerCreativeTurn?: boolean;
+  onOpenArtifactId: (artifactId: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <CollapsibleStepsGroupRow
+      icon="book-open-line"
+      category="search"
+      title={t('Reviewed workflow guides & project context')}
+      summary={t('{count} checks', { count: items.length })}
+      groupKind="prep"
+      items={items}
+      selfHealedIds={selfHealedIds}
+      isConsumerCreativeTurn={isConsumerCreativeTurn}
+      onOpenArtifactId={onOpenArtifactId}
+    />
   );
 }
 
@@ -1482,7 +1565,13 @@ function WorkLogSection({
         segPrepCount += 1;
         continue;
       }
-      const label = t(ev.label || entry.text);
+      const normalizedTool = normalizeOpenMotionToolName(ev.tool ?? '');
+      const isSandboxTool = !normalizedTool.startsWith('opendesign_') && !normalizedTool.startsWith('openmotion_');
+      const label = isSandboxTool && (ev.category === 'file_write' || ev.category === 'file_edit' || ev.category === 'file_delete')
+        ? t('Updated project files')
+        : isSandboxTool && ev.category === 'command'
+          ? t('Ran workspace commands')
+          : localizeToolLabel(ev.label || entry.text, t);
       const artifactId = ev.artifactId && lastArtifactEntryById.get(ev.artifactId) === entry.id
         ? ev.artifactId
         : undefined;
@@ -1645,6 +1734,27 @@ function WorkLogSection({
               return selfHealedIds.has(entry.id) && isReadOnlyPrepTool(entry.toolEvent, { includeFailed: true });
             };
 
+            const isGroupableSandboxFileEditEntry = (entry: SuperAgentMessage): boolean => {
+              if (entry.role !== 'tool' || !entry.toolEvent) return false;
+              const ev = entry.toolEvent;
+              if (ev.status !== 'completed' && !selfHealedIds.has(entry.id)) return false;
+              if (ev.artifactId || ev.actionCard || ev.tuningCard) return false;
+              const normalized = normalizeOpenMotionToolName(ev.tool ?? '');
+              if (normalized.startsWith('opendesign_') || normalized.startsWith('openmotion_')) return false;
+              return ev.category === 'file_write' || ev.category === 'file_edit' || ev.category === 'file_delete';
+            };
+
+            const isGroupableSandboxCommandEntry = (entry: SuperAgentMessage): boolean => {
+              if (entry.role !== 'tool' || !entry.toolEvent) return false;
+              const ev = entry.toolEvent;
+              if (ev.status !== 'completed' && !selfHealedIds.has(entry.id)) return false;
+              if (ev.artifactId || ev.actionCard || ev.tuningCard) return false;
+              if (isAgentMemoryShellCommand(ev)) return false;
+              const normalized = normalizeOpenMotionToolName(ev.tool ?? '');
+              if (normalized.startsWith('opendesign_') || normalized.startsWith('openmotion_')) return false;
+              return ev.category === 'command';
+            };
+
             const rendered: ReactNode[] = [];
             let i = 0;
             while (i < entries.length) {
@@ -1659,6 +1769,70 @@ function WorkLogSection({
                   rendered.push(
                     <PrepStepsGroupRow
                       key={`prep:${batch[0].id}`}
+                      items={batch}
+                      selfHealedIds={selfHealedIds}
+                      isConsumerCreativeTurn={isConsumerCreativeTurn}
+                      onOpenArtifactId={onOpenArtifactId}
+                    />,
+                  );
+                  i = j;
+                  continue;
+                }
+              }
+
+              if (isGroupableSandboxFileEditEntry(item)) {
+                let j = i + 1;
+                while (j < entries.length && isGroupableSandboxFileEditEntry(entries[j])) {
+                  j += 1;
+                }
+                if (j - i >= 2) {
+                  const batch = entries.slice(i, j);
+                  const uniquePaths = new Set<string>();
+                  for (const step of batch) {
+                    const ops = step.toolEvent?.files?.length
+                      ? step.toolEvent.files
+                      : step.toolEvent?.fileOp
+                        ? [step.toolEvent.fileOp]
+                        : [];
+                    for (const op of ops) {
+                      if (op.path) uniquePaths.add(op.path);
+                    }
+                  }
+                  const fileCount = uniquePaths.size || batch.length;
+                  rendered.push(
+                    <CollapsibleStepsGroupRow
+                      key={`files:${batch[0].id}`}
+                      icon="file-code-line"
+                      category="file_edit"
+                      title={t('Updated project files')}
+                      summary={t('{count} files', { count: fileCount })}
+                      groupKind="file_edits"
+                      items={batch}
+                      selfHealedIds={selfHealedIds}
+                      isConsumerCreativeTurn={isConsumerCreativeTurn}
+                      onOpenArtifactId={onOpenArtifactId}
+                    />,
+                  );
+                  i = j;
+                  continue;
+                }
+              }
+
+              if (isGroupableSandboxCommandEntry(item)) {
+                let j = i + 1;
+                while (j < entries.length && isGroupableSandboxCommandEntry(entries[j])) {
+                  j += 1;
+                }
+                if (j - i >= 2) {
+                  const batch = entries.slice(i, j);
+                  rendered.push(
+                    <CollapsibleStepsGroupRow
+                      key={`cmds:${batch[0].id}`}
+                      icon="terminal-box-fill"
+                      category="command"
+                      title={t('Ran workspace commands')}
+                      summary={t('{count} commands', { count: batch.length })}
+                      groupKind="commands"
                       items={batch}
                       selfHealedIds={selfHealedIds}
                       isConsumerCreativeTurn={isConsumerCreativeTurn}
@@ -2542,6 +2716,16 @@ export function ExecutionTimeline({
               onOpenWebUrl={onOpenWebUrl}
               onOpenFilePath={onOpenFilePath}
             />
+
+            {[...new Set(turn.workItems.flatMap(item =>
+              item.toolEvent?.status === 'blocked' && item.toolEvent.summary ? [item.toolEvent.summary] : [],
+            ))].map(summary => (
+              <article key={summary} className="om-sa-message" data-role="assistant" role="status">
+                <div className="om-sa-message-body">
+                  <div className="om-sa-assistant-content"><p>{t(summary)}</p></div>
+                </div>
+              </article>
+            ))}
 
             {(() => {
               const storeImages = taptapStoreImages(turn.workItems, turn.artifacts);
@@ -3429,6 +3613,7 @@ export function GateActionCard({
 
   function handleViewBilling() {
     if (hookId) {
+      reportAgentGateClickV2('view_billing', hookId, entryId);
       reportEntitlementGateClick(
         'creative_studio',
         'view_billing',
@@ -3612,7 +3797,19 @@ export function GateActionCard({
                 variant="plain"
                 type="button"
                 className="om-sa-action-card-ghost om-sa-action-card-btn"
-                onClick={() => onOpenSettings(card, 'api_key')}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'chat',
+                      area: 'chat_action_card',
+                      element: 'connect_provider',
+                      hook_id: normalizeHookId(hookId) ?? 'other_hook',
+                      entry_id: entryId,
+                    },
+                    { studio: 'super_agent' },
+                  );
+                  onOpenSettings(card, 'api_key');
+                }}
               >
                 {t('Use my own API key')}
               </Button>
@@ -3778,7 +3975,18 @@ export function ApprovalCard({
           className="om-sa-approval-btn"
           data-primary
           disabled={sending}
-          onClick={() => onApprove(approval.id, true)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'approve_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, true);
+          }}
         >
           <RemixIcon name="check-line" size={15} />
           <span>{t('Approve')}</span>
@@ -3787,7 +3995,18 @@ export function ApprovalCard({
           variant="plain"
           className="om-sa-approval-btn"
           disabled={sending}
-          onClick={() => onApprove(approval.id, true, true)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'always_allow_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, true, true);
+          }}
         >
           <span>{t('Always allow')}</span>
         </Button>
@@ -3796,7 +4015,18 @@ export function ApprovalCard({
           className="om-sa-approval-btn"
           data-quiet
           disabled={sending}
-          onClick={() => onApprove(approval.id, false)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'reject_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, false);
+          }}
         >
           <span>{t('Decline')}</span>
         </Button>

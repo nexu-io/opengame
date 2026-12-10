@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
 import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { setMotionProjectLister, runWithMotionProjectScope } from '../gateway/cloud/motion-projects.ts';
 import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
@@ -24,6 +25,7 @@ import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
+import { sanitizeBrowserAnnotation } from '../shared/preview-bridge.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
@@ -111,6 +113,19 @@ test('the Shelf store writes each file under its own ID in one workspace project
   const commits = shelf.commits.length;
   await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
   assert.equal(shelf.commits.length, commits, 'nothing new to copy');
+
+  // A library file recorded at a revision Shelf has since pruned is copied from the latest revision while its etag
+  // still matches (OPEND-6655); a changed file is not copied in its place.
+  const pruning = { ...shelf.client, read: async (input: { revision?: string }) => {
+    if (input.revision === 'r-old') throw new ShelfError('not_found', 'revision not found', { status: 404 });
+    return shelf.client.read(input as never);
+  } } as ShelfClient;
+  const pruned = shelfAttachmentStore({ client: pruning, workspaceKey: 'ws-1' });
+  await pruned.copyToGame('game-q', [{ from: { ...one.shelf!, revision: 'r-old', etag: 'e' }, contentType: 'text/plain', path: 'library/x.txt' }]);
+  assert.equal(new TextDecoder().decode(shelf.files.get('game-q:.openmotion/attachments/library/x.txt')), 'first');
+  await assert.rejects(pruned.copyToGame('game-q', [{ from: { ...two.shelf!, revision: 'r-old', etag: 'changed' }, contentType: 'text/plain', path: 'library/y.txt' }]),
+    { message: 'UPLOAD_NOT_FOUND' });
+  assert.equal(shelf.has('game-q', '.openmotion/attachments/library/y.txt'), false);
 
   const full = shelfAttachmentStore({ client: fakeShelf({ full: true }).client, workspaceKey: 'ws-1' });
   await assert.rejects(full.write({ kind: 'upload', id: 'u-4', name: 'z.txt', relativePath: 'z.txt' }, Buffer.from('z'), 'text/plain'),
@@ -544,7 +559,74 @@ test('the cloud resource list offers workspace games, bundled Design catalog ite
         listed.items[0]!.previewUrl,
         `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
       );
+
+      // When cloud Motion projects are registered via PG, cloud lists and searches them by title (OPEND-6781).
+      const MOTION_ID = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+      const MOTION_TPL_ID = '9c2f5b41-7e31-4a82-9a14-31bc9c7420aa';
+      setMotionProjectLister(cloudStore.directory, async () => [
+        { id: MOTION_ID, title: '晨光' },
+        { id: MOTION_TPL_ID, title: 'Launch Reel', templateId: 'kinetic-launch' },
+      ]);
+      try {
+        const projects = await collectWorkspaceResources(cloudStore, { kind: 'projects', limit: 50 });
+        assert.equal(projects.counts.motionProjects, 2);
+        const motionItems = projects.items.filter(item => item.kind === 'motion-project');
+        assert.deepEqual(motionItems, [
+          { id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' },
+          { id: MOTION_TPL_ID, kind: 'motion-project', title: 'Launch Reel', subtitle: 'Template · kinetic-launch' },
+        ]);
+
+        const searched = await collectWorkspaceResources(cloudStore, { kind: 'all', query: '晨光', limit: 60 });
+        assert.deepEqual(
+          searched.items.filter(item => item.kind === 'motion-project'),
+          [{ id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' }],
+        );
+      } finally {
+        setMotionProjectLister(cloudStore.directory, undefined);
+      }
     });
+  } finally {
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
+  }
+}));
+
+test('an OAuth agent lists only its own Motion projects through the request scope (OPEND-6781)', () => fixture(async store => {
+  const saved = { ...process.env };
+  setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    const owner = '00000000-0000-4000-8000-000000000001';
+    const MINE = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+    const LEGACY = '1f8e3b6a-2c47-4b0f-9f1a-6d0b6b0f7c11';
+    const TEAMMATE = 'c0f4e6f6-0dd0-4a63-8a5a-2c2a5a0f4d22';
+    const listed: Array<{ restrictToOwnerUserId?: string } | undefined> = [];
+    // Stands in for the api's lister, which narrows the same way in SQL.
+    setMotionProjectLister(store.directory, scope => {
+      listed.push(scope);
+      const all = [{ id: MINE, title: 'My cut' }, { id: LEGACY, title: 'Old cut' }, { id: TEAMMATE, title: 'Teammate cut' }];
+      return Promise.resolve(scope?.restrictToOwnerUserId ? all.filter(project => project.id !== TEAMMATE) : all);
+    });
+    try {
+      const workspace = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(workspace.items.length, 3, 'a browser session sees the workspace projects');
+      assert.equal(listed.at(-1), undefined, 'and asks the lister without a scope');
+
+      const agent = await runWithMotionProjectScope({ restrictToOwnerUserId: owner }, () =>
+        collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 }),
+      );
+      assert.deepEqual(listed.at(-1), { restrictToOwnerUserId: owner }, 'the request scope reaches the registered lister');
+      assert.deepEqual(agent.items.map(item => item.id), [MINE, LEGACY], 'a teammate project stays out of an OAuth turn');
+
+      // The scope belongs to its own request: the next call is not narrowed by it.
+      const after = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(after.items.length, 3);
+      assert.equal(listed.at(-1), undefined);
+    } finally {
+      setMotionProjectLister(store.directory, undefined);
+    }
   } finally {
     process.env = saved;
     setGameShelfForTesting(undefined);
@@ -989,3 +1071,77 @@ test('two conversations claiming one draft upload at once: one wins and the othe
     await replicaB.close();
   }
 }));
+
+test('motion-project attachments and motion editor annotations serialize for cloud Pilot turns', async () => {
+  const projectId = '11111111-1111-4111-8111-111111111111';
+  const motionAttachment: SuperAgentResourceAttachment = {
+    id: projectId,
+    kind: 'motion-project',
+    title: 'Launch Reel',
+  };
+  const motionAnnotation: SuperAgentResourceAttachment = {
+    id: 'motion-sel-1',
+    kind: 'browser-annotation',
+    title: 'Headline · 2.4s',
+    annotation: {
+      mode: 'motion-selection',
+      pageUrl: `/#project/${projectId}`,
+      pageTitle: 'Launch Reel',
+      artifactId: `motion:${projectId}`,
+      artifactKind: 'motion-project',
+      projectId,
+      compositionPath: 'scenes/intro.html',
+      timeSec: 2.4,
+      durationSec: 12,
+      timeRange: { start: 2.0, end: 4.5 },
+      comment: 'Make this headline brighter',
+      selectedElements: [
+        {
+          label: 'Headline',
+          tagName: 'h1',
+          selector: '#hero-title',
+          hfId: 'hf-1',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          text: 'Config 2026 https://preview.example/~t/om_gpt_secret123.sig456/index.html?omBridge=tok_secret',
+        },
+      ],
+      timelineClips: [
+        {
+          id: 'clip-1',
+          label: 'Intro ?omBridge=tok_secret',
+          start: 0,
+          duration: 4.5,
+          track: 0,
+          kind: 'composition',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          selector: '#clip-1[data-url="https://preview.example/~t/om_gpt_secret123.sig456/clip.mp4?omBridge=tok_secret"]',
+          src: 'https://preview.example/~t/om_gpt_secret123.sig456/assets/intro.mp4?omBridge=tok_secret',
+        },
+      ],
+    },
+  };
+  const sanitized = sanitizeBrowserAnnotation(motionAnnotation.annotation!);
+  assert.doesNotMatch(
+    JSON.stringify(sanitized.timelineClips),
+    /om_gpt_secret123|omBridge|tok_secret/,
+    'sanitizeBrowserAnnotation redacts timeline clip sourceFile, selector, and src',
+  );
+  const { text } = await handOver([motionAttachment, motionAnnotation], { projectId: 'game-p' });
+  const entries = parse(text);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[0], {
+    type: 'motion-project',
+    studio: 'motion',
+    projectId,
+    title: 'Launch Reel',
+  });
+  assert.equal(entries[1].type, 'preview-annotation');
+  assert.equal(entries[1].studio, 'motion');
+  assert.equal(entries[1].projectId, projectId);
+  assert.equal(entries[1].compositionPath, 'scenes/intro.html');
+  assert.equal(entries[1].timeSec, 2.4);
+  assert.deepEqual(entries[1].timeRange, { start: 2.0, end: 4.5 });
+  assert.equal((entries[1].timelineClips as Array<{ id: string }>)[0].id, 'clip-1');
+  assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
+  assert.doesNotMatch(text, /om_gpt_secret123|omBridge|tok_secret/, 'Motion selection fields redact preview tokens');
+});

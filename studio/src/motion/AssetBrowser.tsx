@@ -3,7 +3,18 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
 import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset, type AssetVersion, type AssetVersionGame } from '../../../shared/asset-library';
+import {
+  assetImagePreviewUrl,
+  assetMediaUrl,
+  assetSourceLabel,
+  assetVersion,
+  DEFAULT_GALLERY_THUMBNAIL_SPEC,
+  type AssetReference,
+  type LibraryAsset,
+  type AssetVersion,
+  type AssetVersionGame,
+  type AssetVersionProject,
+} from '../../../shared/asset-library';
 import type { AudioKind } from '../../../shared/audio-kind';
 import { useI18n } from '../i18n/I18n';
 import {
@@ -24,6 +35,7 @@ import { AssetHoverVideo } from './AssetHoverVideo';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import { SettingsDialog } from './settingsPrimitives';
 import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { assetRequest } from './assetClient';
 import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
@@ -35,18 +47,21 @@ export const AssetPreview = memo(function AssetPreview({ asset, version = assetV
   return <AssetPreviewContent key={`${asset.id}/${version.id}`} asset={asset} version={version} controls={controls} previewing={previewing} autoPlay={autoPlay} />;
 });
 function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }: { asset: LibraryAsset; version: AssetVersion; controls: boolean; previewing: boolean; autoPlay: boolean }) {
-  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false);
+  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false), [thumbFailed, setThumbFailed] = useState(false);
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const src = assetMediaUrl(asset.id, version.id);
+  const imageSrc = !controls && asset.modality === 'image' && !thumbFailed
+    ? assetImagePreviewUrl(asset.id, version, DEFAULT_GALLERY_THUMBNAIL_SPEC)
+    : src;
   useEffect(() => { const element = video.current; return () => releaseMediaElement(element); }, [src, controls, failed]);
-  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [src]);
+  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [imageSrc]);
   // Transparent results sit on a checkerboard so their cut-out edges stay visible.
   const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';
   return <div className="om-asset-preview om-media-surface" data-kind={asset.modality} data-transparent={transparent || undefined}>
     {failed ? <div className="om-empty"><RemixIcon name="error-warning-line" size={24} /><span>{t('Preview unavailable')}</span>{controls && <Button variant="ghost" className="om-button h-auto" onClick={e => { e.stopPropagation(); setFailed(false); }}>{t('Retry')}</Button>}</div>
       : asset.modality === '3d' ? (controls ? <ModelAssetPreview src={src} title={asset.name} /> : <div className="om-asset-media-symbol"><RemixIcon name="folder-open-line" size={40} /><span>GLB</span></div>)
-      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={src} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} /></>
+      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={imageSrc} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (imageSrc !== src) setThumbFailed(true); else setFailed(true); }} /></>
       : controls ? asset.modality === 'video' ? <video ref={video} src={src} controls autoPlay={autoPlay} playsInline preload="metadata" onError={() => setFailed(true)} /> : <AssetAudioPreview src={src} autoPlay={autoPlay} onError={() => setFailed(true)} />
       : <>{asset.modality === 'video' ? <><VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />{previewing && <AssetHoverVideo src={src} />}</> : <div className="om-asset-media-symbol"><RemixIcon name="music-2-line" size={40} /></div>}<MediaDurationBadge duration={version.duration} className="absolute top-2 right-2" /></>}
   </div>;
@@ -99,15 +114,43 @@ function AssetTitle({ name }: { name: string }) {
 }
 /** The gallery and detail filmstrip share one loaded collection and filter state. */
 export function useAssetBrowser({ kind, revision = 0, active = true, lockedSource }: { kind: AssetKind; revision?: number; active?: boolean; lockedSource?: 'generated' | 'upload' }) {
-  const [query, setQuery] = useState(''), [sourceState, setSource] = useState('all'), [sort, setSort] = useState('newest');
+  const [search, setSearch] = useState<{ query: string; submitSeq: number; submitBaseKey: string | null }>({
+    query: '',
+    submitSeq: 0,
+    submitBaseKey: null,
+  });
+  const { query } = search;
+  const [sourceState, setSource] = useState('all'), [sort, setSort] = useState('newest');
   const [audioKind, setAudioKind] = useState<'all' | AudioKind>('all');
   const source = lockedSource ?? sourceState;
   const effectiveAudioKind = kind === 'audio' ? audioKind : 'all';
+  const baseKey = `${kind}|${effectiveAudioKind}|${source}|${sort}|${revision}`;
   const signature = `${kind}|${effectiveAudioKind}|${query}|${source}|${sort}|${revision}`;
   const [previous, setPrevious] = useState(signature);
   const [page, setPage] = useState(0);
   if (previous !== signature) { setPrevious(signature); setPage(0); }
   const requestKey = `${signature}|${page}`;
+  const cloudGuest = useIsKnownCloudGuest();
+  if (search.submitBaseKey && (search.submitBaseKey !== baseKey || page !== 0 || !active || cloudGuest)) {
+    setSearch(prev => (prev.submitBaseKey ? { ...prev, submitBaseKey: null } : prev));
+  }
+  const submitted = search.submitBaseKey === baseKey && page === 0 && active && !cloudGuest;
+  const submitSeq = submitted ? search.submitSeq : 0;
+  const setQuery = useCallback((next: string | ((prev: string) => string)) => {
+    setSearch(prev => {
+      const value = typeof next === 'function' ? next(prev.query) : next;
+      if (value === prev.query) return prev;
+      return { query: value, submitSeq: prev.submitSeq, submitBaseKey: null };
+    });
+  }, []);
+  const submitQuery = useCallback((next?: string) => {
+    setPage(0);
+    setSearch(prev => ({
+      query: next ?? prev.query,
+      submitSeq: prev.submitSeq + 1,
+      submitBaseKey: baseKey,
+    }));
+  }, [baseKey]);
   const listArgs = useMemo<AssetListArgs>(() => ({
     ...(kind !== 'all' && kind !== 'trash' ? { modality: kind } : {}),
     ...(kind === 'audio' && effectiveAudioKind !== 'all' ? { audioKind: effectiveAudioKind } : {}),
@@ -119,75 +162,90 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     limit: 40,
   }), [kind, effectiveAudioKind, query, source, sort, page]);
   const initialCached = !query ? peekCachedAssetList(listArgs) : undefined;
-  const cloudGuest = useIsKnownCloudGuest();
-  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null } | undefined>(() =>
-    initialCached && !cloudGuest ? { ...initialCached, key: requestKey } : undefined,
+  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null; fromCache: boolean } | undefined>(() =>
+    initialCached && !cloudGuest ? { ...initialCached, key: requestKey, fromCache: true } : undefined,
   );
+  const [lastLoaded, setLastLoaded] = useState(result);
   const [error, setError] = useState(false), [loading, setLoading] = useState(() => !cloudGuest && !initialCached), [retry, setRetry] = useState(0);
   const [authRequired, setAuthRequired] = useState(() => cloudGuest);
   useEffect(() => {
     const onAccountChanged = () => {
-      invalidateAssetListCache();
       setResult(undefined);
+      setLastLoaded(undefined);
       setAuthRequired(false);
       setRetry(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
-  // Keep the last settled collection visible while a new filter or tab request
-  // is in flight. Skeleton cards are reserved for the initial load, so tab
-  // changes do not flash a second loading surface over the existing gallery.
-  const data = result;
-  const stale = Boolean(data && data.key !== requestKey);
+  const stale = Boolean(result && result.key !== requestKey);
+  // Keep ordinary tab switches stable, but only show a search count and cards from its own settled request.
+  const data = query && (stale || error) ? undefined : result;
   useEffect(() => {
     if (!active) return;
     if (cloudGuest) {
       invalidateAssetListCache();
       setResult(undefined);
+      setLastLoaded(undefined);
       setAuthRequired(true);
       setError(false);
       setLoading(false);
       return;
     }
     let cancelled = false;
-    const cached = !query && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
+    const epoch = getPrivateCacheEpoch();
+    const isCurrent = () => !cancelled && epoch === getPrivateCacheEpoch();
+    const cached = !query && !submitted && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
     if (cached) {
-      setResult({ ...cached, key: requestKey });
+      const next = { ...cached, key: requestKey, fromCache: true };
+      setResult(next);
+      setLastLoaded(next);
       setLoading(false);
     } else {
       setLoading(true);
     }
     setError(false);
-    const timer = setTimeout(() => {
+    let fetchedFromNetwork = false;
+    const runFetch = () => {
       void runCachedAssetList(
         listArgs,
-        normalized => assetRequest<AssetListResult>({ action: 'list', ...normalized }),
-        { force: revision > 0 || retry > 0 },
+        normalized => {
+          fetchedFromNetwork = true;
+          return assetRequest<AssetListResult>({ action: 'list', ...normalized });
+        },
+        { force: revision > 0 || retry > 0 || submitted },
       )
-        .then(result => {
-          if (cancelled) return;
+        .then(next => {
+          if (!isCurrent()) return;
           setAuthRequired(false);
-          setResult({ ...result, key: requestKey });
+          const settled = { ...next, key: requestKey, fromCache: !fetchedFromNetwork };
+          setResult(settled);
+          setLastLoaded(settled);
         })
         .catch((failure: unknown) => {
-          if (cancelled) return;
+          if (!isCurrent()) return;
           if ((failure as { status?: number } | null)?.status === 401) {
             invalidateAssetListCache();
             setResult(undefined);
+            setLastLoaded(undefined);
             setAuthRequired(true);
           } else if (!cached) {
+            if (query) setResult(undefined);
             setAuthRequired(false);
             setError(true);
           }
         })
-        .finally(() => { if (!cancelled) setLoading(false); });
-    }, query ? 180 : 0);
+        .finally(() => { if (isCurrent()) setLoading(false); });
+    };
+    if (submitted) {
+      runFetch();
+      return () => { cancelled = true; };
+    }
+    const timer = setTimeout(runFetch, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, cloudGuest, listArgs, query, revision, retry, requestKey]);
-  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
+  }, [active, cloudGuest, listArgs, query, revision, retry, requestKey, submitted, submitSeq]);
+  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, settledData: lastLoaded, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
 }
-/** Source filter choices. Media found in games exists only in the cloud library, so local Studio omits it. */
+/** Source filter choices. Media found in games and saved exports exist only in the cloud library, so local Studio omits them. */
 export function useAssetSourceOptions() {
   const { t } = useI18n();
   const cloud = useCloudDisklessMode();
@@ -195,13 +253,22 @@ export function useAssetSourceOptions() {
     { value: 'all', label: t('All sources') },
     { value: 'generated', label: t('AI generated') },
     { value: 'upload', label: t('Local upload') },
-    ...(cloud ? [{ value: 'game', label: t('From games') }] : []),
+    ...(cloud ? [{ value: 'game', label: t('From games') }, { value: 'render', label: t('Rendered video') }] : []),
   ];
+}
+/** Names the project, and the project version when known, that a saved export was rendered from. */
+export function assetProjectLabel(project: AssetVersionProject, t: ReturnType<typeof useI18n>['t']): string {
+  const title = project.title || t('Untitled project');
+  return project.versionNumber ? t('{project} · project V{version}', { project: title, version: project.versionNumber }) : title;
 }
 function AssetTileSource({ version, position }: { version: AssetVersion | undefined; position: number }) {
   const { t } = useI18n();
   if (version?.source === 'game' && version.game) {
     return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{` · V${position}`}</span></span>;
+  }
+  if (version?.source === 'render' && version.project) {
+    const title = version.project.title || t('Untitled project');
+    return <span className="om-muted om-asset-tile-game" title={assetProjectLabel(version.project, t)}><RemixIcon name="film-line" size={12} /><span>{title}</span><span>{` · V${position}`}</span></span>;
   }
   return <span className="om-muted">{`${t(assetSourceLabel(version?.source ?? 'generated'))} · V${position}`}</span>;
 }
@@ -223,7 +290,7 @@ export function AssetBrowser({ kind, revision, active, leadingTiles, ...actions 
 }
 export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, compact = false, minimalTiles = false, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
   const { t } = useI18n();
-  const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
+  const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const sourceOptions = useAssetSourceOptions();
   const [previewId, setPreviewId] = useState<string>();
   const canPreview = hoverPreview && !compact && !loading;
@@ -333,7 +400,18 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
     {toolbar ?? <div className="om-asset-filters om-control-row">
-      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input type="search" aria-label={t('Search assets')} placeholder={t('Search assets...')} value={query} onChange={e => setQuery(e.target.value)} maxLength={200} /></label>
+      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+        type="search"
+        aria-label={t('Search assets')}
+        placeholder={t('Search assets...')}
+        value={query}
+        onChange={event => setQuery(event.currentTarget.value)}
+        onBlur={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
+        }}
+        maxLength={200}
+      /></label>
       {!compact && (minimalTiles ? (
         <>
           <div className="om-picker-segment" role="group" aria-label={t('Source')}>

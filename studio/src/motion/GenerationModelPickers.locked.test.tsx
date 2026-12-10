@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Model, ProviderState } from '../../../shared/gateway';
+import { buildOpenDesignPreviewModels } from '../../../shared/opendesign-preview-catalog';
 import { I18nProvider } from '../i18n/I18n';
 import { CreationModelPicker } from './GenerationModelPickers';
 
@@ -76,5 +77,54 @@ describe('CreationModelPicker locked account model gating', () => {
 
     expect(onLockedModelClick).toHaveBeenCalledWith(lockedVideoModel);
     expect(onChoose).not.toHaveBeenCalled();
+  });
+
+
+  it.each(['free', 'plus'] as const)('keeps the NB3 Lite choice available and gates only the flagship for %s', async plan => {
+    const onChoose = vi.fn();
+    const onLockedModelClick = vi.fn();
+    const models = buildOpenDesignPreviewModels();
+    const lite: Model = { ...models.find(model => model.modelId === 'nano-banana-3-lite')!, source: 'live' };
+    const flagship: Model = {
+      id: 'opendesign:nano-banana-3', provider: 'opendesign', modelId: 'nano-banana-3',
+      label: 'Nano Banana 3', modality: 'image', mode: 'text-to-image',
+      source: plan === 'free' ? 'builtin' : 'live',
+    };
+    const providers: ProviderState[] = [{
+      id: 'opendesign',
+      label: 'OpenDesign',
+      available: true,
+      configured: true,
+      credentialSource: 'environment',
+      plan,
+      mediaEntitlement: plan === 'free' ? 'not-included' : 'included',
+      signupGrantState: plan === 'free' ? 'active' : 'none',
+      signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      entitledModelIds: plan === 'free' ? [lite.id] : [lite.id, flagship.id],
+    }];
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <CreationModelPicker models={[lite, flagship]} providers={providers} selected={lite}
+            modelHeading={<span>Model</span>} disabled={false} hideProvider
+            onChoose={onChoose} onLockedModelClick={onLockedModelClick} />
+        </I18nProvider>,
+      );
+    });
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    const options = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
+    const liteOption = options.find(option => option.textContent?.includes(lite.label))!;
+    const flagshipOption = options.find(option => option !== liteOption && option.textContent?.includes(flagship.label))!;
+    expect(liteOption.getAttribute('data-locked')).toBeNull();
+    expect(flagshipOption.getAttribute('data-locked')).toBe(plan === 'free' ? 'true' : null);
+    await act(async () => flagshipOption.click());
+    if (plan === 'free') {
+      expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagship);
+      expect(onChoose).not.toHaveBeenCalled();
+    } else {
+      expect(onChoose).toHaveBeenCalledExactlyOnceWith(flagship.id);
+      expect(onLockedModelClick).not.toHaveBeenCalled();
+    }
   });
 });

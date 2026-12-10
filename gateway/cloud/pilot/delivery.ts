@@ -18,7 +18,7 @@ export type PilotDeliveryGames = {
     cover?: string;
     gameplayScreenshots?: readonly string[];
   } | undefined>;
-  /** Records the new digest and, when playable, sets the game ready. */
+  /** Records the new digest and, when playable, the delivered revision. Readiness is left to validation. */
   recordShelfDelivery(
     gameId: string,
     filesDigest: string,
@@ -96,6 +96,7 @@ export function shelfFilesDigest(files: readonly ShelfFileEntry[], options?: She
   for (const file of files) {
     const normalized = normalizeShelfRelativePath(file.path);
     if (normalized.startsWith(`${SHELF_ATTACHMENTS_DIR}/`)) continue;
+    if (normalized.split('/').some(part => part.startsWith('.'))) continue;
     if (COVER_CAPTURE_PATH_RE.test(normalized) || PLAYTEST_SCREENSHOT_PATH_RE.test(normalized) || excluded?.has(normalized)) continue;
     hash.update(`${file.path}\t${file.size}\t${file.etag}\n`);
   }
@@ -166,7 +167,9 @@ export async function checkPilotDelivery(input: PilotDeliveryInput): Promise<Pil
   const recorded = await games.withShelfDeliveryLock(gameId, () => recordLatestDelivery(input));
   if (typeof recorded === 'string') return recorded;
   const { projectId, revision, files, playable, card, exclusions } = recorded;
-  const media = gameMediaFiles(files).filter(file => !isScreenshotArtifactPath(file.path, exclusions));
+  const media = gameMediaFiles(files).filter(
+    file => !file.path.split('/').some(part => part.startsWith('.')) && !isScreenshotArtifactPath(file.path, exclusions),
+  );
   if (input.indexLibrary && media.length) {
     await input.indexLibrary({
       projectId,

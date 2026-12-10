@@ -3,7 +3,7 @@ import { projectArtifact } from '../../shared/session.ts';
 import { Hono, type Context } from 'hono';
 import { formatRedirectHostLabel } from '../auth/oauth21.ts';
 import type { AuthStore } from '../auth/store.ts';
-import type { AuthContext, PatScope, WorkspaceRole } from '../contracts/auth.ts';
+import { resolveAuthClientAppRaw, type AuthContext, type PatScope, type WorkspaceRole } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectType } from '../db/schema/projects.ts';
 import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
@@ -379,6 +379,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       title?: string;
       requestId?: string;
       selectActive?: boolean;
+      refShareId?: string;
     };
     const sourceId = c.req.param('id');
     const duplicated = await deps.archives.duplicateProject(auth, sourceId, body);
@@ -389,9 +390,16 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
           : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
             ? 'external_client'
             : 'user';
-      const clientApp = caller === 'external_client' ? normalizeClientApp(auth.clientId).clientApp : undefined;
+      const clientApp =
+        caller === 'external_client'
+          ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+          : undefined;
       const accountId = auth.appUserId ?? auth.userId;
       const sourceWorkId = sanitizeV2EntityId(sourceId);
+      const refShareId =
+        typeof body.refShareId === 'string'
+          ? sanitizeV2EntityId(body.refShareId.trim() || undefined)
+          : undefined;
       const createMode = sourceWorkId ? 'remix' : 'blank';
 
       void deps.workUsableMilestones
@@ -421,6 +429,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
           work_id: duplicated.projectId,
           create_mode: createMode,
           ...(createMode === 'remix' && sourceWorkId ? { source_work_id: sourceWorkId } : {}),
+          ...(refShareId ? { ref_share_id: refShareId } : {}),
           ...(duplicated.sessionId ? { chat_id: duplicated.sessionId } : {}),
           caller,
           ...(clientApp ? { client_app: clientApp } : {}),

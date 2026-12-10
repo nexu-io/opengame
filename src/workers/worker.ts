@@ -15,7 +15,14 @@ import {
 import type { StoragePort } from '../contracts/storage.ts';
 import { createDbHandle, type Database } from '../db/client.ts';
 import type { AppConfig } from '../infra/config.ts';
+import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
+import {
+  createCloudNodeLens,
+  lensLogContextProvider,
+  lensRequestContextProvider,
+} from '../infra/node-lens.ts';
+import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import {
   METRICS_CONTENT_TYPE,
   instrumentBullMqWorker,
@@ -27,6 +34,7 @@ import {
 } from '../observability/metrics.ts';
 import {
   QueueService,
+  extractTraceCarrier,
   hasWaitingUserRenderWork,
   validateBlobGcPayload,
   validateMediaGeneratePayload,
@@ -68,6 +76,7 @@ export interface WorkerRuntimeHandle {
 export interface StartWorkerRuntimeOptions {
   readonly config: AppConfig;
   readonly logger?: Logger;
+  readonly lens?: NodeLensClient;
   readonly workerId?: string;
   readonly metricsHost?: string;
   readonly metricsPort?: number;
@@ -291,6 +300,7 @@ export interface MediaWorkerDeps {
   readonly eventBus: RedisEventBus;
   readonly queues: QueueService;
   readonly logger: Logger;
+  readonly lens?: NodeLensClient;
   readonly workerId: string;
   readonly modelGateway: PlatformModelGateway;
   readonly cloudTracking?: CloudTrackingHandle;
@@ -304,7 +314,7 @@ export interface MediaWorkerDeps {
  * - `blob-gc` (`concurrency = 1`, repeatable schedulers)
  */
 export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]> {
-  const { config, db, storage, eventBus, queues, logger, workerId, modelGateway, cloudTracking, shutdown } = deps;
+  const { config, db, storage, eventBus, queues, logger, lens, workerId, modelGateway, cloudTracking, shutdown } = deps;
   const concurrency = config.MEDIA_CONCURRENCY;
   // Library files live in Shelf (OPEND-6234); the media process needs SHELF_BASE_URL and its service token.
   const library = new ShelfLibraryFileStore({ db, client: gameShelf });
@@ -313,27 +323,46 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
 
+  const runJobWithLens = <T>(queue: string, job: Job, fn: () => Promise<T>): Promise<T> => {
+    if (!lens) return fn();
+    const { carrier } = extractTraceCarrier(job.data);
+    return lens.withCarrier(carrier, fn, {
+      requestId: job.id ? String(job.id) : undefined,
+      // Keep 4-ID log correlation while suppressing high-frequency 5s repeatable housekeeping root spans.
+      disableSpan: job.name === 'create_text_checkpoints',
+      spanName: `bullmq.${queue}.${job.name}`,
+      spanAttributes: {
+        'messaging.system': 'bullmq',
+        'messaging.destination.name': queue,
+        'messaging.operation.name': job.name,
+        ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
+      },
+    });
+  };
+
   const mediaIngestWorker = new Worker(
     QUEUE_NAMES.mediaIngest,
     async (job: Job) =>
-      runWithBullMqJobDuration(QUEUE_NAMES.mediaIngest, async () => {
-        const name = job.name as MediaIngestJobName;
-        const validated = validateMediaIngestPayload(name, job.data);
-        return processMediaIngestJob(
-          {
-            db,
-            storage,
-            eventBus,
-            queues,
-            library,
-            logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
-            workerId,
-            allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
-          },
-          name,
-          validated,
-        );
-      }),
+      runJobWithLens(QUEUE_NAMES.mediaIngest, job, () =>
+        runWithBullMqJobDuration(QUEUE_NAMES.mediaIngest, async () => {
+          const name = job.name as MediaIngestJobName;
+          const validated = validateMediaIngestPayload(name, job.data);
+          return processMediaIngestJob(
+            {
+              db,
+              storage,
+              eventBus,
+              queues,
+              library,
+              logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
+              workerId,
+              allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
+            },
+            name,
+            validated,
+          );
+        }),
+      ),
     {
       connection: ingestConn,
       concurrency,
@@ -344,24 +373,26 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const mediaGenerateWorker = new Worker(
     QUEUE_NAMES.mediaGenerate,
     async (job: Job) =>
-      runWithBullMqJobDuration(QUEUE_NAMES.mediaGenerate, async () => {
-        const name = job.name as MediaGenerateJobName;
-        const validated = validateMediaGeneratePayload(name, job.data);
-        return processMediaGenerateJob(
-          {
-            db,
-            storage,
-            eventBus,
-            logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
-            workerId,
-            gateway: modelGateway,
-            library,
-            cloudTracking,
-          },
-          name,
-          validated,
-        );
-      }),
+      runJobWithLens(QUEUE_NAMES.mediaGenerate, job, () =>
+        runWithBullMqJobDuration(QUEUE_NAMES.mediaGenerate, async () => {
+          const name = job.name as MediaGenerateJobName;
+          const validated = validateMediaGeneratePayload(name, job.data);
+          return processMediaGenerateJob(
+            {
+              db,
+              storage,
+              eventBus,
+              logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
+              workerId,
+              gateway: modelGateway,
+              library,
+              cloudTracking,
+            },
+            name,
+            validated,
+          );
+        }),
+      ),
     {
       connection: generateConn,
       concurrency,
@@ -372,19 +403,21 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const blobGcWorker = new Worker(
     QUEUE_NAMES.blobGc,
     async (job: Job) =>
-      runWithBullMqJobDuration(QUEUE_NAMES.blobGc, async () => {
-        const name = job.name as BlobGcJobName;
-        const validated = validateBlobGcPayload(name, job.data);
-        return processBlobGcJob(
-          {
-            db,
-            storage,
-            logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
-          },
-          name,
-          validated,
-        );
-      }),
+      runJobWithLens(QUEUE_NAMES.blobGc, job, () =>
+        runWithBullMqJobDuration(QUEUE_NAMES.blobGc, async () => {
+          const name = job.name as BlobGcJobName;
+          const validated = validateBlobGcPayload(name, job.data);
+          return processBlobGcJob(
+            {
+              db,
+              storage,
+              logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
+            },
+            name,
+            validated,
+          );
+        }),
+      ),
     {
       connection: gcConn,
       concurrency: 1,
@@ -396,12 +429,22 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   for (const worker of allWorkers) {
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
-      logger.error('Media worker job failed', {
-        queue: worker.name,
-        bullJobId: job?.id,
-        jobName: job?.name,
-        error,
-      });
+      const logFailure = () => {
+        logger.error('Media worker job failed', {
+          queue: worker.name,
+          bullJobId: job?.id,
+          jobName: job?.name,
+          error,
+        });
+      };
+      if (lens) {
+        lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {
+          requestId: job?.id ? String(job.id) : undefined,
+          disableSpan: true,
+        });
+      } else {
+        logFailure();
+      }
     });
     worker.on('error', (error) => {
       logger.error('Media worker runtime error', { queue: worker.name, error });
@@ -433,8 +476,9 @@ export interface RenderWorkerDeps {
   readonly db: Database;
   readonly storage: StoragePort;
   readonly eventBus: RedisEventBus;
-  readonly queues?: Pick<QueueService, 'renderExport'>;
+  readonly queues?: Pick<QueueService, 'renderExport' | 'enqueueMediaIngest'>;
   readonly logger: Logger;
+  readonly lens?: NodeLensClient;
   readonly workerId: string;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
@@ -486,7 +530,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   workers: Worker[];
   heartbeat: RenderHealthHeartbeatHandle;
 }> {
-  const { config, db, storage, eventBus, queues, logger, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
+  const { config, db, storage, eventBus, queues, logger, lens, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
   const concurrency = config.RENDER_CONCURRENCY;
 
   const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger);
@@ -509,44 +553,65 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     : undefined;
   let activeJobs = 0;
 
+  const CATALOG_BAKE_YIELDED = Symbol('catalog-bake-yielded');
   const renderWorker = new Worker(
     QUEUE_NAMES.renderExport,
-    async (job: Job, token?: string) =>
-      runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
-        const name = job.name as RenderExportJobName;
-        const validated = validateRenderExportPayload(name, job.data);
-        activeJobs += 1;
-        heartbeat.setActiveJobs(activeJobs);
-        void heartbeat.pulse().catch(() => {});
-        try {
-          const result = await processRenderExportQueueJob(
-            {
-              db,
-              storage,
-              eventBus,
-              logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
-              workerId,
-              cloudTracking,
-              workUsableMilestones,
-              concurrency,
-              captureWorkers: config.RENDER_CAPTURE_WORKERS,
-              bakeState,
-              shouldYieldCatalogBake,
-            },
-            name,
-            validated,
-          );
-          if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
-            await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-            throw new DelayedError();
-          }
-          return result;
-        } finally {
-          activeJobs = Math.max(0, activeJobs - 1);
+    async (job: Job, token?: string) => {
+      const execute = () =>
+        runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
+          const name = job.name as RenderExportJobName;
+          const validated = validateRenderExportPayload(name, job.data);
+          activeJobs += 1;
           heartbeat.setActiveJobs(activeJobs);
           void heartbeat.pulse().catch(() => {});
-        }
-      }),
+          try {
+            const result = await processRenderExportQueueJob(
+              {
+                db,
+                storage,
+                queues,
+                eventBus,
+                logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
+                workerId,
+                cloudTracking,
+                workUsableMilestones,
+                concurrency,
+                captureWorkers: config.RENDER_CAPTURE_WORKERS,
+                bakeState,
+                shouldYieldCatalogBake,
+              },
+              name,
+              validated,
+            );
+            if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
+              await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
+              return CATALOG_BAKE_YIELDED;
+            }
+            return result;
+          } finally {
+            activeJobs = Math.max(0, activeJobs - 1);
+            heartbeat.setActiveJobs(activeJobs);
+            void heartbeat.pulse().catch(() => {});
+          }
+        });
+      const outcome = !lens
+        ? await execute()
+        : await lens.withCarrier(extractTraceCarrier(job.data).carrier, execute, {
+            requestId: job.id ? String(job.id) : undefined,
+            spanName: `bullmq.${QUEUE_NAMES.renderExport}.${job.name}`,
+            spanAttributes: {
+              'messaging.system': 'bullmq',
+              'messaging.destination.name': QUEUE_NAMES.renderExport,
+              'messaging.operation.name': job.name,
+              ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
+            },
+          });
+      if (outcome === CATALOG_BAKE_YIELDED) {
+        // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
+        throw new DelayedError();
+      }
+      return outcome;
+    },
     {
       connection: renderConn,
       concurrency,
@@ -558,12 +623,22 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
 
   instrumentBullMqWorker(QUEUE_NAMES.renderExport, renderWorker);
   renderWorker.on('failed', (job, error) => {
-    logger.error('Render worker job failed', {
-      queue: QUEUE_NAMES.renderExport,
-      bullJobId: job?.id,
-      jobName: job?.name,
-      error,
-    });
+    const logFailure = () => {
+      logger.error('Render worker job failed', {
+        queue: QUEUE_NAMES.renderExport,
+        bullJobId: job?.id,
+        jobName: job?.name,
+        error,
+      });
+    };
+    if (lens) {
+      lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {
+        requestId: job?.id ? String(job.id) : undefined,
+        disableSpan: true,
+      });
+    } else {
+      logFailure();
+    }
   });
   renderWorker.on('error', (error) => {
     logger.error('Render worker runtime error', { queue: QUEUE_NAMES.renderExport, error });
@@ -602,12 +677,33 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
   }
   const role: 'media' | 'render' = config.WORKER_ROLE;
   const workerId = options.workerId ?? buildWorkerId(role);
+  let resolvedLogger: Logger | undefined = options.logger;
+  const lens =
+    options.lens ??
+    createCloudNodeLens({
+      role: role === 'media' ? 'worker-media' : 'worker-render',
+      config,
+      version: VERSION,
+      getLogger: () => resolvedLogger,
+    });
   const logger =
     options.logger ??
     createLogger({
       level: config.LOG_LEVEL,
       bindings: { service: `worker-${role}`, role, workerId },
+      contextProvider: lensLogContextProvider(lens),
     });
+  resolvedLogger = logger;
+  const unregisterShelfBridge =
+    role === 'media'
+      ? registerGameRequestContextBridge({
+          fetchImpl: lens.createFetch({
+            fetchImpl: (input, init) => globalThis.fetch(input, init),
+            spanNamePrefix: 'shelf',
+          }),
+          hasActiveContext: () => Boolean(lens.getContext().traceId),
+        })
+      : null;
 
   // Give render workers enough drain grace to finish an in-flight export (aligned with K8s 1800s grace).
   const shutdownTimeoutMs = role === 'render' ? 1_700_000 : 90_000;
@@ -642,7 +738,9 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
     publicOrigin: config.APP_PUBLIC_ORIGIN,
   });
   const eventBus = new RedisEventBus(config.REDIS_URL);
-  const queues = new QueueService(config.REDIS_URL);
+  const queues = new QueueService(config.REDIS_URL, {
+    getTraceCarrier: () => lens.exportContext(),
+  });
   const effectiveTrackingEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ...(config.APP_TRACERT_SPM_A ? { APP_TRACERT_SPM_A: config.APP_TRACERT_SPM_A } : {}),
@@ -652,10 +750,11 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
     options.cloudTracking ??
     createCloudTracking(VERSION, effectiveTrackingEnv, {
       serviceEntrypoint: role === 'media' ? 'worker-media' : 'worker-render',
+      getRequestContext: lensRequestContextProvider(lens),
     });
   const workUsableMilestones = new WorkUsableMilestoneService(dbHandle.db);
 
-  // Register base infrastructure close hooks first (so LIFO shuts workers down -> flushes tracking -> closes DB/S3/Redis!).
+  // Register base infrastructure close hooks first (so LIFO shuts workers down -> flushes tracking/traces -> closes DB/S3/Redis!).
   shutdown.register('db-pool', async () => {
     await dbHandle.close();
   });
@@ -667,6 +766,10 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
   });
   shutdown.register('bullmq-queues', async () => {
     await queues.close();
+  });
+  shutdown.register('node-lens', async () => {
+    unregisterShelfBridge?.();
+    await lens.shutdown(3000);
   });
   shutdown.register('cloud-tracking', async () => {
     await cloudTracking.shutdown({ timeoutMs: 3000 });
@@ -705,6 +808,7 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
         eventBus,
         queues,
         logger,
+        lens,
         workerId,
         modelGateway: gateway,
         cloudTracking,
@@ -718,6 +822,7 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
         eventBus,
         queues,
         logger,
+        lens,
         workerId,
         cloudTracking,
         workUsableMilestones,

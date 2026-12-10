@@ -109,6 +109,17 @@ describe('Super Agent SSOT modelParams', () => {
     expect(resolveEffectiveMediaModel(models, routes, 'audio', kokoroTts.id)?.id).toBe(kokoroTts.id);
   });
 
+  it('sends the executable catalog ID when a template supplies a provider model ID', () => {
+    const selectedModelId = sunoMusic.modelId;
+    const effectiveModel = resolveEffectiveMediaModel(
+      [kokoroTts, sunoMusic], { audio: kokoroTts.id }, 'audio', selectedModelId,
+    );
+    expect(effectiveModel?.id).toBe(sunoMusic.id);
+    expect(buildMediaHiddenDirective({
+      modality: 'audio', effectiveModel, selectedModelId, wireParameters: {},
+    })).toContain(`model="${sunoMusic.id}"`);
+  });
+
   it('splits primary and advanced SSOT tiers and respects first-frame lock and always-on audio', () => {
     const imageSchema = resolveSuperAgentModelSchema(nanoBanana, 'image');
     expect(imageSchema.primaryFields.map(f => f.key)).toEqual(['aspect_ratio', 'resolution']);

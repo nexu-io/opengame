@@ -1,4 +1,4 @@
-import type { AuthContext } from '../contracts/auth.ts';
+import { resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectType } from '../db/schema/projects.ts';
@@ -32,6 +32,7 @@ export interface CreateOrCloneProjectInput {
   readonly refShareId?: string;
   readonly sourceWorkId?: string;
   readonly createMode?: V2CreateMode;
+  readonly clientName?: string;
 }
 
 export interface CreateOrCloneProjectResult {
@@ -66,7 +67,10 @@ function emitMotionWorkCreated(
       : auth.entry === 'mcp' || auth.authMethod === 'oauth_bearer'
         ? 'external_client'
         : 'user';
-  const clientApp = caller === 'external_client' ? normalizeClientApp(auth.clientId).clientApp : undefined;
+  const clientApp =
+    caller === 'external_client'
+      ? normalizeClientApp(resolveAuthClientAppRaw(auth, input.clientName)).clientApp
+      : undefined;
   const sourceWorkId = sanitizeV2EntityId(input.sourceWorkId);
   const templateId = sanitizeV2EntityId(result.templateId);
   const refShareId = sanitizeV2EntityId(input.refShareId);

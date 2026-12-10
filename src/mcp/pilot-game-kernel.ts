@@ -1,3 +1,4 @@
+import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/design-project.ts';
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
@@ -88,7 +89,7 @@ const gameScopedTools = [
     'opendesign_studio_action',
     'Run an in-workspace game action.',
     [],
-    { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop'] },
+    { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop', 'trailer'] },
     { studios: ['game'], projectIdRequired: true, compactParams: true },
   ),
   buildScopedKernelTool(
@@ -103,17 +104,28 @@ const gameScopedTools = [
 const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
 
 /**
+ * The 4 multimodal generation/discovery/job tools owned by Pilot's built-in session runtime.
+ * Session MCP MUST NEVER expose these tool names so Pilot's built-ins take the raw names with zero `mcp__app__*` collision.
+ */
+export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'opendesign_discover',
+  'opendesign_capability_run',
+  'opendesign_job_read',
+  'opendesign_job_write',
+]);
+
+/**
  * Unified OpenDesign Kernel v2 tools exposed on every cloud Pilot turn.
- * Consolidates all Game, Motion, and read-only Design Catalog capabilities into 8 `opendesign_*` tools
- * while strictly excluding Pilot-overlapping media/job tools and sandbox-mounted file read/write.
+ * Exposes all 11 cloud-safe workspace Kernel v2 tools (15 base tools minus the 4 Pilot-owned built-in media/job tools)
+ * while strictly excluding Pilot-owned media/job tools, local-only automation, BYOK setup, host FS import, and sandbox-mounted file read/write.
  */
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, and craft references across Motion, Design, and Game studios. Filter by studio, query, scenario, or category; fetch a full entry or referencePath with action=get.',
+    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; fetch a full entry or referencePath with action=get.',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
-      kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft'],
+      kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
       action: ['list', 'search', 'get'],
     },
     {
@@ -124,7 +136,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=get reads a mounted game and its file inventory. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
     ['sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions'] },
     { studios: ['game', 'motion'], projectIdRequired: false },
@@ -137,15 +149,22 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
     { studios: ['motion'], projectIdRequired: true },
   ),
   buildScopedKernelTool(
+    'opendesign_asset_read',
+    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets; action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
+    ['assetId', 'versionId', 'kitId', 'modality', 'query', 'timestamps', 'offset', 'limit'],
+    { action: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
+    { includeProjectId: false },
+  ),
+  buildScopedKernelTool(
     'opendesign_verify',
-    'Validate or inspect a project. Game: verifier=validate|compliance checks the mounted game revision (play games and run logic directly in your sandbox). Motion: verifier=info|lint inspects composition elements and tracks.',
+    'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks.',
     ['params'],
     { verifier: ['validate', 'compliance', 'lint', 'info'] },
     { studios: ['game', 'motion'], projectIdRequired: true },
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -185,8 +204,15 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
     },
   ),
   buildScopedKernelTool(
+    'opendesign_asset_write',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import registers mounted game assets (params.projectId + optional params.path/paths) or imports public HTTPS media (params.url + requestId) without local host paths; action=acquire_catalog imports built-in opengame-kits 3D props (catalogId + params.projectId, optional params.palette) or downloadable CC0 catalog items.',
+    ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
+    { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
+    { includeProjectId: false },
+  ),
+  buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
+    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette); trailer (params.subAction: start|status, optional params.mode; start runs in the background, poll status). Motion: export (MP4 request|record_review|cancel|save_to_library), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
     ['requestId'],
     {
       action: [
@@ -195,6 +221,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         'customize',
         'search_game_props',
         'import_game_prop',
+        'trailer',
         'export',
         'canvas',
         'work_round',
@@ -204,10 +231,22 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_publish',
-    'Publish the current game to its workspace market when requested.',
-    [],
-    { target: ['local_market'], action: ['publish'] },
+    'Publish or check publication status for a mounted game when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes the game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
+    ['params'],
+    { target: ['local_market', 'cloud_web'], action: ['publish', 'status', 'deploy_status'] },
     { studios: ['game'], projectIdRequired: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_present',
+    'Read-only host presentation adapter for Studio right-pane previews and workspace surfaces. target=artifact with studio+projectId (game, design, or motion) or assetId(+versionId) returns a live preview handoff and artifact payload; target=workspace_surface with surface=explore|templates|providers opens workspace discovery or sign-in/upgrade cards (pass entry with surface=providers).',
+    ['sessionId', 'assetId', 'versionId', 'animation', 'surface', 'entry', 'presentation', 'embedded', 'expectedRevision', 'expectedVersionId'],
+    { target: ['artifact', 'workspace_surface'] },
+    {
+      studios: ['game', 'design', 'motion'],
+      includeProjectId: true,
+      projectIdRequired: false,
+      requiredExtra: ['studio_optional'],
+    },
   ),
 ];
 
@@ -291,7 +330,7 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
 export type PilotDesignCreation = {
   requestId: string;
   title?: string;
-  scenario?: string;
+  scenario?: DesignScenarioId;
   templateId?: string;
   designSystemId?: string;
 };
@@ -309,13 +348,15 @@ export function pilotDesignCreation(name: string, raw: Args): PilotDesignCreatio
   }
   const extra = Object.keys(raw).find(key => !DESIGN_CREATE_FIELDS.has(key) && raw[key] !== undefined);
   if (extra) throw new ToolInputError(`${extra} is not used to create a design project.`, extra, 'invalid_combination');
-  validateInput(pilotTurnToolsByName.get(name)!.inputSchema, raw);
-  const { requestId, title, scenario, templateId, designSystemId } = raw;
+  const normalizedScenario = normalizeDesignScenario(raw.scenario);
+  const input = normalizedScenario !== undefined ? { ...raw, scenario: normalizedScenario } : raw;
+  validateInput(pilotTurnToolsByName.get(name)!.inputSchema, input);
+  const { requestId, title, scenario, templateId, designSystemId } = input;
   if (typeof requestId !== 'string') throw new ToolInputError('requestId is required to create a design project.', 'requestId', 'missing');
   return {
     requestId,
     ...(typeof title === 'string' ? { title } : {}),
-    ...(typeof scenario === 'string' ? { scenario } : {}),
+    ...(typeof scenario === 'string' ? { scenario: scenario as DesignScenarioId } : {}),
     ...(typeof templateId === 'string' ? { templateId } : {}),
     ...(typeof designSystemId === 'string' ? { designSystemId } : {}),
   };
@@ -359,10 +400,10 @@ export function pilotGameOperation(name: string, raw: Args) {
       break;
     case 'opendesign_studio_action':
       operation = String(action);
-      if (action === 'tune') {
-        const subAction = options.subAction ?? options.action ?? inferGameTuneSubAction(options);
+      if (action === 'tune' || action === 'trailer') {
+        const subAction = options.subAction ?? options.action ?? (action === 'tune' ? inferGameTuneSubAction(options) : undefined);
         if (options.action !== undefined && options.action !== subAction) {
-          throw new ToolInputError('Conflicting tune sub-actions.', 'params', 'invalid_combination');
+          throw new ToolInputError(`Conflicting ${action} sub-actions.`, 'params', 'invalid_combination');
         }
         delete options.subAction;
         options.action = subAction;

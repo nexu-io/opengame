@@ -5,6 +5,7 @@ import type { CatalogPort } from '../services/catalog-service.ts';
 import type { ExportService } from '../services/export-service.ts';
 import { createOrCloneProject, formatProjectCreationHttpResponse } from '../services/project-creation.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { DEFAULT_SESSION_TITLE, type WorkspaceService } from '../services/workspace-service.ts';
 import { assertAuthAccess } from '../studio/context.ts';
@@ -204,6 +205,7 @@ export function createSessionsRouter(deps: SessionsRouterDeps): Hono<{ Variables
       prompt?: string;
       instruction?: string;
       selectActive?: boolean;
+      refShareId?: string;
     };
     const session = await deps.workspace.getSession(auth, sessionId);
     const requestedTemplateId =
@@ -217,6 +219,10 @@ export function createSessionsRouter(deps: SessionsRouterDeps): Hono<{ Variables
         ? session.title
         : undefined;
     const title = explicitTitle ?? sessionFallbackTitle;
+    const refShareId =
+      typeof body.refShareId === 'string'
+        ? sanitizeV2EntityId(body.refShareId.trim() || undefined)
+        : undefined;
 
     const result = await createOrCloneProject(
       {
@@ -238,6 +244,7 @@ export function createSessionsRouter(deps: SessionsRouterDeps): Hono<{ Variables
         requestId: body.requestId,
         initialPrompt: body.prompt ?? body.instruction,
         selectActive: body.selectActive,
+        refShareId,
       },
     );
     const formatted = formatProjectCreationHttpResponse(result);

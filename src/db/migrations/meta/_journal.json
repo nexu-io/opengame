@@ -162,6 +162,13 @@
       "when": 1797408000000,
       "tag": "0022_parallel_project_exports",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797494400000,
+      "tag": "0023_render_outputs_in_library",
+      "breakpoints": true
     }
   ]
 }

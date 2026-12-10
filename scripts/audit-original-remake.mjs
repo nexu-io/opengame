@@ -1587,7 +1587,14 @@ function runPlatformReadinessCheck(allFiles, publishableBytes) {
 
     if (isJsFile(rel)) {
       const emojiMatches = codeNoComments.match(/\p{Emoji_Presentation}/gu) ?? [];
-      const distinctEmojis = [...new Set(emojiMatches)];
+      // Strictly non-entity HUD/toolbar toggle glyphs (mute/audio, lock, retry, check/cross, +/-)
+      // so ordinary UI control buttons do not trip raw-emoji-sprite-slop while gameplay/medal/item emojis still fail.
+      const uiControlGlyphs = new Set([
+        '🔇', '🔊', '🔈', '🔉',
+        '🔒', '🔓', '🔁', '🔄', '❓', '❔',
+        '🚫', '❌', '✅', '➕', '➖',
+      ]);
+      const distinctEmojis = [...new Set(emojiMatches.filter(glyph => !uiControlGlyphs.has(glyph)))];
       if (distinctEmojis.length >= 4) {
         findings.push({
           checkId: 'platform-review-readiness',

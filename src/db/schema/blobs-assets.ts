@@ -23,7 +23,7 @@ import { projects } from './projects.ts';
 
 export type CatalogTemplateKind = 'builtin' | 'prism';
 export type AssetModality = 'image' | 'video' | 'audio';
-export type AssetVersionSource = 'upload' | 'generated' | 'game';
+export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
 
@@ -162,6 +162,12 @@ export const assetVersions = pgTable(
     /** For `game` versions: the game the file was found in, and its title when it was indexed. */
     sourceGameId: varchar('source_game_id', { length: 128 }),
     sourceGameTitle: varchar('source_game_title', { length: 200 }),
+    /**
+     * For `render` versions: the project and the frozen project version the export was rendered from. No foreign
+     * keys, so deleting the project or its history keeps the saved video. The export job is in `jobId`.
+     */
+    sourceProjectId: uuid('source_project_id'),
+    sourceProjectVersionId: uuid('source_project_version_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -170,7 +176,7 @@ export const assetVersions = pgTable(
       .where(sql`${t.requestId} IS NOT NULL`),
     index('idx_asset_versions_asset').on(t.assetId, t.createdAt.desc()),
     index('idx_asset_versions_shelf').on(t.workspaceId, t.shelfProjectId, t.shelfPath),
-    check('chk_asset_versions_source', sql`${t.source} IN ('upload', 'generated', 'game')`),
+    check('chk_asset_versions_source', sql`${t.source} IN ('upload', 'generated', 'game', 'render')`),
     check('chk_asset_versions_size_pos', sql`${t.sizeBytes} > 0`),
   ],
 );

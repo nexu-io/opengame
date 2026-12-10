@@ -11,6 +11,12 @@ export type StoredGameTrailer = GameTrailer & {
   runId: string;
   /** The desktop process that runs it; the desktop checks it is still running. */
   ownerPid?: number;
+  /** The cloud export that renders it, while it is rendering (OPEND-6533). */
+  exportJobId?: string;
+  /** When a cloud replica began the current step's long work; other replicas leave it to that one meanwhile (OPEND-6533). */
+  claimedAt?: string;
+  /** Which cloud step keeps failing in a way a later try may get past, and since when (OPEND-6533). */
+  retrying?: { step: string; since: string };
 };
 
 /** Where a game's trailer progress is recorded. */
@@ -24,6 +30,11 @@ export interface GameTrailerStore {
   begin(gameId: string, trailer: StoredGameTrailer): Promise<StoredGameTrailer>;
   /** Records a later state of a run. */
   save(gameId: string, trailer: StoredGameTrailer): Promise<void>;
+  /**
+   * Records `next` only while the game's trailer is still `expected` (the same run, last saved at `expected.updatedAt`)
+   * and running, so a write based on an earlier read never undoes one made since. False when it was not recorded.
+   */
+  replace(gameId: string, expected: StoredGameTrailer, next: StoredGameTrailer): Promise<boolean>;
   /** Whether the service that runs an unfinished trailer may still be working on it. */
   ownerAlive(gameId: string, trailer: StoredGameTrailer): Promise<boolean>;
   /** Keeps a running trailer marked as worked on until the returned function is called. */

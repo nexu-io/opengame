@@ -384,6 +384,7 @@ export function hasOriginalRemakeIntent(
 export type GameComplianceStatus = 'clean' | 'needs-compliance' | 'template-risk';
 
 export type GameComplianceAuditSummary = {
+  revision?: string;
   status: GameComplianceStatus;
   passed: boolean;
   checksPassed: number;

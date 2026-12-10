@@ -227,6 +227,59 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
+  it('localizes poster scenario copy in Design and Super Agent routes across all non-English locales', async () => {
+    const designRouteNamespaces = LAZY_PAGE_I18N_MANIFEST['design/scenes/DesignScenePage.tsx'];
+    const superAgentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
+    const designKeys = [
+      'Poster',
+      'Promotional posters, key visuals and social visual cards.',
+    ] as const;
+    const superAgentKeys = [
+      'Poster',
+      'Slide deck',
+      'Document',
+      'Export PNG',
+      'Describe the promotional poster, key visual, or social card layout you want to design…',
+      'Product launch vertical poster',
+      'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.',
+      'Social editorial cover card',
+      'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.',
+      'Exhibition & event key visual',
+      'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.',
+    ] as const;
+    // True target-language cognates where "Poster" or "Document" matches the English source word.
+    const cognates: Record<string, Set<string>> = {
+      de: new Set(['Poster']),
+      fr: new Set(['Document']),
+      it: new Set(['Poster']),
+      tr: new Set(['Poster']),
+    };
+
+    for (const locale of NON_ENGLISH_LOCALES) {
+      resetLoadedLocalesForTest();
+      await ensureLocaleNamespaces(locale, ['core', ...designRouteNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'super-agent')).toBe(false);
+      for (const key of designKeys) {
+        const translated = translate(locale, key);
+        expect(translated.trim(), `${locale} design: ${key}`).toBeTruthy();
+        if (!cognates[locale]?.has(key)) {
+          expect(translated, `${locale} design: ${key}`).not.toBe(key);
+        }
+      }
+
+      resetLoadedLocalesForTest();
+      await ensureLocaleNamespaces(locale, ['core', ...superAgentNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'design')).toBe(false);
+      for (const key of superAgentKeys) {
+        const translated = translate(locale, key);
+        expect(translated.trim(), `${locale} super-agent: ${key}`).toBeTruthy();
+        if (!cognates[locale]?.has(key)) {
+          expect(translated, `${locale} super-agent: ${key}`).not.toBe(key);
+        }
+      }
+    }
+  });
+
   it('loads only activated namespaces when switching languages', async () => {
     await ensureLocaleNamespaces('zh-CN', ['core', 'design']);
     expect(isLocaleNamespaceLoaded('zh-CN', 'skills')).toBe(false);

@@ -7,7 +7,7 @@ import { currentProductId } from '../../../shared/product-identity';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { gatewayRequest } from '../motion/gatewayClient';
-import { reportEntitlementGateClick, reportEntitlementGateView, reportEntitlementRefresh, reportUpgradeResumeOpen } from '../motion/pageTracking';
+import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportEntitlementRefresh, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { resetAccountHandoffAutoOpen } from './AccountHandoffCard';
 import { peekUpgradeIntent, saveUpgradeIntent } from '../motion/upgradeIntent';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
@@ -18,7 +18,7 @@ import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('../motion/useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-vi.mock('../motion/pageTracking', () => ({ newTrackingId: () => crypto.randomUUID(), reportEntitlementGateView: vi.fn(), reportEntitlementGateClick: vi.fn(), reportEntitlementRefresh: vi.fn(), reportUpgradeResumeOpen: vi.fn() }));
+vi.mock('../motion/pageTracking', () => ({ newTrackingId: () => crypto.randomUUID(), reportEntitlementGateView: vi.fn(), reportEntitlementGateClick: vi.fn(), reportAgentGateViewV2: vi.fn(), reportAgentGateClickV2: vi.fn(), reportEntitlementRefresh: vi.fn(), reportUpgradeResumeOpen: vi.fn() }));
 let blackFriday = false;
 vi.mock('../motion/campaignAttribution', async importOriginal => ({
   ...(await importOriginal<typeof import('../motion/campaignAttribution')>()),
@@ -541,6 +541,9 @@ describe('AccountHandoffCard — publish sign-in', () => {
     await click('Sign in & publish');
     expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'start_sign_in', 'game_publish_signin', { studio_id: 'game', entry_id: viewEntry, publish_target: 'game' });
     expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: viewEntry });
+    // Tracking v2 mirrors the exposure and click with the same hook and entry_id.
+    expect(reportAgentGateViewV2).toHaveBeenCalledExactlyOnceWith('game_publish_signin', viewEntry);
+    expect(reportAgentGateClickV2).toHaveBeenLastCalledWith('start_sign_in', 'game_publish_signin', viewEntry);
     await tick(5 * 60_000);
     await click('Retry');
     // A retry is a new attempt: click and login share a fresh entry_id.

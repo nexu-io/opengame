@@ -55,6 +55,14 @@ spec:
       ports:
         - protocol: TCP
           port: 4173
+    # Internal Tracking v2 CronJobs (reconcile-lost, label-turns)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: tracking-cron
+      ports:
+        - protocol: TCP
+          port: 4173
   egress:
     # Cluster DNS
     - to:
@@ -107,6 +115,14 @@ spec:
       ports:
         - protocol: TCP
           port: 18080
+    # In-cluster OTel Collector (OTLP/HTTP JSON traces -> Tempo in refly-observability)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: refly-observability
+      ports:
+        - protocol: TCP
+          port: 4318
     # External HTTPS (OIDC IdP, OpenDesign Model Gateway, cloud S3/R2) — excludes private & metadata CIDRs
     - to:
         - ipBlock:
@@ -186,6 +202,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+    # In-cluster OTel Collector (OTLP/HTTP JSON traces -> Tempo in refly-observability)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: refly-observability
+      ports:
+        - protocol: TCP
+          port: 4318
     # Public HTTPS only (OpenDesign Gateway, cloud S3/R2, user url_fetch) — blocks RFC1918 & 169.254.169.254/32
     - to:
         - ipBlock:
@@ -335,3 +359,44 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+# Tracking v2 CronJobs (reconcile-lost, label-turns): NO ingress; egress ONLY to cluster DNS
+# and the in-cluster openmotion-api target port (4173).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openmotion-tracking-cron
+  namespace: openmotion
+  labels:
+    app.kubernetes.io/component: tracking-cron
+    app.kubernetes.io/part-of: openmotion
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: tracking-cron
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # Cluster DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # In-cluster openmotion-api pods
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openmotion-api
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 4173

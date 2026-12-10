@@ -188,6 +188,7 @@ export interface V2PageViewedProps {
 
 export interface V2ElementViewedProps {
   page: V2Page;
+  scene?: V2PageScene;
   area: V2Area;
   element: V2Element;
   position?: number;
@@ -200,6 +201,7 @@ export interface V2ElementViewedProps {
 
 export interface V2ElementClickedProps {
   page: V2Page;
+  scene?: V2PageScene;
   area: V2Area;
   element: V2Element;
   position?: number;
@@ -606,6 +608,7 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
     requireTraceId: false,
     fields: {
       page: { type: 'enum', required: true, enumValues: V2_PAGES, enumGroup: 'page' },
+      scene: { type: 'enum', enumValues: V2_PAGE_SCENES, enumGroup: 'scene' },
       area: { type: 'enum', required: true, enumValues: V2_AREAS, enumGroup: 'area', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       element: { type: 'enum', required: true, enumValues: V2_ELEMENTS, enumGroup: 'element', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       position: { type: 'integer', min: 1 },
@@ -624,6 +627,7 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
     requireTraceId: false,
     fields: {
       page: { type: 'enum', required: true, enumValues: V2_PAGES, enumGroup: 'page' },
+      scene: { type: 'enum', enumValues: V2_PAGE_SCENES, enumGroup: 'scene' },
       area: { type: 'enum', required: true, enumValues: V2_AREAS, enumGroup: 'area', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       element: { type: 'enum', required: true, enumValues: V2_ELEMENTS, enumGroup: 'element', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       position: { type: 'integer', min: 1 },
@@ -1522,7 +1526,7 @@ export function normalizeToolName(raw: string | null | undefined): V2CanonicalTo
   if (lower.includes('playtest')) return 'playtest_verify';
   if (lower.startsWith('opendesign_verify') || lower.includes('verify')) return 'opendesign_verify';
   if (lower.startsWith('opendesign_studio_action') || lower === 'openmotion_game_customize') return 'opendesign_studio_action';
-  if (lower.startsWith('opendesign_media') || lower.startsWith('openmotion_media') || lower.includes('generate_image') || lower.includes('generate_video') || lower.includes('generate_audio') || lower.includes('generate_3d') || lower.includes('media_gen')) return 'media_generate';
+  if (lower.startsWith('opendesign_media') || lower.startsWith('openmotion_media') || lower.includes('generate_media') || lower.includes('generate_image') || lower.includes('generate_video') || lower.includes('generate_audio') || lower.includes('generate_3d') || lower.includes('media_gen')) return 'media_generate';
   if (lower.startsWith('opendesign_assets') || lower.includes('asset')) return 'asset_manage';
   if (lower.startsWith('opendesign_templates') || lower.includes('template') || lower.includes('_skill') || lower === 'openmotion_design_catalog') return 'opendesign_templates';
   if (lower.startsWith('opendesign_export') || lower.includes('render') || lower.includes('export')) return 'render_export';

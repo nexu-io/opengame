@@ -2,10 +2,12 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { publishAccountAttribution } from '../motion/pageTracking';
 import { newTrackingId, send } from '../motion/reporting';
+import { trackV2ElementClicked } from '../motion/trackingV2';
 import { buildShareOnXUrl } from './WebPublishPopover';
 import { formatPlayDuration } from './WebPublishStatsStrip';
 import { webPublishClient } from './webPublishClient';
@@ -97,9 +99,23 @@ export function GameShareStatsCard({
   }, [gameId, isPublished, loadStatus, pub, signedIn]);
 
   const resolvedAccountState = status?.accountState ?? (status ? (status.accountSignedIn ? 'signed-in' : 'signed-out') : undefined);
+  const workId = sanitizeV2EntityId(gameId);
+  const trackStatsClick = (element: 'copy_link' | 'share' | 'share_social' | 'open_external_preview' | 'refresh_status', optionValue?: string) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'game_share_stats',
+        element,
+        ...(workId ? { work_id: workId } : {}),
+        ...(optionValue ? { option_value: optionValue } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
+  };
 
   const handleCopy = async () => {
     if (!pub?.url) return;
+    trackStatsClick('copy_link');
     try {
       await navigator.clipboard.writeText(pub.url);
       setCopied(true);
@@ -153,7 +169,10 @@ export function GameShareStatsCard({
             : 'Publish a play link to track live players, plays, and average session time here.')}
         </p>
         <div className="om-game-share-card-actions">
-          <Button variant="plain" type="button" className="om-game-share-card-cta" data-primary="true" onClick={onOpenShare}>
+          <Button variant="plain" type="button" className="om-game-share-card-cta" data-primary="true" onClick={() => {
+            trackStatsClick('share', isStopped ? 'resume' : 'publish');
+            onOpenShare();
+          }}>
             <RemixIcon name={isStopped ? 'play-circle-line' : 'share-forward-line'} size={14} />
             <span>{t(isStopped ? 'Resume existing link' : 'Publish & track')}</span>
           </Button>
@@ -183,7 +202,10 @@ export function GameShareStatsCard({
               aria-label={t('Refresh status')}
               title={t('Refresh status')}
               disabled={refreshing}
-              onClick={() => void loadStatus(true, false)}
+              onClick={() => {
+                trackStatsClick('refresh_status');
+                void loadStatus(true, false);
+              }}
               icon={<RemixIcon name="refresh-line" size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
             />
           </span>
@@ -215,6 +237,7 @@ export function GameShareStatsCard({
             href={buildShareOnXUrl(pub.url, { title: gameTitle, targetKind: 'game' })}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => trackStatsClick('share_social', 'x')}
           >
             <RemixIcon name="share-forward-line" size={14} />
             <span>{t('Share on X')}</span>
@@ -251,6 +274,7 @@ export function GameShareStatsCard({
             rel="noopener noreferrer"
             aria-label={t('Open in new window')}
             title={t('Open in new window')}
+            onClick={() => trackStatsClick('open_external_preview')}
           >
             <RemixIcon name="external-link-line" size={14} />
           </a>
@@ -260,7 +284,10 @@ export function GameShareStatsCard({
             aria-label={t('Refresh status')}
             title={t('Refresh status')}
             disabled={refreshing}
-            onClick={() => void loadStatus(true, false)}
+            onClick={() => {
+              trackStatsClick('refresh_status');
+              void loadStatus(true, false);
+            }}
             icon={<RemixIcon name="refresh-line" size={14} className={refreshing ? 'om-web-publish-spin' : undefined} />}
           />
         </span>

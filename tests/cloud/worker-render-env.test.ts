@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -179,11 +179,22 @@ function createFakeRenderDb(snapshotFiles: unknown[], onUpdate?: (values: Record
       const chain: Record<string, unknown> = {
         from: () => chain,
         where: () => chain,
+        limit: () => chain,
         then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
           Promise.resolve(snapshotFiles).then(ok, err),
       };
       return chain;
     },
+    insert: () => ({
+      values: () => {
+        const chain: Record<string, unknown> = {
+          onConflictDoNothing: () => chain,
+          returning: () => chain,
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
+        };
+        return chain;
+      },
+    }),
     update: (table: unknown) => ({
       set(values: Record<string, unknown>) {
         const run = () => {
@@ -424,9 +435,18 @@ describe('worker-render Security Boundary: buildRenderSubprocessEnv & Isolated S
       // Stale om-filmstrip-* directories left by OOM kills are swept on worker startup.
       const staleFilmstripDir = path.join(tmpBase, 'om-filmstrip-stale-oom');
       await mkdir(staleFilmstripDir, { recursive: true });
+      // So are the game copies and browser profiles of trailer recordings (OPEND-6533).
+      // Those names are shared with the api and the desktop, so only ones an hour old go.
+      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale'].map(name => path.join(tmpBase, name));
+      const activeTrailerDir = path.join(tmpBase, 'opengame-revision-active');
+      const hourAgo = new Date(Date.now() - 61 * 60_000);
+      for (const dir of staleTrailerDirs) { await mkdir(dir, { recursive: true }); await utimes(dir, hourAgo, hourAgo); }
+      await mkdir(activeTrailerDir, { recursive: true });
       const sweptCount = await sweepStaleRenderTempDirs(tmpBase, SILENT_LOGGER);
-      assert.equal(sweptCount, 1);
+      assert.equal(sweptCount, 3);
       await assert.rejects(() => access(staleFilmstripDir));
+      for (const dir of staleTrailerDirs) await assert.rejects(() => access(dir));
+      await access(activeTrailerDir);
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }
@@ -781,10 +801,17 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         return [{ id: JID_OK }];
       });
 
+      const archiveRequests: Array<{ name: string; payload: Record<string, unknown> }> = [];
       const okRes = await processExportRenderJob(
         {
           db: dbOk,
           storage,
+          queues: {
+            enqueueMediaIngest: async (name: string, payload: Record<string, unknown>) => {
+              archiveRequests.push({ name, payload });
+              return {} as never;
+            },
+          } as never,
           eventBus,
           logger: SILENT_LOGGER,
           workerId: 'render-test-1',
@@ -843,6 +870,8 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
 
       assert.equal(okRes.state, 'completed');
+      // The completed export is queued for saving to the asset library (OPEND-6767).
+      assert.deepEqual(archiveRequests.map((request) => [request.name, request.payload.exportJobId]), [['export_archive', JID_OK]]);
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'final-cut.mp4')));
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'render.log')));
       assert.ok(statusUpdates.some((u) => u.stage === 'Capturing frame 150/300 (2 workers)' && u.progress === 50));

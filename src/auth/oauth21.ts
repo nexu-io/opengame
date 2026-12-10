@@ -768,6 +768,7 @@ export async function verifyOAuthAccessToken(
     authMethod: 'oauth_bearer',
     entry: 'mcp',
     clientId: row.clientId,
+    clientName: row.clientName ?? null,
     externalWorkspaceId: membership.workspace.externalWorkspaceId,
     authUserId: membership.user.oidcSub,
     appUserId: membership.user.appUserId ?? null,

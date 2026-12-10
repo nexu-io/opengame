@@ -23,16 +23,30 @@ export type AssetReferenceRole = typeof videoReferenceRoles[number];
 
 /** A reference always pins immutable bytes, never the asset's changing current version. */
 export type AssetReference = { assetId: string; versionId: string; role?: AssetReferenceRole };
-/** Where a version came from: uploaded, generated in the library, or found in a game the Agent built (cloud). */
-export type AssetVersionSource = 'upload' | 'generated' | 'game';
+/**
+ * Where a version came from: uploaded, generated in the library, found in a game the Agent built (cloud), or
+ * rendered by a cloud project export (cloud).
+ */
+export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 /** The game a `game` version was found in; its file stays in the game. */
 export type AssetVersionGame = { id: string; title: string };
+/**
+ * The project a `render` version was exported from: the frozen project version that was rendered and the export job,
+ * with the project's current title and that version's number while they still exist.
+ */
+export type AssetVersionProject = {
+  id: string; versionId: string; exportJobId?: string; title?: string; versionNumber?: number;
+};
 /** The interface label (an English i18n key) for where a version came from. */
 export const assetSourceLabel = (source: AssetVersionSource) =>
-  source === 'upload' ? 'Local upload' : source === 'game' ? 'From games' : 'AI generated';
+  source === 'upload' ? 'Local upload'
+    : source === 'game' ? 'From games'
+      : source === 'render' ? 'Rendered video'
+        : 'AI generated';
 export type AssetVersion = {
   id: string; createdAt: number; source: AssetVersionSource; filename: string; name?: string;
   game?: AssetVersionGame;
+  project?: AssetVersionProject;
   mimeType: string; bytes: number; sha256: string; width?: number; height?: number; duration?: number;
   waveform?: number[];
   audioKind?: AudioKind;
@@ -59,6 +73,40 @@ export const assetVersion = (asset: LibraryAsset, versionId = asset.currentVersi
 export const assetMediaUrl = (assetId: string, versionId: string) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/file`;
 export const assetDownloadUrl = (assetId: string, versionId: string, title: string) =>
   `${assetMediaUrl(assetId, versionId)}?${new URLSearchParams({ download: '', title })}`;
+
+export const ASSET_THUMBNAIL_SPEC_WIDTHS = {
+  w320: 320,
+  w640: 640,
+  w960: 960,
+  w640_webp: 640,
+  w960_webp: 960,
+} as const;
+export type AssetThumbnailSpec = keyof typeof ASSET_THUMBNAIL_SPEC_WIDTHS;
+
+export const DEFAULT_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w640_webp';
+export const LARGE_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w960_webp';
+
+export const assetThumbnailUrl = (
+  assetId: string,
+  versionId: string,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
+
+/**
+ * Returns a resized thumbnail URL for raster images in gallery/card views, while keeping
+ * animated GIFs and vector SVGs on the original `/file` endpoint.
+ */
+export function assetImagePreviewUrl(
+  assetId: string,
+  version: Pick<AssetVersion, 'id' | 'mimeType'>,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+): string {
+  const mime = version.mimeType.toLowerCase();
+  if (mime === 'image/svg+xml' || mime === 'image/gif') {
+    return assetMediaUrl(assetId, version.id);
+  }
+  return assetThumbnailUrl(assetId, version.id, spec);
+}
 
 export type ParsedLibraryAssetRef = {
   assetId: string;
