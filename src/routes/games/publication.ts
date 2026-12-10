@@ -19,7 +19,7 @@ import { resolveAuthClientAppRaw, type AuthContext } from '../../contracts/auth.
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
-import { getMimeType } from '../../studio/etag.ts';
+import { fileContentVersion, getMimeType } from '../../studio/etag.ts';
 import type { MotionWebPublishService } from '../../services/motion-web-publish.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
@@ -28,6 +28,31 @@ import { NO_STORE_HEADERS } from '../../../shared/http-header.ts';
 
 /** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
 const SHARE_NO_STORE_HEADERS = NO_STORE_HEADERS;
+
+/**
+ * Bounded public/edge caching for immutable frozen game shares (OPEND-6387).
+ * Allows Cloudflare edge cache hits under burst traffic while capping the
+ * post-revocation edge TTL window to 60 seconds (plus SWR).
+ */
+export const GAME_SHARE_CACHE_HEADERS = {
+  'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+  'CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+  'Cloudflare-CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+} as const;
+
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === '*') return true;
+  const normalizedTarget = etag.startsWith('W/') ? etag.slice(2) : etag;
+  for (const candidate of trimmed.split(',')) {
+    const token = candidate.trim();
+    if (!token) continue;
+    const normalizedCandidate = token.startsWith('W/') ? token.slice(2) : token;
+    if (normalizedCandidate === normalizedTarget) return true;
+  }
+  return false;
+}
 
 function parseQualityHeader(header: string): Array<{ value: string; q: number; index: number }> {
   return header
@@ -912,10 +937,23 @@ export function publicPreviewRoutes(
       ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
+    const cacheHeaders = kind === 'game' ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
+    const etag = kind === 'game' ? fileContentVersion(data) : null;
+    const baseHeaders: Record<string, string> = {
+      'Content-Security-Policy': csp,
+      ...cacheHeaders,
+      ...(etag ? { ETag: etag } : {}),
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Origin-Agent-Cluster': '?1',
+    };
+    if (etag && ifNoneMatchMatches(c.req.header('if-none-match'), etag)) {
+      return new Response(null, { status: 304, headers: baseHeaders });
+    }
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, ...SHARE_NO_STORE_HEADERS,
-      'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer', 'Origin-Agent-Cluster': '?1',
+      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name),
+      ...baseHeaders,
     } });
   });
   router.all('*', c => c.notFound());
