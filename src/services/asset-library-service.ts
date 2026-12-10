@@ -14,7 +14,7 @@ import {
   type SourceFile,
 } from '../../shared/project-validation.ts';
 import type { AuthContext } from '../contracts/auth.ts';
-import { CloudError } from '../contracts/errors.ts';
+import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
@@ -49,6 +49,7 @@ import {
 import { loadProjectOrThrow } from './project-files-service.ts';
 import {
   libraryFileGone,
+  libraryFilePath,
   movableVersionColumns,
   moveVersionToShelf,
   versionLocation,
@@ -59,6 +60,20 @@ import {
   commitProjectVersionAndHistory,
   resolveProjectHistoryActor,
 } from './project-snapshot.ts';
+import {
+  INLINE_THUMBNAIL_TIMEOUT_SECONDS,
+  isInlineThumbnailEligible,
+  matchesIfNoneMatch,
+  MAX_INLINE_THUMBNAIL_CONCURRENCY,
+  MAX_INLINE_THUMBNAIL_INPUT_PIXELS,
+  MAX_INLINE_THUMBNAIL_SOURCE_BYTES,
+  MAX_INLINE_THUMBNAIL_WAITERS,
+  renderImageThumbnailBuffer,
+  thumbnailContentTypeForSpec,
+  thumbnailEtag,
+  thumbnailFormatForSpec,
+  thumbnailWidthForSpec,
+} from './image-thumbnail.ts';
 
 export const MAX_FONT_LICENSE_BYTES = 131_072; // 128 KiB per Spike 2 §3.2.5
 export const DEFAULT_UPLOAD_TICKET_TTL_SEC = 900;
@@ -201,7 +216,7 @@ export interface AssetFileMetadata {
 /** An opened library file: the bytes to send (all, or the requested range) and the headers that describe them. */
 export interface OpenedAssetFile {
   metadata: AssetFileMetadata;
-  status: 200 | 206;
+  status: 200 | 206 | 304;
   contentLength: number;
   contentRange?: string;
   body: AsyncIterable<Uint8Array>;
@@ -268,8 +283,86 @@ async function* nodeStreamChunks(stream: AsyncIterable<unknown>): AsyncIterable<
   for await (const chunk of stream) yield chunk instanceof Uint8Array ? chunk : Buffer.from(String(chunk));
 }
 
+const EMPTY_CHUNKS: AsyncIterable<Uint8Array> = {
+  async *[Symbol.asyncIterator]() {},
+};
+
+function singleBufferChunks(buffer: Buffer): AsyncIterable<Uint8Array> {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield buffer;
+    },
+  };
+}
+
+async function collectChunksBounded(body: AsyncIterable<Uint8Array>, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new Error(`Source exceeded inline thumbnail cap of ${maxBytes} bytes`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total);
+}
+
+function isMissingStorageObjectError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  if (isCloudError(error) && error.status === 404) return true;
+  const err = error as { name?: string; Code?: string; message?: string; $metadata?: { httpStatusCode?: number } };
+  if (
+    err.name === 'NoSuchKey' ||
+    err.name === 'NotFound' ||
+    err.name === 'NoSuchBucket' ||
+    err.Code === 'NoSuchKey' ||
+    err.Code === 'NoSuchBucket' ||
+    err.$metadata?.httpStatusCode === 404
+  ) {
+    return true;
+  }
+  return typeof err.message === 'string' && /NoSuchKey|NotFound|not found|Missing key/i.test(err.message);
+}
+
 function sha256Json(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+const MEDIA_FILENAME_QUERY_RE = /\S.*\.(png|jpe?g|webp|gif|avif|svg|mp4|mov|webm|mkv|m4v|ogv|mp3|wav|m4a|aac|ogg|oga|opus|flac|glb|gltf)$/i;
+const SYNTHETIC_STORAGE_FILENAME_RE = /^media\.[a-z0-9]+$/i;
+
+function normalizeAssetSearchText(value: string): string {
+  return value.trim().normalize('NFC').toLowerCase();
+}
+
+function searchableVersionFilename(
+  row: Pick<LibraryVersionRow, 'assetId' | 'id' | 'source' | 'filename' | 'shelfPath'>,
+): string | undefined {
+  if (!row.filename) return undefined;
+  if (row.source === 'game') return row.filename;
+  if (!SYNTHETIC_STORAGE_FILENAME_RE.test(row.filename)) return row.filename;
+  // Library uploads/generations store synthetic `media.<ext>` in S3 (no shelfPath) or at
+  // `<assetId>/<versionId>/media.<ext>`, whereas Shelf-indexed chat attachments keep the real user basename.
+  if (row.shelfPath && row.shelfPath !== libraryFilePath(row.assetId, row.id, row.filename)) {
+    return row.filename;
+  }
+  return undefined;
+}
+
+function matchesExactAssetFilename(
+  asset: LibraryAsset,
+  versionRows: readonly LibraryVersionRow[],
+  normalizedNeedle: string,
+): boolean {
+  if (normalizeAssetSearchText(asset.name) === normalizedNeedle) return true;
+  for (const row of versionRows) {
+    if (row.displayName && normalizeAssetSearchText(row.displayName) === normalizedNeedle) return true;
+    const filename = searchableVersionFilename(row);
+    if (filename && normalizeAssetSearchText(filename) === normalizedNeedle) return true;
+  }
+  return false;
 }
 
 function validateAssetName(value: unknown): string {
@@ -463,6 +556,12 @@ export class AssetLibraryService {
   private readonly eventBus?: Pick<RedisEventBus, 'publish'>;
   private readonly presignPutTtlSec: number;
   private readonly library: LibraryFileStore | null;
+  private readonly inflightThumbnails = new Map<
+    string,
+    Promise<{ rendered: Buffer | null; sourceBytes?: Buffer } | null>
+  >();
+  private activeInlineThumbnails = 0;
+  private readonly inlineThumbnailWaiters: Array<() => void> = [];
 
   constructor(deps: AssetLibraryServiceDeps) {
     this.db = deps.db;
@@ -1723,21 +1822,31 @@ export class AssetLibraryService {
       versionsByAsset.set(row.assetId, bucket);
     }
 
-    const needle = input.query?.trim().toLowerCase() || '';
+    const query = input.query?.trim() ?? '';
+    const needle = query ? normalizeAssetSearchText(query) : '';
+    const exactFilenameQuery = Boolean(query && MEDIA_FILENAME_QUERY_RE.test(query));
     const filtered = assetRows
-      .map((row) => toLibraryAssetDto(row, versionsByAsset.get(row.id) ?? []))
-      .filter((asset) => {
+      .map((row) => {
+        const rows = versionsByAsset.get(row.id) ?? [];
+        return { asset: toLibraryAssetDto(row, rows), rows };
+      })
+      .filter(({ asset, rows }) => {
         if (input.source || input.audioKind) {
           const current = asset.versions.find((v) => v.id === asset.currentVersionId) ?? asset.versions.at(-1);
           if (input.source && current?.source !== input.source) return false;
           if (input.audioKind && current?.audioKind !== input.audioKind) return false;
         }
         if (needle) {
-          const haystack = `${asset.name} ${asset.versions.map((v) => `${v.prompt ?? ''} ${v.model ?? ''} ${v.game?.title ?? ''}`).join(' ')}`.toLowerCase();
-          if (!haystack.includes(needle)) return false;
+          if (exactFilenameQuery) {
+            if (!matchesExactAssetFilename(asset, rows, needle)) return false;
+          } else {
+            const haystack = `${asset.name} ${rows.map((row) => `${searchableVersionFilename(row) ?? ''} ${row.displayName ?? ''} ${row.prompt ?? ''} ${row.model ?? ''} ${row.sourceGameId ? (row.sourceGameTitle ?? row.sourceGameId) : ''}`).join(' ')}`.normalize('NFC').toLowerCase();
+            if (!haystack.includes(needle)) return false;
+          }
         }
         return true;
-      });
+      })
+      .map(({ asset }) => asset);
 
     const page = filtered.slice(offset, offset + limit);
     return {
@@ -2089,6 +2198,108 @@ export class AssetLibraryService {
     return { ...metadata, location: moved.location };
   }
 
+  private async withInlineThumbnailSlot<T>(task: () => Promise<T>): Promise<T | null> {
+    if (this.activeInlineThumbnails >= MAX_INLINE_THUMBNAIL_CONCURRENCY) {
+      if (this.inlineThumbnailWaiters.length >= MAX_INLINE_THUMBNAIL_WAITERS) {
+        return null;
+      }
+      // Slot ownership transfers directly from the releasing holder to this waiter,
+      // keeping `activeInlineThumbnails` bounded without allowing a newcomer to steal the slot.
+      await new Promise<void>((resolve) => {
+        this.inlineThumbnailWaiters.push(resolve);
+      });
+    } else {
+      this.activeInlineThumbnails++;
+    }
+    try {
+      return await task();
+    } finally {
+      const next = this.inlineThumbnailWaiters.shift();
+      if (next) {
+        next();
+      } else {
+        this.activeInlineThumbnails--;
+      }
+    }
+  }
+
+  private async openFileBodyFromMetadata(
+    ctx: AuthContext,
+    metadata: AssetFileMetadata,
+    options: { range?: { start: number; end: number } | null; moveToShelf?: boolean } = {},
+  ): Promise<AsyncIterable<Uint8Array>> {
+    const range = options.range ?? null;
+    if (metadata.location) {
+      if (!this.library) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Library files are temporarily unavailable', { status: 503 });
+      }
+      return startedChunks(this.library.read(metadata.location, range ?? undefined));
+    }
+    const object = await this.storage
+      .getObjectStream(metadata.s3Key, range ? `bytes=${range.start}-${range.end}` : undefined)
+      .catch(() => {
+        throw libraryFileGone();
+      });
+    const body = nodeStreamChunks(object.stream);
+    // A version from before the Shelf library is served from S3 this time and moved in the background.
+    if (this.library && options.moveToShelf !== false) {
+      await this.queues
+        .enqueueMediaIngest('library_move', { workspaceId: ctx.workspaceId, versionId: metadata.versionId })
+        .catch(() => {});
+    }
+    return body;
+  }
+
+  private generateInlineThumbnail(
+    ctx: AuthContext,
+    metadata: AssetFileMetadata,
+    thumbKey: string,
+    spec: string,
+  ): Promise<{ rendered: Buffer | null; sourceBytes?: Buffer } | null> {
+    const existing = this.inflightThumbnails.get(thumbKey);
+    if (existing) return existing;
+    if (
+      this.activeInlineThumbnails >= MAX_INLINE_THUMBNAIL_CONCURRENCY &&
+      this.inlineThumbnailWaiters.length >= MAX_INLINE_THUMBNAIL_WAITERS
+    ) {
+      return Promise.resolve(null);
+    }
+
+    const task = this.withInlineThumbnailSlot(async () => {
+      let sourceBytes: Buffer;
+      try {
+        const body = await this.openFileBodyFromMetadata(ctx, metadata, { moveToShelf: false });
+        sourceBytes = await collectChunksBounded(body, MAX_INLINE_THUMBNAIL_SOURCE_BYTES);
+      } catch (error) {
+        // Propagate missing-file / Shelf-unavailable errors so openAssetThumbnail fails fast
+        // without enqueueing doomed jobs or doubling Shelf/S3 load during outages.
+        if (isCloudError(error)) throw error;
+        return null;
+      }
+      try {
+        const rendered = await renderImageThumbnailBuffer(sourceBytes, {
+          width: thumbnailWidthForSpec(spec),
+          format: thumbnailFormatForSpec(spec),
+          limitInputPixels: MAX_INLINE_THUMBNAIL_INPUT_PIXELS,
+          timeoutSeconds: INLINE_THUMBNAIL_TIMEOUT_SECONDS,
+        });
+        if (rendered.byteLength === 0) return { rendered: null, sourceBytes };
+        const contentType = thumbnailContentTypeForSpec(spec);
+        await this.storage.putObject(thumbKey, rendered, contentType, rendered.byteLength).catch(() => {});
+        return { rendered, sourceBytes };
+      } catch {
+        return { rendered: null, sourceBytes };
+      }
+    }).finally(() => {
+      if (this.inflightThumbnails.get(thumbKey) === task) {
+        this.inflightThumbnails.delete(thumbKey);
+      }
+    });
+
+    this.inflightThumbnails.set(thumbKey, task);
+    return task;
+  }
+
   /**
    * Opens an asset version's file for the api to send. The caller's workspace access is checked on every call
    * (no presigned URL outlives it); the bytes come from Shelf, in pieces, or from the S3 blob store for versions
@@ -2098,74 +2309,107 @@ export class AssetLibraryService {
   async openAssetVersionFile(
     ctx: AuthContext,
     reference: AssetReference,
-    options: { range?: string; allowTrash?: boolean; moveToShelf?: boolean; maxBytes?: number } = {},
+    options: { range?: string; ifNoneMatch?: string | null; allowTrash?: boolean; moveToShelf?: boolean; maxBytes?: number } = {},
   ): Promise<OpenedAssetFile> {
     const metadata = await this.getAssetVersionMetadata(ctx, reference, {
       allowTrash: options.allowTrash ?? true,
     });
     const range = parseByteRange(options.range, metadata.sizeBytes);
+    if (!range && matchesIfNoneMatch(options.ifNoneMatch, metadata.etag)) {
+      return { metadata, status: 304, contentLength: 0, body: EMPTY_CHUNKS };
+    }
     const contentLength = range ? range.end - range.start + 1 : metadata.sizeBytes;
     if (options.maxBytes !== undefined && contentLength > options.maxBytes) {
       throw new CloudError('QUOTA_EXCEEDED', 'The asset exceeds the remaining byte budget.', { status: 413, applied: false });
     }
     const contentRange = range ? `bytes ${range.start}-${range.end}/${metadata.sizeBytes}` : undefined;
-    let body: AsyncIterable<Uint8Array>;
-    if (metadata.location) {
-      if (!this.library) {
-        throw new CloudError('SERVICE_UNAVAILABLE', 'Library files are temporarily unavailable', { status: 503 });
-      }
-      body = await startedChunks(this.library.read(metadata.location, range ?? undefined));
-    } else {
-      const object = await this.storage
-        .getObjectStream(metadata.s3Key, range ? `bytes=${range.start}-${range.end}` : undefined)
-        .catch(() => {
-          throw libraryFileGone();
-        });
-      body = nodeStreamChunks(object.stream);
-      // A version from before the Shelf library is served from S3 this time and moved in the background.
-      if (this.library && options.moveToShelf !== false) {
-        await this.queues
-          .enqueueMediaIngest('library_move', { workspaceId: ctx.workspaceId, versionId: metadata.versionId })
-          .catch(() => {});
-      }
-    }
+    const body = await this.openFileBodyFromMetadata(ctx, metadata, { range, moveToShelf: options.moveToShelf });
     return { metadata, status: range ? 206 : 200, contentLength, ...(contentRange ? { contentRange } : {}), body };
   }
 
   /**
-   * Opens a version's thumbnail from S3 after the caller's access is checked. Until it is generated, an image
-   * falls back to its original file and a thumbnail job is queued.
+   * Opens a version's thumbnail from S3 after the caller's access is checked. On an S3 miss for an eligible
+   * raster image, generates and caches the thumbnail inline under bounded concurrency before falling back to
+   * queueing a worker job and streaming the original file.
    */
   async openAssetThumbnail(
     ctx: AuthContext,
     reference: AssetReference,
-    options: { spec?: string; width?: number; enqueueOnMiss?: boolean; headOnly?: boolean } = {},
+    options: { spec?: string; width?: number; enqueueOnMiss?: boolean; headOnly?: boolean; ifNoneMatch?: string | null } = {},
   ): Promise<{
     contentType: string;
-    contentLength: number;
+    contentLength?: number;
     etag: string;
     cached: boolean;
+    notModified?: boolean;
     body?: AsyncIterable<Uint8Array>;
   }> {
     const spec = options.spec ?? 'w320';
     const metadata = await this.getAssetVersionMetadata(ctx, reference, { allowTrash: true });
     const thumbKey = thumbnailKey(ctx.workspaceId, metadata.sha256, spec);
     assertTenantScopedKey(ctx.workspaceId, thumbKey);
+    const expectedEtag = thumbnailEtag(metadata.sha256, spec);
+    const expectedContentType = thumbnailContentTypeForSpec(spec);
 
-    const thumbHead = await this.storage.headObject(thumbKey);
-    if (thumbHead && thumbHead.contentLength > 0) {
-      const body = options.headOnly
-        ? undefined
-        : nodeStreamChunks((await this.storage.getObjectStream(thumbKey)).stream);
+    if (!options.headOnly && matchesIfNoneMatch(options.ifNoneMatch, expectedEtag, { allowWildcard: false })) {
       return {
-        contentType: thumbHead.contentType ?? 'image/jpeg',
-        contentLength: thumbHead.contentLength,
-        etag: thumbHead.etag ?? metadata.etag,
+        contentType: expectedContentType,
+        contentLength: 0,
+        etag: expectedEtag,
         cached: true,
-        ...(body ? { body } : {}),
+        notModified: true,
       };
     }
 
+    let prefetchedSourceBytes: Buffer | undefined;
+    if (options.headOnly) {
+      const thumbHead = await this.storage.headObject(thumbKey);
+      if (thumbHead && thumbHead.contentLength > 0) {
+        return {
+          contentType: thumbHead.contentType ?? expectedContentType,
+          contentLength: thumbHead.contentLength,
+          etag: expectedEtag,
+          cached: true,
+        };
+      }
+    } else {
+      let thumbObject: Awaited<ReturnType<StoragePort['getObjectStream']>> | null = null;
+      if (this.storage.getObjectStreamIfExists) {
+        thumbObject = await this.storage.getObjectStreamIfExists(thumbKey);
+      } else {
+        try {
+          thumbObject = await this.storage.getObjectStream(thumbKey);
+        } catch (error) {
+          if (!isMissingStorageObjectError(error)) throw error;
+        }
+      }
+      if (thumbObject && (thumbObject.contentLength === undefined || thumbObject.contentLength > 0)) {
+        return {
+          contentType: thumbObject.contentType ?? expectedContentType,
+          ...(thumbObject.contentLength !== undefined ? { contentLength: thumbObject.contentLength } : {}),
+          etag: expectedEtag,
+          cached: true,
+          body: nodeStreamChunks(thumbObject.stream),
+        };
+      }
+      thumbObject?.stream.destroy();
+
+      if (isInlineThumbnailEligible(spec, metadata.mimeType, metadata.sizeBytes)) {
+        const inlineResult = await this.generateInlineThumbnail(ctx, metadata, thumbKey, spec);
+        if (inlineResult?.rendered && inlineResult.rendered.byteLength > 0) {
+          return {
+            contentType: expectedContentType,
+            contentLength: inlineResult.rendered.byteLength,
+            etag: expectedEtag,
+            cached: true,
+            body: singleBufferChunks(inlineResult.rendered),
+          };
+        }
+        prefetchedSourceBytes = inlineResult?.sourceBytes;
+      }
+    }
+
+    const targetWidth = thumbnailWidthForSpec(spec, options.width);
     if (options.enqueueOnMiss !== false && (metadata.mimeType.startsWith('image/') || metadata.mimeType.startsWith('video/'))) {
       await this.queues
         .enqueueMediaIngest('image_thumbnail', {
@@ -2173,7 +2417,7 @@ export class AssetLibraryService {
           blobScope: 'workspace',
           sha256: metadata.sha256,
           spec,
-          width: options.width ?? 320,
+          width: targetWidth,
           ...(metadata.location ? { location: metadata.location } : {}),
         })
         .catch(() => {});
@@ -2182,10 +2426,12 @@ export class AssetLibraryService {
     if (metadata.mimeType.startsWith('image/')) {
       const body = options.headOnly
         ? undefined
-        : (await this.openAssetVersionFile(ctx, reference, { allowTrash: true, moveToShelf: false })).body;
+        : prefetchedSourceBytes
+          ? singleBufferChunks(prefetchedSourceBytes)
+          : await this.openFileBodyFromMetadata(ctx, metadata, { moveToShelf: false });
       return {
         contentType: metadata.mimeType,
-        contentLength: metadata.sizeBytes,
+        contentLength: prefetchedSourceBytes ? prefetchedSourceBytes.byteLength : metadata.sizeBytes,
         etag: metadata.etag,
         cached: false,
         ...(body ? { body } : {}),

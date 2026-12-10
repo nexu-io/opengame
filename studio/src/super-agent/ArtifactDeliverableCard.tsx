@@ -49,13 +49,31 @@ export type ArtifactCloudTarget = {
 export function artifactDeliverableMeta(artifact: SuperAgentArtifact): ArtifactDeliverableMeta {
   switch (artifact.kind) {
     case 'design-project':
-      if (artifact.scenario === 'deck' || artifact.scenario === 'document') {
+      if (artifact.scenario === 'deck') {
         return {
           icon: 'slideshow-line',
           tone: 'audio',
-          typeLabel: 'Slides & Docs',
+          typeLabel: 'Slide deck',
           primaryActionLabel: 'Open editor',
           primaryActionIcon: 'slideshow-line',
+        };
+      }
+      if (artifact.scenario === 'document') {
+        return {
+          icon: 'file-text-line',
+          tone: 'audio',
+          typeLabel: 'Document',
+          primaryActionLabel: 'Open editor',
+          primaryActionIcon: 'file-text-line',
+        };
+      }
+      if (artifact.scenario === 'poster') {
+        return {
+          icon: 'file-image-line',
+          tone: 'image',
+          typeLabel: 'Poster',
+          primaryActionLabel: 'Open editor',
+          primaryActionIcon: 'file-image-line',
         };
       }
       return {
@@ -345,6 +363,19 @@ const DECK_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: st
   { format: 'zip', label: 'Export ZIP', icon: 'download-2-line' },
 ];
 
+const DOCUMENT_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: string }[] = [
+  { format: 'pdf', label: 'Export PDF', icon: 'file-line' },
+  { format: 'html', label: 'Export HTML', icon: 'global-line' },
+  { format: 'zip', label: 'Export ZIP', icon: 'download-2-line' },
+];
+
+const POSTER_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: string }[] = [
+  { format: 'png', label: 'Export PNG', icon: 'image-line' },
+  { format: 'pdf', label: 'Export PDF', icon: 'file-line' },
+  { format: 'html', label: 'Export HTML', icon: 'global-line' },
+  { format: 'zip', label: 'Export ZIP', icon: 'download-2-line' },
+];
+
 const WEB_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: string }[] = [
   { format: 'zip', label: 'Export ZIP', icon: 'download-2-line' },
   { format: 'html', label: 'Export HTML', icon: 'global-line' },
@@ -519,9 +550,13 @@ export function ArtifactDeliverableCard({
       ? 'check-line'
       : meta.primaryActionIcon;
 
-  const isDeckDesign = artifact.kind === 'design-project'
-    && (artifact.scenario === 'deck' || artifact.scenario === 'document');
-  const designExportOptions = isDeckDesign ? DECK_EXPORT_OPTIONS : WEB_EXPORT_OPTIONS;
+  const designExportOptions = artifact.kind === 'design-project' && artifact.scenario === 'deck'
+    ? DECK_EXPORT_OPTIONS
+    : artifact.kind === 'design-project' && artifact.scenario === 'document'
+      ? DOCUMENT_EXPORT_OPTIONS
+      : artifact.kind === 'design-project' && artifact.scenario === 'poster'
+        ? POSTER_EXPORT_OPTIONS
+        : WEB_EXPORT_OPTIONS;
 
   const handleToggleGamePublish = () => {
     if (!publishGameId) return;

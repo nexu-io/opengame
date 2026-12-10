@@ -578,6 +578,7 @@ export interface StandardSdkAnalyticsOptions {
   transport?: 'noop' | 'tracert' | 'playgama' | 'minigame' | 'mock';
   enabled?: boolean;
   gameId?: string;
+  scopeId?: string;
   publicationId?: string;
   publishVersion?: string;
   channel?: string;
@@ -611,10 +612,14 @@ export function buildStandardSdkModulesSnippet(
   const storagePrefixJson = safeJson(rawNamespace || 'og:');
   const preserveExisting = options.preserveExisting === true;
   const analyticsCfg = options.analytics && typeof options.analytics === 'object' ? options.analytics : {};
+  const cleanGameId = typeof analyticsCfg.gameId === 'string' && analyticsCfg.gameId.trim() ? analyticsCfg.gameId.trim().slice(0, 128) : '';
+  const rawScopeId = typeof analyticsCfg.scopeId === 'string' ? analyticsCfg.scopeId : cleanGameId;
+  const cleanScopeId = rawScopeId.replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 128);
   const analyticsConfigJson = safeJson({
     transport: analyticsCfg.transport || 'noop',
     enabled: analyticsCfg.enabled !== false,
-    gameId: typeof analyticsCfg.gameId === 'string' && analyticsCfg.gameId.trim() ? analyticsCfg.gameId.trim().slice(0, 128) : '',
+    gameId: cleanGameId,
+    scopeId: cleanScopeId,
     publicationId: typeof analyticsCfg.publicationId === 'string' && analyticsCfg.publicationId.trim() ? analyticsCfg.publicationId.trim().slice(0, 128) : '',
     publishVersion: typeof analyticsCfg.publishVersion === 'string' && analyticsCfg.publishVersion.trim() ? analyticsCfg.publishVersion.trim().slice(0, 64) : '',
     channel: typeof analyticsCfg.channel === 'string' && analyticsCfg.channel.trim() ? analyticsCfg.channel.trim().slice(0, 32) : hostPlatform,
@@ -1239,7 +1244,9 @@ export function buildStandardSdkModulesSnippet(
       adunitid: 1, ad_unit_id: 1, blockid: 1, block_id: 1, zoneid: 1, zone_id: 1,
       appid: 1, app_id: 1, stack: 1, email: 1, phone: 1, token: 1, cookie: 1,
       password: 1, secret: 1, ownermemberid: 1, owner_member_id: 1, workspaceid: 1, workspace_id: 1, filepath: 1, file_path: 1,
-      product: 1, game_id: 1, publication_id: 1, publish_version: 1, channel: 1, sdk_version: 1, viewport_bucket: 1, locale: 1
+      product: 1, game_id: 1, publication_id: 1, publish_version: 1, channel: 1, sdk_version: 1, viewport_bucket: 1, locale: 1,
+      scope_id: 1, scopeid: 1,
+      funnel_name: 1, step_index: 1, step_name: 1
     };
     var A_PG_SKIP = {
       game_first_frame: 1, game_ready: 1, game_round_start: 1, game_round_end: 1,
@@ -1310,12 +1317,13 @@ export function buildStandardSdkModulesSnippet(
     if (aCfg.publicationId) aBaseProps.publication_id = aCfg.publicationId;
     if (aCfg.publishVersion) aBaseProps.publish_version = aCfg.publishVersion;
 
-    function aSanitizeProps(raw) {
+    function aSanitizeProps(raw, maxKeys) {
       var out = {};
       if (!raw || typeof raw !== 'object') return out;
+      var limit = typeof maxKeys === 'number' && maxKeys > 0 ? maxKeys : 16;
       var ks = Object.keys(raw);
       var cnt = 0;
-      for (var i = 0; i < ks.length && cnt < 16; i += 1) {
+      for (var i = 0; i < ks.length && cnt < limit; i += 1) {
         var k = String(ks[i]).trim();
         if (!k || k.length > 64 || A_FORBIDDEN[k.toLowerCase()]) continue;
         var v = raw[ks[i]];
@@ -1363,9 +1371,14 @@ export function buildStandardSdkModulesSnippet(
         aEnqueue('sdk_api_error', 'sdk_error', ep);
       }
     }
+    function aBuildTracertPayload(envs) {
+      var req = { schema_version: 1, spmA: aCfg.spmA, batch: envs };
+      if (aCfg.scopeId) req.scope_id = aCfg.scopeId;
+      return req;
+    }
     function aPostTracertChunk(envs, urgent, allowSplit) {
       if (!aCanCallExternal() || !envs.length) return Promise.resolve();
-      var body = JSON.stringify({ schema_version: 1, spmA: aCfg.spmA, batch: envs });
+      var body = JSON.stringify(aBuildTracertPayload(envs));
       if (urgent && targetHost.navigator && typeof targetHost.navigator.sendBeacon === 'function') {
         try {
           var blobPayload = typeof targetHost.Blob === 'function'
@@ -1424,7 +1437,7 @@ export function buildStandardSdkModulesSnippet(
       }
       if (aMode === 'tracert') {
         if (!aCanCallExternal()) return Promise.resolve();
-        var wrapperBytes = aUtf8Len(JSON.stringify({ schema_version: 1, spmA: aCfg.spmA, batch: [] }));
+        var wrapperBytes = aUtf8Len(JSON.stringify(aBuildTracertPayload([])));
         var chunks = [];
         var cur = [];
         var curBytes = wrapperBytes;
@@ -1610,6 +1623,26 @@ export function buildStandardSdkModulesSnippet(
           var clean = eventName.trim();
           if (!A_EVENT_RE.test(clean) || clean.indexOf('sdk_') === 0 || clean.indexOf('__') === 0) return;
           aEnqueue(clean, 'custom', aSanitizeProps(properties));
+        } catch (_) {}
+      },
+      trackFunnel: function (funnelName, stepIndex, stepNameOrProps, maybeProps) {
+        try {
+          if (!aEnabled || typeof funnelName !== 'string') return;
+          var cleanFunnel = funnelName.trim();
+          if (!A_EVENT_RE.test(cleanFunnel) || cleanFunnel.indexOf('sdk_') === 0 || cleanFunnel.indexOf('__') === 0) return;
+          if (typeof stepIndex !== 'number' || !Number.isFinite(stepIndex) || Math.floor(stepIndex) !== stepIndex || stepIndex < 1 || stepIndex > 100) return;
+          var cleanStepName = '';
+          var rawProps = maybeProps;
+          if (typeof stepNameOrProps === 'string') {
+            cleanStepName = stepNameOrProps.replace(/[\\u0000-\\u001f\\u007f]+/g, '').trim().slice(0, 48);
+          } else if (stepNameOrProps && typeof stepNameOrProps === 'object' && !Array.isArray(stepNameOrProps) && rawProps === undefined) {
+            rawProps = stepNameOrProps;
+          }
+          var fp = aSanitizeProps(rawProps, 12);
+          fp.funnel_name = cleanFunnel;
+          fp.step_index = stepIndex;
+          if (cleanStepName) fp.step_name = cleanStepName;
+          aEnqueue('funnel_step', 'funnel', fp);
         } catch (_) {}
       },
       flush: function (opts) { return aFlush(opts); },

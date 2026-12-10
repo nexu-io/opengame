@@ -1,11 +1,12 @@
 /**
- * The per-turn state block (L4) appended to each cloud Agent turn (OPEND-6489).
+ * The per-turn state block (L4) appended to each OpenDesign Agent turn (OPEND-6489).
  *
- * `<opendesign_turn_context>` tells the Agent how the conversation started, which options the user picked for this
- * turn (genre, style and the like) and which projects are mounted where.
+ * `<opendesign_turn_context>` tells the Agent how the conversation started, whether clarification is restricted
+ * for this turn, which options the user picked (genre, style and the like) and which projects are mounted where.
  * Every turn appends a fresh block and older blocks stay untouched in history, so the latest block is authoritative.
  * The block is shallow semantic XML within TURN_CONTEXT_MAX_BYTES. When it would not fit, descriptions are cut
- * first, then controls; the entry mode, options, projects, titles, mounts, statuses and screenshots are always kept.
+ * first, then controls; the entry mode, clarification guard, options, projects, titles, mounts, statuses and
+ * screenshots are always kept.
  */
 import type { EntryMode, ProjectCategory, ReferenceOwnership, StudioId } from './agent-projects.ts';
 import type { GameSelfTestOutcome } from './game-contract.ts';
@@ -19,12 +20,56 @@ export const TURN_CONTEXT_MAX_SCREENSHOTS = 3;
 const TITLE_MAX_BYTES = 120;
 const CONTROLS_MAX_BYTES = 160;
 
+/**
+ * Optional per-turn clarification guard emitted only when clarification or Choice Card rendering must be restricted.
+ * Omitted on normal card-capable Turn 1 so the Agent decides freely per L1 instructions.
+ * - `forbid`: ask zero clarifying questions and emit no Choice Card (evals, follow-up turns, active projects,
+ *   templates/remixes, attachments, coding, or post-clarification turns).
+ * - `no_card`: host cannot render a Choice Card (CLI/external clients or hosts without Choice Card UI); never emit
+ *   a Choice Card block and only ask 1 short sentence on zero category cue in `super-agent` mode.
+ */
+export type TurnContextClarification = 'forbid' | 'no_card';
+
+export type TurnClarificationGuardInput = {
+  /** Hard-forbid conditions where asking any clarifying question is disallowed. */
+  isEval?: boolean;
+  isCoding?: boolean;
+  isPublishTurn?: boolean;
+  hasActiveOrReferencedProjects?: boolean;
+  hasAttachments?: boolean;
+  isFollowUpTurn?: boolean;
+  hasCompactedHistory?: boolean;
+  /** Whether the client can render an interactive Choice Card. */
+  supportsChoiceCard?: boolean;
+};
+
+/**
+ * Resolves the optional L4 `<clarification>` guard shared across Cloud and Local turns:
+ * - `forbid` for any hard-locked direct condition (evals, coding, publish, existing projects, attachments, follow-ups);
+ * - `no_card` when the client cannot render Choice Cards;
+ * - `undefined` (omitted from L4) on normal card-capable Turn 1 so the Agent decides freely per L1.
+ */
+export function resolveTurnClarificationGuard(input: TurnClarificationGuardInput): TurnContextClarification | undefined {
+  if (
+    input.isEval
+    || input.isCoding
+    || input.isPublishTurn
+    || input.hasActiveOrReferencedProjects
+    || input.hasAttachments
+    || input.isFollowUpTurn
+    || input.hasCompactedHistory
+  ) {
+    return 'forbid';
+  }
+  return input.supportsChoiceCard === true ? undefined : 'no_card';
+}
+
 export type TurnContextProject = {
   studio: StudioId;
   category: ProjectCategory;
   id: string;
   title: string;
-  /** The sandbox directory, as Pilot reports it. Omitted for projects that are not mounted (remote Motion). */
+  /** The mounted directory path (sandbox or local workspace). Omitted when not directly mounted. */
   mount?: { path: string; writable: boolean; ownership?: ReferenceOwnership };
   status?: string;
   selfTest?: GameSelfTestOutcome;
@@ -39,7 +84,10 @@ export const TURN_CONTEXT_MAX_OPTIONS = 16;
 const OPTION_MAX_BYTES = 80;
 
 export type TurnContext = {
+  /** Selected studio or fine-grained composer mode (default prior, never a hard lock over explicit user prompts). */
   entryMode: EntryMode;
+  /** Optional clarification restriction; omitted on normal card-capable Turn 1. */
+  clarification?: TurnContextClarification;
   /** The composer options sent with this turn, as the user saw them (e.g. "Platformer", "Pixel art", "9:16"). */
   options?: readonly string[];
   active?: TurnContextProject;
@@ -99,8 +147,11 @@ function renderProject(tag: 'active_project' | 'project', project: TurnContextPr
 export function renderTurnContext(context: TurnContext): string {
   const options = (context.options ?? []).map(item => clip(item.replaceAll('\0', '').trim(), OPTION_MAX_BYTES)).filter(Boolean)
     .slice(0, TURN_CONTEXT_MAX_OPTIONS);
-  const head = [`<entry_mode>${escape(context.entryMode)}</entry_mode>`,
-    ...(options.length ? [`<requested_options>${options.map(item => `<option>${escape(item)}</option>`).join('')}</requested_options>`] : [])];
+  const head = [
+    `<entry_mode>${escape(context.entryMode)}</entry_mode>`,
+    ...(context.clarification ? [`<clarification>${escape(context.clarification)}</clarification>`] : []),
+    ...(options.length ? [`<requested_options>${options.map(item => `<option>${escape(item)}</option>`).join('')}</requested_options>`] : []),
+  ];
   const references = (context.references ?? []).slice(0, TURN_CONTEXT_MAX_REFERENCES)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!context.active && !references.length) return `<opendesign_turn_context>${head.join('')}</opendesign_turn_context>`;

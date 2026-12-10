@@ -25,6 +25,7 @@ import {
   buildClearRotationPatches,
 } from "../components/editor/manualEditsDomPatches";
 import type { PatchOperation } from "../utils/sourcePatcher";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 
 let boxSizeCommitCounter = 0;
 
@@ -97,10 +98,12 @@ export function useDomGeometryCommits({
               coalesceMs: Number.POSITIVE_INFINITY,
             }),
       }).catch((error) => {
-        restoreStudioBoxSize(element, beforeSize);
-        if (offset) restoreStudioPathOffset(element, beforeOffset);
-        crop?.revert();
-        restore?.();
+        if (!isStudioConflictReported(error)) {
+          restoreStudioBoxSize(element, beforeSize);
+          if (offset) restoreStudioPathOffset(element, beforeOffset);
+          crop?.revert();
+          restore?.();
+        }
         throw error;
       });
     },
@@ -133,9 +136,11 @@ export function useDomGeometryCommits({
         coalesceKey: `manual-reset:${getDomEditTargetKey(selection)}`,
         skipRefresh: false,
       }).catch((error) => {
-        restoreStudioPathOffset(element, beforeOffset);
-        restoreStudioBoxSize(element, beforeSize);
-        restoreStudioRotation(element, beforeRotation);
+        if (!isStudioConflictReported(error)) {
+          restoreStudioPathOffset(element, beforeOffset);
+          restoreStudioBoxSize(element, beforeSize);
+          restoreStudioRotation(element, beforeRotation);
+        }
         throw error;
       });
     },

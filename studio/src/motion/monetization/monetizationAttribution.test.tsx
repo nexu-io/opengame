@@ -309,11 +309,14 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
       expect((firstInit.headers as Record<string, string>)['X-Tracking-Context']).toBe(token);
 
       fetchSpy.mockClear();
+      // A new tab session without a valid stored context must not send an invalid URL value.
+      sessionStorage.clear();
       window.history.replaceState(null, '', '/settings/providers?tracking_context=not-a-uuid');
       await actualClient.gatewayRequest('settings/account/login', 'POST', { hookId: 'settings_signin' });
       const secondInit = fetchSpy.mock.calls[0]?.[1] as RequestInit;
       expect((secondInit.headers as Record<string, string>)['X-Tracking-Context']).toBeUndefined();
     } finally {
+      sessionStorage.clear();
       window.history.replaceState(null, '', originalUrl);
       vi.unstubAllGlobals();
     }

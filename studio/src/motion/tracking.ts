@@ -105,13 +105,16 @@ function applyRuntimeConfig(runtimeConfig: BrowserTrackingRuntimeConfig): void {
   setDeviceIdRotationDisabled(isV2);
 
   if (isV2) {
-    // OpenDesign Cloud v2 direct replacement (no dual-run):
-    // disable legacy v1 browser queue and client-side Tracert SDK (server handles PostHog + TracertNode).
+    // OpenDesign Cloud v2 direct replacement for business events (no legacy dual-run):
+    // disable legacy v1 browser queue, while still booting browser WebLens / Tracert
+    // foundation auto-instrumentation (4-segment SPM, webPerformance, HTTP session
+    // propagation, Sentry linkage) whenever `runtimeConfig.tracert` is configured.
+    // Legacy `trackMotion()` remains disabled in v2 so v2 business events never dual-report.
     posthogEnabled = false;
     allowlistEnabled = true;
     tracking.setEnabled(false);
     tracking.reset();
-    configureTracert(null, false);
+    configureTracert(runtimeConfig.tracert, runtimeConfig.enabled);
     configuration = runtimeConfig.enabled ? 'ready' : 'disabled';
     retryAt = 0;
     return;
@@ -258,7 +261,8 @@ export function getMotionTrackingDiagnostics() {
 
 export async function flushMotionTracking() {
   if (isTrackingV2Protocol()) {
-    return flushTrackingV2();
+    const [receipt] = await Promise.all([flushTrackingV2(), flushTracert()]);
+    return receipt;
   }
   const tracertPromise = flushTracert();
   if (!posthogEnabled && isTracertEnabled()) {
@@ -278,7 +282,7 @@ export function setMotionTrackingEnabled(enabled: boolean) {
   setTrackingV2Enabled(enabled);
   if (isTrackingV2Protocol()) {
     tracking.setEnabled(false);
-    setTracertEnabled(false);
+    setTracertEnabled(enabled);
     configuration = enabled ? 'ready' : 'disabled';
     return;
   }
@@ -320,6 +324,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     if (isTrackingV2Protocol()) {
       void flushTrackingV2();
+      void flushTracert();
       return;
     }
     void tracking.flush();
@@ -331,6 +336,7 @@ if (typeof document !== 'undefined') {
     if (document.visibilityState === 'hidden') {
       if (isTrackingV2Protocol()) {
         void flushTrackingV2();
+        void flushTracert();
         return;
       }
       void tracking.flush();

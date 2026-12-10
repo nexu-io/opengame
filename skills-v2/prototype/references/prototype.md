@@ -24,9 +24,7 @@ references, and required output format. Put the resolved palette, type scale,
 spacing, component language, icon family, interaction states, and motion rules
 in the shared Design Spec.
 
-Never silently omit a missing field: decide per the general orchestration
-Skill whether to enter the clarification stage, or convert the gap into an
-explicit assumption with its risk disclosed in prose. When fidelity is
+Fill unspecified minor profile fields with tasteful defaults and note adjustable choices at delivery; pause for clarification only when L1's bounded clarification rules apply. When fidelity is
 wireframe or low-fi, content and interaction-state requirements downgrade to
 structural sketches and the visual-direction rules below do not apply; when
 fidelity is unspecified, default to high fidelity.
@@ -195,7 +193,7 @@ record them in the Design Spec:
 ### Handheld device shell
 
 When the target device is a phone — the brief names iPhone / iOS, Android, or
-a mobile / 手机 app without naming a platform — the prototype ships inside the
+a mobile app without naming a platform — the prototype ships inside the
 bundled handset shell, never a hand-drawn approximation of one. Open Design
 stages the shells at `.od-frames/` in the project directory and, when it
 resolved the platform, names the selected shell in the `device-frame` context
@@ -266,8 +264,8 @@ Two kinds of text, two treatments:
 
 - Authored copy — headings, taglines, chip labels, button labels, tile and
   section titles — is written to a length budget and never truncated or
-  clamped: chip ≤ 4 汉字; tile name ≤ 5 汉字 at ≥ 14px; tagline over media 1–2
-  lines of ≤ 12 汉字; button label one line. When copy does not fit, shorten
+  clamped: chip ≤ 4 CJK chars (~8 Latin chars); tile name ≤ 5 CJK chars (~10 Latin chars) at ≥ 14px; tagline over media 1–2
+  lines of ≤ 12 CJK chars (~24 Latin chars); button label one line. When copy does not fit, shorten
   the copy or change the container; a slogan with an ellipsis is not a design.
 - Data text — names, addresses, descriptions, reviews, anything from the
   user's data — may truncate (`.od-truncate`) in lists, chips, and rails, or
@@ -281,9 +279,9 @@ Two kinds of text, two treatments:
 |---|---|---|
 | Numeral + caption | stat strip, hero stats | `.od-stat` — numeral above, caption below, each its own block |
 | Label + helper text | settings row, form row | `.od-row > .od-field.od-fill + control.od-fixed`; helper is a block under the label, ≤ 2 lines |
-| Weekday + day + availability | date rail cell | `.od-cell` — three blocks; sold-out dims the whole cell and keeps its text (约满 / 余 2) |
-| Commerce / service card | list row, 2–3 column tile | `.od-tile > .od-media + body`: name ≤ 5 汉字 one line; selling points as ≤ 3 tag chips, not a 2-line description; price `¥98起` (起 smaller, attached) in `.od-nowrap`, on the name line or lower-right — never wrapped. Media: bare `.od-media` keeps the photo's full frame (product shots, covers, artwork); only a deliberately uniform tile crop sets `--od-ratio` **and** adds `.od-media-cover` together |
-| Chip rail | filter bar | `.od-rail` — the next chip peeks at the edge; chips ≤ 4 汉字; anything longer is a list row |
+| Weekday + day + availability | date rail cell | `.od-cell` — three blocks; sold-out dims the whole cell and keeps its text (e.g., Full / 2 left) |
+| Commerce / service card | list row, 2–3 column tile | `.od-tile > .od-media + body`: name ≤ 5 CJK chars (~10 Latin chars) one line; selling points as ≤ 3 tag chips, not a 2-line description; price like `$98+` (suffix smaller, attached) in `.od-nowrap`, on the name line or lower-right — never wrapped. Media: bare `.od-media` keeps the photo's full frame (product shots, covers, artwork); only a deliberately uniform tile crop sets `--od-ratio` **and** adds `.od-media-cover` together |
+| Chip rail | filter bar | `.od-rail` — the next chip peeks at the edge; chips ≤ 4 CJK chars (~8 Latin chars); anything longer is a list row |
 | Screen chrome | top bar / content / bottom bar | `.od-screen > header + .od-scroll + footer` — bars take their own space, the middle scrolls, no height constant reused as padding; a translucent overlay bar is an explicit choice with `backdrop-filter` and the hero as first child |
 | Centring placeholder in a bar | top bar | `.od-spacer` sized like the opposite control — never an empty button |
 | Rarely needed explanation (fees, terms) | beside a label or price | a ≥ 44px ⓘ control that opens a sheet on tap (hover only under `@media (hover: hover)`); selling points and guarantees are chips or a guarantee row, not hidden detail |
@@ -291,9 +289,9 @@ Two kinds of text, two treatments:
 Everywhere: one piece of information is one block-level line — sibling
 `<span>`s never carry two pieces, inside a `<button>` included; `width`,
 `height`, `min-height` go only on elements already declared block or flex; a
-number and its unit, a price and 起, a date and its weekday sit in
+number and its unit, a price and its suffix (`+` / `from`), a date and its weekday sit in
 `.od-nowrap`; short CJK labels use `.od-keep` with `<wbr>` at the phrase
-boundary (精油洗护`<wbr>`SPA) so a break never lands inside a word;
+boundary (e.g., `Essential<wbr>SPA`) so a break never lands inside a word;
 pointer-only styles live under `@media (hover: hover)`. An `<img>` keeps its
 `width`/`height` attributes for layout stability and `.od-media` sizes it —
 never a CSS height on the image. A card, tile, or row built on `<a>` sets its

@@ -143,4 +143,46 @@ describe('GameBuildReadyNotice', () => {
     expect(notify).toHaveBeenCalledTimes(1);
     unmount();
   });
+
+  it('resolves a superseded versioned building placeholder to its ready replacement while polling', async () => {
+    writeBuildWait({ ...building, artifactId: 'game:g1@1', title: 'Draft Game' });
+    chatFetch.mockResolvedValue({
+      conversation: {
+        state: 'idle',
+        artifacts: [
+          {
+            id: 'game:g1@1',
+            kind: 'game-project',
+            projectId: 'g1',
+            buildPhase: 'building',
+            playableRevision: '1',
+            title: 'Draft Game',
+            createdAt: 1000,
+            updatedAt: 1000,
+          },
+          {
+            id: 'game:g1@4',
+            kind: 'game-project',
+            projectId: 'g1',
+            buildPhase: 'ready',
+            playableRevision: '4',
+            title: 'Orchard Catch',
+            createdAt: 2000,
+            updatedAt: 2000,
+            presentedAt: 2000,
+          },
+        ],
+      },
+    } as unknown as Awaited<ReturnType<typeof getSuperAgentChat>>);
+    const unmount = mount();
+    await flush();
+    expect(readBuildWait()).toMatchObject({
+      artifactId: 'game:g1@4',
+      phase: 'ready',
+      title: 'Orchard Catch',
+      notified: true,
+    });
+    expect(notify).toHaveBeenCalledWith('Your game is ready', 'Orchard Catch');
+    unmount();
+  });
 });

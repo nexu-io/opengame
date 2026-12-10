@@ -471,6 +471,7 @@ export type AppNavigationProps = {
   onOpenDesignProject?: (id: string, scenario?: DesignSceneTarget) => void;
   onOpenMotionProject?: (id: string) => void;
   onOpenGame?: (gameId: string) => void;
+  onOpenModelHub?: (id: string) => void;
   onOpenBrandKit?: (kitId?: string | null) => void;
   onOpenMcp?: () => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -560,7 +561,13 @@ export function resolveActiveStudioContext({
   if (motionActive) return 'motion';
   if (designActive) return 'design';
   if (activeChatIntent === 'game') return 'game';
-  if (activeChatIntent === 'design' || activeChatIntent === 'website' || activeChatIntent === 'slides') return 'design';
+  if (
+    activeChatIntent === 'design'
+    || activeChatIntent === 'website'
+    || activeChatIntent === 'slides'
+    || activeChatIntent === 'document'
+    || activeChatIntent === 'poster'
+  ) return 'design';
   if (activeChatIntent === 'video') return 'motion';
   return null;
 }

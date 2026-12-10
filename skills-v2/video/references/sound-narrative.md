@@ -1,48 +1,48 @@
-# 声音叙事：先定职责，再选声音
+# Sound Narrative: Define the Role Before Picking Audio
 
-用于声音需要参与表达、现有配乐与画面脱节或专项声音修改。简单裁切、音量修正不必重新设计全片。
+Use when sound actively carries expression, existing music feels disconnected from picture, or dedicated sound revisions are requested. Simple trims or volume tweaks do not require redesigning the entire film's audio.
 
-## 从观众体验建立判断
+## Ground Decisions in the Viewer Experience
 
-先说清本片希望声音帮助观众理解、期待或感到什么，以及声音从现有画面中能支持什么。再判断已有音轨能否承担这些职责。BPM、音色标签和“高级、电影感”不足以形成声音方案。
+First clarify what sound should help the viewer understand, anticipate, or feel—and what it can genuinely reinforce in the existing picture. Only then evaluate whether available tracks can fill those roles. BPM values, timbre tags, and vague labels like "premium" or "cinematic" do not constitute a sound plan.
 
-音乐可组织情绪、段落关系与持续感；音效可强调行为、材质、空间或特定结果；环境声、人声和静默也可以承担主导职责。这些是可选能力，不是必须叠加的声部。不要为了区别音乐与音效而强行拆分本来完整的声音表达。
+Music can organize mood, section relationships, and continuity; SFX can accentuate actions, materials, space, or specific outcomes; ambience, voice, and silence can also lead. Treat these as optional instruments, not mandatory stacked layers. Never split an otherwise cohesive sound expression just to keep "music" and "SFX" artificially separate.
 
-按当前任务选择要解决的差异：持续与中断、紧张与释放、近与远、稀疏与密集、稳定与变化等。差异是否有价值取决于画面和意图；不要求每段改变音乐，也不预设“稀疏开场—层层增加—高潮—收束”。持续的单一质感、无明显高潮、突然中断或完全无声均可成立。
+Choose the contrasts relevant to this brief: continuity vs. interruption, tension vs. release, close vs. distant, sparse vs. dense, steady vs. shifting. Whether a contrast matters depends on picture and intent; you do not need to change music every section or assume a default "sparse intro -> layered build -> climax -> resolve" arc. A sustained single texture, no dramatic climax, an abrupt stop, or complete silence can all be valid.
 
-## 建立本片的声音关系
+## Establishing the Film's Sound Relationships
 
-先判断什么决定时间：已经决定使用音乐，且其节奏承担主要定时职责时，先取得一段实际可用的音乐，确认音色、律动、乐句与转折，再让音乐和关键动作共同定时；不能只用 BPM、均匀点击或数个短音锁定全片。旁白、真实操作、数据解释等内容决定时长时，先保留表达与阅读的必要时间，再选配或编辑音乐。已有画面或音轨被锁定时，围绕保持项设计另一侧，不重开全部创作。
+First identify what drives timing: when music is selected and its rhythm owns primary timing, obtain an actual usable track first—inspect its timbre, groove, phrasing, and turns—and then time music and hero moves together; never lock an entire film from BPM numbers, uniform clicks, or isolated stingers alone. When voiceover, real product workflows, or data explanations determine duration, lock in the necessary comprehension and reading windows first, then select or edit music around them. When either picture or audio is locked, design the free side around what stays fixed rather than restarting from scratch.
 
-在这一音乐分支中，先行也不是先把整首精修完：尽早用真实音乐材料与代表性动作合成带声粗稿，听看持续感、段落变化和重点反馈；不成立就调整材料或编排，再扩展全片。声音设计可以有意断续，但要判断停顿是否服务表达，还是短音衰减、重复截断或声部相互叠加造成；不要用末端响度处理掩盖编排问题。
+In the music-led path, leading with audio does not mean polishing the full soundtrack upfront: assemble a rough audiovisual pass early using real music material and representative moves to test continuity, section shifts, and accent feedback. If it does not hold up, adjust the track or choreography before scaling to the full film. Sound design may pause or break intentionally, but distinguish expressive silence from short-cue decay, repeated truncation, or colliding stems—never mask arrangement flaws with final loudness processing.
 
-可用几句话、时间表或事件表，记录相关决定即可：
+A few concise sentences, a timeline note, or an event table is enough to capture key sound decisions:
 
-| 决策 | 需要回答的问题 |
+| Decision | Question to Answer |
 | --- | --- |
-| 叙事职责 | 这段声音改变了观众的理解、期待、情绪或注意力吗？还是只是填满空白？ |
-| 声音材料 | 现有或可制作的哪些声音适合？来源、授权、时长与尾音是否可用？ |
-| 段落关系 | 怎样延续、对比、转折或保持？音乐是否需要发展，发展的是哪种关系？ |
-| 动作反馈 | 哪些变化值得强调，强调哪个感知时刻？哪些动作应保持安静？ |
-| 主次与空间 | 同时发生时谁应被听见？怎样给阅读、语音、细节或结果留空间？ |
-| 验证 | 听看哪个区间，观察什么；什么情况说明声音反而抢戏或误导？ |
+| Narrative role | Does this sound change viewer comprehension, anticipation, mood, or attention—or merely fill silence? |
+| Sound materials | Which existing or producible assets fit? Are source, licensing, duration, and tails usable? |
+| Section relationships | How do sections continue, contrast, pivot, or hold? Does music need to evolve, and along what dimension? |
+| Action feedback | Which changes merit emphasis and at which perceived moment? Which moves should stay quiet? |
+| Priority & space | When elements overlap, what must be heard clearly? How is space preserved for reading, voice, detail, or results? |
+| Verification | Which interval to watch/listen to, what to observe, and what signals that sound is distracting or misleading? |
 
-可以使用主题动机及其变化来联系段落，也可以不使用旋律或重复动机。不要规定音符数量、乐器、调式、速度、音效类别、段落数或能量曲线。
+You may connect sections through a thematic motif and its variations, or work without melody or recurring motifs. Do not prescribe fixed note counts, instrumentation, keys, tempos, SFX categories, section counts, or energy curves.
 
-确定声音关系后，再用 [共享声音执行](sound.md) 的声画锚点绑定实际时间。声画可以同步、提前、滞后或独立推进；有意错位需要服务本片，而不是为了避免同质化。不要把所有动作量化到节拍；已有突出重音的检查与调整按共享声音执行处理。重叠可以服务设计，不机械去重。
+Once sound relationships are defined, bind concrete timestamps using the audio-visual anchors in [Shared Sound Execution](sound.md). Sound and picture may sync directly, lead, lag, or move independently; intentional offset should serve the film rather than exist solely to avoid uniformity. Do not quantize every move to the beat; audit and adjust pre-existing prominent accents per Shared Sound Execution. Intentional overlap can serve the design—do not deduplicate mechanically.
 
-## 制作与受限修改
+## Production and Constrained Edits
 
-画面锁定、分轨、时间锚点、响度比较与证据统一应用 [共享声音执行](sound.md)，复用实际声音／画面版本记录。
+For picture lock, stems, timing anchors, loudness comparison, and evidence logging, follow [Shared Sound Execution](sound.md) and reuse the active audio/video revision records.
 
-## 审听与比较
+## Listening and Comparison
 
-统一使用 [共享审听与比较规范](sound.md#审听与比较)；本节保留旧锚点，不维护第二份正文。
+Follow [Shared Listening and Comparison Guidelines](sound.md#listening-and-comparison); this heading stays as a redirect section so there is no duplicate copy to maintain.
 
-## 正反例：理由可复用，音色和结构不可照搬
+## Positive & Negative Examples: Reuse the Reasoning, Never Copy the Palette or Structure
 
-**修改作品的产品片。** 单一鼓点从头播放到尾，每个图形变化都加同一个短音，即使碰到拍点，也可能把不同信息压成同一种提示。可选择让持续音乐联系作品身份、为某个修改结果突出反馈，并在观察结果时减少竞争；也可只用音乐中的变化完成这些职责，不一定另加音效。检查观众能否听出值得注意的变化，不能以“音效更多”验收。
+**Product film showing edits to a creative work.** Looping a single drum groove end to end while putting the same short ping on every visual change—even on-beat—flattens distinct events into identical alerts. Instead, let continuous music unify the piece's identity, reserve distinct emphasis for one meaningful edit result, and pull back competing audio while viewers inspect the outcome; musical shifts alone can handle this without extra SFX. Verify whether viewers hear what actually matters, not whether there are "more sound effects."
 
-**安静的材质品牌片。** 为了丰富而加鼓、上升音和品牌三音收尾，可能破坏安静与精密。真实环境声、一种持续质感、少量接触声或无声都可能更合适；素材不能支持时不伪造真实材质录音。这里不需要递进曲式或音乐高潮。
+**Quiet material-focused brand film.** Adding drums, risers, and a three-note sonic logo just to sound "full" destroys calm and precision. Authentic room ambience, a single sustained texture, sparse contact cues, or silence may fit far better; never fake authentic material recordings when assets cannot support them. No escalating build or musical climax is required.
 
-**高密度文字片。** 所有词都配点击声会抹平语义重点。可让音乐短句支持关键语义，让日期稳定出现时保留听觉空间；另一种可行方式是有意持续的节律与视觉切分形成张力。是否停音乐、是否用打击乐，都由本片效果决定。
+**High-density typography piece.** Attaching a click to every word erases semantic hierarchy. Let musical phrasing support key ideas while leaving sonic space when dates or key lines settle; alternatively, sustain a deliberate rhythmic pulse to create counterpoint against visual cuts. Whether to drop the music or use percussion depends strictly on what works in this film.

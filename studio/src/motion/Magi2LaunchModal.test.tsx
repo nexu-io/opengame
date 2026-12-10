@@ -131,7 +131,7 @@ describe('OpenGame Magi2LaunchModal logic & assets', () => {
   it('routes CTA directly to Cloud Console /cloud/dashboard?billing=plan while preserving UTMs and stripping control keys', () => {
     const url = new URL(
       buildMagi2ConsolePlanUrl('11111111-2222-3333-4444-555555555555', {
-        locationHref: 'https://game.open-design.ai/explore?utm_source=twitter&gclid=abc&token=secret&redirect=https://evil.test&billing=hijack&partner=p1',
+        locationHref: 'https://game.open-design.ai/explore?utm_source=twitter&gclid=abc&token=secret&unknown=not-attribution&redirect=https://evil.test&billing=hijack&partner=p1&od_campaign_id=qa_camp_02&tracking_context=22222222-2222-2222-2222-222222222222',
         at: new Date('2026-11-27T04:00:00.000Z'),
       }),
     );
@@ -141,6 +141,9 @@ describe('OpenGame Magi2LaunchModal logic & assets', () => {
     expect(url.searchParams.get('od_entry_source')).toBe('bf_banner');
     expect(url.searchParams.get('gclid')).toBe('abc');
     expect(url.searchParams.get('utm_source')).toBe('twitter');
+    expect(url.searchParams.get('od_campaign_id')).toBe('qa_camp_02');
+    expect(url.searchParams.get('tracking_context')).toBe('22222222-2222-2222-2222-222222222222');
+    expect(url.searchParams.has('unknown')).toBe(false);
     expect(url.searchParams.get('partner')).toBe('p1');
     expect(url.searchParams.get('od_bf_placement')).toBe('black_friday_modal');
     expect(url.searchParams.has('token')).toBe(false);

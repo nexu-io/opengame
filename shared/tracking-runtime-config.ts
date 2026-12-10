@@ -39,6 +39,7 @@ export interface BrowserTracertConfig {
   readonly endpoint?: string;
   readonly environment: TracertEnvironment;
   readonly appVersion?: string;
+  readonly scopeId?: string;
 }
 
 export interface BrowserTrackingRuntimeConfig {
@@ -61,6 +62,7 @@ export interface BrowserTracertInput {
   readonly endpoint?: string | null;
   readonly environment?: string | null;
   readonly appVersion?: string | null;
+  readonly scopeId?: string | null;
 }
 
 export interface BrowserTrackingRuntimeInput {
@@ -156,12 +158,15 @@ export function buildBrowserTracertConfig(
   const environment = normalizeTracertEnvironment(input.environment, 'test');
   const rawVersion = trimOptional(input.appVersion);
   const appVersion = rawVersion && rawVersion.length <= MAX_APP_VERSION_LENGTH ? rawVersion : undefined;
+  const rawScopeId = trimOptional(input.scopeId);
+  const scopeId = rawScopeId && rawScopeId.length <= MAX_APP_VERSION_LENGTH ? rawScopeId : undefined;
 
   return Object.freeze({
     spmA,
     ...(endpoint ? { endpoint } : {}),
     environment,
     ...(appVersion ? { appVersion } : {}),
+    ...(scopeId ? { scopeId } : {}),
   });
 }
 

@@ -9,6 +9,9 @@ import { readWorkspacePage, workspacePageHref } from './workspacePageRouting';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)) }) }));
 // Keep integration discovery offline; the page uses its built-in guide fallback.
@@ -390,4 +393,64 @@ it('builds domain-owned or neutral Super Agent handoffs for three-js and openmot
   const lastCall = openInSuperAgent.mock.calls.at(-1)![0];
   expect(lastCall.mode).toBeUndefined();
   expect(lastCall.hiddenInstructions).toContain('Make a motion video with OpenMotion');
+});
+
+it('preserves aspect ratio, duration, style, and pinned reference asset when running a skill in Super Agent on cloud', () => {
+  const studio = findTechniqueStudio('shorts')!;
+  const skill = studio.techniques[0];
+  const openInSuperAgent = vi.fn<(payload: SuperAgentHandoffPayload) => void>();
+  const reference = { assetId: 'asset-star', versionId: 'ver-pinned-2', label: 'Blue Star · V2', modality: 'image' as const };
+  const brief = { ...studioSkillDefaults(studio.id), subject: 'Star spotlight', aspect: '9:16' as const, duration: 5 as const, style: 'Neon noir', reference };
+  const chrome = { openInSuperAgent, openAssets: vi.fn(), openConnections: vi.fn() } as unknown as WorkspaceChrome;
+  setCachedCloudDisklessMode(true);
+  try {
+    act(() => root.render(
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <SkillsPage studio={studio} briefs={new Map([[skill, brief]])} skillId={skill} onSkillChange={vi.fn()} />
+      </WorkspaceChromeContext.Provider>,
+    ));
+    act(() => button('Run in Super Agent').click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    const payload = openInSuperAgent.mock.calls[0][0];
+    expect(payload.mode).toBe('motion');
+    expect(payload.prompt).toBe('Star spotlight');
+    expect(payload.motionOptions).toEqual({ aspect: '9:16', duration: '5s' });
+    expect(payload.attachments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'skill', id: skill }),
+      expect.objectContaining({
+        kind: 'asset',
+        id: 'asset-star',
+        assetId: 'asset-star',
+        versionId: 'ver-pinned-2',
+        modality: 'image',
+        title: 'Blue Star · V2',
+      }),
+    ]));
+    expect(payload.hiddenInstructions).toContain('9:16');
+    expect(payload.hiddenInstructions).toContain('5s');
+    expect(payload.hiddenInstructions).toContain('Neon noir');
+    expect(payload.hiddenInstructions).toContain('asset-star');
+    expect(payload.hiddenInstructions).toContain('ver-pinned-2');
+    expect(payload.hiddenInstructions).not.toContain('install.md');
+
+    // Standalone /skills/openmotion-ad-script route without studio still forwards chosen aspect & duration
+    openInSuperAgent.mockClear();
+    act(() => root.render(
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <SkillsPage skillId="openmotion-ad-script" onSkillChange={vi.fn()} />
+      </WorkspaceChromeContext.Provider>,
+    ));
+    act(() => button('9:16').click());
+    act(() => button('5s').click());
+    act(() => button('Run in Super Agent').click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    const adPayload = openInSuperAgent.mock.calls[0][0];
+    expect(adPayload.mode).toBe('motion');
+    expect(adPayload.motionOptions).toEqual({ aspect: '9:16', duration: '5s' });
+    expect(adPayload.hiddenInstructions).toContain('9:16');
+    expect(adPayload.hiddenInstructions).toContain('5s');
+    expect(adPayload.attachments).toEqual([expect.objectContaining({ kind: 'skill', id: 'openmotion-ad-script' })]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });

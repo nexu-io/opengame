@@ -13,6 +13,30 @@ import {
   renderBoundedAnnotationPng,
 } from './annotationImageCompression';
 import { compositeAnnotationScreenshot } from './BrowserAnnotationOverlay';
+import { tryUploadSuperAgentAnnotationScreenshot } from './superAgentClient';
+
+it('falls back at the screenshot deadline and never uploads a late capture', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const capture = Promise.withResolvers<string>();
+    const captureScreenshot = vi.fn((_signal: AbortSignal) => capture.promise);
+    const result = tryUploadSuperAgentAnnotationScreenshot('chat-1', captureScreenshot);
+    const signal = captureScreenshot.mock.calls[0]![0];
+
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(await result).toBeNull();
+    expect(signal.aborted).toBe(true);
+
+    capture.resolve(makeFakePngDataUrl(100, 100, 1024));
+    await Promise.resolve();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 function makeFakePngDataUrl(width: number, height: number, totalBytes: number): string {
   const buf = Buffer.alloc(Math.max(24, totalBytes), 0x41);

@@ -1127,3 +1127,95 @@ test('truncated GIF uploads are rejected even when FFmpeg and FFprobe are availa
   assert.equal((await probeFallbackImageBuffer(paddedCommentGif, paddedCommentGif.length))?.mimeType, 'image/gif');
   assert.equal(await probeFallbackImageBuffer(validGif1x1.subarray(0, validGif1x1.length - 1), validGif1x1.length - 1), undefined);
 }, false));
+
+test('local asset HTTP serves /thumbnail with private revalidated ETag and 304 Not Modified', () => fixture(async store => {
+  const validGif1x1 = Buffer.from('47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b', 'hex');
+  const fetch = transport(store);
+  const uploaded = await fetch('/motion-api/assets/upload?requestId=thumb-etag-1', {
+    method: 'POST',
+    headers: { 'X-File-Name': 'preview.gif' },
+    body: new Blob([validGif1x1]),
+  });
+  assert.equal(uploaded.status, 200);
+  const { asset } = await uploaded.json() as { asset: { id: string; currentVersionId: string } };
+  const thumbUrl = `/motion-api/assets/${asset.id}/versions/${asset.currentVersionId}/thumbnail?spec=w640_webp`;
+  const fileUrl = `/motion-api/assets/${asset.id}/versions/${asset.currentVersionId}/file`;
+
+  const first = await fetch(thumbUrl);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache');
+  const etag = first.headers.get('etag');
+  assert.ok(etag && etag.startsWith('"sha256:'));
+  assert.deepEqual(Buffer.from(await first.arrayBuffer()), validGif1x1);
+
+  const revalidated = await fetch(thumbUrl, { headers: { 'If-None-Match': etag } });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get('etag'), etag);
+  assert.equal(revalidated.headers.get('cache-control'), 'private, no-cache');
+
+  const download = await fetch(`${fileUrl}?download=1`, { headers: { 'If-None-Match': etag } });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+}, false));
+
+test('full media filename queries with spaces match strictly without fuzzy false positives and honor original upload names', () => fixture(async store => {
+  const library = new AssetLibrary(store);
+  const sample = await image(store.directory, 'sample.png', 'red');
+  const first = await library.importFile(sample, { requestId: 'space-file-1', name: 'Summer Beach Sunset 01.png' });
+  await library.importFile(sample, { requestId: 'space-file-2', name: 'Summer Beach Sunset 02.png' });
+  await library.importFile(sample, { requestId: 'space-file-3', name: 'Summer Beach Poster 03.png' });
+
+  const exactHit = await library.list({ query: 'Summer Beach Sunset 01.png' });
+  assert.equal(exactHit.total, 1);
+  assert.deepEqual(exactHit.assets.map(asset => asset.id), [first.id]);
+
+  const absentHit = await library.list({ query: 'Summer Beach Sunset 99.png' });
+  assert.equal(absentHit.total, 0);
+  assert.deepEqual(absentHit.assets, []);
+
+  // Suffix filenames and space-before-extension queries must not falsely match similar filenames.
+  const suffixMiss = await library.list({ query: 'Beach Sunset 01.png' });
+  assert.equal(suffixMiss.total, 0);
+  assert.deepEqual(suffixMiss.assets, []);
+
+  const spacedDotMiss = await library.list({ query: 'Summer Beach Sunset 01 .png' });
+  assert.equal(spacedDotMiss.total, 0);
+  assert.deepEqual(spacedDotMiss.assets, []);
+
+  // Even after renaming the asset display title, searching the original uploaded filename still finds it exclusively.
+  await library.update(first.id, { name: 'Hero Banner' });
+  const renamedHit = await library.list({ query: 'Summer Beach Sunset 01.png' });
+  assert.equal(renamedHit.total, 1);
+  assert.deepEqual(renamedHit.assets.map(asset => asset.id), [first.id]);
+
+  // Unicode NFD/NFC normalization: macOS NFD filenames match NFC queries (and vice versa), including after rename.
+  const nfdName = 'Cafe\u0301 Banner 01.png';
+  const nfcName = 'Caf\u00e9 Banner 01.png';
+  assert.notEqual(nfdName, nfcName);
+  const accentedNfd = await library.importFile(sample, { requestId: 'unicode-file-nfd', name: nfdName });
+  const accentedNfc = await library.importFile(sample, { requestId: 'unicode-file-nfc', name: 'R\u00e9sum\u00e9 Cover.png' });
+
+  const nfcQueryHit = await library.list({ query: nfcName });
+  assert.equal(nfcQueryHit.total, 1);
+  assert.deepEqual(nfcQueryHit.assets.map(asset => asset.id), [accentedNfd.id]);
+
+  const nfdQueryHit = await library.list({ query: 'Re\u0301sume\u0301 Cover.png' });
+  assert.equal(nfdQueryHit.total, 1);
+  assert.deepEqual(nfdQueryHit.assets.map(asset => asset.id), [accentedNfc.id]);
+
+  await library.update(accentedNfd.id, { name: 'Localized Poster' });
+  const renamedNfcQueryHit = await library.list({ query: 'CAF\u00c9 BANNER 01.PNG' });
+  assert.equal(renamedNfcQueryHit.total, 1);
+  assert.deepEqual(renamedNfcQueryHit.assets.map(asset => asset.id), [accentedNfd.id]);
+
+  const accentedMiss = await library.list({ query: 'Caf\u00e9 Banner 02.png' });
+  assert.equal(accentedMiss.total, 0);
+  assert.deepEqual(accentedMiss.assets, []);
+
+  // Audio .oga files also take the exact filename path so prefix variants never falsely match.
+  const ogaTarget = await library.importFile(sample, { requestId: 'oga-exact-1', name: 'theme.oga' });
+  await library.importFile(sample, { requestId: 'oga-exact-2', name: 'intro-theme.oga' });
+  const ogaHit = await library.list({ query: 'theme.oga' });
+  assert.equal(ogaHit.total, 1);
+  assert.deepEqual(ogaHit.assets.map(asset => asset.id), [ogaTarget.id]);
+}, false));

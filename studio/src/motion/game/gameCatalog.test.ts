@@ -203,7 +203,7 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     ).toBeNull();
   });
 
-  it('prevents stale in-flight fetches from poisoning cache across account switch or invalidation and matches feed prefetch keys', async () => {
+  it.each(['project', undefined] as const)('retires in-flight preview authorization for kind %s across account switches', async kind => {
     setPreviewOriginMeta('https://preview.opengame.test');
     let resolveFirst!: (res: Response) => void;
     let call = 0;
@@ -229,12 +229,12 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     // Account A request is in flight when account changes -> stale response must NOT populate Account B cache.
     const inflightA = resolveGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', {
       rev: 'r1',
-      kind: 'project',
+      kind,
     });
     window.dispatchEvent(new Event('motion:account-changed'));
     const freshB = await resolveGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', {
       rev: 'r1',
-      kind: 'project',
+      kind,
     });
     expect(freshB).toContain('om_gpt_fresh_2.sig');
 
@@ -247,9 +247,9 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
-    await inflightA;
+    await expect(inflightA).rejects.toMatchObject({ name: 'AbortError' });
     expect(
-      getCachedGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', 'r1', 'project'),
+      getCachedGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', 'r1', kind),
     ).toContain('om_gpt_fresh_2.sig');
 
     // Feed prefetch with templatePublicationId hits getCachedGameFrameUrl even when rawUrl carries a cache-busting rev param.

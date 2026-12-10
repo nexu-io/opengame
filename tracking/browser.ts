@@ -1,3 +1,4 @@
+import { currentTrackingContext } from './browser-attribution.ts';
 import { createTracker } from './core.ts';
 import type { Registry } from './core.ts';
 export function createBrowserTracking<const R extends Registry>(options: {
@@ -10,8 +11,8 @@ export function createBrowserTracking<const R extends Registry>(options: {
 }) {
   const endpoint = new URL(options.endpoint, window.location.href);
   if (endpoint.origin !== window.location.origin || endpoint.username || endpoint.password) throw new Error('SAME_ORIGIN_REQUIRED');
-  const context = new URLSearchParams(window.location.search).get('tracking_context');
-  if (context && /^[0-9a-f-]{36}$/i.test(context)) endpoint.searchParams.set('context', context);
+  const context = currentTrackingContext();
+  if (context) endpoint.searchParams.set('context', context);
   const tracking = createTracker({ ...options, entrypoint: 'studio', send: async (events, signal) => {
     if (signal.aborted) return 'drop';
     try {

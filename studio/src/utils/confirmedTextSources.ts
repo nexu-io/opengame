@@ -6,9 +6,13 @@ import { studioFileContentVersion } from "./studioFileVersion";
 // Keep recent active compositions only. An eviction always has an authoritative read fallback.
 export interface ConfirmedSource { content: string; version: string }
 const sources = new Map<string, ConfirmedSource>();
+const recentSources = new Map<string, ConfirmedSource>();
 const capableProjects = new Map<string, { patches: boolean; ordered: boolean }>();
 let codeUnits = 0;
+let recentCodeUnits = 0;
 const key = (projectId: string, path: string) => JSON.stringify([projectId, path]);
+const recentKey = (projectId: string, path: string, version: string) =>
+  JSON.stringify([projectId, path, version]);
 
 // A save can already have the selected file on its way to the SDK. Wait for
 // that read, then check the exact required revision before using its content.
@@ -41,6 +45,10 @@ export function observedEditAsset(project: string, path: string) {
 
 export function confirmedSource(projectId: string, path: string) {
   return sources.get(key(projectId, path));
+}
+
+export function recentConfirmedSource(projectId: string, path: string, version: string) {
+  return recentSources.get(recentKey(projectId, path, version));
 }
 
 // Only HTTP reads completed during one uninterrupted period without file events are
@@ -84,14 +92,36 @@ export async function observedSourceVersion(projectId: string, path: string, con
   return studioFileContentVersion(content);
 }
 
+function forgetRecent(id: string) {
+  const previous = recentSources.get(id);
+  if (previous) recentCodeUnits -= previous.content.length;
+  recentSources.delete(id);
+}
+
+function rememberRecentSource(projectId: string, path: string, source: ConfirmedSource) {
+  const id = recentKey(projectId, path, source.version);
+  forgetRecent(id);
+  recentSources.set(id, source);
+  recentCodeUnits += source.content.length;
+  while (recentSources.size > 1 && (recentSources.size > 16 || recentCodeUnits > 4 * 1024 * 1024)) {
+    forgetRecent(recentSources.keys().next().value!);
+  }
+}
+
 export function forgetSource(projectId: string, path: string) {
   if (assetListings.get(projectId)?.[path]) assetListings.delete(projectId);
-  forget(key(projectId, path));
+  const id = key(projectId, path);
+  const previous = sources.get(id);
+  if (previous) rememberRecentSource(projectId, path, previous);
+  forget(id);
 }
 
 export function forgetProjectSources(projectId: string) {
   for (const id of sources.keys()) {
     if (JSON.parse(id)[0] === projectId) forget(id);
+  }
+  for (const id of recentSources.keys()) {
+    if (JSON.parse(id)[0] === projectId) forgetRecent(id);
   }
 }
 
@@ -103,6 +133,10 @@ function forget(id: string) {
 
 export function rememberSource(projectId: string, path: string, source: ConfirmedSource) {
   const id = key(projectId, path);
+  const previous = sources.get(id);
+  if (previous && previous.version !== source.version) {
+    rememberRecentSource(projectId, path, previous);
+  }
   forget(id);
   sources.set(id, source);
   codeUnits += source.content.length;

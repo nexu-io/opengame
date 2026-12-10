@@ -13,6 +13,7 @@ import {
   type StepIteration,
 } from '../../../shared/scenario-runs';
 import type { ScenarioDefinition, ScenarioId, scenarioCategories, socialPlatforms } from '../../../shared/scenarios';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 export type ScenarioListArgs = { scenarioId?: ScenarioId; includeArchived?: boolean; offset?: number; limit?: number };
@@ -38,9 +39,12 @@ export function clearScenarioListCache(): void {
   inflightScenarioLists.clear();
 }
 
+subscribePrivateCacheInvalidation(clearScenarioListCache);
+
 export function peekCachedScenarioList(args: ScenarioListArgs = {}): ScenarioListResult | undefined {
   if (!isClientCacheEnabled()) return undefined;
-  return scenarioListCache.get(scenarioListKey(args))?.value;
+  const cached = scenarioListCache.get(scenarioListKey(args));
+  return cached && cached.expiresAt > Date.now() ? cached.value : undefined;
 }
 
 export function prefetchScenarioHub(): void {
@@ -66,6 +70,7 @@ export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<
   if (command !== 'catalog' && command !== 'list' && command !== 'get') {
     clearScenarioListCache();
   }
+  const accountEpoch = getPrivateCacheEpoch();
   const response = await fetch('/motion-api/phase1/call', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -83,6 +88,7 @@ export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<
   } catch {
     payload = null;
   }
+  if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
   if (!response.ok) {
     const rawError = typeof payload?.error === 'string'
       ? payload.error

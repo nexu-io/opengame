@@ -2,10 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
 
+const ACCOUNT_PLAN_REFRESH_TIMEOUT_MS = 8_000;
+
 let pendingAccountCatalog: ReturnType<typeof loadGateway> | undefined;
 function resolveAccountCatalog() {
   // The navigation menu and the generation panel can open against the same cold account.
-  pendingAccountCatalog ??= gatewayRequest('settings/account?refresh=true')
+  pendingAccountCatalog ??= gatewayRequest('settings/account?refresh=true', 'GET', undefined, {
+    timeoutMs: ACCOUNT_PLAN_REFRESH_TIMEOUT_MS,
+  })
     .then(() => {
       invalidateGatewayCache();
       return loadGateway();
@@ -24,8 +28,10 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
   // Marks the single reload that follows `motion:account-changed`, so that reload also resolves
   // the new account's plan instead of publishing the catalog without it.
   const accountChanged = useRef(false);
+  const refreshRequested = useRef(false);
   const retry = useCallback(() => {
     sequence.current++;
+    refreshRequested.current = true;
     setCatalog(undefined);
     setFailed(false);
     setAttempt(value => value + 1);
@@ -59,7 +65,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
     let refreshTimer: number | undefined;
     const request = ++sequence.current;
     const fetchCatalog = (allowFollowUp: boolean) => {
-      void loadGateway().then(async value => {
+      void loadGateway(refreshRequested.current ? { refresh: true } : undefined).then(async value => {
         if (sequence.current !== request) return;
         // Resolve a restored sign-in before choosing a default provider. An account change must
         // never publish available account models with unknown billing either: that drops the
@@ -67,6 +73,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         // The gateway reports 'unknown' or omits the hint while billing has not been read yet.
         const resolvePlan = resolveAccountPlan || accountChanged.current;
         accountChanged.current = false;
+        refreshRequested.current = false;
         const needsPlan = resolvePlan && value.status.providers.some(provider =>
           provider.id === 'account' && provider.available
           && provider.mediaEntitlement !== 'included' && provider.mediaEntitlement !== 'not-included');
@@ -92,7 +99,10 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
     fetchCatalog(true);
     const onResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!getFreshCachedGateway()) fetchCatalog(true);
+      if (!getFreshCachedGateway()) {
+        refreshRequested.current = true;
+        fetchCatalog(true);
+      }
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onResume);

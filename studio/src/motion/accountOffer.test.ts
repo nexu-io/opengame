@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
 import { attributedEntryId } from '../../../shared/product-identity';
-import { activeAccountOffer, buildCloudSubscriptionUrl, type AccountOffer } from './accountOffer';
+import { activeAccountOffer, buildCloudSubscriptionUrl, buildModelSubscriptionUrl, setHostedSubscriptionAccount, type AccountOffer } from './accountOffer';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 
 const campaign: AccountOffer = { title: 'Multimodal from $14/mo', detail: 'detail', startsAt: '2026-11-27T00:00:00Z', endsAt: '2026-12-04T23:59:59Z' };
@@ -35,11 +35,16 @@ it('asks the cloud upgrade handoff to sign a guest in when the caller requires a
   expect(guest.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
   // Nothing to bind to yet: the handoff binds whatever session the sign-in ends with.
   expect(guest.searchParams.get('expectedAppUserId')).toBeNull();
+  expect(guest.searchParams.get('expectedExternalWorkspaceId')).toBeNull();
 
   // A known account binds the landing to that account, so an upgrade never lands on someone else's console session.
-  const known = new URL(buildCloudSubscriptionUrl(attribution, { state: 'signed-in', appUserId: 'usr_1', authMode: 'oidc' }, { requireAuth: true }));
+  const known = new URL(buildCloudSubscriptionUrl(attribution, {
+    state: 'signed-in', appUserId: 'usr_1', authMode: 'oidc',
+    activeWorkspace: { externalWorkspaceId: 'ws_selected' },
+  }, { requireAuth: true }));
   expect(known.searchParams.get('requireAuth')).toBe('1');
   expect(known.searchParams.get('expectedAppUserId')).toBe('usr_1');
+  expect(known.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
 });
 
 it('requests fresh sign-in for an authenticated upgrade landing after Studio sign-out', () => {
@@ -74,5 +79,24 @@ it('requests fresh sign-in for an authenticated upgrade landing after Studio sig
     expect(new URL(buildCloudSubscriptionUrl(attribution, guest, { requireAuth: true })).pathname).toBe('/auth/upgrade-handoff');
   } finally {
     resetOdSilentSignInAfterSignIn();
+  }
+});
+
+it('uses the bound handoff for hosted model-catalog upgrades and preserves local console links', () => {
+  const consoleUrl = 'https://test.console.example/cloud';
+  setHostedSubscriptionAccount({
+    state: 'signed-in', authMode: 'oidc', appUserId: 'usr_selected',
+    activeWorkspace: { externalWorkspaceId: 'ws_selected' },
+  });
+  try {
+    const hosted = new URL(buildModelSubscriptionUrl(consoleUrl, true));
+    expect(hosted.pathname).toBe('/auth/upgrade-handoff');
+    expect(hosted.searchParams.get('targetPath')).toBe('/dashboard');
+    expect(hosted.searchParams.get('requireAuth')).toBe('1');
+    expect(hosted.searchParams.get('expectedAppUserId')).toBe('usr_selected');
+    expect(hosted.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_selected');
+    expect(new URL(buildModelSubscriptionUrl(consoleUrl, false)).href).toContain('https://test.console.example/cloud/dashboard?');
+  } finally {
+    setHostedSubscriptionAccount(null);
   }
 });

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DomEditSelection, DomEditTextField } from "../components/editor/domEditing";
 import { mountReactHarness } from "./domSelectionTestHarness";
 import { useDomEditTextCommits, type UseDomEditTextCommitsParams } from "./useDomEditTextCommits";
+import { markStudioConflictReported, StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -530,6 +531,46 @@ describe("useDomEditTextCommits", () => {
     );
     expect(ambientElement.textContent).toBe("Ambient");
     expect(agentElement.textContent).toBe("Edited");
+  });
+
+  it("keeps the local text draft on canvas without reverting or toasting when a file conflict is reported", async () => {
+    const { iframe, element } = previewElement("<div id='card'>Original</div>", "card");
+    const selection = selectionFor(element);
+    const showToast = vi.fn();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const conflict = markStudioConflictReported(
+      new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<div id='card'>Cloud B</div>",
+        attemptedContent: "<div id='card'>Local A</div>",
+        syncLatest: true,
+      }),
+    );
+    const hook = renderTextCommitHook(
+      commitParams({
+        previewIframeRef: { current: iframe },
+        showToast,
+        domEditSelection: selection,
+        persistDomEditOperations: vi.fn().mockRejectedValue(conflict),
+      }),
+    );
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await hook.handleDomTextCommit("Local A");
+    });
+
+    expect(outcome).toEqual({ ok: false, reason: "preview-stale" });
+    expect(element.textContent).toBe("Local A");
+    expect(showToast).not.toHaveBeenCalled();
+
+    const rich = richTextProbe('<h1 id="t">Original</h1>', () => ({
+      persistDomEditOperations: vi.fn().mockRejectedValue(conflict),
+    }));
+    await rich.save();
+    expect(rich.element.innerHTML).toBe("New");
+    expect(rich.showToast).not.toHaveBeenCalled();
   });
 });
 

@@ -1,125 +1,125 @@
-# 正反例：学习决定的理由，不复制事件顺序
+# Positive and Negative Examples: Learn the Rationale, Not the Event Sequence
 
-按当前问题选择一例即可。反例的问题取决于它与简报不匹配；其中使用的技法本身并非禁用。正例展示可能解法，不保证适用于其他内容。
+Pick whichever example matches the current problem. A negative example fails because it mismatches the brief—the techniques used in it are not inherently forbidden. A positive example shows viable solutions without guaranteeing they fit other content.
 
-## 1. 自动整理：信息关系驱动
+## 1. Auto-Organization: Driven by Information Relationships
 
-**简报**：让观众理解文件如何按属性归类，随后展示真实产品。
+**Brief**: Help viewers understand how files sort by attribute, then show the real product.
 
-**不合适**：标题“智能整理”滑入，三张卡片逐个弹入，各自写一个优点，停住后整屏淡出。
+**Unsuitable**: Title "Smart Organize" slides in, three cards pop in one by one each stating a benefit, hold, then the whole screen fades out.
 
-**原因**：没有展示分类依据或分类结果。入场运动与产品价值无关，换任意功能标题都能复用。
+**Why**: Neither the sorting criteria nor the sorted outcome is shown. Entrance motion has nothing to do with product value and could be swapped onto any feature title.
 
-**可行方案 A**：先显露分类依据，文件归入对应组；已完成组先收拢，最后一组成为注意中心；选中目录展开到真实界面。用对象身份与状态变化表达整理。
+**Viable Option A**: Reveal the sorting criteria first, then route files into their target groups; completed groups compact while the final group becomes the focal point; the selected folder expands into the live UI. Object identity and state transitions convey organization.
 
-**同样可行的方案 B**：保持真实界面固定，以一次可读的操作呈现前后结果，必要时用硬切放大关键差异。没有文件飞行，也能形成清楚的时间发展。
+**Equally Viable Option B**: Keep the real UI steady, demonstrate before-and-after outcomes in one readable interaction, and hard-cut closer to highlight key differences if needed. Clear temporal development works even without flying files.
 
-**观察**：归类逻辑能否看懂？真实产品是否支持展示的行为？连续转场没有加分特权。
+**What to Observe**: Is the sorting logic understandable? Does the real product support the shown behavior? Continuous transitions carry no bonus privilege.
 
-## 2. 克制品牌：材质与停顿驱动
+## 2. Restrained Brand Film: Driven by Materiality and Pauses
 
-**简报**：耳机品牌片，表达安静、精密，素材为产品特写。
+**Brief**: Headphone brand film conveying quiet and precision, using product close-up footage.
 
-**不合适**：为了“不能静止”，产品持续上下漂浮，镜头不断推近，文字呼吸缩放。
+**Unsuitable**: To avoid "stillness", the product floats up and down nonstop, the camera constantly pushes in, and text breathes in and out.
 
-**原因**：持续运动破坏细节观看，也与克制气质冲突；运动量替代了设计。
+**Why**: Constant motion breaks detail viewing and clashes with a restrained tone; raw motion volume replaces design.
 
-**可行方案**：固定近景，光或焦点的变化揭示接缝；型号稳定出现；材质被看清后硬切到整体轮廓，利用尺度和停顿形成对比。光照／焦点变化需素材与工具真实支持。
+**Viable Option**: Locked close-up where light or focus shifts reveal the seam; model label enters steadily; once the material registers, hard-cut to the full silhouette so scale and pause create contrast. Lighting or focus shifts must be genuinely supported by the assets and tools.
 
-**观察**：材质是否成为注意中心？停顿是否承载观看而非空等？如果素材已经足够表现，可保留更长静止。
+**What to Observe**: Does materiality become the center of attention? Do pauses carry viewing rather than feeling like dead air? If the footage already carries the shot, hold stillness even longer.
 
-**不应推广**：不是所有品牌片都应慢、少镜头、硬切或固定机位。
+**Do Not Overgeneralize**: Not every brand film should be slow, sparse in cuts, hard-cut, or locked-camera.
 
-## 3. 文字节奏：语言与声音驱动
+## 3. Kinetic Typography: Driven by Language and Sound
 
-**简报**：短活动预告，文字是主体，语气有冲击力，存在可用音轨。
+**Brief**: Short event teaser where text is the hero, tone is punchy, and a real audio track is available.
 
-**不合适**：每句话都逐字淡入，统一等待，再逐字淡出；或所有词同时旋转和弹跳。
+**Unsuitable**: Every sentence fades in character by character, waits uniformly, then fades out character by character; or every word rotates and bounces simultaneously.
 
-**原因**：前者抹平语言重音，后者让阅读与视觉重心失控。
+**Why**: The first flattens linguistic stress; the second breaks reading order and visual hierarchy.
 
-**可行方案**：普通词保持位置，关键动词突然替换；一次明显尺寸跳变形成重音；短暂停顿后硬切日期。按语义与声音决定何处同步、何处留白，不要求每个字踩拍。
+**Viable Option**: Keep ordinary words anchored while key verbs snap-replace; create emphasis with one decisive scale jump; pause briefly, then hard-cut to the date. Let semantics and sound decide where to sync and where to leave space—do not force every word onto a beat.
 
-**观察**：关掉声音是否仍能读懂必要信息？有声音时重音是否成立？截止日期是否有稳定阅读时间？
+**What to Observe**: Is essential information still legible with sound muted? Do accents land with sound on? Does the date get stable reading time?
 
-**不应推广**：词语替换、跳切不是比对象形变更高级，也不要求文字片必须快。
+**Do Not Overgeneralize**: Word replacements and jump cuts are not inherently superior to object morphing, and text films do not have to be fast.
 
-## 4. 数据解释：比较基准驱动
+## 4. Data Explanation: Driven by Comparison Baselines
 
-**简报**：解释两组数值差异，不能夸大效果。
+**Brief**: Explain the difference between two sets of numbers without exaggerating the effect.
 
-**不合适**：坐标轴随镜头缩放、柱子从随机高度弹跳、数字高速翻滚，差异显得很大但基准变化。
+**Unsuitable**: Axes zoom with the camera, bars bounce up from random heights, and numbers spin rapidly—the gap looks dramatic, but the baseline keeps moving.
 
-**原因**：动态效果损害比较准确性；它不是速度或转场问题。
+**Why**: Motion effects compromise comparison accuracy; this is not a speed or transition issue.
 
-**可行方案**：固定坐标与尺度，两组数据按解释顺序揭示；差值区间随后显现，必要的数值保持静止。也可同步揭示两组以支持直接比较，顺序由叙事决定。
+**Viable Option**: Lock axes and scale, reveal the two series in explanatory order, then surface the difference interval while key figures hold still. Revealing both series simultaneously for direct comparison also works—let the narrative decide the order.
 
-**观察**：基准是否稳定？数值能否读清？揭示顺序是否帮助理解，而非制造错误因果？
+**What to Observe**: Is the baseline stable? Are values legible? Does reveal order aid understanding instead of fabricating causality?
 
-**不应推广**：固定机位不是所有图表的要求，地理关系或高维空间可能需要运镜。
+**Do Not Overgeneralize**: Locked cameras are not required for every chart; geographic relationships or high-dimensional spaces may warrant camera movement.
 
-## 5. 实拍蒙太奇：剪辑驱动
+## 5. Live-Action Montage: Driven by Editing
 
-**简报**：展示同一产品在不同使用场景中的适用性，已有真实素材。
+**Brief**: Show one product's versatility across different usage contexts using existing real footage.
 
-**不合适**：每段实拍都缩进同样卡片，再用相同擦除过渡；素材动作只作为背景。
+**Unsuitable**: Every live clip shrinks into an identical card connected by identical wipes; the footage's own action becomes mere background.
 
-**原因**：外加模板压过素材本身的表演，场景关系被统一包装抹平。
+**Why**: External templates overpower the footage's own performance, flattening scene relationships under uniform packaging.
 
-**可行方案**：按动作、视线或声音连接素材；某些地方动作匹配，换环境时用明显硬切。需要情绪延续时允许叠化，不为增加连续性伪造物理空间。
+**Viable Option**: Connect clips via action, eyeline, or sound; match action where appropriate, and use decisive hard cuts when changing environments. Dissolves are fine when emotional continuity calls for them—never fabricate physical space just to add continuity.
 
-**观察**：不同场景是否容易辨认？剪辑保留了动作与情绪吗？声音连接有没有误导画面中的事件？
+**What to Observe**: Are different settings easy to recognize? Does editing preserve action and emotion? Does any sound bridge mislead viewers about what happens on screen?
 
-**不应推广**：不存在本 Skill 规定的最少转场类型或硬切上限。
+**Do Not Overgeneralize**: This Skill prescribes no minimum transition variety and no hard-cut cap.
 
-## 6. 局部修复：保护已有表达
+## 6. Localized Repair: Protect Existing Expression
 
-**简报**：“第 8 秒到第 10 秒的接点有跳动，只修这里，整体风格不变。”
+**Brief**: "The cut between 8s and 10s hitches—fix only that spot and keep the overall style unchanged."
 
-**不合适**：重新做简报和全片动作脚本，改成一整套更炫的连续转场。
+**Unsuitable**: Redo the brief and full-film action script, switching to a flashier set of continuous transitions.
 
-**原因**：扩大范围，且没有先查实际接点。
+**Why**: Expands scope without inspecting the actual junction first.
 
-**可行方案**：查看接点前后的实际几何、透明度、图层和时序；如果原意是同对象延续，就修匹配状态；如果原意是跳切，检查异常是否其实来自错误的一帧。复看修改区间与邻接段落。
+**Viable Option**: Inspect actual geometry, opacity, layering, and timing on both sides of the cut; if same-object continuity was intended, fix the matched state; if a jump cut was intended, check whether the hitch actually comes from a stray frame. Re-watch the repaired span and adjacent segments.
 
-**观察**：原有创意是否保留？跳动是否确实消失？未改变用户未授权的部分。
+**What to Observe**: Is original creative intent preserved? Has the hitch truly disappeared? Did unauthorized parts stay untouched?
 
-## 7. 相同内容也可以有不同的合格表达
+## 7. Identical Content Can Have Multiple Valid Expressions
 
-同样展示“查找更方便”，可以采用真实操作证明、图解关系变化，或以文字节奏强调查找体验。选择取决于观众、资料、时长与品牌。并非每种方案都同样有证据支撑：没有数据不能增加速度倍数主张，没有真实操作素材不能假称实录。
+Showing "easier search" can use live interaction proof, relational diagram changes, or typographic pacing highlighting the search experience. The choice depends on audience, available assets, duration, and brand. Not every option has equal evidentiary support: do not add speed-multiplier claims without data, and do not fake live capture without real interaction footage.
 
-重复不是自动失败。系列化栏目、相同模板的地区版本或用户指定参考可以有意保持结构；只需确保内容与时序适配，而不是为了反趋同强行改风格。
+Repetition is not an automatic failure. Serialized formats, regional versions of one template, or user-specified references may deliberately preserve structure; simply ensure content and timing adapt cleanly rather than forcing style changes purely to resist uniformity.
 
-## 8. 可编辑产品：从展示入口到展示改变
+## 8. Editable Products: From Showing the Entry Point to Showing Change
 
-**简报**：让观众理解作品可以继续修改，现有素材只有工作室截图。
+**Brief**: Help viewers understand that created works can keep being edited; currently available assets are only Studio screenshots.
 
-**不合适**：标题“自由修改”，镜头推近代码截图，再把视频卡片与工程卡片并排。
+**Unsuitable**: Title "Edit Freely", push in on a code screenshot, then display a video card and a project card side by side.
 
-**原因**：证明存在编辑入口和两类交付物，但没有让观众看到修改造成什么变化。即使衔接流畅，这个卖点仍主要靠文字宣告。
+**Why**: Proves an editing entry point and two deliverables exist, but never shows what editing actually changes. Even with smooth joins, the selling point still relies mainly on text claims.
 
-**可行方向**：若有真实操作素材，呈现一个准确可读的修改及其结果；若没有，可清楚标记概念演示，以作品中的一个具体变化解释编辑关系，再用真实截图证明入口。也可以用剪辑并置不同版本，或用文字的改写过程承担表达。选择由证据、信息和品牌决定，不要求统一采用光标点击、时间轴或左右对比。
+**Viable Direction**: If real interaction footage exists, present one accurate, readable edit and its result; if not, clearly label a conceptual demo that explains the editing relationship through one concrete change in the work, then use real screenshots to prove the entry point. Juxtaposing versions through editing or staging a live text rewrite can also carry the expression. Let evidence, message, and brand decide—do not standardize on cursor clicks, timelines, or side-by-side splits.
 
-**观察**：观众能否说出改了什么、留下了什么？示意身份是否清楚？是否把“缩放容器”误当成“内容发生改变”？
+**What to Observe**: Can the viewer name what changed and what remained? Is conceptual status clearly signaled? Is "scaling a container" being mistaken for "changing content"?
 
-## 9. 声画：重点相遇，不是平均分配动作
+## 9. Sound and Picture: Focal Points Meet Rather Than Evenly Spacing Actions
 
-**不合适**：音乐为 120 BPM，于是所有标题每半秒入场；某次转场从鼓点开始，但最明显的揭示落在声音已经衰减之后。
+**Unsuitable**: Music is 120 BPM, so every title enters every half-second; a transition begins on a drum hit, yet the clearest reveal lands after the sound has already decayed.
 
-**原因**：节拍网格替代了语义和感知重点，技术上同速不等于听看对应。
+**Why**: A beat grid replaced semantic and perceptual focus; technical tempo lock does not equal audiovisual alignment.
 
-**可行方向**：先定位一处真实音乐重音，让关键揭示完成或语义切换与之对应；留出阅读时间，其他动作跨拍展开。也可用有意延迟制造期待，或用音乐留白托住安静画面。无音轨或纯氛围作品不强塞鼓点。
+**Viable Direction**: Locate a genuine musical accent first and align the key reveal's completion or semantic switch to it; leave reading time and let secondary moves span across beats. Intentional delay can also build anticipation, or musical silence can cradle a quiet frame. Never force drum hits into silent or ambient pieces.
 
-**观察**：正常速度是否能感到这次对应？动作的哪个相位被强调？若只有时间码证明而没有听看，标记体验未验证。
+**What to Observe**: Is the alignment felt at normal speed? Which phase of motion is emphasized? If supported only by timecode without watching and listening together, mark the experience unverified.
 
-## 参考来源与取舍
+## Reference Sources and Trade-Offs
 
-以下是编写本 Skill 时参考的公开资料，不是运行依赖；使用本 Skill 无需联网或安装这些项目，也不继承它们的审批、商业服务或执行要求。
+The public materials below were consulted while authoring this Skill and are not runtime dependencies; using this Skill requires no network access or installation of these projects, nor does it inherit their approvals, commercial services, or execution requirements.
 
-- [HyperFrames 主 Skill](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/SKILL.md)：参考创作、实现和实际输出检查的分工；不绑定它的引擎与默认流程。
-- [HyperFrames motion.md](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/motion.md)：参考按动作职责设计与检查；不继承固定时长、转场种类或硬切配额。
-- [HyperFrames 内部 motion-doctrine](https://github.com/heygen-com/hyperframes/blob/main/.claude/skills/motion-doctrine/SKILL.md)：参考交接对象与状态检查；同向、同轴、运动中切镜仅在选择相应连续风格时适用。
-- [iart motion-art-direction](https://github.com/iart-ai/motion-design-skills/blob/main/skills/motion-art-direction/SKILL.md)：参考运动主次、克制和品牌判断；不把单一曲线、单一能量走向或高潮数量作为通则。
-- [Remotion 官方 Skill](https://github.com/remotion-dev/skills/blob/main/skills/remotion-best-practices/SKILL.md)：参考按任务读取实现规范与预览检查；没有使用 Remotion 时不加载它。
+- [HyperFrames Main Skill](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/SKILL.md): referenced for dividing creative planning, implementation, and actual output inspection; does not bind to its engine or default workflow.
+- [HyperFrames motion.md](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/motion.md): referenced for designing and reviewing motion by role; does not inherit fixed durations, transition counts, or hard-cut quotas.
+- [HyperFrames Internal motion-doctrine](https://github.com/heygen-com/hyperframes/blob/main/.claude/skills/motion-doctrine/SKILL.md): referenced for handoff objects and state verification; same-direction, same-axis, and cutting-on-motion rules apply only when choosing that continuous style.
+- [iart motion-art-direction](https://github.com/iart-ai/motion-design-skills/blob/main/skills/motion-art-direction/SKILL.md): referenced for motion hierarchy, restraint, and brand judgment; does not treat a single curve, energy arc, or climax count as universal law.
+- [Remotion Official Skill](https://github.com/remotion-dev/skills/blob/main/skills/remotion-best-practices/SKILL.md): referenced for loading engine rules on demand and verifying previews; do not load it when Remotion is not used.
 
-这些内容是工作方法参考，不是本 Skill 已被证明提升成片质量的证据。具体成片验证按 [审片标准](review.md) 进行。
+These are methodology references, not proof that this Skill guarantees better finished films. Verify concrete outputs against [Review Standards](review.md).

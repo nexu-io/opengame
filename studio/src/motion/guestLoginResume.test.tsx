@@ -310,6 +310,9 @@ async function signInFrom(click: () => HTMLButtonElement | undefined) {
 async function returnFromLogin(returnTo: string) {
   act(() => root.unmount());
   host.remove();
+  // A fresh document has no in-memory guest hint or account summary. Keep only
+  // the persisted intent to model the full-page login round trip.
+  resetAccountSummaryCacheForTest();
   history.replaceState(null, '', returnTo);
   const api = stubSignedInApi();
   await mountApp();
@@ -482,4 +485,15 @@ it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in cre
   expect(api.calls.filter(call => call.method === 'POST' && /\/motion-api\/(sessions|projects)/.test(call.path))).toEqual([]);
   expect(api.createdProjects()).toEqual([]);
   expect(location.pathname + location.search).toBe('/explore?template=custom-agents');
+});
+
+it('retains an empty NB3 hub intent across sign-in before a prompt has been entered', async () => {
+  const { savePersistedStudioDraft, readPersistedStudioDrafts, clearPersistedStudioDraft } = await import('./authRecoveryStore');
+  const key = 'test/nb3-empty';
+  try {
+    savePersistedStudioDraft(key, { modality: 'image', prompt: '', references: [], preferredModel: 'hub:nano-banana-3' });
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt: '' });
+  } finally {
+    clearPersistedStudioDraft(key);
+  }
 });

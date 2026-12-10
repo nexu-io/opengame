@@ -18,6 +18,7 @@ import {
   uploadSingleToTicket,
   type ConfirmUploadPayload,
 } from '../hooks/cloudDirectUpload';
+import { getPrivateCacheEpoch } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import {
   assetListCacheKey,
@@ -86,7 +87,10 @@ export async function assetRequest<T>(args: Record<string, unknown>): Promise<T>
     invalidateAssetListCache();
     invalidateAssetHistoryCache();
   }
-  return gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : undefined);
+  const epoch = getPrivateCacheEpoch();
+  const result = await gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : undefined);
+  if (epoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+  return result;
 }
 
 type LibraryUploadOptions = { assetId?: string; parentVersionId?: string; modality?: 'video' };

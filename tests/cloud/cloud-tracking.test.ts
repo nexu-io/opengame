@@ -3922,7 +3922,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(exRes.status, 200);
     assert.equal(exchangeRequests.length, 1);
     const exReq = exchangeRequests[0]!;
-    assert.equal(exReq.body.surface, 'cloud_web');
+    assert.equal(exReq.body.surface, 'motion_web');
     assert.equal(exReq.headers.get('x-od-surface'), 'cloud_web');
     assert.equal(exReq.headers.get('x-od-device-id'), null);
     assert.equal((exReq.body.attribution as Record<string, unknown> | undefined)?.deviceId, undefined);

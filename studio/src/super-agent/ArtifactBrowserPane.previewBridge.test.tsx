@@ -341,10 +341,11 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
       .toHaveLength(previewUrlCallsAfterReturn + 1);
   });
 
-  it('redacts tokens across picked annotations, canvas screenshots, and preview-snapshot fallback cleanPath with revision metadata', async () => {
+  it.each(['uploaded', 'timed out'] as const)('attaches sanitized preview metadata when the annotation screenshot upload %s', async uploadResult => {
     const gameA = makeGameArtifact('artifact-game-a', 'proj-game-a', 'Game Alpha', 'rev-a9');
     const onAttach = vi.fn();
     const snapshotBodies: Array<{ path?: string }> = [];
+    let annotationUploadSignal: AbortSignal | null | undefined;
 
     vi.stubGlobal(
       'fetch',
@@ -366,6 +367,10 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
           });
         }
         if (url.includes('/annotations') && init?.method === 'POST') {
+          if (uploadResult === 'timed out' && !annotationUploadSignal) {
+            annotationUploadSignal = init.signal;
+            return new Promise<Response>(() => {});
+          }
           return new Response(
             JSON.stringify({
               id: 'shot-sc4',
@@ -462,20 +467,42 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
       noteInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
     const attachBtn = container.querySelector<HTMLButtonElement>('.om-sa-annot-attach-btn')!;
-    await act(async () => attachBtn.click());
+    const sendImmediately = uploadResult === 'timed out';
+    if (sendImmediately) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => noteInput.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', ctrlKey: true, bubbles: true,
+      })));
+    } else {
+      await act(async () => attachBtn.click());
+    }
     await flush(6);
+    if (uploadResult === 'timed out') {
+      expect(attachBtn.disabled).toBe(true);
+      expect(attachBtn.getAttribute('aria-busy')).toBe('true');
+      expect(attachBtn.textContent).toBe('Sending…');
+      expect(annotationUploadSignal?.aborted).toBe(false);
+      expect(onAttach).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(9_000));
+      expect(annotationUploadSignal?.aborted).toBe(true);
+      vi.useRealTimers();
+    }
 
     expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(onAttach.mock.calls[0]![1]).toBe(sendImmediately);
     const pickAttachment = onAttach.mock.calls[0]![0] as SuperAgentResourceAttachment;
     expect(pickAttachment.annotation).toMatchObject({
       mode: 'select',
+      comment: 'Make start button brighter',
       artifactId: 'artifact-game-a',
       artifactKind: 'game-project',
       projectId: 'proj-game-a',
       revision: 'rev-a9',
       pageUrl: '/motion-api/games/proj-game-a/play/index.html?rev=rev-a9',
-      screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-sc4.png',
     });
+    expect(pickAttachment.annotation?.screenshotUrl).toBe(uploadResult === 'uploaded'
+      ? '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-sc4.png'
+      : undefined);
     expect(pickAttachment.annotation?.element?.pageUrl).toBe('/motion-api/games/proj-game-a/play/index.html?rev=rev-a9');
     expect(JSON.stringify(pickAttachment)).not.toMatch(/om_gpt_|omBridge|gpt=|preview\.opengame\.test/);
 

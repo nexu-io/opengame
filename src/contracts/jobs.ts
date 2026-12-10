@@ -332,10 +332,22 @@ export const bakeCatalogFilmstripsPayloadSchema = z.object({
   files: z.array(catalogFilmstripFileSchema).min(1).max(512),
 });
 
+/**
+ * Records a game trailer's gameplay clips on `worker-render` (OPEND-6533). The api has put the game revision under
+ * `gameTrailerStagingPrefix(workspaceId, runId)`; the worker reads only that, never Shelf or the person's credentials.
+ */
+export const gameTrailerRecordPayloadSchema = z.object({
+  workspaceId: uuidSchema,
+  runId: uuidSchema,
+  gameId: z.string().min(1).max(128),
+  mode: z.enum(['default', 'playable_fail_close']).default('default'),
+});
+
 export const renderExportJobSchemas = {
   export_render: exportRenderPayloadSchema,
   render_thumbnail: renderThumbnailPayloadSchema,
   bake_catalog_filmstrips: bakeCatalogFilmstripsPayloadSchema,
+  game_trailer_record: gameTrailerRecordPayloadSchema,
 } as const;
 
 export type RenderExportJobName = keyof typeof renderExportJobSchemas;

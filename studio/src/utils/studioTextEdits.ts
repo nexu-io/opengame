@@ -5,8 +5,9 @@ import type { CompositionEdit } from '../../../packages/edit-core/commands';
 import { enqueueProjectEdit, runOrderedProjectBarrier, type DraftSource, type EditFile } from './orderedProjectEdits';
 import { getCachedCloudDisklessMode } from './cloudRuntime';
 import { contentDependencies, isContentCommand } from '../../../packages/edit-core/content-schema';
-import { confirmedSource, observedEditAsset, forgetSource, observePendingSourceRead, pendingSourceRead, rememberSource, supportsOrderedTextEdits, supportsProjectTextEdits, type ConfirmedSource } from './confirmedTextSources';
+import { confirmedSource, observedEditAsset, forgetSource, observePendingSourceRead, pendingSourceRead, recentConfirmedSource, rememberSource, supportsOrderedTextEdits, supportsProjectTextEdits, type ConfirmedSource } from './confirmedTextSources';
 import { acknowledgeFileEdit, isolatedEditVersion } from './isolatedEditVersions';
+import { buildProjectApiPath } from './projectRouting';
 import { reconcileFileEdit } from './rebasedFileEdit';
 import type { StudioWriteHistory } from './studioFileHistory';
 import { createStudioWriteToken, studioWriteHeaders } from './studioFileVersion';
@@ -80,7 +81,7 @@ export async function readStudioEditSource(project: string, path: string) {
 
 /** Resolve the exact bytes used to prepare an edit. A changed base is never substituted. */
 export async function resolveEditSource(project: string, path: string, matches: (source: ConfirmedSource) => boolean,
-  attemptedContent: string, advertised = supportsProjectTextEdits(project)) {
+  attemptedContent: string, advertised = supportsProjectTextEdits(project), allowFetchedMismatch = false) {
   let source = confirmedSource(project, path);
   if (source && matches(source)) return source;
   if (!advertised) return;
@@ -91,7 +92,7 @@ export async function resolveEditSource(project: string, path: string, matches: 
     if (source && matches(source)) return source;
   }
   source = await observePendingSourceRead(project, path, fetchEditSource(project, path, attemptedContent));
-  if (source && !matches(source)) {
+  if (source && !matches(source) && !allowFetchedMismatch) {
     reconcileFileEdit(project, path, source.version);
     throw staleSource(path, source, attemptedContent);
   }
@@ -157,7 +158,7 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
     const shownVersion = predicted ? version : isolatedEditVersion(project, path, version);
     if (source?.version === shownVersion) captured.set(path, source);
   }
-  const prepare = async (drafts?: ReadonlyMap<string, DraftSource>) => {
+  const prepare = async (drafts?: ReadonlyMap<string, DraftSource>, reconcileOnConflict = true) => {
     const dependencies = await localDependencies(project, required, drafts);
     if (!dependencies) return;
     const files = new Map<string, Prepared>();
@@ -165,8 +166,10 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
       const shown = versions[path];
       const expected = shown && isolatedEditVersion(project, path, shown);
       const projected = drafts?.get(path);
+      // A legacy server may have advanced since the cached read. Fetch a mismatched
+      // base before reconstructing the conflict, rather than reporting stale cache bytes.
       const source = projected ?? await resolveEditSource(project, path,
-        current => ordered || current.version === expected, predicted?.(path) ?? '', true);
+        current => ordered || current.version === expected, predicted?.(path) ?? '', true, true);
       if (!source) return;
       const before = observedText?.(path);
       if (expected === undefined && before !== undefined && source.content !== before) {
@@ -187,8 +190,11 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
         const { canReplayCanvasCommands } = await import('./canvasReplay');
         if (!ordered || !original || !confirmed ||
             !await canReplayCanvasCommands(commands.filter(command => command.compositionPath === path), original.content, confirmed.content)) {
-          reconcileFileEdit(project, path, source.version);
-          throw staleSource(path, source, predicted?.(path) ?? '');
+          const attempted = await buildConflictAttemptedContent(
+            project, path, commands, expected, original, source, dependencies.texts, predicted,
+          );
+          if (reconcileOnConflict) reconcileFileEdit(project, path, source.version);
+          throw staleSource(path, source, attempted);
         }
       }
       files.set(path, { path, before: source.content, after: source.content, version: source.version });
@@ -218,7 +224,7 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
       path, projectedFileSource(project, path) ?? readStudioEditSource(project, path),
     ]));
     const projection = Promise.all([...bases].map(async ([path, base]) => [path, await base] as const))
-      .then(files => prepare(new Map(files)))
+      .then(files => prepare(new Map(files), false))
       .then(plan => {
         if (!plan) throw new Error('Missing source for ordered project edit');
         return plan;
@@ -229,12 +235,15 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
     for (const file of pending) void file.edit.catch(() => {});
     try {
       saved = await enqueueProjectEdit(project, commands[0].compositionPath, async drafts => {
-        const local = await projection;
+        const local = await projection.catch(error => {
+          if (error instanceof StudioFileConflictError) reconcileFileEdit(project, error.filePath, error.currentVersion);
+          throw error;
+        });
         const sameBase = local.edits.every(file => {
           const current = drafts.get(file.path) ?? confirmedSource(project, file.path);
           return current?.version === file.version && current.content === file.before;
         });
-        const plan = sameBase ? local : await prepare(drafts);
+        const plan = sameBase ? local : await prepare(drafts, true);
         if (!plan) throw new Error('Missing source for ordered project edit');
         if (!sameBase) {
           for (const file of plan.edits) {
@@ -272,6 +281,60 @@ export async function tryStudioCommandPatches(project: string, commands: Composi
 
 function staleSource(path: string, source: DraftSource, attemptedContent: string) {
   return new StudioFileConflictError({ filePath: path, currentVersion: source.version, currentContent: source.content, attemptedContent, syncLatest: true });
+}
+
+/** Recover the exact bytes of an immutable revision that the warm caches have evicted.
+ * Only a digest ETag names a history blob, and a mismatched ETag never substitutes another revision. */
+export async function readHistoryBlob(projectId: string, version: string): Promise<string | undefined> {
+  const digest = /^"(?:sha256|patch):([a-f0-9]{64})"$/.exec(version)?.[1];
+  if (!digest) return undefined;
+  try {
+    const response = await studioApiFetch(buildProjectApiPath(projectId, '/history/blob/' + digest));
+    if (!response.ok || response.headers.get('etag') !== version) return undefined;
+    return await response.text();
+  } catch {
+    return undefined;
+  }
+}
+
+async function buildConflictAttemptedContent(
+  project: string,
+  path: string,
+  commands: readonly CompositionEdit[],
+  expected: string,
+  original: ConfirmedSource | undefined,
+  source: DraftSource,
+  dependencies: ReadonlyMap<string, DraftSource>,
+  predicted?: (path: string) => string | undefined,
+): Promise<string> {
+  const direct = predicted?.(path);
+  if (direct) return direct;
+  const pathCommands = commands.filter(command => command.compositionPath === path);
+  if (!pathCommands.length) return '';
+  let baseContent =
+    original?.content ??
+    recentConfirmedSource(project, path, expected)?.content ??
+    await readHistoryBlob(project, expected);
+  if (baseContent === undefined) {
+    // Only apply element-level patches onto the latest source when the original revision
+    // is unavailable; layout gestures depend on the original document geometry.
+    if (!pathCommands.every(command => command.kind === 'editElements')) return '';
+    baseContent = source.content;
+  }
+  const draftFiles = new Map<string, Prepared>([
+    [path, { path, before: baseContent, after: baseContent, version: expected }],
+  ]);
+  for (const [depPath, observed] of dependencies) {
+    if (draftFiles.has(depPath)) continue;
+    draftFiles.set(depPath, { path: depPath, before: observed.content, after: observed.content, version: observed.version });
+  }
+  try {
+    await applyCommands(pathCommands, draftFiles);
+    const edited = draftFiles.get(path);
+    return edited && edited.after !== edited.before ? edited.after : '';
+  } catch {
+    return '';
+  }
 }
 
 async function applyCommands(commands: CompositionEdit[], files: Map<string, Prepared>) {

@@ -14,6 +14,7 @@ import {
 } from "./domEditPersistFailure";
 import type { PersistDomEditOperations } from "./domEditCommitTypes";
 import { jsonResponse, requestUrl } from "./fetchStubTestUtils";
+import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 import { useDomEditPersist, type UseDomEditPersistParams } from "./useDomEditPersist";
 import { createDomEditSaveQueue } from "../utils/domEditSaveQueue";
 
@@ -436,5 +437,49 @@ describe("useDomEditPersist", () => {
       "Active project changed before the edit could be saved",
     );
     expect(params.editHistory.recordEdit).not.toHaveBeenCalled();
+  });
+
+  it("does not report a conflict whose save finished after the active project changed", async () => {
+    stubServer({ changed: true });
+    const conflict = new StudioFileConflictError({
+      filePath: "index.html",
+      currentVersion: "v2",
+      currentContent: "<div>Other editor</div>",
+      attemptedContent: PATCHED,
+      syncLatest: true,
+    });
+    const projectIdRef = { current: "p1" as string | null };
+    const onFileConflict = vi.fn(() => true);
+    const { persist } = renderPersist({
+      projectIdRef,
+      onFileConflict,
+      onTrySdkPersist: vi.fn(async (): Promise<CutoverResult> => {
+        projectIdRef.current = "p2";
+        return { status: "failed", error: conflict };
+      }),
+    });
+
+    await expect(persist(selection, OPERATIONS)).rejects.toBe(conflict);
+    expect(projectIdRef.current).toBe("p2");
+    expect(onFileConflict).not.toHaveBeenCalled();
+  });
+
+  it("reports a conflict while the project that authored it is still active", async () => {
+    stubServer({ changed: true });
+    const conflict = new StudioFileConflictError({
+      filePath: "index.html",
+      currentVersion: "v2",
+      currentContent: "<div>Other editor</div>",
+      attemptedContent: PATCHED,
+      syncLatest: true,
+    });
+    const onFileConflict = vi.fn(() => true);
+    const { persist } = renderPersist({
+      onFileConflict,
+      onTrySdkPersist: vi.fn(async (): Promise<CutoverResult> => ({ status: "failed", error: conflict })),
+    });
+
+    await expect(persist(selection, OPERATIONS)).rejects.toBe(conflict);
+    expect(onFileConflict).toHaveBeenCalledExactlyOnceWith(conflict, "p1");
   });
 });

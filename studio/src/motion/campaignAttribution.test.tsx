@@ -1,3 +1,4 @@
+import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { consumeExternalCheckoutPending } from './entitlementModalBus';
 // @vitest-environment happy-dom
@@ -45,7 +46,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); setCachedCloudDisklessMode(null); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); resetBannerDismissal(); });
+afterEach(() => { window.history.replaceState(null, '', '/'); sessionStorage.clear(); act(() => root.unmount()); setCachedCloudDisklessMode(null); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); resetBannerDismissal(); });
 
 const render = (node: React.ReactNode) => act(() => root.render(<I18nProvider initialLocale="zh-CN">{node}</I18nProvider>));
 const params = (href: string) => new URL(href).searchParams;
@@ -76,6 +77,27 @@ it('builds a Pricing link that carries the 4D od_* attribution without utm_* par
   expect(gameGateUrl.searchParams.get('game_id')).toBe('gold-miner');
   const invalidGameUrl = new URL(campaignPricingUrl('en', 'opengame_studio_free_gate', 'x', { studioId: 'game', modality: 'all', gameId: 'bad id/with spaces' }));
   expect(invalidGameUrl.searchParams.has('game_id')).toBe(false);
+});
+
+it('keeps the incoming campaign and marketing attribution on the sidebar Upgrade and banner links', () => {
+  const incoming = new URLSearchParams({
+    tracking_context: '22222222-2222-2222-2222-222222222222',
+    od_campaign_id: 'qa_camp_02',
+    utm_source: 'qa_test',
+  });
+  window.history.replaceState(null, '', '/explore?' + incoming + '&access_token=not-attribution');
+  captureLandingAttribution();
+  window.history.replaceState(null, '', '/explore');
+  accountSummaryHook.account = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_test' };
+  setCachedCloudDisklessMode(true);
+  render(<><PricingEntry trackingPage="explore" layout="sidebar" /><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></>);
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href*="pricing"]')];
+  expect(links.length).toBe(2);
+  for (const link of links) {
+    const query = params(link.href);
+    for (const [key, value] of incoming) expect(query.get(key)).toBe(value);
+    expect(query.has('access_token')).toBe(false);
+  }
 });
 
 it('reports one banner impression per page load and joins each claim click to its Pricing link', async () => {
@@ -174,6 +196,14 @@ it('always routes browser cloud OIDC Pricing clicks through /auth/upgrade-handof
   expect(url.searchParams.get('expectedAppUserId')).toBe('usr_app_b');
   expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
   expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
+
+  // A missing handoff configuration is reported by the same-origin route,
+  // not converted into a direct link to an unbound production account.
+  accountSummaryHook.account = { ...accountSummaryHook.account, upgradeHandoffEnabled: false };
+  render(<PricingEntry trackingPage="studio" />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('requireAuth')).toBe('1');
 });
 
 it('registers every reported campaign event in the closed schema', () => {
