@@ -202,6 +202,8 @@ import {
   type LocalAgentUtmOptions,
 } from '../../tracking/v2/contract.ts';
 import { createPilotTurnTokenIssuer, type PilotTurnTokenIssuer } from '../auth/pilot-turn-grants.ts';
+import { respondCompletedCutoverStatus } from '../infra/cutover.ts';
+import { CUTOVER_GENERATION_HEADER } from '../../shared/cutover-status.ts';
 import {
   PREVIEW_TOKEN_QUERY_PARAM,
   buildPreviewAuthContext,
@@ -4702,6 +4704,34 @@ export function createApiApp(deps: CreateApiAppDeps): {
       },
       report.ok ? 200 : 503,
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // 1b. Cutover Handoff Endpoint & Legacy Route Compatibility
+  // -------------------------------------------------------------------------
+
+  app.use('*', async (c, next) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    await next();
+    try {
+      c.res.headers.set(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    } catch {
+      // Ignore immutable upstream responses.
+    }
+  });
+
+  app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+  app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+
+  // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
+  app.get('/super-agent', (c) => {
+    const reqUrl = new URL(c.req.url);
+    return c.redirect(`/agent${reqUrl.search}`, 301);
+  });
+  app.get('/super-agent/*', (c) => {
+    const reqUrl = new URL(c.req.url);
+    const suffix = reqUrl.pathname.slice('/super-agent'.length);
+    return c.redirect(`/agent${suffix}${reqUrl.search}`, 301);
   });
 
   // -------------------------------------------------------------------------
