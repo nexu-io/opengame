@@ -234,7 +234,6 @@ export const providerIcons = Object.freeze({
   "suno": { "file": "providers/models/suno.svg", "monochrome": true },
   "elevenlabs": { "file": "providers/models/elevenlabs.svg", "monochrome": true },
   "sandai": { "file": "providers/models/sandai.svg" },
-  "happywan": { "file": "providers/models/happywan.svg" },
   "atlascloud": {
     "file": "providers/atlascloud.svg"
   },
@@ -299,8 +298,7 @@ const mediaFamilies = [
   [/^(?:google\/)?nano-banana(?:[-/.]|$)/, 'nano-banana'],
   [/^(?:google\/)?veo(?:[-/.0-9]|$)/, 'google'],
   [/^(?:fal-ai\/)?flux(?:[-/.]|$)/, 'flux'],
-  [/^(?:(?:fal-ai|alibaba)\/)?happy-?wan(?:[-/.0-9]|$)/, 'happywan'],
-  [/^(?:(?:fal-ai|alibaba)\/)?wan(?:[-/.0-9]|$)/, 'alibaba'],
+  [/^(?:fal-ai\/)?wan(?:[-/.0-9]|$)/, 'alibaba'],
   [/^suno(?:[-/]|$)/, 'suno'],
   [/^elevenlabs(?:[-/]|$)/, 'elevenlabs'],
   [/^(?:sand-?ai\/)?magi(?:[-/.0-9]|$)/, 'sandai'],

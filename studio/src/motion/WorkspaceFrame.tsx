@@ -9,8 +9,7 @@ import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { McpClient } from './mcpClients';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { Modality } from '../../../shared/gateway';
-import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestination, studioDraftKey, type StudioDestination } from './studioDestinations';
-import { findMediaShowcaseHubTarget } from './mediaHubTargets';
+import { hasStudioHome, scenesForStudio, studioDestination, studioDraftKey, type StudioDestination } from './studioDestinations';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
 import { Suspense, useState, useRef, useCallback, useEffect, useMemo, useTransition, type ReactNode } from 'react';
@@ -132,7 +131,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const skillBriefs = useRef(new Map<string, SkillParameters>());
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
-  const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
   const libraryClosed = useRef(onLibraryClose); libraryClosed.current = onLibraryClose;
@@ -481,7 +479,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         : seed);
       setStudioVisit(number => number + 1);
     }
-    navigatePage({ studio, skill, studioTab: null, communityHub: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
+    navigatePage({ studio, skill, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
       false, fromPage ? 'from-page' : undefined);
   };
   const openStudioFromPage = (studio: StudioDestination, seed?: string | AssetDraft) => openStudio(studio, seed, true);
@@ -511,25 +509,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openModel = (modelOverview: string, fromPage = false) =>
     navigatePage({ modelOverview, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   const openModelFromPage = (id: string) => openModel(id, true);
-  const openModelHub = (modelHub: string) => {
-    const mediaTarget = findMediaShowcaseHubTarget(modelHub);
-    if (mediaTarget) {
-      setCommunityHubArrival(value => value + 1);
-      navigatePage({
-        studio: mediaEditorDestination(mediaTarget.sceneId),
-        studioTab: 'community',
-        communityHub: mediaTarget.id,
-        skill: null,
-        settings: null,
-        assets: false,
-        skills: false,
-        templates: false,
-        ...lastExplore.current,
-      }, false, 'from-page');
-      return;
-    }
-    navigatePage({ modelHub, templates: false, ...lastExplore.current }, false, 'from-page');
-  };
+  const openModelHub = (modelHub: string) => navigatePage({ modelHub, templates: false, ...lastExplore.current }, false, 'from-page');
   const openScenarioHub = useCallback((fromPage = false) => {
     navigatePage({ scenarioHub: true, scenarioCategory: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
@@ -633,7 +613,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (!bridge || typeof bridge.subscribeMenuActions !== 'function') return;
     return bridge.subscribeMenuActions(action => desktopMenuHandlerRef.current(action));
   }, []);
-  const showStudioBackToExplore = (page.studio?.scene.modality === 'image' || Boolean(page.communityHub)) && fromExplore && !sourcePage.community && !sourcePage.medium;
+  const showStudioBackToExplore = page.studio?.scene.modality === 'image' && fromExplore && !sourcePage.community && !sourcePage.medium;
   const openTemplateFromOverlay = (id: string) => {
     if (!switchingDisabled) void (sessionId ? workspace.createArtifact(sessionId, id) : workspace.startSession(undefined, id));
   };
@@ -901,7 +881,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
         studioVisit={studioVisit}
-        communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         studioDrafts={studioDrafts}
         skillBriefs={skillBriefs}

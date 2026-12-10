@@ -5,14 +5,11 @@ import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
-import nanoBananaCatalog from './model-hubs/nano-banana-3/catalog.json';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
 export interface HubShowcaseCase {
   id: string;
   title: string;
-  /** Optional localized Chinese title supplied by curated JSON catalogs. */
-  titleZh?: string;
   tag: string;
   poster: string;
   /** Optional preview video URL; plays strictly on hover/focus in the showcase grid and inside the lightbox. */
@@ -79,22 +76,6 @@ const design = findMediaStudio('design')!;
 const cinemaTextToVideo = studioDestination(cinema, 'text-to-video');
 const designTextToImage = studioDestination(design, 'text-to-image');
 
-const nanoBananaCategoryLabelById = new Map(
-  nanoBananaCatalog.aestheticCategories.map(category => [category.id, category.en]),
-);
-function buildNanoBanana3CatalogCases(destination: StudioDestination): HubShowcaseCase[] {
-  return nanoBananaCatalog.aestheticTemplates.map(item => ({
-    id: item.id,
-    title: item.titleEn,
-    titleZh: item.titleZh,
-    tag: nanoBananaCategoryLabelById.get(item.category) ?? 'Featured',
-    poster: item.imageUrl,
-    aspectRatio: item.aspectRatio,
-    prompt: item.prompt,
-    destination,
-  }));
-}
-
 export const modelHubs: ModelHub[] = [
   {
     ...modelHubCardById['nano-banana-3'],
@@ -110,8 +91,6 @@ export const modelHubs: ModelHub[] = [
     primaryCta: 'Create Image',
     promoBadge: 'Shared Open Design Wallet',
 
-    casesHeading: 'Featured Image Recipes',
-    cases: buildNanoBanana3CatalogCases(designTextToImage),
     videos: [],
   },
   {
