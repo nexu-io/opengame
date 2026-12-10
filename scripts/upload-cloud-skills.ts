@@ -62,9 +62,9 @@ export const SKILL_PACKAGE_SCHEMA = {
       additionalProperties: false,
       required: ['content', 'sha256', 'size'],
       properties: {
-        content: { type: 'string', title: 'Content', description: 'Exact UTF-8 text of the session instructions.' },
-        sha256: { type: 'string', title: 'SHA-256', pattern: '^[0-9a-f]{64}$', description: 'SHA-256 of the UTF-8 bytes of content.' },
-        size: { type: 'integer', title: 'Size', minimum: 0, description: 'UTF-8 byte length of content.' },
+        content: { type: 'string', title: 'Content', default: '', description: 'Exact UTF-8 text of the session instructions.' },
+        sha256: { type: 'string', title: 'SHA-256', pattern: '^[0-9a-f]{64}$', default: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', description: 'SHA-256 of the UTF-8 bytes of content.' },
+        size: { type: 'integer', title: 'Size', minimum: 0, default: 0, description: 'UTF-8 byte length of content.' },
       },
     },
     skills: {

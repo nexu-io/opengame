@@ -1,3 +1,5 @@
+import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export const STUDIO_DRAFTS_STORAGE_KEY = 'openmotion.studio.drafts.v1';
@@ -96,8 +98,10 @@ function hasMeaningfulStudioDraft(draft: unknown): boolean {
     references?: unknown;
     relight?: unknown;
     videoChoices?: unknown;
+    preferredModel?: unknown;
   };
   if (typeof record.prompt === 'string' && record.prompt.trim().length > 0) return true;
+  if (typeof record.preferredModel === 'string' && record.preferredModel.startsWith('hub:')) return true;
   if (Array.isArray(record.references) && record.references.length > 0) return true;
   if (record.relight && typeof record.relight === 'object' && Object.keys(record.relight).length > 0) return true;
   if (record.videoChoices && typeof record.videoChoices === 'object' && Object.keys(record.videoChoices).length > 0) return true;
@@ -229,7 +233,11 @@ export function matchesAuthReturnPath(returnTo: string): boolean {
     const actual = new URL(window.location.href);
     if (expected.origin !== origin) return false;
     for (const url of [expected, actual]) url.searchParams.delete('auth_cancelled');
-    return expected.pathname === actual.pathname && expected.search === actual.search && expected.hash === actual.hash;
+    const localized = parseLocalizedModelHubPath(actual.pathname);
+    // Old NB3 sign-in returns keep the exact intent after the pathname-only redirect.
+    const samePath = expected.pathname === actual.pathname || (localized !== null
+      && localizedModelHubRedirect(expected.pathname, '', '', localized.locale) === actual.pathname);
+    return samePath && expected.search === actual.search && expected.hash === actual.hash;
   } catch {
     return false;
   }

@@ -1,5 +1,11 @@
 import { isDesignScenario } from './design-project.ts';
-import type { SuperAgentArtifact, SuperAgentContextTag, SuperAgentDesignModuleId, SuperAgentResourceAttachment } from './super-agent.ts';
+import {
+  resourceAttachmentKey,
+  type SuperAgentArtifact,
+  type SuperAgentContextTag,
+  type SuperAgentDesignModuleId,
+  type SuperAgentResourceAttachment,
+} from './super-agent.ts';
 
 export type CapabilityDomainId =
   | 'motion'
@@ -232,6 +238,11 @@ export type CapabilityResourceRef =
       attachments?: SuperAgentResourceAttachment[];
     };
 
+export type SuperAgentMotionHandoffOptions = {
+  aspect?: '16:9' | '9:16' | '1:1' | '4:5';
+  duration?: '5s' | '10s' | '15s' | '20s' | '30s';
+};
+
 export type SuperAgentHandoffPayload = {
   prompt: string;
   /** Optional Skill/workflow execution context passed to the Agent behind the scenes without cluttering the user's visible message. */
@@ -242,6 +253,7 @@ export type SuperAgentHandoffPayload = {
   initialArtifact?: Partial<SuperAgentArtifact>;
   mode?: 'game' | 'design' | 'website' | 'motion' | 'deck' | 'image' | 'media' | 'audio';
   designModule?: SuperAgentDesignModuleId;
+  motionOptions?: SuperAgentMotionHandoffOptions;
   title?: string;
   autoSend?: boolean;
   /** Submit a new game brief through the Game Studio composer, reusing this key after sign-in. */
@@ -514,7 +526,9 @@ export function buildSuperAgentHandoff(
   options: {
     prompt?: string;
     hiddenInstructions?: string;
+    attachments?: SuperAgentResourceAttachment[];
     contextTags?: SuperAgentContextTag[];
+    motionOptions?: SuperAgentMotionHandoffOptions;
     locale?: string;
     autoSend?: boolean;
     newChat?: boolean;
@@ -527,10 +541,18 @@ export function buildSuperAgentHandoff(
   const extraAttachments = ref.kind === 'workflow' || ref.kind === 'scene-prompt'
     ? (ref.attachments ?? [])
     : [];
-  const attachments = [
+  const attachments: SuperAgentResourceAttachment[] = [];
+  const seenAttachmentKeys = new Set<string>();
+  for (const item of [
     ...(baseAttachment ? [baseAttachment] : []),
     ...extraAttachments,
-  ];
+    ...(options.attachments ?? []),
+  ]) {
+    const key = resourceAttachmentKey(item);
+    if (seenAttachmentKeys.has(key)) continue;
+    seenAttachmentKeys.add(key);
+    attachments.push(item);
+  }
 
   let prompt = custom || '';
   if (!prompt) {
@@ -604,6 +626,7 @@ export function buildSuperAgentHandoff(
     ...(options.initialArtifact ? { initialArtifact: options.initialArtifact } : {}),
     mode: defaultModeForRef(ref),
     ...(designModule ? { designModule } : {}),
+    ...(options.motionOptions ? { motionOptions: options.motionOptions } : {}),
     title: ref.title,
     autoSend: options.autoSend,
     ...(options.newChat !== undefined ? { newChat: options.newChat } : {}),

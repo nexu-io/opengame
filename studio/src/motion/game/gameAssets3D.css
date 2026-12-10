@@ -10,8 +10,8 @@
 .om-game-assets-grid > li > span[aria-hidden] { display: block; aspect-ratio: 1; border-radius: 12px; }
 .om-game-asset { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 8px; border-radius: 14px; text-align: left; }
 .om-game-asset:hover { background: var(--motion-hover); }
-.om-game-asset-preview { position: relative; display: block; width: 100%; }
-.om-game-asset-preview img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: var(--motion-radius-lg); background: var(--motion-inset); }
+.om-game-asset > .om-game-asset-preview { position: relative; display: block; width: 100%; }
+.om-game-asset > .om-game-asset-preview img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: var(--motion-radius-lg); background: var(--motion-inset); }
 .om-game-asset-action {
   position: absolute;
   inset-inline: var(--motion-space-8);

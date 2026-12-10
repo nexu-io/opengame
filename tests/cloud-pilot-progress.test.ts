@@ -100,6 +100,28 @@ test('pilot progress: media the Agent generated into the game is listed as a cre
   assert.equal(finished[3].fileOp, undefined);
 });
 
+test('pilot media policy: only denied generate_media results with recognized codes are blocked', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
+  const cases = [
+    { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: '{"code":"paid_media_forbidden"}', name: 'generate_media', outcome: 'failed', blocked: true },
+    { text: 'PAID_MEDIA_FORBIDDEN: unrelated tool', name: 'bash', outcome: 'failed', blocked: false },
+    { text: 'PAID_MEDIA_FORBIDDEN: successful result', name: 'generate_media', outcome: 'ok', blocked: false },
+    { text: '[media_error:insufficient_quota] Insufficient credits', name: 'generate_media', outcome: 'failed', blocked: false },
+    { text: 'Unexpected error in text mentioning PAID_MEDIA_FORBIDDEN', name: 'generate_media', outcome: 'failed', blocked: false },
+  ];
+  for (const [index, item] of cases.entries()) {
+    await translator.apply({ kind: 'settled', event: settled(String(index), {
+      type: 'tool', callId: String(index), name: item.name, text: item.text, outcome: item.outcome,
+    }) });
+  }
+  const finished = events.filter(event => event.type === 'tool.finished');
+  assert.deepEqual(finished.map(event => event.policyBlocked === true), cases.map(item => item.blocked));
+  assert.match(finished[1].summary ?? '', /Always allow/);
+});
+
 test('tool card output preview: a missing output previews as empty, not as the text "undefined"', () => {
   assert.equal(previewJson(undefined), '');
   assert.equal(previewJson('undefined'), 'undefined');

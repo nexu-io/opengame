@@ -113,6 +113,8 @@ export interface TracertCollectorEnvelope {
 export interface TracertCollectorBatchPayload {
   readonly schema_version: 1;
   readonly spmA: number;
+  /** Optional UGC scope identifier at HTTP request body top level (sibling of `spmA`, never inside event properties/context). */
+  readonly scope_id?: string;
   readonly batch: readonly TracertCollectorEnvelope[];
 }
 
@@ -124,6 +126,8 @@ export interface AnalyticsModuleOptions {
    */
   transport?: AnalyticsTransport | 'auto' | 'tracert' | 'playgama' | 'minigame' | 'mock' | 'noop';
   gameId?: string;
+  /** Optional top-level Tracert `CollectRequest.scope_id` override (defaults to `gameId` when omitted). */
+  scopeId?: string;
   /** Optional share-link identifier (populated only for OpenDesign web_publish shares). */
   publicationId?: string;
   publishVersion?: string;

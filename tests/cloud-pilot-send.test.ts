@@ -27,7 +27,7 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+import type { PilotMediaPolicy, SuperAgentChat } from '../shared/super-agent.ts';
 
 class FakeSdkError extends Error {
   readonly code: string;
@@ -82,7 +82,7 @@ class FakePilot implements PilotInputClient {
   readonly held = new Map<string, Map<string, string>>(); // sessionId -> requestId -> text
   readonly sends: {
     sessionId: string; requestId: string; text: string; persisted: unknown; attachments?: readonly AttachmentRef[];
-    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number;
+    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy;
   }[] = [];
   readonly sessions = new Set<string>(['s-1']);
   steps: Step[] = [];
@@ -111,7 +111,7 @@ class FakePilot implements PilotInputClient {
     sessionId: string,
     text: string,
     requestId = 'generated',
-    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number },
+    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy },
   ) {
     return {
       requestId,
@@ -121,6 +121,7 @@ class FakePilot implements PilotInputClient {
           requestId,
           text,
           persisted: this.persisted(),
+          mediaPolicy: options?.mediaPolicy,
           ...(options?.attachments ? { attachments: options.attachments } : {}),
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
           ...(options?.mcpRefreshToken ? { mcpRefreshToken: options.mcpRefreshToken } : {}),
@@ -466,7 +467,7 @@ test('pilot turn: a fresh session carries the summary; a chat without a game nam
   const { pilot, turn, deps } = setup({ session: { fresh: true, game: undefined } });
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/);
   assert.match(send.text, /<opendesign_compacted_history>[^]*space runner/);
 });
 
@@ -479,7 +480,7 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-1';
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 
@@ -586,6 +587,7 @@ test('pilot turn: an uncertain send is resent with the same ID and Pilot holds t
   assert.equal(pilot.sends.length, 2);
   assert.deepEqual(pilot.sends.map(send => send.requestId), [sendId, sendId]);
   assert.equal(pilot.sends[0].text, pilot.sends[1].text);
+  assert.deepEqual(pilot.sends.map(send => send.mediaPolicy), [{ version: 1, mode: 'forbid' }, { version: 1, mode: 'forbid' }]);
   assert.equal(pilot.held.get('s-1')?.size, 1);
   assert.equal(record.remote?.activeInput, undefined);
 });
@@ -633,6 +635,78 @@ test('pilot turn: a missing session is rebuilt and the same ID is sent to it wit
   assert.equal((pilot.sends[1].persisted as any).activeInput.sessionId, 's-2');
   assert.match(pilot.sends[1].text, /<opendesign_compacted_history>/);
   assert.ok(writes.length >= 2);
+  assert.equal(record.remote?.activeInput, undefined);
+});
+
+test('pilot media policy snapshot survives session rebuild and uncertain retry', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'forbid' as const } };
+  let current: PilotMediaPolicy = input.mediaPolicy;
+  deps.resolveMediaPolicy = async () => current;
+  pilot.steps = ['not_found', 'uncertain', 'ok'];
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'auto' };
+    turn.chat.permissionMode = 'auto';
+    turn.chat.generationAutoApproved = true;
+    return rebuild(turn);
+  };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 3);
+  for (const send of pilot.sends) {
+    assert.equal(send.requestId, sendId);
+    assert.deepEqual(send.mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.deepEqual((send.persisted as any).activeInput.mediaPolicy, send.mediaPolicy);
+  }
+  assert.equal(record.remote?.activeInput, undefined);
+});
+
+test('pilot media policy: same-request retries keep their persisted policy and legacy records fail closed', async () => {
+  for (const snapshot of [
+    { version: 1, mode: 'ask' } as const,
+    { version: 1, mode: 'forbid' } as const,
+    undefined,
+    { version: 2, mode: 'auto' } as unknown as PilotMediaPolicy,
+    { version: 1, mode: 'unknown' } as unknown as PilotMediaPolicy,
+  ]) {
+    const { record, pilot, turn, deps } = setup();
+    record.remote = { activeInput: { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: snapshot } };
+    assert.equal((await runPilotTurn(turn, { ...turnInput, mediaPolicy: { version: 1, mode: 'auto' } }, deps)).state, 'idle');
+    assert.equal(pilot.sends[0].requestId, sendId);
+    assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: snapshot?.mode === 'ask' ? 'ask' : 'forbid' });
+    assert.deepEqual((pilot.sends[0].persisted as any).activeInput.mediaPolicy, pilot.sends[0].mediaPolicy);
+  }
+});
+
+test('pilot media policy: a tighter policy during session rebuild uses a new ID and a restricted snapshot', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const tokens = tokenIssuer();
+  deps.turnToken = tokens.turnToken;
+  let current: PilotMediaPolicy = { version: 1, mode: 'auto' };
+  deps.resolveMediaPolicy = async () => current;
+  pilot.sessions.delete('s-1');
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'forbid' };
+    const session = await rebuild(turn);
+    deps.sessions.ensureSession = async () => ({ ...session, fresh: false });
+    return session;
+  };
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 2);
+  const [old, next] = pilot.sends;
+  assert.equal(old.requestId, sendId);
+  assert.notEqual(next.requestId, old.requestId);
+  assert.deepEqual(old.mediaPolicy, { version: 1, mode: 'auto' });
+  assert.deepEqual(next.mediaPolicy, { version: 1, mode: 'forbid' });
+  assert.match(next.text, /<opendesign_compacted_history>/, 'a replacement in the newly rebuilt session preserves its undelivered summary');
+  assert.deepEqual((next.persisted as any).activeInput.mediaPolicy, next.mediaPolicy);
+  assert.equal((next.persisted as any).activeInput.originalRequestId, sendId);
+  assert.deepEqual(tokens.issued.map(claim => claim.turnId), [old.requestId, next.requestId]);
+  assert.deepEqual(tokens.revoked, [old.requestId, next.requestId]);
+  assert.equal(verifyPilotTurnToken(next.mcpToken, SECRET)?.turnId, next.requestId);
+  assert.notEqual(next.mcpToken, old.mcpToken);
   assert.equal(record.remote?.activeInput, undefined);
 });
 

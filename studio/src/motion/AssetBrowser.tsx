@@ -3,7 +3,17 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
 import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset, type AssetVersion, type AssetVersionGame } from '../../../shared/asset-library';
+import {
+  assetImagePreviewUrl,
+  assetMediaUrl,
+  assetSourceLabel,
+  assetVersion,
+  DEFAULT_GALLERY_THUMBNAIL_SPEC,
+  type AssetReference,
+  type LibraryAsset,
+  type AssetVersion,
+  type AssetVersionGame,
+} from '../../../shared/asset-library';
 import type { AudioKind } from '../../../shared/audio-kind';
 import { useI18n } from '../i18n/I18n';
 import {
@@ -35,18 +45,21 @@ export const AssetPreview = memo(function AssetPreview({ asset, version = assetV
   return <AssetPreviewContent key={`${asset.id}/${version.id}`} asset={asset} version={version} controls={controls} previewing={previewing} autoPlay={autoPlay} />;
 });
 function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }: { asset: LibraryAsset; version: AssetVersion; controls: boolean; previewing: boolean; autoPlay: boolean }) {
-  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false);
+  const { t } = useI18n(), [failed, setFailed] = useState(false), [loaded, setLoaded] = useState(false), [thumbFailed, setThumbFailed] = useState(false);
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const src = assetMediaUrl(asset.id, version.id);
+  const imageSrc = !controls && asset.modality === 'image' && !thumbFailed
+    ? assetImagePreviewUrl(asset.id, version, DEFAULT_GALLERY_THUMBNAIL_SPEC)
+    : src;
   useEffect(() => { const element = video.current; return () => releaseMediaElement(element); }, [src, controls, failed]);
-  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [src]);
+  useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [imageSrc]);
   // Transparent results sit on a checkerboard so their cut-out edges stay visible.
   const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';
   return <div className="om-asset-preview om-media-surface" data-kind={asset.modality} data-transparent={transparent || undefined}>
     {failed ? <div className="om-empty"><RemixIcon name="error-warning-line" size={24} /><span>{t('Preview unavailable')}</span>{controls && <Button variant="ghost" className="om-button h-auto" onClick={e => { e.stopPropagation(); setFailed(false); }}>{t('Retry')}</Button>}</div>
       : asset.modality === '3d' ? (controls ? <ModelAssetPreview src={src} title={asset.name} /> : <div className="om-asset-media-symbol"><RemixIcon name="folder-open-line" size={40} /><span>GLB</span></div>)
-      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={src} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} /></>
+      : asset.modality === 'image' ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={image} className={transparent ? 'motion-color-checkerboard' : undefined} src={imageSrc} alt={asset.name} width={version.width} height={version.height} loading={controls ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => { if (imageSrc !== src) setThumbFailed(true); else setFailed(true); }} /></>
       : controls ? asset.modality === 'video' ? <video ref={video} src={src} controls autoPlay={autoPlay} playsInline preload="metadata" onError={() => setFailed(true)} /> : <AssetAudioPreview src={src} autoPlay={autoPlay} onError={() => setFailed(true)} />
       : <>{asset.modality === 'video' ? <><VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />{previewing && <AssetHoverVideo src={src} />}</> : <div className="om-asset-media-symbol"><RemixIcon name="music-2-line" size={40} /></div>}<MediaDurationBadge duration={version.duration} className="absolute top-2 right-2" /></>}
   </div>;
@@ -120,8 +133,8 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   }), [kind, effectiveAudioKind, query, source, sort, page]);
   const initialCached = !query ? peekCachedAssetList(listArgs) : undefined;
   const cloudGuest = useIsKnownCloudGuest();
-  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null } | undefined>(() =>
-    initialCached && !cloudGuest ? { ...initialCached, key: requestKey } : undefined,
+  const [result, setResult] = useState<{ key: string; assets: LibraryAsset[]; total: number; nextOffset: number | null; fromCache: boolean } | undefined>(() =>
+    initialCached && !cloudGuest ? { ...initialCached, key: requestKey, fromCache: true } : undefined,
   );
   const [error, setError] = useState(false), [loading, setLoading] = useState(() => !cloudGuest && !initialCached), [retry, setRetry] = useState(0);
   const [authRequired, setAuthRequired] = useState(() => cloudGuest);
@@ -153,22 +166,26 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     let cancelled = false;
     const cached = !query && revision === 0 && retry === 0 ? peekCachedAssetList(listArgs) : undefined;
     if (cached) {
-      setResult({ ...cached, key: requestKey });
+      setResult({ ...cached, key: requestKey, fromCache: true });
       setLoading(false);
     } else {
       setLoading(true);
     }
     setError(false);
+    let fetchedFromNetwork = false;
     const timer = setTimeout(() => {
       void runCachedAssetList(
         listArgs,
-        normalized => assetRequest<AssetListResult>({ action: 'list', ...normalized }),
+        normalized => {
+          fetchedFromNetwork = true;
+          return assetRequest<AssetListResult>({ action: 'list', ...normalized });
+        },
         { force: revision > 0 || retry > 0 },
       )
         .then(result => {
           if (cancelled) return;
           setAuthRequired(false);
-          setResult({ ...result, key: requestKey });
+          setResult({ ...result, key: requestKey, fromCache: !fetchedFromNetwork });
         })
         .catch((failure: unknown) => {
           if (cancelled) return;

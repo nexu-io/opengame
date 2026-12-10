@@ -127,7 +127,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: '10s' | '15s' | '20s' | '30s';
+  motionDuration: '5s' | '10s' | '15s' | '20s' | '30s';
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -4595,7 +4595,7 @@ export function ModeComposerControls({
           <div className="om-sa-mode-field">
             <span className="om-sa-popover-label">{t('Duration')}</span>
             <div className="om-sa-popover-pills">
-              {(['10s', '15s', '20s', '30s'] as const).map(dur => (
+              {(['5s', '10s', '15s', '20s', '30s'] as const).map(dur => (
                 <Button
                   key={dur}
                   variant="plain"

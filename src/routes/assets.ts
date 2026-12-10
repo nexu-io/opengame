@@ -56,7 +56,10 @@ function fileHeaders(
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${safeName.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
     'Accept-Ranges': 'bytes',
     ETag: etag,
-    'Cache-Control': 'private, no-store',
+    // Inline media can be stored in the browser's private cache and revalidated via If-None-Match so
+    // every revisit still passes server-side workspace auth before returning 304 (OPEND-6234).
+    'Cache-Control': download ? 'private, no-store' : 'private, no-cache',
+    ...(download ? {} : { Vary: 'Cookie, Authorization' }),
     'X-Content-Type-Options': 'nosniff',
     // An SVG opened directly must not run scripts in the app's origin.
     ...(mimeType === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}),
@@ -309,8 +312,19 @@ export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
 
     const opened = await assetService.openAssetVersionFile(auth, reference, {
       range: c.req.header('Range'),
+      ifNoneMatch: download ? undefined : c.req.header('If-None-Match'),
       allowTrash: true,
     });
+    if (opened.status === 304) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: opened.metadata.etag,
+          'Cache-Control': 'private, no-cache',
+          Vary: 'Cookie, Authorization',
+        },
+      });
+    }
     return new Response(toReadableStream(opened.body), {
       status: opened.status,
       headers: fileHeaders(opened.metadata.mimeType, opened.metadata.filename, opened.metadata.etag, download, {
@@ -332,15 +346,26 @@ export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
     const thumb = await assetService.openAssetThumbnail(auth, reference, {
       spec,
       ...(width && Number.isFinite(width) ? { width } : {}),
-      ...(head ? { enqueueOnMiss: false, headOnly: true } : {}),
+      ...(head ? { enqueueOnMiss: false, headOnly: true } : { ifNoneMatch: c.req.header('If-None-Match') }),
     });
+    if (thumb.notModified) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: thumb.etag,
+          'Cache-Control': 'private, no-cache',
+          Vary: 'Cookie, Authorization',
+        },
+      });
+    }
     return new Response(head || !thumb.body ? null : toReadableStream(thumb.body), {
       status: 200,
       headers: {
         'Content-Type': thumb.contentType,
-        'Content-Length': String(thumb.contentLength),
+        ...(thumb.contentLength !== undefined ? { 'Content-Length': String(thumb.contentLength) } : {}),
         ETag: thumb.etag,
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': thumb.cached ? 'private, no-cache' : 'private, no-store',
+        ...(thumb.cached ? { Vary: 'Cookie, Authorization' } : {}),
         'X-Content-Type-Options': 'nosniff',
         ...(thumb.contentType === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}),
       },

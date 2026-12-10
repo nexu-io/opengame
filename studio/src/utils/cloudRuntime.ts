@@ -11,6 +11,17 @@ const listeners = new Set<(cloud: boolean) => void>();
 let runtimeCloudAuthHint: CloudAuthHint | null = null;
 const authHintListeners = new Set<(hint: CloudAuthHint) => void>();
 let cloudSignOutDispatchDepth = 0;
+const initialAccountHydrationEvents = new WeakSet<Event>();
+
+/** Tag a `motion:account-changed` event emitted when a cold signed-in tab first hydrates its identity. */
+export function markInitialAccountHydrationEvent(event: Event): void {
+  initialAccountHydrationEvents.add(event);
+}
+
+/** True when a `motion:account-changed` event only reflects cold initial hydration of an already-authenticated session. */
+export function isInitialAccountHydrationEvent(event: Event): boolean {
+  return initialAccountHydrationEvents.has(event);
+}
 
 function notify(cloud: boolean): void {
   for (const listener of listeners) {
@@ -106,6 +117,12 @@ export function useCloudAccountEpoch(): number {
 }
 
 /** True when the cloud shell explicitly declares that Google One Tap is not configured. */
+/** The server advertises this only after the first-party auth security gates pass. */
+export function isEmbeddedAuthEnabled(): boolean {
+  return typeof document !== 'undefined' &&
+    document.querySelector('meta[name="openmotion-auth"]')?.getAttribute('data-embedded-auth') === '1';
+}
+
 export function isCloudOneTapDisabled(): boolean {
   if (typeof document === "undefined") return false;
   return document.head

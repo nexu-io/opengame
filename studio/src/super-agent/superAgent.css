@@ -1687,6 +1687,10 @@
   color: var(--motion-danger);
 }
 
+.om-sa-tool-status[data-status='blocked'] {
+  color: var(--motion-muted);
+}
+
 .om-sa-tool-label {
   min-width: 0;
   max-width: 56%;

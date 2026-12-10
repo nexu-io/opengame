@@ -15,6 +15,7 @@ import { bumpDomEditCommitMapVersion, runDomEditCommit } from "./domEditCommitRu
 import { syncStoredAutomationFromPreview } from "../player/lib/automationStoreSync";
 import { HF_AUDIO_GROUP_ATTR, HF_AUDIO_GROUP_TAG } from "@hyperframes/core/audio-groups";
 import { invalidateGroupInfoCache } from "../player/lib/timelineGroupInfo";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 
 // ── Types ──
 
@@ -189,7 +190,7 @@ export function useDomEditAttributeCommits({
                 coalesceKey: commitKey,
                 skipRefresh: options.skipRefresh,
               }),
-        shouldRevert: () => isLatestCommit(),
+        shouldRevert: (error) => isLatestCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement) return;
           setOrRemovePreviewAttribute(editedElement, fullAttr, previousValue);
@@ -294,7 +295,9 @@ export function useDomEditAttributeCommits({
             shouldSave: options.shouldSave,
           }),
         shouldRevert: (error) =>
-          isLatestCommit() && !(error instanceof DomEditPersistPreparedWriteError),
+          isLatestCommit() &&
+          !(error instanceof DomEditPersistPreparedWriteError) &&
+          !isStudioConflictReported(error),
         revert: () => {
           if (options.syncTimingInPlace) return;
           if (!captured) return;
@@ -462,7 +465,7 @@ export function useDomEditAttributeCommits({
             coalesceKey: commitKey,
             skipRefresh: false,
           }),
-        shouldRevert: () => isLatestCommit(),
+        shouldRevert: (error) => isLatestCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement) return;
           setOrRemovePreviewAttribute(editedElement, attr, previousValue);

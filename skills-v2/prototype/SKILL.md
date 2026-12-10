@@ -17,6 +17,7 @@ Build responsive, genuinely interactive HTML/CSS/JS prototypes, brand websites, 
    - Classify the exact scenario (`prototype`, `mobile-app`, `live-artifact`, `document`, `web-clone`, or `webgl`).
    - Deliver **only** the requested artifact—never fabricate unrequested companion PPTs, posters, or marketing emails.
    - If referencing an existing project or brand brief, read its summary/brand tokens first and never mutate the referenced source project.
+   - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: primary user flow / product type, visual style, and target device (never re-ask details already stated or in composer options).
 2. **Author real interactive craftsmanship:**
    - Keep `index.html` clean, self-contained, and portable with relative asset paths under `assets/`.
    - Design real interactive states (hover, focus, active, selected, empty, loading, error, modal/drawer toggles, tab switches, realistic mock presets/data) rather than static dead mockups.

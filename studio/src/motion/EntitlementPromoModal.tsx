@@ -6,6 +6,8 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
@@ -77,7 +79,12 @@ export interface EntitlementPromoModalProps {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export function EntitlementPromoModal({
+export function EntitlementPromoModal(props: EntitlementPromoModalProps) {
+  if (props.mode === 'guest' && isEmbeddedAuthEnabled() && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
+  return <EntitlementMarketingModal {...props} />;
+}
+
+function EntitlementMarketingModal({
   open,
   mode,
   hookId,

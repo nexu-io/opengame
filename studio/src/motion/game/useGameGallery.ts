@@ -27,7 +27,15 @@ export function useGameGallery(enabled: boolean, category: string, query: string
         session.busy = false;
         return await fetchPage();
       }
-      setCounts(result.counts);
+      setCounts(prev => {
+        const next = result.counts;
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length && nextKeys.every(k => prev[k] === next[k])) {
+          return prev;
+        }
+        return next;
+      });
       if (result.hero) setHero(result.hero.map(card => ({ ...card, cover: covers.get(card.id) ?? card.cover })));
       const previous = offset === 0 ? [] : session.page.games;
       const seen = new Set(previous.map(game => game.id));

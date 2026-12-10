@@ -112,7 +112,7 @@ function isWorkItem(message: SuperAgentMessage): boolean {
 }
 
 function isFailedGameValidation(event?: SuperAgentToolEvent): boolean {
-  if (!event || event.status === 'running') return false;
+  if (!event || event.status === 'running' || event.status === 'blocked') return false;
   if (event.validation !== undefined) return event.validation.passed === false;
   const parsedArgs = parseToolInputArgs(event.inputPreview);
   return (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview, parsedArgs)) === false;
@@ -150,6 +150,7 @@ function resolveLiveTurnStatusText(
 function categoryIcon(category: SuperAgentToolCategory | undefined, status: SuperAgentToolEvent['status']): string {
   if (status === 'running') return 'loader-4-line';
   if (status === 'failed') return 'error-warning-line';
+  if (status === 'blocked') return 'shield-check-line';
   switch (category) {
     case 'command':
       return 'terminal-box-fill';
@@ -1017,7 +1018,7 @@ function ToolStepRow({
       : t(ev.label || message.text);
   const detail = selfHealed
     ? t('Adjusted parameters and retried automatically')
-    : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
+    : ev.status === 'blocked' && ev.summary ? t(ev.summary) : formatToolSummaryDetail(ev, t, { isConsumerCreativeTurn });
   const showExitPill = ev.exitCode !== undefined && !(isMemoryProbe && ev.exitCode === 0);
 
   const headerContent = (
@@ -2513,6 +2514,16 @@ export function ExecutionTimeline({
               onOpenWebUrl={onOpenWebUrl}
               onOpenFilePath={onOpenFilePath}
             />
+
+            {[...new Set(turn.workItems.flatMap(item =>
+              item.toolEvent?.status === 'blocked' && item.toolEvent.summary ? [item.toolEvent.summary] : [],
+            ))].map(summary => (
+              <article key={summary} className="om-sa-message" data-role="assistant" role="status">
+                <div className="om-sa-message-body">
+                  <div className="om-sa-assistant-content"><p>{t(summary)}</p></div>
+                </div>
+              </article>
+            ))}
 
             {(() => {
               const storeImages = taptapStoreImages(turn.workItems, turn.artifacts);

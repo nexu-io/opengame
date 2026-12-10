@@ -513,6 +513,10 @@ export function ConversationStream({
     contextTags?: SuperAgentContextTag[];
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
+    motionOptions?: {
+      aspect?: ModeComposerOptions['motionAspect'];
+      duration?: ModeComposerOptions['motionDuration'];
+    };
   } | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
@@ -864,7 +868,11 @@ export function ConversationStream({
     pendingContextTagsRef.current = draftSeed.contextTags?.length ? draftSeed.contextTags : undefined;
     setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
     if (draftSeed.mode && !chat?.messages.length) {
-      enterMode(draftSeed.mode, draftSeed.designModule, draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null });
+      enterMode(draftSeed.mode, draftSeed.designModule, {
+        ...(draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null }),
+        ...(draftSeed.motionOptions?.aspect ? { motionAspect: draftSeed.motionOptions.aspect } : {}),
+        ...(draftSeed.motionOptions?.duration ? { motionDuration: draftSeed.motionOptions.duration } : {}),
+      });
     } else if (!draftSeed.mode) {
       setActiveModeId(null);
     }
@@ -1307,7 +1315,7 @@ export function ConversationStream({
       if (!seededThisCommitRef.current) pendingGameBrief.current = null;
       setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
       enterMode(requestedMode, requestedDesignModule);
-    } else if (requestedMode && !chat?.messages.length) {
+    } else if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
       enterMode(requestedMode, requestedDesignModule);
     } else if (!requestedMode && previousRequestedMode.current && !chat?.id && !draftSeed?.mode) {
       setActiveModeId(null);
@@ -1329,7 +1337,7 @@ export function ConversationStream({
       prevInlineKeysRef.current = new Set();
       composerRef.current?.clear();
     }
-    if (requestedMode && !chat?.messages.length) {
+    if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
       enterMode(requestedMode, requestedDesignModule);
     } else if (
       (Boolean(prevId) || Boolean(chat?.messages.length))
@@ -2472,6 +2480,19 @@ export function ConversationStream({
   };
 
   const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
+  const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+    item => item.kind === 'motion-project' && Boolean(item.projectId),
+  ) ?? null;
+  const isMotionProjectReady = Boolean(
+    chat
+    && !chat.messages.length
+    && !pendingSubmission
+    && activeMotionArtifact
+    && !loading
+    && !loadFailed
+    && !isExternalMirrorView
+    && !isExternalHandoffReady,
+  );
   const hasModeLanding = Boolean(
     activeMode
     && !chat?.messages.length
@@ -2479,7 +2500,8 @@ export function ConversationStream({
     && !loading
     && !loadFailed
     && !isExternalMirrorView
-    && !isExternalHandoffReady,
+    && !isExternalHandoffReady
+    && !isMotionProjectReady,
   );
   const hasGameLanding = activeMode?.id === 'game' && hasModeLanding;
   const hasStudioLandingWithoutHeader = (activeMode?.id === 'design' || activeMode?.id === 'motion') && hasModeLanding;
@@ -2874,6 +2896,23 @@ export function ConversationStream({
                     focusEditor();
                   }}
                 />
+              ) : isMotionProjectReady && activeMotionArtifact ? (
+                <div className="om-empty om-sa-viewer-empty">
+                  <RemixIcon name="movie-line" size={24} />
+                  <strong>{activeMotionArtifact.title}</strong>
+                  <p>{t('Describe what you want Super Agent to change…')}</p>
+                  {!viewerOpen && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
+                    >
+                      <RemixIcon name="movie-line" size={14} />
+                      <span>{t('Open Motion Editor')}</span>
+                    </Button>
+                  )}
+                </div>
               ) : activeMode ? (
             <ModeResourceShowcase
               active={active}

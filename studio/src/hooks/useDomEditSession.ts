@@ -26,6 +26,7 @@ import { useStudioSelectionPublisher } from "./useStudioSelectionPublisher";
 import { useKeyframeEaseCommits } from "./useKeyframeEaseCommits";
 import { useCommitPreflightCapabilities } from "./useCommitPreflightCapabilities";
 import type { DomEditSelection } from "../components/editor/domEditingTypes";
+import type { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 import { membersForDelete, timelineElementsForDelete } from "./domEditDeleteMembers";
 import type { RecordEditInput } from "./domEditDeleteMembers";
 import type { DomEditTimelineParams } from "./useDomSelectionTypes";
@@ -67,6 +68,7 @@ export interface UseDomEditSessionParams extends DomEditTimelineParams {
    *  timeline row hands off here instead of the REST remove-elements path. */
   handleTimelineElementsDelete: (elements: TimelineElement[]) => Promise<void>;
   readOnlyPreview: boolean;
+  onFileConflict?: (error: StudioFileConflictError, conflictProjectId?: string) => boolean;
 }
 
 export function useDomEditSession({
@@ -108,6 +110,7 @@ export function useDomEditSession({
   forceReloadSdkSession,
   handleTimelineElementsDelete,
   readOnlyPreview,
+  onFileConflict,
 }: UseDomEditSessionParams) {
   const isMasterView = !activeCompPath || activeCompPath === "index.html";
   const previewCaptionEditMode = captionEditMode && !readOnlyPreview;
@@ -243,6 +246,7 @@ export function useDomEditSession({
     buildDomSelectionFromTarget,
     forceReloadSdkSession,
     readOnlyPreview,
+    onFileConflict,
     onTrySdkPersist: sdkSession
       ? (selection, operations, originalContent, targetPath, options) => {
           // Decoupled tripwire, regardless of the cutover flag. originalContent lets the runtime-node

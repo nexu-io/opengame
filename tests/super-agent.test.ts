@@ -2476,7 +2476,7 @@ test('SuperAgentConversations redacts signed preview tokens from queued and upda
   assert.equal(persisted.queuedMessages?.[0]?.text, 'Updated queued annotation follow-up');
 }));
 
-test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', () => fixture(async store => {
+test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', context => fixture(async store => {
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin: () => 'http://127.0.0.1:4173',
     nativeUrl: () => undefined,
@@ -2527,14 +2527,16 @@ test('SuperAgentConversations marks interrupted shutdown runs failed and resets 
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    if (observedPhases.length > 0) break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+  try {
+    // Agent setup can take more than a second under the runtime regression workload.
+    await context.waitFor(() => {
+      assert.deepEqual(observedPhases, ['thinking']);
+    }, { timeout: 10_000 });
+  } finally {
+    // Even an assertion failure must release the in-flight turn and its heartbeat.
+    await service.close();
+    releaseTurn();
   }
-  assert.deepEqual(observedPhases, ['thinking']);
-
-  await service.close();
-  releaseTurn();
 
   const reloaded = new SuperAgentConversations(store);
   const afterClose = await reloaded.get(chat.id);
@@ -5359,34 +5361,32 @@ test('resolveGameArtifactPreviewUrl normalizes game cover paths and zero-edit at
     },
   });
 
-  const chat = await service.create({ engine: 'claude', intent: 'game' });
-  await service.start(chat.id, {
-    requestId: 'req-remix-zero-edit',
-    text: 'Reuse · 3D Mahjong',
-    attachments: [
-      {
-        kind: 'game-project',
-        id: 'remix-mahjong',
-        title: '3D Mahjong',
-        previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
-      },
-    ],
-  }, { origin: 'http://127.0.0.1:4173' });
+  try {
+    const chat = await service.create({ engine: 'claude', intent: 'game' });
+    await service.start(chat.id, {
+      requestId: 'req-remix-zero-edit',
+      text: 'Reuse · 3D Mahjong',
+      attachments: [
+        {
+          kind: 'game-project',
+          id: 'remix-mahjong',
+          title: '3D Mahjong',
+          previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
+        },
+      ],
+    }, { origin: 'http://127.0.0.1:4173' });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
+    assert.equal(done.state, 'idle');
+    assert.equal(done.artifacts.length, 1);
+    assert.equal(
+      done.artifacts[0]?.previewUrl,
+      `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
+    );
+    assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
+  } finally {
+    await service.close();
   }
-  const done = await service.get(chat.id);
-  assert.equal(done.state, 'idle');
-  assert.equal(done.artifacts.length, 1);
-  assert.equal(
-    done.artifacts[0]?.previewUrl,
-    `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
-  );
-  assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
-  await service.close();
 }));
 
 test('SuperAgentConversations.recordFeedback persists per-turn ratings/reasons, handles transitions, and emits privacy-safe remote telemetry', () => fixture(async store => {
@@ -5687,13 +5687,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       phase1: () => phase1,
     });
 
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-
-    const done = await service.get(chat.id);
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(done.state, 'idle');
     // Unrelated ready game inspected via openmotion_game_get must NOT appear in chat deliverables.
     assert.equal(done.artifacts.some(item => item.projectId === refId || item.id === `game:${refId}`), false);
@@ -5716,12 +5710,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       origin: 'http://127.0.0.1:4173',
       phase1: () => phase1,
     });
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-    const afterReadOnly = await service.get(chat.id);
+    const afterReadOnly = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(afterReadOnly.state, 'idle');
     assert.equal((await games.get(targetId)).status, 'building');
     const afterArtifact = afterReadOnly.artifacts.find(item => item.projectId === targetId);

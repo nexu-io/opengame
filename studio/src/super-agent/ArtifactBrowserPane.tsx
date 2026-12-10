@@ -2313,6 +2313,8 @@ function WorkspaceFileArtifactView({
   onOpenFilePath?: (filePath: string, label?: string, rootKey?: string) => void;
 }) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [data, setData] = useState<Awaited<ReturnType<typeof readSuperAgentFileContent>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2358,7 +2360,7 @@ function WorkspaceFileArtifactView({
       .catch(err => {
         if (!cancelled) {
           setData(null);
-          setError(err instanceof Error ? err.message : t('Could not load file'));
+          setError(err instanceof Error ? err.message : tRef.current('Could not load file'));
         }
       })
       .finally(() => {
@@ -2368,13 +2370,19 @@ function WorkspaceFileArtifactView({
     return () => {
       cancelled = true;
     };
-  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, t, isDirectDownloadArtifact]);
+  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, isDirectDownloadArtifact]);
 
   const meta = useMemo(() => codeFileMeta(data?.path || relPath), [data?.path, relPath]);
   const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(data?.path || relPath) || data?.mimeType === 'text/markdown';
   const lineCount = useMemo(() => (data?.content ? data.content.split('\n').length : 0), [data?.content]);
   const sizeLabel = formatAttachmentBytes(data?.sizeBytes ?? artifact.sizeBytes);
-  const previewKind = data && (data.previewKind === undefined ? detectGameAssetPreview(data.path, data.content) : data.previewKind);
+  // Uploaded chat images (e.g. pasted PNGs) should use the direct ImageArtifactView instead of
+  // the game sprite/atlas inspector, matching SuperAgentWorkspace's upload exclusion.
+  const isUploadedRasterImage = artifact.rootKey === 'upload'
+    && Boolean(data?.mimeType?.startsWith('image/') && data.mimeType !== 'image/svg+xml');
+  const previewKind = isUploadedRasterImage
+    ? null
+    : data && (data.previewKind === undefined ? detectGameAssetPreview(data.path, data.content) : data.previewKind);
   // Older conversations store these links with the previous API prefix (OPEND-5964).
   const previewPath = data?.previewUrl ? apiRelativePath(data.previewUrl) : null;
   const isFileContentPreview = Boolean(previewPath?.startsWith('/super-agent/file-content?'));
@@ -2503,6 +2511,8 @@ function WorkspaceFileArtifactView({
               </Button>
             </div>
           </div>
+        ) : isUploadedRasterImage && previewUrl ? (
+          <ImageArtifactView key={reloadKey} url={previewUrl} title={artifact.title} />
         ) : previewKind === 'glb' && previewUrl ? (
           <ModelAssetPreview src={previewUrl} title={artifact.title} animation={artifact.animation} />
         ) : (previewKind === 'audio' || previewKind === 'video') && previewUrl ? (

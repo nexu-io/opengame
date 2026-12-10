@@ -90,7 +90,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
   const agentLocked = Boolean(
     chrome?.workspace.status?.activeAgentTurn && chrome.workspace.status.projectId === projectId,
   );
-  // Keep the canonical English key for ErrorNotice (`errorNoticeMessage` translates known keys).
+  // The workspace frame uses the canonical key to identify and translate the lock notice.
   const agentBlockedKey = 'Super Agent is updating this project. Editing is locked until the run finishes.';
   const agentBlockedMessage = agentLocked ? agentBlockedKey : '';
   const autosaveBlocked = renderBlocksWorkspace || historyOperation.busy || agentLocked || Boolean(writeBlockedReason);

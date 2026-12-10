@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
 import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
@@ -955,6 +955,25 @@ export function GameStudio({
     : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { setStyle(style === id ? null : id); setMenu('genre'); } }))
     : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { setSetting(setting === id ? null : id); setMenu('genre'); } }));
 
+  const openGameRef = useRef(open);
+  openGameRef.current = open;
+  const handleOpenGameTile = useCallback((game: GameCard) => {
+    openGameRef.current(game);
+  }, []);
+  const renderGameTile = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
+      <GameTile
+        key={game.id}
+        game={game}
+        coverAspectRatio={coverAspectRatio}
+        preview={preview}
+        locale={locale}
+        onOpen={handleOpenGameTile}
+      />
+    ),
+    [handleOpenGameTile, locale],
+  );
+
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
     <div className="om-game-composer" data-mode={mode} onFocus={() => mode === 'dock' && setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}>
@@ -1081,9 +1100,7 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={(game, coverAspectRatio, preview) => (
-            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-          )} />
+          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
             : searchQuery.trim() ? (
               <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
                 <GameSearchRecovery
@@ -1104,9 +1121,7 @@ export function GameStudio({
                     games={searchOutcome.fallbackGames}
                     active={!opened}
                     minColumn={280}
-                    render={(game, coverAspectRatio, preview) => (
-                      <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-                    )}
+                    render={renderGameTile}
                   />
                 )}
               </div>
@@ -1207,8 +1222,8 @@ const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | '
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
 const statusLabel = (game: GameCard) => gameStatusBadge(game) ?? undefined;
 
-function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
-  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void;
+const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
+  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: (game: GameCard) => void;
 }) {
   const { t } = useI18n();
   const title = useGameTitle()(game);
@@ -1218,7 +1233,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
   const topEarning = isTopEarningGame(game);
   const label = pending(game) || game.status === 'failed' ? t('Show the Agent instruction for {title}', { title }) : t('Play {title}', { title });
   return <article className="om-game-tile" data-status={game.status} data-orientation={game.orientation ?? 'landscape'} data-game-preview-id={game.source !== 'mine' ? game.id : undefined}>
-    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={onOpen} aria-label={label}>
+    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={() => onOpen(game)} aria-label={label}>
       {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <span className="om-game-tile-placeholder">{title}</span>}
       {preview}
       {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RemixIcon name="sparkling-fill" size={12} />{t('Top earning')}</span>}
@@ -1254,7 +1269,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
         : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
-}
+});
 
 /**
  * Project view: details, Agent hand-off and actions on the left; the playable game on the right.

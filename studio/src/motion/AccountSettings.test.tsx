@@ -6,6 +6,7 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
@@ -27,6 +28,10 @@ afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.in
 
 const activation = 'https://open-design.ai/activate?code=TEST-123';
 async function open(account: Partial<AccountSummary>, locale: Locale = 'en', section: 'account' | 'subscription' = 'account') {
+  if (root) {
+    act(() => root!.unmount());
+    root = undefined;
+  }
   hooks.account = { consoleUrl: 'https://open-design.ai/cloud', ...account };
   hooks.request.mockImplementation(async () => hooks.account);
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
@@ -469,26 +474,36 @@ it('coalesces simultaneous cold-start settings/account reads without caching set
   await stalePending;
 });
 
-it('coalesces only overlapping automatic hosted billing refreshes', async () => {
+it('coalesces overlapping and short-window automatic hosted billing refreshes while explicit refreshes bypass', async () => {
+  vi.useFakeTimers();
   resetAccountSummaryCacheForTest();
   const summary = { authenticated: true, user: { id: 'test-user' }, billing: { plan: 'free' } };
   let complete!: (value: typeof summary) => void;
-  hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
-  const first = readHostedAccountSummary(true, true);
-  const second = readHostedAccountSummary(true, true);
-  const ordinary = readHostedAccountSummary(false, true);
-  expect(hooks.request).toHaveBeenCalledTimes(1);
-  hooks.request.mockResolvedValueOnce(summary);
-  expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
-  expect(hooks.request).toHaveBeenCalledTimes(2);
-  complete(summary);
-  expect((await first).state).toBe('signed-in');
-  expect((await second).state).toBe('signed-in');
-  expect((await ordinary).state).toBe('signed-in');
-  hooks.request.mockResolvedValueOnce(summary);
-  expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
-  expect(hooks.request).toHaveBeenCalledTimes(3);
-  resetAccountSummaryCacheForTest();
+  try {
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    const first = readHostedAccountSummary(true, true);
+    const second = readHostedAccountSummary(true, true);
+    const ordinary = readHostedAccountSummary(false, true);
+    expect(hooks.request).toHaveBeenCalledTimes(1);
+    hooks.request.mockResolvedValueOnce(summary);
+    expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(2);
+    complete(summary);
+    expect((await first).state).toBe('signed-in');
+    expect((await second).state).toBe('signed-in');
+    expect((await ordinary).state).toBe('signed-in');
+    // Still within the short automatic billing freshness window: reuses the settled read.
+    expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(2);
+    // After the window expires, automatic billing refresh fetches again.
+    vi.advanceTimersByTime(10_000);
+    hooks.request.mockResolvedValueOnce(summary);
+    expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(3);
+  } finally {
+    resetAccountSummaryCacheForTest();
+    vi.useRealTimers();
+  }
 });
 
 it('publishes one verified cold account read to all consumers without refetching on its own identity event', async () => {
@@ -747,5 +762,256 @@ it('gives the Account upgrade card one v2 click with the same template and entry
     setCachedCloudDisklessMode(null);
     resetTrackingV2ForTests();
     vi.unstubAllGlobals();
+  }
+});
+
+it('throttles sequential automatic account/summary and refresh=true reads across lazy mounts while explicit refreshes still bypass (OPEND-6709)', async () => {
+  vi.useFakeTimers();
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const summary = {
+    authenticated: true,
+    user: { id: 'plus-user', email: 'plus@example.test' },
+    activeWorkspace: { id: 'ws-1', slug: 'ws-1', name: 'Personal', role: 'owner' },
+    billing: { plan: 'plus', balanceUsd: 12.5 },
+  };
+  hooks.request.mockResolvedValue(summary);
+
+  let latestRefresh!: ReturnType<typeof useAccountSummary>['refresh'];
+  const EagerConsumer = () => {
+    const { refresh } = useAccountSummary();
+    latestRefresh = refresh;
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    // 1) Initial mount fires 1 account/summary read.
+    await act(async () => root!.render(<EagerConsumer />));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+
+    // 2) A lazy-loaded route/nav component mounts shortly after: must reuse fresh summary instead of refetching.
+    await act(async () => root!.render(<><EagerConsumer /><EagerConsumer /></>));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+
+    // 3) Multiple automatic billing refreshes (e.g. header mount + focus + visibilitychange) within the throttle window coalesce to 1 call.
+    await act(async () => { await latestRefresh(true, true); });
+    await act(async () => { await latestRefresh(true, true); });
+    await act(async () => { await latestRefresh(true, true); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(1);
+
+    // 4) Explicit non-coalesced refresh (checkout / Settings retry) always bypasses the throttle window.
+    await act(async () => { await latestRefresh(true, false); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(2);
+
+    // 5) Once the throttle window expires, automatic billing refresh fetches again.
+    vi.advanceTimersByTime(11_000);
+    await act(async () => { await latestRefresh(true, true); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(3);
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    vi.useRealTimers();
+  }
+});
+
+it('fetches agent-runtimes only once on cold cloud load when account identity hydrates from null, while refetching on real account changes (OPEND-6709)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  resetAgentRuntimesCacheForTest();
+  setPrivateSwrIdentity(null);
+  hooks.request.mockImplementation(async (route: string) => {
+    if (route === 'agent-runtimes') {
+      return {
+        deploymentMode: 'cloud',
+        defaultRuntimeId: 'pilot',
+        runtimes: [{ id: 'pilot', kind: 'cloud', label: 'Cloud', status: 'online', agents: [] }],
+      };
+    }
+    return {
+      authenticated: true,
+      user: { id: 'signed-in-user', email: 'user@example.test' },
+      activeWorkspace: { id: 'ws-cold', slug: 'ws-cold', name: 'Personal', role: 'owner' },
+      billing: { plan: 'plus' },
+    };
+  });
+
+  const ColdAgentPage = () => {
+    useAccountSummary();
+    useAgentRuntimes();
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    await act(async () => root!.render(<ColdAgentPage />));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(1);
+
+    // Explicit runtime change or external account switch must still trigger an immediate fresh fetch.
+    await act(async () => { notifyRuntimesChanged(); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(2);
+
+    await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(3);
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    resetAgentRuntimesCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('coalesces external motion:account-changed across multiple mounted hooks and prevents stale/unmounted cache leaks (OPEND-6709)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  resetAgentRuntimesCacheForTest();
+  setPrivateSwrIdentity(null);
+
+  const v1 = {
+    authenticated: true,
+    user: { id: 'user-a', email: 'a@example.test' },
+    activeWorkspace: { id: 'ws-a', slug: 'ws-a', name: 'A', role: 'owner' },
+    billing: { plan: 'free', balanceUsd: 0 },
+  };
+  const v2 = {
+    ...v1,
+    billing: { plan: 'plus', balanceUsd: 20 },
+  };
+  const models: Array<ReturnType<typeof useAccountSummary>> = [];
+  const Consumer = ({ index }: { index: number }) => {
+    models[index] = useAccountSummary();
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    hooks.request.mockResolvedValue(v1);
+    await act(async () => root!.render(<><Consumer index={0} /><Consumer index={1} /><Consumer index={2} /></>));
+    // Populate billing freshness with v1, then run an explicit non-coalesced summary read returning v2:
+    // a subsequent eager mount must never revert to older v1 billing cache.
+    await act(async () => { await models[0].refresh(true, true); });
+    hooks.request.mockResolvedValue(v2);
+    await act(async () => { await models[0].refresh(false, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => root!.render(<><Consumer index={0} /><Consumer index={1} /><Consumer index={2} /><Consumer index={3} /></>));
+    expect(models[3].account?.plan).toBe('plus');
+
+    // A slow pre-checkout coalesced read cannot overwrite a newer explicit checkout billing read.
+    let resolveSlow!: (value: typeof v1) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlow = resolve; }));
+    let slowPending!: Promise<unknown>;
+    await act(async () => {
+      // Force expiry of cache via external event, then start a slow coalesced read.
+      window.dispatchEvent(new Event('motion:account-changed'));
+      // All 4 mounted consumers must coalesce onto exactly 1 account/summary request per event.
+      expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(3);
+      slowPending = models[1].refresh(false, true);
+    });
+    hooks.request.mockResolvedValue(v2);
+    await act(async () => { await models[0].refresh(true, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlow(v1); await slowPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    // A slow coalesced summary cannot overwrite a newer coalesced billing refresh,
+    // and a slow explicit read cannot overwrite a newer explicit read.
+    let resolveSlowSummary!: (value: typeof v1) => void;
+    let resolveNewerBilling!: (value: typeof v2) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlowSummary = resolve; }));
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveNewerBilling = resolve; }));
+    let slowSummaryPending!: Promise<unknown>;
+    let newerBillingPending!: Promise<unknown>;
+    await act(async () => {
+      window.dispatchEvent(new Event('motion:account-changed'));
+      slowSummaryPending = models[1].refresh(false, true);
+      newerBillingPending = models[0].refresh(true, true);
+    });
+    await act(async () => { resolveNewerBilling(v2); await newerBillingPending; });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlowSummary(v1); await slowSummaryPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    let resolveSlowExplicit!: (value: typeof v1) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlowExplicit = resolve; }));
+    let slowExplicitPending!: Promise<unknown>;
+    await act(async () => { slowExplicitPending = models[1].refresh(true, false); });
+    hooks.request.mockResolvedValueOnce(v2);
+    await act(async () => { await models[0].refresh(true, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlowExplicit(v1); await slowExplicitPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    // An overlapping automatic billing refresh on tab return coalesces onto an in-flight
+    // explicit checkout refresh instead of superseding it or issuing a duplicate request.
+    const billingCallsBeforeOverlap = hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length;
+    let resolveCheckoutBilling!: (value: typeof v2) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveCheckoutBilling = resolve; }));
+    let explicitCheckout!: Promise<Awaited<ReturnType<typeof models[0]['refresh']>>>;
+    let autoFocusBilling!: Promise<Awaited<ReturnType<typeof models[1]['refresh']>>>;
+    await act(async () => {
+      explicitCheckout = models[0].refresh(true, false);
+      autoFocusBilling = models[1].refresh(true, true);
+    });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length).toBe(billingCallsBeforeOverlap + 1);
+    let explicitResult: Awaited<ReturnType<typeof models[0]['refresh']>>;
+    let autoResult: Awaited<ReturnType<typeof models[1]['refresh']>>;
+    await act(async () => {
+      resolveCheckoutBilling(v2);
+      [explicitResult, autoResult] = await Promise.all([explicitCheckout, autoFocusBilling]);
+    });
+    expect(explicitResult?.plan).toBe('plus');
+    expect(autoResult?.plan).toBe('plus');
+
+    // Unmounting the last useAgentRuntimes subscriber invalidates in-flight runtimes so User A's
+    // late response never leaks to User B's subsequent mount.
+    let resolveUserARuntimes!: (value: unknown) => void;
+    let runtimeCalls = 0;
+    hooks.request.mockImplementation((route: string) => {
+      if (route === 'agent-runtimes') {
+        runtimeCalls += 1;
+        if (runtimeCalls === 1) return new Promise(resolve => { resolveUserARuntimes = resolve; });
+        return Promise.resolve({
+          deploymentMode: 'cloud',
+          defaultRuntimeId: 'pilot',
+          runtimes: [{ id: 'user-b-bridge', kind: 'bridge', label: 'B', status: 'online', agents: [] }],
+        });
+      }
+      return Promise.resolve(v2);
+    });
+    let latestRuntimeIds: string[] = [];
+    const RuntimeOnly = () => {
+      const { data } = useAgentRuntimes();
+      latestRuntimeIds = data?.runtimes.map(r => r.id) ?? [];
+      return null;
+    };
+    await act(async () => root!.render(<RuntimeOnly />));
+    // Unmount while User A's request is still in-flight, then resolve it and mount User B.
+    act(() => root!.unmount());
+    resolveUserARuntimes({
+      deploymentMode: 'cloud',
+      defaultRuntimeId: 'pilot',
+      runtimes: [{ id: 'user-a-private-bridge', kind: 'bridge', label: 'A', status: 'online', agents: [] }],
+    });
+    await Promise.resolve();
+    root = createRoot(container);
+    await act(async () => root!.render(<RuntimeOnly />));
+    expect(runtimeCalls).toBe(2);
+    expect(latestRuntimeIds).toEqual(['user-b-bridge']);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    resetAgentRuntimesCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
   }
 });

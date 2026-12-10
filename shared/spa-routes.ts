@@ -1,4 +1,5 @@
 import type { CapabilityDefinition } from './capability-registry.ts';
+import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
 import { isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
@@ -93,6 +94,7 @@ export function isSpaRoutePath(pathname: string): boolean {
   if (normalized === '/') return true;
   if (isReservedBackendPath(normalized)) return false;
   if (NON_SPA_FILE_EXTENSION.test(normalized)) return false;
+  if (parseLocalizedModelHubPath(pathname)) return true;
   return SPA_ROUTE_PREFIXES.some(prefix => prefix !== '/' && matchesPrefix(normalized, prefix));
 }
 
@@ -108,6 +110,7 @@ export function isStandaloneSpaPath(
 ): boolean {
   const normalized = normalizePathname(pathname);
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
+  if (parseLocalizedModelHubPath(pathname)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
   if (normalized === '/templates') return true;
@@ -169,6 +172,14 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
   if (normalized === '/' || !isSpaRoutePath(normalized)) return search;
 
   const query = new URLSearchParams(search);
+  // The dedicated editorial pathname owns its destination even when old query
+  // selectors are retained verbatim during a redirect.
+  const localizedHub = parseLocalizedModelHubPath(pathname)?.slug ?? legacyLocalizedModelHubSlug(pathname);
+  if (localizedHub) {
+    query.set('page', 'model-hub');
+    query.set('hub', localizedHub);
+    return `?${query.toString()}`;
+  }
   const parts = normalized.slice(1).split('/').map(decodeSegment);
   const [head, second, third] = parts;
 

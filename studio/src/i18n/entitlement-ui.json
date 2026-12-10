@@ -59,13 +59,13 @@
     "Queue status": "队列状态",
     "Queued — continues automatically once a slot opens": "排队中 — 有空位后自动继续",
     "Priority queue active — starts automatically once a slot opens": "优先队列生效中 — 有空位后自动开始",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "升级 Go Plus，解锁托管图 / 视 / 音生成",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "升级到 Plus，解锁托管图 / 视 / 音生成",
     "Includes 20 concurrent tasks and 30+ flagship models.": "含 20 个任务并发与 30+ 款旗舰模型。",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "升级 Go Plus，解锁 AI 游戏美术、音效与配乐",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "升级到 Plus，解锁 AI 游戏美术、音效与配乐",
     "Includes 20 concurrent tasks and hosted multimodal models.": "含 20 个任务并发与托管多模态模型。",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "升级 Go Plus，解锁旗舰模型与云端部署",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "升级到 Plus，解锁旗舰模型与云端部署",
     "Includes hosted image generation and 3 cloud deploys/mo.": "含托管图片生成与每月 3 次云端部署。",
-    "Upgrade to Plus": "升级 Go Plus"
+    "Upgrade to Plus": "升级到 Plus"
   },
   "ja": {
     "Data motion": "データモーション",
@@ -127,13 +127,13 @@
     "Queue status": "キュー状態",
     "Queued — continues automatically once a slot opens": "待機中 — 空きが出次第自動で再開",
     "Priority queue active — starts automatically once a slot opens": "優先キュー有効 — 空きが出次第自動で開始",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Go Plusでホスト型画像・動画・音声生成を解除",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Plus でホスト型画像・動画・音声生成を解除",
     "Includes 20 concurrent tasks and 30+ flagship models.": "同時実行20件と30種以上のフラッグシップモデルが含まれます。",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Go PlusでAIゲーム素材・効果音・BGM生成を解除",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Plus でAIゲーム素材・効果音・BGM生成を解除",
     "Includes 20 concurrent tasks and hosted multimodal models.": "同時実行20件とホスト型マルチモーダルモデルが含まれます。",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Go Plusでフラッグシップモデルとクラウド公開を解除",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Plus でフラッグシップモデルとクラウド公開を解除",
     "Includes hosted image generation and 3 cloud deploys/mo.": "ホスト型画像生成と月3回のクラウド公開が含まれます。",
-    "Upgrade to Plus": "Go Plusにアップグレード"
+    "Upgrade to Plus": "Plus にアップグレード"
   },
   "ko": {
     "Data motion": "데이터 모션",
@@ -195,13 +195,13 @@
     "Queue status": "대기열 상태",
     "Queued — continues automatically once a slot opens": "대기 중 — 여유가 생기면 자동 계속",
     "Priority queue active — starts automatically once a slot opens": "우선 대기열 활성 — 여유가 생기면 자동 시작",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Go Plus로 업그레이드하여 호스팅 이미지·영상·오디오 생성 잠금 해제",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Plus로 업그레이드하여 호스팅 이미지·영상·오디오 생성 잠금 해제",
     "Includes 20 concurrent tasks and 30+ flagship models.": "20개 동시 작업 및 30개 이상의 플래그십 모델 포함.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Go Plus로 업그레이드하여 AI 게임 아트·효과음·음악 잠금 해제",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Plus로 업그레이드하여 AI 게임 아트·효과음·음악 잠금 해제",
     "Includes 20 concurrent tasks and hosted multimodal models.": "20개 동시 작업 및 호스팅 멀티모달 모델 포함.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Go Plus로 업그레이드하여 플래그십 모델 및 클라우드 배포 잠금 해제",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Plus로 업그레이드하여 플래그십 모델 및 클라우드 배포 잠금 해제",
     "Includes hosted image generation and 3 cloud deploys/mo.": "호스팅 이미지 생성 및 월 3회 클라우드 배포 포함.",
-    "Upgrade to Plus": "Go Plus로 업그레이드"
+    "Upgrade to Plus": "Plus로 업그레이드"
   },
   "de": {
     "Data motion": "Daten-Motion",
@@ -263,13 +263,13 @@
     "Queue status": "Warteschlangenstatus",
     "Queued — continues automatically once a slot opens": "In Warteschlange — wird automatisch fortgesetzt",
     "Priority queue active — starts automatically once a slot opens": "Prioritätswarteschlange aktiv — startet automatisch",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Upgrade auf Go Plus für gehostete Bild-, Video- & Audiogenerierung",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Upgrade auf Plus für gehostete Bild-, Video- & Audiogenerierung",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Enthält 20 parallele Aufgaben und 30+ Flaggschiff-Modelle.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Upgrade auf Go Plus für KI-Game-Art, SFX & Musik",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Upgrade auf Plus für KI-Game-Art, SFX & Musik",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Enthält 20 parallele Aufgaben und gehostete multimodale Modelle.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Upgrade auf Go Plus für Flaggschiff-Modelle & Cloud-Deploys",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Upgrade auf Plus für Flaggschiff-Modelle & Cloud-Deploys",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Enthält gehostete Bildgenerierung und 3 Cloud-Deploys/Monat.",
-    "Upgrade to Plus": "Auf Go Plus upgraden"
+    "Upgrade to Plus": "Auf Plus upgraden"
   },
   "fr": {
     "Data motion": "Data motion",
@@ -331,13 +331,13 @@
     "Queue status": "État de la file",
     "Queued — continues automatically once a slot opens": "En file — reprise automatique dès qu'un créneau se libère",
     "Priority queue active — starts automatically once a slot opens": "File prioritaire active — démarrage automatique",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Passez à Go Plus pour débloquer la génération image, vidéo et audio",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Passez à Plus pour débloquer la génération image, vidéo et audio",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Inclut 20 tâches simultanées et plus de 30 modèles phares.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Passez à Go Plus pour débloquer l'art de jeu IA, les SFX et la musique",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Passez à Plus pour débloquer l'art de jeu IA, les SFX et la musique",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Inclut 20 tâches simultanées et les modèles multimodaux hébergés.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Passez à Go Plus pour débloquer les modèles phares et les déploiements cloud",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Passez à Plus pour débloquer les modèles phares et les déploiements cloud",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Inclut la génération d'images hébergée et 3 déploiements cloud/mois.",
-    "Upgrade to Plus": "Passer à Go Plus"
+    "Upgrade to Plus": "Passer à Plus"
   },
   "ru": {
     "Data motion": "Дата-моушн",
@@ -399,13 +399,13 @@
     "Queue status": "Статус очереди",
     "Queued — continues automatically once a slot opens": "В очереди — продолжит автоматически",
     "Priority queue active — starts automatically once a slot opens": "Приоритетная очередь активна — запуск автоматически",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Перейдите на Go Plus для генерации изображений, видео и аудио",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Перейдите на Plus для генерации изображений, видео и аудио",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Включает 20 параллельных задач и более 30 флагманских моделей.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Перейдите на Go Plus для ИИ-графики, звуков и музыки для игр",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Перейдите на Plus для ИИ-графики, звуков и музыки для игр",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Включает 20 параллельных задач и облачные мультимодальные модели.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Перейдите на Go Plus для флагманских моделей и облачных публикаций",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Перейдите на Plus для флагманских моделей и облачных публикаций",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Включает облачную генерацию изображений и 3 публикации в месяц.",
-    "Upgrade to Plus": "Перейти на Go Plus"
+    "Upgrade to Plus": "Перейти на Plus"
   },
   "es": {
     "Data motion": "Motion de datos",
@@ -467,13 +467,13 @@
     "Queue status": "Estado de la cola",
     "Queued — continues automatically once a slot opens": "En cola — continúa automáticamente al liberarse un espacio",
     "Priority queue active — starts automatically once a slot opens": "Cola prioritaria activa — inicia automáticamente",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Mejora a Go Plus para desbloquear generación de imagen, video y audio",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Mejora a Plus para desbloquear generación de imagen, video y audio",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Incluye 20 tareas simultáneas y más de 30 modelos insignia.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Mejora a Go Plus para desbloquear arte, efectos y música IA para juegos",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Mejora a Plus para desbloquear arte, efectos y música IA para juegos",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Incluye 20 tareas simultáneas y modelos multimodales alojados.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Mejora a Go Plus para desbloquear modelos insignia y despliegues en la nube",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Mejora a Plus para desbloquear modelos insignia y despliegues en la nube",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Incluye generación de imágenes alojada y 3 despliegues en la nube/mes.",
-    "Upgrade to Plus": "Mejorar a Go Plus"
+    "Upgrade to Plus": "Mejorar a Plus"
   },
   "pt-BR": {
     "Data motion": "Motion de dados",
@@ -535,13 +535,13 @@
     "Queue status": "Status da fila",
     "Queued — continues automatically once a slot opens": "Na fila — continua automaticamente quando houver vaga",
     "Priority queue active — starts automatically once a slot opens": "Fila prioritária ativa — inicia automaticamente",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Faça upgrade para Go Plus e desbloqueie geração de imagem, vídeo e áudio",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Faça upgrade para Plus e desbloqueie geração de imagem, vídeo e áudio",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Inclui 20 tarefas simultâneas e mais de 30 modelos principais.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Faça upgrade para Go Plus para arte, efeitos sonoros e música com IA",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Faça upgrade para Plus para arte, efeitos sonoros e música com IA",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Inclui 20 tarefas simultâneas e modelos multimodais hospedados.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Faça upgrade para Go Plus para modelos principais e deploys em nuvem",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Faça upgrade para Plus para modelos principais e deploys em nuvem",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Inclui geração de imagens hospedada e 3 deploys em nuvem/mês.",
-    "Upgrade to Plus": "Fazer upgrade para Go Plus"
+    "Upgrade to Plus": "Fazer upgrade para o Plus"
   },
   "it": {
     "Data motion": "Data motion",
@@ -603,13 +603,13 @@
     "Queue status": "Stato coda",
     "Queued — continues automatically once a slot opens": "In coda — continua automaticamente appena si libera uno slot",
     "Priority queue active — starts automatically once a slot opens": "Coda prioritaria attiva — avvio automatico",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Passa a Go Plus per sbloccare generazione di immagini, video e audio",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Passa a Plus per sbloccare generazione di immagini, video e audio",
     "Includes 20 concurrent tasks and 30+ flagship models.": "Include 20 attività simultanee e oltre 30 modelli di punta.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Passa a Go Plus per sbloccare grafica, SFX e musica IA per giochi",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Passa a Plus per sbloccare grafica, SFX e musica IA per giochi",
     "Includes 20 concurrent tasks and hosted multimodal models.": "Include 20 attività simultanee e modelli multimodali ospitati.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Passa a Go Plus per modelli di punta e distribuzioni cloud",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Passa a Plus per modelli di punta e distribuzioni cloud",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Include generazione immagini ospitata e 3 distribuzioni cloud/mese.",
-    "Upgrade to Plus": "Passa a Go Plus"
+    "Upgrade to Plus": "Passa a Plus"
   },
   "tr": {
     "Data motion": "Veri animasyonu",
@@ -671,12 +671,12 @@
     "Queue status": "Sıra durumu",
     "Queued — continues automatically once a slot opens": "Sırada — yer açıldığında otomatik devam eder",
     "Priority queue active — starts automatically once a slot opens": "Öncelikli sıra etkin — yer açıldığında otomatik başlar",
-    "Upgrade to Plus to unlock hosted image, video & audio generation": "Barındırılan görsel, video ve ses üretimi için Go Plus'a yükseltin",
+    "Upgrade to Plus to unlock hosted image, video & audio generation": "Barındırılan görsel, video ve ses üretimi için Plus'a yükseltin",
     "Includes 20 concurrent tasks and 30+ flagship models.": "20 eşzamanlı görev ve 30'dan fazla amiral gemisi model içerir.",
-    "Upgrade to Plus to unlock AI game art, SFX & music": "Yapay zeka oyun sanatı, SFX ve müzik için Go Plus'a yükseltin",
+    "Upgrade to Plus to unlock AI game art, SFX & music": "Yapay zeka oyun sanatı, SFX ve müzik için Plus'a yükseltin",
     "Includes 20 concurrent tasks and hosted multimodal models.": "20 eşzamanlı görev ve barındırılan çok modlu modeller içerir.",
-    "Upgrade to Plus to unlock flagship models & cloud deploys": "Amiral gemisi modeller ve bulut dağıtımları için Go Plus'a yükseltin",
+    "Upgrade to Plus to unlock flagship models & cloud deploys": "Amiral gemisi modeller ve bulut dağıtımları için Plus'a yükseltin",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Barındırılan görsel üretimi ve ayda 3 bulut dağıtımı içerir.",
-    "Upgrade to Plus": "Go Plus'a Yükselt"
+    "Upgrade to Plus": "Plus'a yükselt"
   }
 }

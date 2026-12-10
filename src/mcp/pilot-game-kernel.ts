@@ -88,7 +88,7 @@ const gameScopedTools = [
     'opendesign_studio_action',
     'Run an in-workspace game action.',
     [],
-    { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop'] },
+    { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop', 'trailer'] },
     { studios: ['game'], projectIdRequired: true, compactParams: true },
   ),
   buildScopedKernelTool(
@@ -186,7 +186,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
+    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette); trailer (params.subAction: start|status, optional params.mode; start runs in the background, poll status). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
     ['requestId'],
     {
       action: [
@@ -195,6 +195,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         'customize',
         'search_game_props',
         'import_game_prop',
+        'trailer',
         'export',
         'canvas',
         'work_round',
@@ -359,10 +360,10 @@ export function pilotGameOperation(name: string, raw: Args) {
       break;
     case 'opendesign_studio_action':
       operation = String(action);
-      if (action === 'tune') {
-        const subAction = options.subAction ?? options.action ?? inferGameTuneSubAction(options);
+      if (action === 'tune' || action === 'trailer') {
+        const subAction = options.subAction ?? options.action ?? (action === 'tune' ? inferGameTuneSubAction(options) : undefined);
         if (options.action !== undefined && options.action !== subAction) {
-          throw new ToolInputError('Conflicting tune sub-actions.', 'params', 'invalid_combination');
+          throw new ToolInputError(`Conflicting ${action} sub-actions.`, 'params', 'invalid_combination');
         }
         delete options.subAction;
         options.action = subAction;

@@ -619,7 +619,7 @@ export function FableModelHubView({
                 games={filteredGames}
                 active
                 minColumn={280}
-                gap={14}
+                gap={12}
                 className="om-game-masonry om-fable-masonry"
                 columnClassName="om-game-masonry-column"
                 render={(game, coverAspectRatio, preview) => {

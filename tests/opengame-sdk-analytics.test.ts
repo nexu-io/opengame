@@ -613,3 +613,66 @@ test('review regressions: skip aid persistence when noop/DNT, clear opt-out aggr
   );
   assert.equal(traceCalls[0].urgent, true);
 });
+
+test('Tracert Collector v1 places scope_id at top-level CollectRequest (sibling of spmA) and never in properties/context', async () => {
+  const posted: Array<Record<string, unknown>> = [];
+  const bridge = createGameBridge({ mode: 'production', host: 'web', globalScope: {} }).use(
+    createAnalyticsModule({
+      gameId: 'ugc-game-001',
+      channel: 'web_publish',
+      endpoint: '/t/events',
+      spmA: 5,
+      flushIntervalMs: 0,
+      flushBatchSize: 50,
+      fetchFn: async (_url, init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        return { ok: true, status: 204 };
+      },
+    }),
+  );
+
+  bridge.analytics.track('stage_cleared', { stage: 2, scope_id: 'spoofed-prop', scopeId: 'spoofed-camel' });
+  await bridge.analytics.flush();
+  bridge.dispose();
+
+  assert.equal(posted.length >= 1, true);
+  const req = posted[0];
+  assert.equal(req.schema_version, 1);
+  assert.equal(req.spmA, 5);
+  assert.equal(req.scope_id, 'ugc-game-001', 'scope_id must sit at HTTP request body top level');
+  const events = req.batch as Array<Record<string, any>>;
+  assert.equal(events.length >= 1, true);
+  for (const ev of events) {
+    assert.equal('scope_id' in ev, false, 'scope_id must not be on individual event envelope');
+    assert.equal('scope_id' in ev.context, false, 'scope_id must not be inside context');
+    assert.equal('scope_id' in ev.properties, false, 'scope_id must not be inside properties');
+    assert.equal('scopeId' in ev.properties, false, 'scopeId must not be inside properties');
+  }
+
+  // Verify partitionTracertEnvelopes accounts for scope_id overhead within 48 KiB limit
+  const bigScopeId = 'g'.repeat(120);
+  const envelopes = Array.from({ length: 60 }, (_, idx) =>
+    buildTracertEnvelope(
+      {
+        id: `00000000-0000-4000-8000-${String(idx).padStart(12, '0')}`,
+        occurredAt: '2026-12-09T00:00:00.000Z',
+        event: 'custom_step',
+        source: 'custom',
+        properties: { payload: 'x'.repeat(128), idx },
+      },
+      {
+        anonymousId: '11111111-1111-4111-8111-111111111111',
+        sessionId: '22222222-2222-4222-8222-222222222222',
+        environment: 'prod',
+        sdkName: 'opengame-sdk',
+        sdkVersion: '0.1.0-next.0',
+        behaviorVersion: '1',
+      },
+    ),
+  );
+  const chunks = partitionTracertEnvelopes(envelopes, 5, bigScopeId);
+  for (const chunk of chunks) {
+    const body = JSON.stringify({ schema_version: 1, spmA: 5, scope_id: bigScopeId, batch: chunk });
+    assert.equal(utf8ByteLength(body) <= TRACERT_MAX_BATCH_BYTES, true);
+  }
+});
