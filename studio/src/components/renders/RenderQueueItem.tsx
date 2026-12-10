@@ -17,8 +17,9 @@ import { StudioToastViewport } from "../StudioToastViewport";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext";
 import { newCampaignEntryId } from "../../motion/campaignAttribution";
-import { copyTextToClipboard } from "../../utils/clipboard";
+import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsellBar";
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
+import { copyTextToClipboard } from "../../utils/clipboard";
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 
 const EXPORT_UPSELL_DISMISSED_KEY = 'openmotion.export-upsell.dismissed';
@@ -252,7 +253,17 @@ export const RenderQueueItem = memo(function RenderQueueItem({
       hook_id: 'export_done_upsell',
       entry_id: upsellEntryIdRef.current,
     }));
-  }, [isComplete, canAccessFile, upsellDismissed, chrome, projectId]);
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'banner',
+        hook_id: 'artifact_upgrade',
+        entry_id: upsellEntryIdRef.current,
+      },
+      { studio: 'motion' },
+    );
+  }, [isComplete, canAccessFile, upsellDismissed, chrome]);
 
   return (
     <div
@@ -478,6 +489,10 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                   page_name: 'studio', area: 'entitlement_gate', element: 'open_assets',
                   hook_id: 'export_done_upsell', entry_id: entryId, modality: 'audio',
                 }));
+                trackV2ElementClicked(
+                  { page: 'studio', area: 'entitlement_gate', element: 'cta_secondary', hook_id: 'artifact_upgrade', entry_id: entryId },
+                  { studio: 'motion' },
+                );
               }
               chrome.openAssets();
             }}>{t('AI voiceover / BGM')}</Button>
@@ -502,27 +517,26 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                   page_name: 'studio', area: 'entitlement_gate', element: 'open_assets',
                   hook_id: 'export_done_upsell', entry_id: entryId, modality: 'image',
                 }));
+                trackV2ElementClicked(
+                  { page: 'studio', area: 'entitlement_gate', element: 'cta_secondary', hook_id: 'artifact_upgrade', entry_id: entryId },
+                  { studio: 'motion' },
+                );
               }
               chrome.openAssets();
             }}>{t('AI cover / clips')}</Button>
           </div>
           <IconButton size="sm" variant="plain" aria-label={t('Dismiss')} onClick={() => {
             trackV2ElementClicked(
-              {
-                page: 'studio',
-                scene: 'video',
-                area: 'render_queue',
-                element: 'dismiss',
-                hook_id: normalizeHookId('export_done_upsell'),
-                entry_id: upsellEntryIdRef.current,
-                work_id: sanitizeV2EntityId(projectId),
-              },
-              { studio: 'motion', workType: 'motion' },
+              { page: 'studio', area: 'entitlement_gate', element: 'dismiss', hook_id: 'artifact_upgrade', entry_id: upsellEntryIdRef.current },
+              { studio: 'motion' },
             );
             dismissExportUpsell();
             setUpsellDismissed(true);
           }} icon={<RemixIcon name="close-line" size={14} />} />
         </div>
+      )}
+      {isComplete && canAccessFile && (
+        <FirstExportUpsellBar studioId="motion" pageName="studio" />
       )}
       {job.status === "failed" && job.error && <div className="mt-2"><ErrorNotice key={job.error} message={job.error} diagnostic={diagnostic} context="export" compact /></div>}
       <StudioToastViewport {...toast} />

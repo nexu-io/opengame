@@ -164,7 +164,8 @@ export function thumbnailKey(workspaceId: string, sha256: string, spec: string):
   assertUuid(workspaceId, 'workspaceId');
   assertSha256(sha256);
   assertSafeSegment(spec, 'thumbnail spec', SAFE_SPEC_REGEX);
-  return `workspaces/${workspaceId}/thumbnails/${sha256}/${spec}.jpg`;
+  const ext = spec.endsWith('_webp') ? 'webp' : 'jpg';
+  return `workspaces/${workspaceId}/thumbnails/${sha256}/${spec}.${ext}`;
 }
 
 export function derivedAssetKey(workspaceId: string, sha256: string, name: string): string {
@@ -205,6 +206,13 @@ export function exportKey(workspaceId: string, jobId: string, name: string): str
   return `workspaces/${workspaceId}/exports/${jobId}/${name}`;
 }
 
+/** Where a game trailer run keeps the game revision it records and the clips it recorded (OPEND-6533). */
+export function gameTrailerStagingPrefix(workspaceId: string, runId: string): string {
+  assertUuid(workspaceId, 'workspaceId');
+  assertUuid(runId, 'runId');
+  return `workspaces/${workspaceId}/trailers/${runId}/`;
+}
+
 export function archiveKey(workspaceId: string, archiveId: string): string {
   assertUuid(workspaceId, 'workspaceId');
   assertUuid(archiveId, 'archiveId');
@@ -221,6 +229,16 @@ export function blobThumbnailsPrefix(workspaceId: string, sha256: string): strin
   assertUuid(workspaceId, 'workspaceId');
   assertSha256(sha256);
   return `workspaces/${workspaceId}/thumbnails/${sha256}/`;
+}
+
+/** Folder of the previews `extract_asset_read` stores for one version's bytes (inside the derived prefix). */
+export function assetReadPreviewPrefix(workspaceId: string, sha256: string): string {
+  return `${blobDerivedPrefix(workspaceId, sha256)}read/`;
+}
+
+export function assetReadPreviewKey(workspaceId: string, sha256: string, name: string): string {
+  assertSafeSegment(name, 'asset read preview name');
+  return `${assetReadPreviewPrefix(workspaceId, sha256)}${name}`;
 }
 
 export function blobDerivedPrefix(workspaceId: string, sha256: string): string {
@@ -535,6 +553,42 @@ export class StorageService implements StoragePort {
         etag: response.ETag,
         contentRange: response.ContentRange,
       };
+    });
+  }
+
+  async getObjectStreamIfExists(key: string, range?: string): Promise<ObjectStreamResult | null> {
+    const address = revisionAddress(key);
+    if (address) {
+      try {
+        return await this.getObjectStream(key, range);
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 404) return null;
+        throw error;
+      }
+    }
+    return observeDependencyOp('s3', 'get_object_stream', async () => {
+      try {
+        const response = await this.internalClient.send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            ...(range ? { Range: range } : {}),
+          }),
+        );
+        if (!response.Body) {
+          throw new CloudError('STORAGE_ERROR', `Empty S3 stream body for ${key}`, { status: 502 });
+        }
+        return {
+          stream: response.Body as Readable,
+          contentLength: response.ContentLength,
+          contentType: response.ContentType,
+          etag: response.ETag,
+          contentRange: response.ContentRange,
+        };
+      } catch (error) {
+        if (isNotFoundS3Error(error)) return null;
+        throw error;
+      }
     });
   }
 

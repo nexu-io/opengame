@@ -288,11 +288,11 @@ describe('Guest creation entry points (OPEND-5648)', () => {
 
   it('retries a failing auto-resume with the same idempotencyKey, then keeps the intent for manual retry and passes requestId through createArtifact', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    window.history.replaceState(null, '', '/sessions/sess-1');
+    window.history.replaceState(null, '', '/editor?session=sess-1');
     const saved = saveAuthPendingDraft({
       action: 'use_template',
       templateId: 'custom-agents',
-      returnTo: '/sessions/sess-1',
+      returnTo: '/editor?session=sess-1',
       autoResume: true,
     });
 

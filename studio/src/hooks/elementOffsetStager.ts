@@ -9,7 +9,7 @@ import type { PatchOperation } from "../utils/sourcePatcher";
 import { writePlainMove } from "../components/editor/plainTranslate";
 import { captureStudioPathOffset, restoreStudioPathOffset } from "../components/editor/manualEdits";
 import { gsapHoldsTranslate } from "./gsapRuntimeKeyframes";
-import { markStudioSaveErrorAlreadyToasted } from "../utils/studioSaveDiagnostics";
+import { isStudioConflictReported, markStudioSaveErrorAlreadyToasted } from "../utils/studioSaveDiagnostics";
 
 const GSAP_TOOK_OVER =
   "The animation took over this layer's position during the move, so it was not saved.";
@@ -72,7 +72,7 @@ function stagePlainTranslate(
   const options = { canvasPosition: next, label: "Move layer", coalesceKey: key, coalesceMs: Number.POSITIVE_INFINITY };
   const save = () =>
     commitPositionPatchToHtml(selection, patches, options).catch((error) => {
-      rollback();
+      if (!isStudioConflictReported(error)) rollback();
       throw error;
     });
   return { save, rollback };
@@ -111,7 +111,7 @@ export function stageElementOffset(
       coalesceKey: coalesceKey ?? `element-offset:${getDomEditTargetKey(selection)}`,
       ...(coalesceKey && { coalesceMs: Number.POSITIVE_INFINITY }),
     }).catch((error) => {
-      rollback();
+      if (!isStudioConflictReported(error)) rollback();
       throw error;
     });
   return { save, rollback };

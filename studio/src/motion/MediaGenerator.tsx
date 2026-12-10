@@ -14,6 +14,8 @@ import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/t
 import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
 import { newTrackingId, reportEntitlementGateClick } from './pageTracking';
 import { send } from './reporting';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { openEntitlementModal } from './entitlementModalBus';
 import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
 
@@ -42,6 +44,7 @@ type Kind = 'image' | 'video' | 'music' | 'voice';
 export function MediaGenerator({ request, onClose, onSettings }: { request: MediaRequest; onClose: () => void; onSettings: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
+  const cloudGuest = useIsKnownCloudGuest();
   const editing = request.intent === 'edit' && request.selection?.modality === 'image';
   const [data, setData] = useState<{ status: GatewayStatus; models: Model[] } | null>(null);
   const [projectId, setProjectId] = useState('');
@@ -110,6 +113,13 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
   async function submit() {
+    if (cloudGuest) {
+      openEntitlementModal({
+        mode: 'guest', hookId: 'studio_generate', preferPopup: true,
+        attribution: { studioId: 'motion', modality: mediaKind },
+      });
+      return;
+    }
     if (!model) return;
     setBusy(true); setError('');
     try {
@@ -198,7 +208,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}<input type="number" disabled={editing} min={0.1} max={600} step={0.1} value={duration} onChange={event => setDuration(Math.max(0.1, Number(event.target.value)))} /></label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
-    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || !projectId || !model || !available(model)} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
+    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
     {data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => {
       trackV2ElementClicked(
         { page: 'studio', scene: 'video', area: 'media_generator', element: 'connect_provider' },

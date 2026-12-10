@@ -16,6 +16,8 @@ export const CLOUD_ERROR_CODES = [
   'ASSET_NOT_FOUND',
   'ASSET_VERSION_UNAVAILABLE',
   'EXPORT_BUSY',
+  'PROJECT_AGENT_ACTIVE',
+  'AGENT_TURN_CHECK_UNAVAILABLE',
   'GAME_LOCKED',
   'EXPORT_NOT_FOUND',
   'REQUEST_ID_CONFLICT',
@@ -36,6 +38,8 @@ export type CloudErrorOptions = {
   status?: number;
   details?: Record<string, unknown>;
   applied?: boolean | 'unknown';
+  /** Marks a transient failure that the same request may safely retry. */
+  retryable?: boolean;
   cause?: unknown;
 };
 
@@ -61,6 +65,7 @@ export class CloudError extends Error {
   readonly status: number;
   readonly details?: Record<string, unknown>;
   readonly applied?: boolean | 'unknown';
+  readonly retryable?: boolean;
 
   constructor(code: CloudErrorCode, message: string, options: CloudErrorOptions = {}) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
@@ -69,6 +74,7 @@ export class CloudError extends Error {
     this.status = options.status ?? defaultStatusForErrorCode(code);
     this.details = options.details;
     this.applied = options.applied;
+    this.retryable = options.retryable;
   }
 
   toJSON(): Record<string, unknown> {
@@ -78,6 +84,7 @@ export class CloudError extends Error {
       ...(ext ? { errorCode: ext } : {}),
       error: this.message,
       ...(this.applied !== undefined ? { applied: this.applied } : {}),
+      ...(this.retryable !== undefined ? { retryable: this.retryable } : {}),
       ...(this.details ? { details: this.details } : {}),
     };
   }
@@ -90,6 +97,7 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
     case 'REVISION_CONFLICT':
     case 'VERSION_CONFLICT':
     case 'EXPORT_BUSY':
+    case 'PROJECT_AGENT_ACTIVE':
     case 'REQUEST_ID_CONFLICT':
     case 'BLOB_GC_IN_PROGRESS':
       return 409;
@@ -114,6 +122,7 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
       return 429;
     case 'SERVICE_UNAVAILABLE':
     case 'AUTH_UNAVAILABLE':
+    case 'AGENT_TURN_CHECK_UNAVAILABLE':
       return 503;
     case 'STORAGE_ERROR':
       return 502;

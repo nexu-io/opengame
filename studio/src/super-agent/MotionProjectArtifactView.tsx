@@ -151,15 +151,19 @@ export const MotionProjectArtifactView = forwardRef<
       let screenshotUrl: string | undefined;
       let screenshotPath: string | undefined;
       const cid = chatIdRef.current;
+      const attach = onAttachRef.current;
       if (frameDataUrl && cid) {
         try {
           const uploaded = await uploadSuperAgentAnnotationImage(cid, frameDataUrl);
+          if (chatIdRef.current !== cid) return;
           screenshotUrl = uploaded.screenshotUrl;
           screenshotPath = uploaded.screenshotPath;
         } catch {
+          if (chatIdRef.current !== cid) return;
           // Graceful fallback: keep rich selection/time metadata even if screenshot upload fails.
         }
       }
+      if (chatIdRef.current !== cid) return;
       const curArt = artifactRef.current;
       const att = motionSnapshotToAttachment({
         snapshot,
@@ -170,7 +174,7 @@ export const MotionProjectArtifactView = forwardRef<
         screenshotUrl,
         screenshotPath,
       });
-      onAttachRef.current?.(att, Boolean(sendImmediately));
+      attach?.(att, Boolean(sendImmediately));
     };
 
     const onMessage = (event: MessageEvent) => {
@@ -300,15 +304,19 @@ export const MotionProjectArtifactView = forwardRef<
     let screenshotUrl: string | undefined;
     let screenshotPath: string | undefined;
     const cid = chatIdRef.current;
+    const attach = onAttachRef.current;
     if (cid) {
       try {
         const uploaded = await uploadSuperAgentAnnotationImage(cid, result.dataUrl);
+        if (chatIdRef.current !== cid) return;
         screenshotUrl = uploaded.screenshotUrl;
         screenshotPath = uploaded.screenshotPath;
       } catch {
+        if (chatIdRef.current !== cid) return;
         // Proceed with frame metadata even if upload fails.
       }
     }
+    if (chatIdRef.current !== cid) return;
 
     const curArt = artifactRef.current;
     const baseSnapshot: MotionSelectionSnapshot = latestSnapshotRef.current ?? {
@@ -339,7 +347,7 @@ export const MotionProjectArtifactView = forwardRef<
       screenshotUrl,
       screenshotPath,
     });
-    onAttachRef.current?.(att, false);
+    attach?.(att, false);
   }, [postCommand, projectId]);
 
   useImperativeHandle(ref, () => ({

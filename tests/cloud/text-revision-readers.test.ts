@@ -28,6 +28,7 @@ import { applyTextPatch, TEXT_PATCH_BASE_HEADER } from '../../shared/text-patch.
 import { readMcpProjectFile, type ProjectFileQuery } from '../../src/mcp/project-file-read.ts';
 import { AssetNamesService } from '../../src/services/asset-names-service.ts';
 import { createStudioFilesRoutes } from '../../src/studio/routes/files.ts';
+import { createStudioHistoryRoutes } from '../../src/studio/routes/history.ts';
 import { createStudioGsapRoutes } from '../../src/studio/routes/gsap.ts';
 import { createStudioProjectsRoutes } from '../../src/studio/routes/projects.ts';
 import { createStudioPreviewRoutes } from '../../src/studio/routes/preview.ts';
@@ -188,6 +189,34 @@ it('publishes one exact file version and one history change for a patch, undo, r
     await expectDelivery(null, true);
     await history.step(auth, projectId, 'back');
     await expectDelivery(patch);
+  } finally { await cleanup(); }
+});
+
+it('serves the full displayed patch revision by its original ETag after a peer edit conflicts', { skip: !connectionString }, async () => {
+  const { db, storage, auth, workspace, files, history, cleanup } = await fixture();
+  try {
+    const path = 'index.html';
+    const original = '<main>Original</main>' + ' '.repeat(512);
+    const { projectId } = await workspace.createProject(auth, { initialFiles: [{ path, content: original }] });
+    const before = (await files.readTextFile(auth, projectId, path))!;
+    const save = (baseVersion: string, from: string, to: string, source: 'studio' | 'agent') =>
+      files.commitTextEdits(auth, projectId, {
+        files: [{ path, baseVersion, patch: [[6, Buffer.byteLength(from), to]] }],
+      }, { source, requestId: randomUUID() });
+    const displayed = (await save(before.version, 'Original', 'Saved locally', 'studio')).versionsByPath[path];
+    assert.match(displayed, /^"patch:[a-f0-9]{64}"$/);
+    const peer = (await save(displayed, 'Saved locally', 'Peer edit', 'agent')).versionsByPath[path];
+    assert.notEqual(peer, displayed);
+    await assert.rejects(save(displayed, 'Saved locally', 'Gesture', 'studio'),
+      error => isCloudError(error) && error.code === 'VERSION_CONFLICT' && error.status === 409);
+    assert.equal((await files.readTextFile(auth, projectId, path))?.content, original.replace('Original', 'Peer edit'));
+
+    const app = createStudioHistoryRoutes({ db, storage, files, workspace, history,
+      assetNames: new AssetNamesService({ db, files }), resolveAuth: () => auth });
+    const response = await app.request(`/api/projects/${projectId}/history/blob/${displayed.slice(7, -1)}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('ETag'), displayed);
+    assert.equal(await response.text(), original.replace('Original', 'Saved locally'));
   } finally { await cleanup(); }
 });
 

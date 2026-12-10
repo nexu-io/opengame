@@ -861,4 +861,267 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
 
     expect(capturedOptions[0]?.signal?.aborted).toBe(true);
   });
+
+  it('disables submit while an attachment batch upload is in progress so in-flight files are not dropped (OPEND-6676)', async () => {
+    const uploadFirst = deferred<SuperAgentResourceAttachment>();
+    const uploadSecond = deferred<SuperAgentResourceAttachment>();
+    uploadSuperAgentFile
+      .mockImplementationOnce(() => uploadFirst.promise)
+      .mockImplementationOnce(() => uploadSecond.promise);
+    const onSend = vi.fn(async () => true);
+
+    function Harness() {
+      const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([]);
+      return (
+        <I18nProvider initialLocale="en">
+          <ConversationStream
+            active
+            chat={makeChat('chat-uploading', 'Uploading')}
+            routedChatId="chat-uploading"
+            loading={false}
+            loadFailed={false}
+            sending={false}
+            sidebarOpen={false}
+            viewerOpen={false}
+            counts={null}
+            attachments={attachments}
+            agents={[{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }]}
+            selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+            permissionMode="auto"
+            onRetryLoad={vi.fn()}
+            onOpenSidebar={vi.fn()}
+            onToggleViewer={vi.fn()}
+            onRenameChat={vi.fn()}
+            onChangeSelection={vi.fn()}
+            onChangePermissionMode={vi.fn()}
+            onSend={onSend}
+            onStop={vi.fn()}
+            onApprove={vi.fn()}
+            onAttachmentsChange={setAttachments}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onOpenFilePath={vi.fn()}
+            onOpenWebUrl={vi.fn()}
+            onCopyText={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+            onError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    act(() => { root!.render(<Harness />); });
+    await flush();
+
+    const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    await act(async () => {
+      triggerFileInput(fileInput, [
+        new File([new Uint8Array([1])], 'a.png', { type: 'image/png' }),
+        new File([new Uint8Array([2])], 'b.png', { type: 'image/png' }),
+      ]);
+    });
+    await flush();
+
+    await act(async () => { uploadFirst.resolve(makeAttachment('att-a', 'a.png')); });
+    await flush();
+
+    // First file is attached while second is still uploading: submit button must remain disabled.
+    const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+    expect(sendBtn.disabled).toBe(true);
+    await act(async () => { sendBtn.click(); });
+    await flush();
+    expect(onSend).not.toHaveBeenCalled();
+
+    await act(async () => { uploadSecond.resolve(makeAttachment('att-b', 'b.png')); });
+    await flush();
+
+    expect(sendBtn.disabled).toBe(false);
+  });
+
+  it('does not restore a failed send draft into another conversation after switching chats (OPEND-6676)', async () => {
+    const sendDeferred = deferred<boolean>();
+    const onSend = vi.fn(() => sendDeferred.promise);
+    let latestAttachments: SuperAgentResourceAttachment[] = [];
+    let switchChat!: () => void;
+
+    function Harness() {
+      const [activeChat, setActiveChat] = useState(() => makeChat('chat-a', 'Chat A'));
+      const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([
+        makeAttachment('att-a', 'secret-a.png'),
+      ]);
+      const [draftSeed] = useState(() => ({ id: 101, text: 'Prompt from Chat A' }));
+      latestAttachments = attachments;
+      switchChat = () => setActiveChat(makeChat('chat-b', 'Chat B'));
+      return (
+        <I18nProvider initialLocale="en">
+          <ConversationStream
+            active
+            chat={activeChat}
+            routedChatId={activeChat.id}
+            draftSeed={draftSeed}
+            loading={false}
+            loadFailed={false}
+            sending={false}
+            sidebarOpen={false}
+            viewerOpen={false}
+            counts={null}
+            attachments={attachments}
+            agents={[{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }]}
+            selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+            permissionMode="auto"
+            onRetryLoad={vi.fn()}
+            onOpenSidebar={vi.fn()}
+            onToggleViewer={vi.fn()}
+            onRenameChat={vi.fn()}
+            onChangeSelection={vi.fn()}
+            onChangePermissionMode={vi.fn()}
+            onSend={onSend}
+            onStop={vi.fn()}
+            onApprove={vi.fn()}
+            onAttachmentsChange={setAttachments}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onOpenFilePath={vi.fn()}
+            onOpenWebUrl={vi.fn()}
+            onCopyText={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+            onError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    act(() => { root!.render(<Harness />); });
+    await flush();
+
+    const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => { sendBtn.click(); });
+    await flush();
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    await act(async () => { switchChat(); });
+    await flush();
+    expect(latestAttachments).toEqual([]);
+
+    // Original send fails after switching to Chat B: must NOT restore Chat A draft or attachments into Chat B.
+    await act(async () => { sendDeferred.resolve(false); });
+    await flush();
+
+    expect(latestAttachments).toEqual([]);
+    expect(container!.querySelector<HTMLElement>('[contenteditable="true"]')?.textContent?.trim() ?? '').toBe('');
+  });
+
+  it('retains already-uploaded attachments from the live composer batch when a later file fails (OPEND-6676)', async () => {
+    uploadSuperAgentFile
+      .mockResolvedValueOnce(makeAttachment('att-ok', 'first.png'))
+      .mockRejectedValueOnce(new Error('Second file too large'));
+    const onNotify = vi.fn();
+    let latestAttachments: SuperAgentResourceAttachment[] = [];
+
+    function Harness() {
+      const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([]);
+      latestAttachments = attachments;
+      return (
+        <I18nProvider initialLocale="en">
+          <ConversationStream
+            active
+            chat={makeChat('chat-partial', 'Partial')}
+            routedChatId="chat-partial"
+            loading={false}
+            loadFailed={false}
+            sending={false}
+            sidebarOpen={false}
+            viewerOpen={false}
+            counts={null}
+            attachments={attachments}
+            agents={[{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }]}
+            selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+            permissionMode="auto"
+            onRetryLoad={vi.fn()}
+            onOpenSidebar={vi.fn()}
+            onToggleViewer={vi.fn()}
+            onRenameChat={vi.fn()}
+            onChangeSelection={vi.fn()}
+            onChangePermissionMode={vi.fn()}
+            onSend={vi.fn(async () => true)}
+            onStop={vi.fn()}
+            onApprove={vi.fn()}
+            onAttachmentsChange={setAttachments}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onOpenFilePath={vi.fn()}
+            onOpenWebUrl={vi.fn()}
+            onCopyText={vi.fn()}
+            onNotify={onNotify}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+            onError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    act(() => { root!.render(<Harness />); });
+    await flush();
+
+    const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    await act(async () => {
+      triggerFileInput(fileInput, [
+        new File([new Uint8Array([1])], 'first.png', { type: 'image/png' }),
+        new File([new Uint8Array([2])], 'second.png', { type: 'image/png' }),
+      ]);
+    });
+    await flush();
+
+    // The successful file stays attached; the failed file is reported instead of discarding the batch.
+    expect(latestAttachments.map(item => item.title)).toEqual(['first.png']);
+    expect(container!.textContent).toContain('first.png');
+    expect(container!.textContent).not.toContain('second.png');
+    expect(onNotify).toHaveBeenCalledTimes(1);
+    expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('second.png'), 'error');
+    expect(container!.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.disabled).toBe(false);
+  });
+
+  it('retains already-uploaded items in ResourcePickerPanel when a later file fails (OPEND-6676)', async () => {
+    uploadSuperAgentFile
+      .mockResolvedValueOnce(makeAttachment('att-ok', 'first.png'))
+      .mockRejectedValueOnce(new Error('Second file too large'));
+    const onAddItems = vi.fn();
+    const onError = vi.fn();
+    const onUploaded = vi.fn();
+
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ResourcePickerPanel
+            open
+            selected={[]}
+            onToggle={vi.fn()}
+            onAddItems={onAddItems}
+            onClear={vi.fn()}
+            onUploaded={onUploaded}
+            onError={onError}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await act(async () => {
+      triggerFileInput(fileInput, [
+        new File([new Uint8Array([1])], 'first.png', { type: 'image/png' }),
+        new File([new Uint8Array([2])], 'second.png', { type: 'image/png' }),
+      ]);
+    });
+    await flush();
+
+    expect(onAddItems).toHaveBeenCalledTimes(1);
+    expect(onAddItems).toHaveBeenCalledWith([expect.objectContaining({ id: 'att-ok', title: 'first.png' })]);
+    expect(onUploaded).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('Second file too large');
+  });
 });

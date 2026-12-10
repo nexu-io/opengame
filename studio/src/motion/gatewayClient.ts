@@ -1,13 +1,16 @@
+import { subscribePrivateSwrIdentity } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
 import { classifyAuthHttpError, notifyAuthRecovery } from './authRecoveryStore';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model, GenerationJob, GenerateInput } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import {
   clearGatewayCacheState,
   getFreshCachedGateway,
   getGatewayCacheGeneration,
+  getGatewayAuthScope,
   peekCachedGateway,
   saveCachedGateway,
   type LoadedGateway,
@@ -24,6 +27,8 @@ export type CloudApiError = Error & {
 
 let inflightModels: Promise<Model[]> | null = null;
 let inflightGateway: Promise<LoadedGateway> | null = null;
+let inflightGatewayScope: ReturnType<typeof getGatewayAuthScope>;
+let inflightGatewayRefresh = false;
 let gatewayListenerRegistered = false;
 let lastCatalogVersion: string | undefined;
 let lastModelsRefreshing = false;
@@ -37,7 +42,7 @@ export function invalidateGatewayCache(): void {
 /** Warms the gateway catalog cache in the background when missing or expired. */
 export function prefetchGateway(): void {
   if (!isClientCacheEnabled()) return;
-  if (getFreshCachedGateway()) return;
+  if (getFreshCachedGateway({ prefetch: true })) return;
   void loadGateway().catch(() => {});
 }
 
@@ -49,6 +54,7 @@ function ensureGatewayInvalidationListener(): void {
   // answers per account on the same URL, so cached guest or previous-user models, defaults and
   // billing must never survive the transition.
   window.addEventListener('motion:account-changed', invalidateGatewayCache);
+  subscribePrivateSwrIdentity(invalidateGatewayCache);
 }
 
 function currentTrackingContext(): string | undefined {
@@ -61,33 +67,43 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { suppressAuthRecovery?: boolean },
+  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
-  if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') invalidateGatewayCache();
+  const upperMethod = method.toUpperCase();
+  const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
+  if (!isRead) invalidateGatewayCache();
   const trackingContext = currentTrackingContext();
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
-  const response = await fetch(apiUrl(path), {
-    method,
-    headers: Object.keys(headers).length ? headers : undefined,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
-  if (catalogVersion) {
-    const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
-    lastCatalogVersion = catalogVersion;
-    if (changed) {
-      invalidateGatewayCache();
-      if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+  const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
+  const executeFetch = async (signal?: AbortSignal) => {
+    const response = await fetch(apiUrl(path), {
+      method,
+      headers: Object.keys(headers).length ? headers : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    });
+    const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
+    if (catalogVersion) {
+      const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
+      lastCatalogVersion = catalogVersion;
+      if (changed) {
+        invalidateGatewayCache();
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+      }
     }
-  }
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await response.json()) as Record<string, unknown>;
-  } catch {
-    // Non-JSON response body.
-  }
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await response.json()) as Record<string, unknown>;
+    } catch {
+      // Non-JSON response body.
+    }
+    return { response, data };
+  };
+  const { response, data } = timeoutMs > 0 || options?.signal
+    ? await runWithRequestTimeout(executeFetch, timeoutMs, options?.signal)
+    : await executeFetch();
   if (!response.ok) {
     const message = typeof data.error === 'string'
       ? data.error
@@ -127,7 +143,9 @@ export async function loadModels(options?: { refresh?: boolean }): Promise<Model
     do {
       const query = new URLSearchParams({ offset: String(offset), limit: '100' });
       if (options?.refresh) query.set('refresh', 'true');
-      const page: { models?: Model[]; nextOffset?: number | null; catalogRefreshing?: boolean } = await gatewayRequest(`models?${query.toString()}`);
+      const page: { models?: Model[]; nextOffset?: number | null; catalogRefreshing?: boolean } = await retryOnTimeout(
+        () => gatewayRequest(`models?${query.toString()}`),
+      );
       if (page.catalogRefreshing) refreshing = true;
       if (Array.isArray(page.models)) models.push(...page.models);
       offset = typeof page.nextOffset === 'number' ? page.nextOffset : null;
@@ -150,20 +168,24 @@ function normalizeStatus(raw: Partial<GatewayStatus> | null | undefined): Gatewa
   };
 }
 
-export async function loadGateway(): Promise<LoadedGateway> {
+export async function loadGateway(options?: { refresh?: boolean }): Promise<LoadedGateway> {
   ensureGatewayInvalidationListener();
   const cached = getFreshCachedGateway();
-  if (cached) return cached;
-  if (inflightGateway) return inflightGateway;
+  if (cached && !options?.refresh) return cached;
+  const scope = getGatewayAuthScope();
+  if (inflightGateway && inflightGatewayScope === scope && (!options?.refresh || inflightGatewayRefresh)) return inflightGateway;
+  if (options?.refresh) invalidateGatewayCache();
   const generation = getGatewayCacheGeneration();
   const cloud = getCachedCloudDisklessMode();
+  const refreshQuery = options?.refresh ? '?refresh=true' : '';
   const statusRequest = () => gatewayRequest<GatewayStatus>('models/capabilities');
   // Cloud API exposes public `models/status` + `models/catalog`, not `models/capabilities`
   // or `capabilities?action=catalog` (which would 401/404 on cloud guests and signed-in users).
   const run = Promise.all([
-    cloud ? gatewayRequest<GatewayStatus>('models/status') : statusRequest(),
-    cloud ? gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog')
-      .then(async catalog => ({ models: catalog.models ?? await loadModels(), mode: catalog.mode }))
+    retryOnTimeout(() => (cloud ? gatewayRequest<GatewayStatus>('models/status' + refreshQuery) : statusRequest())),
+    cloud
+      ? retryOnTimeout(() => gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog' + refreshQuery))
+          .then(async catalog => ({ models: catalog.models ?? await loadModels(), mode: catalog.mode }))
       : loadModels().then(models => ({ models, mode: undefined })),
     cloud
       ? Promise.resolve(undefined)
@@ -174,11 +196,13 @@ export async function loadGateway(): Promise<LoadedGateway> {
     ([status, catalog, capabilities]) => {
       const result: LoadedGateway = { status: normalizeStatus(status), ...catalog, ...(capabilities ? { capabilities } : {}) };
       if (!cloud && lastModelsRefreshing) result.catalogRefreshing = true;
-      else saveCachedGateway(result, generation);
+      else saveCachedGateway(result, generation, scope);
       return result;
     },
   );
   inflightGateway = run;
+  inflightGatewayScope = scope;
+  inflightGatewayRefresh = Boolean(options?.refresh);
   return run.finally(() => {
     if (inflightGateway === run) inflightGateway = null;
   });

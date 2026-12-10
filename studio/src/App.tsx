@@ -73,6 +73,8 @@ import { forgetPreviewHtmlSources } from "./player/lib/previewHtmlSources";
 import { whenTimelineIdle } from "./player/components/timelineMotion";
 import { requestPreviewReload } from "./player/previewReloading";
 import { useStudioHost } from "./motion/StudioHost";
+import { useOptionalWorkspaceChrome } from "./motion/WorkspaceChromeContext";
+import { useI18n } from "./i18n/I18n";
 import { preloadFontLists } from "./components/editor/propertyPanelFont";
 import { saveFailureFeedback } from "./utils/saveFailureFeedback";
 import { getStudioSaveErrorMessage, getStudioSaveStatusCode } from "./utils/studioSaveDiagnostics";
@@ -89,10 +91,20 @@ export interface StudioAppProps {
 
 // fallow-ignore-next-line complexity
 export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, resolvedProjectId }: StudioAppProps = {}) {
+  const { t } = useI18n();
   const mvpEditor = useStudioHost()?.mvpEditor ?? false;
   const AppFrame = useStudioHost()?.AppFrame ?? Fragment;
   const EditorFrame = useStudioHost()?.EditorFrame ?? Fragment;
+  const workspaceChrome = useOptionalWorkspaceChrome();
   const { projectId, resolving, waitingForServer } = useServerConnection(resolvedProjectId);
+  const activeAgentTurn = projectId && workspaceChrome?.workspace.status?.projectId === projectId
+    ? workspaceChrome.workspace.status.activeAgentTurn ?? null
+    : null;
+  const agentBlockedReason = activeAgentTurn
+    ? t('Super Agent is updating this project. Editing is locked until the run finishes.')
+    : null;
+  const effectiveReadOnlyPreview = readOnlyPreview || Boolean(activeAgentTurn);
+  const effectiveReadOnlyPreviewReason = readOnlyPreviewReason ?? agentBlockedReason ?? undefined;
   useEffect(() => {
     if (!resolving && !waitingForServer && projectId) preloadFontLists();
   }, [projectId, resolving, waitingForServer]);
@@ -214,7 +226,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     invalidateGsapCache,
     handleDomZIndexReorderCommitRef,
   });
-  const timelineReady = activeCompPathHydrated && !compositionLoading && !readOnlyPreview
+  const timelineReady = activeCompPathHydrated && !compositionLoading && !effectiveReadOnlyPreview
     && !previewPersistence.domEditSaveQueuePaused && !externalFileChanges.blocked && !renderQueue.isRendering;
   useEffect(() => {
     if (!mvpEditor || !projectId || !timelineReady) return;
@@ -329,7 +341,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     activeCompPath,
     forceReloadSdkSession: sdkHandle.forceReload,
     onToggleRecording: () => handleToggleRecordingRef.current("keyboard"),
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
   });
   const domEditSessionResult = useDomEditSession({
     projectId,
@@ -370,7 +382,8 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     publishSdkSession: sdkHandle.publish,
     forceReloadSdkSession: sdkHandle.forceReload,
     handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
+    onFileConflict: externalFileChanges.reportConflict,
   });
   const domEditSession = useStableHandlers(domEditSessionResult, projectId);
   domEditSelectionBridgeRef.current = domEditSession.domEditSelection;
@@ -453,7 +466,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     previewIframeRef,
     showToast,
     isGestureRecordingRef,
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
   });
   handleToggleRecordingRef.current = handleToggleRecording;
   const gestureOverlay = useGestureTrailOverlay(
@@ -530,14 +543,15 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     domEditSaveQueuePaused: previewPersistence.domEditSaveQueuePaused,
     externalFileConflict: externalFileChanges.blocked?.status === "conflict",
     externalFileBlockedReason:
-      externalFileChanges.blocked?.status === "conflict"
+      agentBlockedReason ??
+      (externalFileChanges.blocked?.status === "conflict"
         ? "an external change to this file is waiting to be resolved"
         : externalFileChanges.blocked?.status === "failed"
           ? saveFailureFeedback(
               getStudioSaveStatusCode(externalFileChanges.blocked.error) ?? null,
               getStudioSaveErrorMessage(externalFileChanges.blocked.error),
             )
-          : null,
+          : null),
     waitForPendingDomEditSaves: previewPersistence.waitForPendingDomEditSaves,
     handlePreviewIframeRef,
     refreshPreviewDocumentVersion,
@@ -643,8 +657,8 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
                   )}
                   <div className="relative flex-1 min-h-0 flex flex-col">
                     <EditorFrame><EditorShell
-                    readOnlyPreview={readOnlyPreview}
-                    readOnlyPreviewReason={readOnlyPreviewReason}
+                    readOnlyPreview={effectiveReadOnlyPreview}
+                    readOnlyPreviewReason={effectiveReadOnlyPreviewReason}
                     panels={panels}
                     timelineToolbar={timelineToolbar}
                     renderClipContent={renderClipContent}

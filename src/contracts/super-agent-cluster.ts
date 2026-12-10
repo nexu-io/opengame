@@ -51,6 +51,11 @@ export interface SuperAgentOwnerCluster {
     timeoutMs?: number,
   ): Promise<SuperAgentControlResult | null>;
   requestStreamSync(chatId: string): Promise<void>;
+  /**
+   * Calls `listener` when this replica's stream subscriptions are live again after a disconnect. Packets
+   * published meanwhile were lost, so subscribers must read what they missed. Returns the unregister function.
+   */
+  onStreamReconnect(listener: () => void): () => void;
   saveQueuedSession(chatId: string, queueId: string, sessionKey: string): Promise<void>;
   readQueuedSession(chatId: string, queueId: string): Promise<string | null>;
   deleteQueuedSession(chatId: string, queueId: string): Promise<void>;

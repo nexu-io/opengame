@@ -65,6 +65,22 @@ describe('historical game delivery revision pinning (SA-09)', () => {
       targetId: 'g-sa09',
       embedUrl: 'https://example.test/play',
     });
+
+    // When artifact.url is on an isolated preview origin or omits ?revision=, fall back to the @<rev> suffix in artifact.id
+    const isolatedOriginCard: SuperAgentArtifact = {
+      id: 'game:g-sa09@4',
+      kind: 'game-project',
+      title: 'Neon Runner R1',
+      projectId: 'g-sa09',
+      url: 'https://preview.opengame.test/motion-api/games/g-sa09/play/index.html?revision=4',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    expect(resolveGameCloudTarget(isolatedOriginCard)).toEqual({
+      targetId: 'g-sa09',
+      filePath: undefined,
+      revision: '4',
+    });
   });
 
   it('sends pinRevision=true when publishGameLink publishes an explicitly pinned historical card', async () => {

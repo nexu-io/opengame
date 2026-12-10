@@ -25,8 +25,9 @@ import { readV2ShareReferral } from './trackingV2';
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
 export type SavedProject = { id: string; title: string; persistedTitle?: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
+export type ActiveAgentTurn = { chatId: string; state: 'running' | 'waiting' };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
-export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; sessionId?: string;
+export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; activeAgentTurn?: ActiveAgentTurn | null; sessionId?: string;
   historyRestoreError?: { requestId: string; message: string } | null };
 export type ProjectCatalog = { activeId: string; projects: SavedProject[]; sessions?: CreativeSession[]; activeSessionId?: string };
 const workspaceStatusPath = '/project/status?view=summary';
@@ -153,6 +154,8 @@ export function useWorkspace(
   const checkingConnection = statusRead.attempt < connectionCheck || catalogRead.attempt < connectionCheck;
   const retryConnection = useCallback(() => setConnectionCheck(value => value + 1), []);
   const refreshWorkspaceCatalog = useRef<((delay: number) => void) | null>(null);
+  const refreshWorkspaceStatus = useRef<((delay: number) => void) | null>(null);
+  const hadActiveAgentTurnRef = useRef(false);
   const knownCatalog = useRef<readonly SavedProject[] | null>(null);
   const acting = useRef(false);
   const pendingSession = useRef<{ key: string; id: string } | null>(null);
@@ -331,11 +334,17 @@ export function useWorkspace(
       }
       setAuthRequired(false);
       setStatus(data);
+      const agentActive = Boolean(data.activeAgentTurn);
+      if (hadActiveAgentTurnRef.current && !agentActive) {
+        refreshWorkspaceCatalog.current?.(0);
+      }
+      hadActiveAgentTurnRef.current = agentActive;
       const exporting = data.exportJob?.state === 'pending' || data.exportJob?.state === 'running';
       // Save notifications and render events handle changes in the active editor.
       // Keep a bounded reconciliation for missed events and non-editor views.
-      return exporting ? activeWorkspaceInterval : 120_000;
+      return exporting || agentActive ? activeWorkspaceInterval : 120_000;
     }, error => setStatusRead({ attempt: connectionCheck, error }));
+    refreshWorkspaceStatus.current = refreshStatus;
 
     // Local writes and server-backed history both update the project save store.
     let savedAt = getStudioSaveSnapshot(effectiveProjectId ?? null).savedAt;
@@ -351,7 +360,9 @@ export function useWorkspace(
       if (event === 'reconnected') {
         refreshStatus(0);
         refreshWorkspaceCatalog.current?.(0);
-      } else if (event === 'render-updated') refreshStatus(activeWorkspaceInterval);
+      } else if (event === 'render-updated' || event === 'history-changed') {
+        refreshStatus(activeWorkspaceInterval);
+      }
     });
     const handleAccountChanged = () => {
       if (isKnownCloudGuest()) return;
@@ -363,12 +374,19 @@ export function useWorkspace(
       refreshStatus(0);
       refreshWorkspaceCatalog.current?.(0);
     };
+    const handleFocus = () => {
+      if (isKnownCloudGuest() || document.hidden || !effectiveProjectId) return;
+      refreshStatus(0);
+    };
     window.addEventListener('motion:account-changed', handleAccountChanged);
+    window.addEventListener('focus', handleFocus);
     return () => {
       controller.abort();
+      refreshWorkspaceStatus.current = null;
       unsubscribeSaves();
       unsubscribeActivity();
       window.removeEventListener('motion:account-changed', handleAccountChanged);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);
 
@@ -507,6 +525,7 @@ export function useWorkspace(
     options?: {
       expectedTitle?: string;
       onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
       suppressConflictError?: boolean;
     },
   ) => {
@@ -521,13 +540,22 @@ export function useWorkspace(
       return true;
     } catch (err) {
       const apiErr = err as MotionApiError;
-      const isTitleConflict = kind === 'projects' && (
+      const isAgentActive = kind === 'projects' && (
+        apiErr.code === 'PROJECT_AGENT_ACTIVE'
+        || apiErr.errorCode === 'PROJECT_AGENT_ACTIVE'
+      );
+      const isTitleConflict = kind === 'projects' && !isAgentActive && (
         apiErr.status === 409
         || apiErr.code === 'PROJECT_NAME_CONFLICT'
         || apiErr.code === 'VERSION_CONFLICT'
         || apiErr.message.startsWith('PROJECT_NAME_CONFLICT')
       );
-      if (isTitleConflict) {
+      if (isAgentActive) {
+        setError('Super Agent is updating this project. Wait for the run to finish before renaming.');
+        options?.onAgentActive?.();
+        refreshWorkspaceStatus.current?.(0);
+        refreshWorkspaceCatalog.current?.(0);
+      } else if (isTitleConflict) {
         const cloudTitle = typeof apiErr.details?.currentTitle === 'string' && apiErr.details.currentTitle.trim()
           ? apiErr.details.currentTitle
           : null;
@@ -549,6 +577,7 @@ export function useWorkspace(
     options?: {
       expectedTitle?: string;
       onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
       suppressConflictError?: boolean;
     },
   ) => renameItem(id, title, 'projects', options), [renameItem]);

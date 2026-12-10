@@ -117,6 +117,7 @@ export function StudioFreeGateCard({
       event.currentTarget.href = campaignPricingUrl(locale, 'opengame_studio_free_gate', clickedId, {
         studioId: effectiveStudioId,
         modality: modality ?? 'all',
+        recommendedPlan: 'plus',
         ...(validGameId ? { gameId: validGameId } : {}),
         persistAuthContext: true,
       });
@@ -143,6 +144,7 @@ export function StudioFreeGateCard({
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',
+            recommendedPlan: 'plus',
             ...(validGameId ? { gameId: validGameId } : {}),
           })}
           {...(cloudCheckout ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}

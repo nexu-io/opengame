@@ -103,6 +103,49 @@ it('persists caller state only when a blocked popup falls back to full-page sign
   expect(assign).toHaveBeenCalledTimes(1);
 });
 
+it('commits the shared loading surface before a normal sign-in redirect and restores the gate on browser Back', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {
+    expect(host.querySelector('.motion-loading[role="status"]')).not.toBeNull();
+    expect(host.querySelector('.om-epm-cta')).toBeNull();
+  });
+  const persist = vi.fn();
+  render(true, { onBeforeAuthRedirect: persist });
+  await clickSignIn();
+  expect(openAuthPopup).not.toHaveBeenCalled();
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(assign).toHaveBeenCalledTimes(1);
+  await act(async () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
+  expect(host.querySelector('.motion-loading')).toBeNull();
+  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+});
+
+it('keeps the saved draft when Escape cancels a pending full-page navigation', async () => {
+  vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const persist = vi.fn();
+  const onClose = vi.fn();
+  render(true, { onBeforeAuthRedirect: persist, onClose });
+  await clickSignIn();
+  expect(persist).toHaveBeenCalledTimes(1);
+  act(() => host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(host.querySelector('.motion-loading')).toBeNull();
+  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+});
+
+it('restores the sign-in gate when the browser rejects a document navigation', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => { throw new Error('Navigation rejected'); });
+  const persist = vi.fn();
+  const onClose = vi.fn();
+  render(true, { onBeforeAuthRedirect: persist, onClose });
+  await clickSignIn();
+  expect(assign).toHaveBeenCalledTimes(1);
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(host.querySelector('.motion-loading')).toBeNull();
+  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+  expect(document.body.textContent).toContain('Sign-in failed. Please try again or choose another sign-in method.');
+});
+
 it('allows retry after disconnect and ignores the abandoned popup timeout', async () => {
   let finishPopup!: (outcome: { kind: 'timeout' }) => void;
   openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {

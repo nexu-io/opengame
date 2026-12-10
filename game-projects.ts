@@ -1858,11 +1858,20 @@ export function gameTrailerComposition(game: Pick<GameCard,'title'|'description'
   const files=[{path:'index.html',content:html},{path:'compositions/title-card.html',content:titleCard},{path:'compositions/end-card.html',content:endCard},{path:'trailer.json',content:JSON.stringify(composition,null,2)}];
   return {composition,html,files};
 }
+/**
+ * Runs trailers outside this process (OPEND-6533). `start` takes a run the trailer store has just begun, with the
+ * folder that holds the game revision to record, and returns once it no longer needs that folder. `advance` moves an
+ * unfinished run on as far as the work it waits for allows, and returns the run as recorded.
+ */
+export type GameTrailerRunner = {
+  start(run: { gameId: string; publicId: string; runId: string; mode: 'default' | 'playable_fail_close'; game: GameCard; gameDir: string; job: StoredGameTrailer }): Promise<void>;
+  advance(gameId: string, job: StoredGameTrailer): Promise<StoredGameTrailer>;
+};
 const activeGameTrailers = new Map<string,{runId:string;promise:Promise<void>}>();
 type StoredTrailer = StoredGameTrailer;
 function trailerOwnerAlive(pid:number|undefined){if(pid===undefined||!Number.isInteger(pid)||pid<=0)return false;try{process.kill(pid,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code==='EPERM';}}
 const trailerRunning = (status:GameTrailerStatus)=>['recording','composing','rendering'].includes(status);
-const publicTrailer = ({runId:_runId,ownerPid:_ownerPid,...job}:StoredTrailer):GameTrailer=>job;
+const publicTrailer = ({runId:_runId,ownerPid:_ownerPid,exportJobId:_exportJobId,claimedAt:_claimedAt,retrying:_retrying,...job}:StoredTrailer):GameTrailer=>job;
 export function trailerTransition(previous:GameTrailerStatus,next:GameTrailerStatus) {
   return next==='failed'&&trailerRunning(previous)||({recording:'composing',composing:'rendering',rendering:'ready'} as Record<string,string>)[previous]===next;
 }
@@ -2214,7 +2223,7 @@ export function validateSelfTestReportInput(raw: unknown): {
 export type ShelfRemixWriter = (input: { requestId: string; title: string; files: ReadonlyMap<string, Buffer> }) => Promise<{ projectId: string; revision: string }>;
 type ShelfFileReader = (projectId: string, path: string, revision?: string) => Promise<Buffer>;
 type ShelfFileList = { revision: string; files: Array<{ path: string; bytes: number }> };
-type ShelfFileLister = (projectId: string) => Promise<ShelfFileList>;
+type ShelfFileLister = (projectId: string, revision?: string) => Promise<ShelfFileList>;
 
 function internalShelfPath(name: string) {
   return /^(?:game\.json|trailer|publish|assets\/playtests)(?:\/|$)/i.test(name) || name.split('/').some(part => part.startsWith('.'));
@@ -2231,7 +2240,20 @@ type ShelfCopySource = ShelfFileList & { projectId: string; title: string };
 /** A game an attempt created, before it is committed: its metadata and the result returned to the caller. */
 type PreparedGame = { stored: StoredGame; result: GameCreated };
 const jsonCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-type GameCreationReceipt = { fingerprint: string; gameId: string; shelfRequestId?: string; copySource?: ShelfCopySource; result?: GameCreated; attemptId?: string };
+type GameCreationReceipt = {
+  fingerprint: string;
+  gameId: string;
+  shelfRequestId?: string;
+  copySource?: ShelfCopySource;
+  result?: GameCreated;
+  attemptId?: string;
+  /** Caller-supplied requestId, brief fingerprint, and original brief for turn-scoped creates (OPEND-6677). */
+  callerRequestId?: string;
+  briefFingerprint?: string;
+  turnBrief?: Omit<GameBrief, 'requestId'>;
+  turnTitle?: string;
+  turnRefShareId?: string;
+};
 type GameLocation = { dir: string; resolvedId: string; source: 'template' | 'mine'; templatePublicationId?: string };
 
 function shelfError(error: unknown): GameError {
@@ -2389,7 +2411,7 @@ async function readGalleryCard(dir: string, id: string, source: 'template' | 'mi
 
 async function galleryCard(metadata: StoredGame, dir: string, id: string, source: 'template' | 'mine', templatePublicationId?: string, verifyShelf?: (stored: StoredGame) => string | undefined | Promise<string | undefined>): Promise<GameCard> {
   const api = runtimeEnv.deploymentMode() === 'cloud' ? '/motion-api' : '/api';
-  const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId);
+  const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId, source === 'mine' ? metadata.updatedAt : undefined);
   const shelfProjectId = await verifyShelf?.(metadata);
   const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, localSelfTestGate: _localSelfTestGate, selfTestVerification: rawSelfTest, visualRevision: _visualRevision, visualVerification: _visualVerification, gameplayScreenshots: rawScreenshots, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
   if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
@@ -2482,6 +2504,11 @@ export class GameProjects {
   setMediaStore(store: GameMediaStore) {
     this.configuredMedia = store;
   }
+  private trailerRunner?: GameTrailerRunner;
+  /** Runs this workspace's trailers outside this process: the cloud records them on worker-render (OPEND-6533). */
+  setTrailerRunner(runner: GameTrailerRunner) {
+    this.trailerRunner = runner;
+  }
   private get trailers(): GameTrailerStore { return this.configuredTrailers ?? this.diskTrailers; }
   private get media(): GameMediaStore { return this.configuredMedia ?? this.diskMedia; }
   /** The desktop's trailer progress: `trailer/job.json` in the trailer folder, owned by a local process. */
@@ -2493,6 +2520,12 @@ export class GameProjects {
     // The workspace lock of `startTrailer` already lets one start through at a time.
     begin: async (gameId, trailer) => { await this.diskTrailers.save(gameId, trailer); return trailer; },
     save: async (gameId, trailer) => saveJson(await safeFile(await this.trailerStorage(gameId), 'trailer/job.json', true), trailer),
+    replace: async (gameId, expected, next) => {
+      const current = await this.diskTrailers.read(gameId);
+      if (current?.runId !== expected.runId || current.updatedAt !== expected.updatedAt || !trailerRunning(current.status)) return false;
+      await this.diskTrailers.save(gameId, next);
+      return true;
+    },
     ownerAlive: async (_gameId, trailer) => trailerOwnerAlive(trailer.ownerPid),
     keepAlive: () => () => {},
     // The trailer folder of a workspace game goes with the game's folder.
@@ -2802,6 +2835,257 @@ export class GameProjects {
     if (release || (this.prismEnvironment && runtimeEnv.deploymentMode() !== 'local')) catalog.templateSource = 'prism';
     return catalog;
   }
+  private async prepareNewGame(
+    id: string,
+    brief: Omit<GameBrief, 'requestId'>,
+    rawPrompt: string,
+    title: string | undefined,
+    createRequest: string | undefined,
+    now: string,
+    key: string | undefined,
+    dir: string,
+    intent: GameCreationReceipt,
+  ): Promise<PreparedGame> {
+    const shelf = this.shelfClient;
+    const game: StoredGame = { ...(createRequest ? { createRequest } : {}), rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
+    if (title) {
+      game.title = title;
+      game.metadataEdited = true;
+    }
+    const { kit, files } = await this.starterFiles(brief);
+    game.kit = kit;
+    if (kit === 'coop-3d') game.controls = 'WASD/arrows or touch joystick; mouse aim/fire; auto-fire without aim; defend the crystal.';
+    if (shelf && intent.shelfRequestId) {
+      const project = await shelf.createProject({ requestId: intent.shelfRequestId, title: game.title, files })
+        .catch(error => { throw shelfError(error); });
+      bindCreatedProject(game, key!, project);
+    } else {
+      for (const file of files) {
+        const target = path.join(dir, file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.body);
+      }
+    }
+    const { reaction: _reaction, favorite: _favorite, ...unsaved } = game;
+    const stored = jsonCopy(unsaved) as StoredGame;
+    return { stored, result: { game: await galleryCard(jsonCopy(stored), dir, id, 'mine', undefined, () => game.shelfProjectId), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) } };
+  }
+  private emitWorkCreated(id: string, rawRefShareId: unknown, now: string) {
+    const bridge = getCloudTrackingBridge(this.root);
+    if (!bridge) return;
+    const refShareId = typeof rawRefShareId === 'string' ? sanitizeV2EntityId(rawRefShareId) : undefined;
+    void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+      workId: id,
+      workType: 'game',
+      studio: 'game',
+      createMode: 'brief',
+      ...(refShareId ? { refShareId } : {}),
+      ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+      caller: bridge.actor.caller ?? 'user',
+      ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+      createdAt: new Date(now),
+    })).catch(() => {});
+  }
+  private async withTurnCreateLock<T>(gameId: string, waitMs: number, work: () => Promise<T>): Promise<T> {
+    const inProgress = () => new GameError(
+      'Another game creation for this turn is already in progress; retry the call.',
+      503,
+      'game_creation_in_progress',
+      false,
+    );
+    let timedOut = false;
+    let acquired = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lockWork = this.games.withDeliveryLock(gameId, async () => {
+      if (timedOut) return undefined as T;
+      acquired = true;
+      if (timer) clearTimeout(timer);
+      return work();
+    });
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (acquired) return;
+        timedOut = true;
+        reject(inProgress());
+      }, waitMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([lockWork, timeout]);
+    } catch (error) {
+      if (timedOut) {
+        // Suppress any late rejection from the background lock wait after returning 503.
+        lockWork.catch(() => {});
+        throw error;
+      }
+      if ((error as { code?: unknown })?.code === 'PROCESS_LOCK_TIMEOUT') throw inProgress();
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  /**
+   * Creates at most one game for a turn scope (`turnKey`), coordinated across replicas via `GameStore` receipts and
+   * `withDeliveryLock` (OPEND-6677). Same `callerRequestId` + same brief replays the original result; same
+   * `callerRequestId` + different brief throws 409; a different `callerRequestId` in the same turn returns the existing
+   * live game with `alreadyExists: true`. The first attempt's brief is persisted in the pending receipt before taking
+   * the delivery lock so that if a failure happens after Shelf creates its project, any takeover renders the same brief
+   * against the same deterministic `shelfRequestId` and keeps metadata and Shelf files consistent.
+   */
+  async createForTurn(
+    raw: GameBrief & { refShareId?: string },
+    requestedTitle: string | undefined,
+    options: { turnKey: string; callerRequestId: string; waitMs?: number },
+  ): Promise<GameCreated & { alreadyExists: boolean }> {
+    const { requestId: _ignored, ...brief } = briefInput(raw);
+    const title = requestedTitle?.trim();
+    if (title && title.length > 200) throw new GameError('Invalid metadata title (1–200 characters)');
+    const { turnKey, callerRequestId } = options;
+    if (!isClientRequestId(turnKey)) throw new GameError('Invalid turnKey');
+    if (typeof callerRequestId !== 'string' || !callerRequestId || callerRequestId.length > 200 || !/^[A-Za-z0-9:._-]+$/.test(callerRequestId)) {
+      throw new GameError('Invalid requestId');
+    }
+    await this.ensureStorage();
+
+    // Dedicated namespace disjoint from `games.create` and `games.remix` receipts and game UUIDs.
+    const id = uuidForRequest('og-game-turn-create', turnKey);
+    const key = receiptKey(`og-turn-create:${turnKey}`);
+    const scopeFingerprint = requestDigest(['create-turn', turnKey]);
+    const briefFingerprint = requestDigest(['create', title ? { ...brief, title } : brief]);
+    const shelf = this.shelfClient;
+    const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
+    const waitMs = Math.max(1, Math.min(30_000, Math.floor(options.waitMs ?? 10_000)));
+    const refShareId = typeof raw.refShareId === 'string' ? raw.refShareId : undefined;
+
+    const classifyCompleted = (completed: GameCreationReceipt) => {
+      if (completed.callerRequestId === callerRequestId) {
+        if (completed.briefFingerprint !== briefFingerprint) {
+          throw new GameError('requestId was already used for a different game', 409);
+        }
+        return { kind: 'replayed' as const, completed };
+      }
+      return { kind: 'existing' as const, completed };
+    };
+    const readCompleted = async (): Promise<GameCreationReceipt | undefined> => {
+      const intent = await this.games.readIntent(key) as GameCreationReceipt | undefined;
+      if (!intent) return undefined;
+      if (intent.fingerprint !== scopeFingerprint) throw new GameError('Turn creation receipt identity mismatch', 409);
+      return this.completedGameReceipt(key, intent);
+    };
+    const validatePendingIntent = (intent: GameCreationReceipt, expectedShelfRequestId: string | undefined) => {
+      if (intent.callerRequestId === callerRequestId && intent.briefFingerprint !== briefFingerprint) {
+        throw new GameError('requestId was already used for a different game', 409);
+      }
+      if (intent.shelfRequestId && !expectedShelfRequestId) {
+        throw new GameError('Shelf is unavailable for the pending game', 503);
+      }
+      if (intent.shelfRequestId !== expectedShelfRequestId) {
+        throw new GameError('Game storage changed since the original request', 409);
+      }
+    };
+
+    const fastCompleted = await readCompleted();
+    let outcome:
+      | { kind: 'created'; created: GameCreated; now: string; refShareId?: string }
+      | { kind: 'adopted'; created: GameCreated; now: string; refShareId?: string }
+      | { kind: 'replayed'; completed: GameCreationReceipt }
+      | { kind: 'existing'; completed: GameCreationReceipt };
+    if (fastCompleted) {
+      outcome = classifyCompleted(fastCompleted);
+    } else {
+      // Install the pending intent outside `withDeliveryLock`'s transaction so it survives a rollback after
+      // Shelf creates its project; any takeover then renders the original brief against the same `shelfRequestId`.
+      const candidate: GameCreationReceipt = {
+        fingerprint: scopeFingerprint,
+        gameId: id,
+        shelfRequestId,
+        callerRequestId,
+        briefFingerprint,
+        turnBrief: brief,
+        ...(title ? { turnTitle: title } : {}),
+        ...(refShareId ? { turnRefShareId: refShareId } : {}),
+      };
+      const durableIntent = await this.installGameIntent(key, candidate);
+      const completedAfterIntent = await this.completedGameReceipt(key, durableIntent);
+      if (completedAfterIntent) {
+        outcome = classifyCompleted(completedAfterIntent);
+      } else {
+        validatePendingIntent(durableIntent, candidate.shelfRequestId);
+        outcome = await this.withTurnCreateLock(id, waitMs, async () => {
+          const existing = await readCompleted();
+          if (existing) return classifyCompleted(existing);
+          const intent = (await this.games.readIntent(key) as GameCreationReceipt | undefined) ?? durableIntent;
+          if (intent.fingerprint !== scopeFingerprint) throw new GameError('Turn creation receipt identity mismatch', 409);
+          const completedInsideLock = await this.completedGameReceipt(key, intent);
+          if (completedInsideLock) return classifyCompleted(completedInsideLock);
+          validatePendingIntent(intent, candidate.shelfRequestId);
+          idPart(intent.gameId);
+          const effectiveBrief = intent.turnBrief ?? brief;
+          const effectiveTitle = intent.turnBrief ? intent.turnTitle : title;
+          const effectiveCallerRequestId = intent.callerRequestId ?? callerRequestId;
+          const effectiveBriefFingerprint = intent.briefFingerprint ?? briefFingerprint;
+          const effectiveRefShareId = intent.turnBrief ? intent.turnRefShareId : refShareId;
+          const now = new Date().toISOString();
+          const rawPrompt = formatGameBriefPrompt(effectiveBrief.prompt, effectiveBrief);
+          const attemptId = randomUUID();
+          const stage = path.join(this.root, '.remix-stage-' + attemptId);
+          await mkdir(stage, { mode: 0o700 });
+          let keepStage = false;
+          try {
+            const { result, stored } = await this.prepareNewGame(
+              id, effectiveBrief, rawPrompt, effectiveTitle, effectiveBriefFingerprint, now, key, stage, intent,
+            );
+            keepStage = true;
+            const winner = await this.games.complete(
+              key,
+              {
+                ...intent,
+                callerRequestId: effectiveCallerRequestId,
+                briefFingerprint: effectiveBriefFingerprint,
+                attemptId,
+                result,
+              },
+              stored,
+              stage,
+            ) as GameCreationReceipt;
+            keepStage = winner.attemptId === attemptId;
+            const created = await this.finishRecordedGame(winner, key);
+            keepStage = false;
+            if (winner.attemptId !== attemptId) return classifyCompleted(winner);
+            if (effectiveCallerRequestId !== callerRequestId) {
+              return { kind: 'adopted' as const, created, now, refShareId: effectiveRefShareId };
+            }
+            return { kind: 'created' as const, created, now, refShareId: effectiveRefShareId };
+          } catch (error) {
+            const winner = await this.completedGameReceipt(key, intent).catch(() => undefined);
+            keepStage = winner?.attemptId === attemptId;
+            if (winner) {
+              await this.finishRecordedGame(winner, key);
+              keepStage = false;
+              return classifyCompleted(winner);
+            }
+            throw error;
+          } finally {
+            if (!keepStage) await rm(stage, { recursive: true, force: true });
+          }
+        });
+      }
+    }
+
+    if (outcome.kind === 'created') {
+      this.emitWorkCreated(id, outcome.refShareId, outcome.now);
+      return { ...outcome.created, alreadyExists: false };
+    }
+    if (outcome.kind === 'adopted') {
+      this.emitWorkCreated(id, outcome.refShareId, outcome.now);
+      const live = await this.get(outcome.created.game.id);
+      return { game: live, agentInstruction: outcome.created.agentInstruction, alreadyExists: true };
+    }
+    const settled = await this.finishRecordedGame(outcome.completed, key);
+    if (outcome.kind === 'replayed') return { ...settled, alreadyExists: false };
+    const live = await this.get(outcome.completed.gameId);
+    return { game: live, agentInstruction: settled.agentInstruction, alreadyExists: true };
+  }
   async create(raw: GameBrief & { refShareId?: string }, requestedTitle?: string): Promise<GameCreated> { return this.mutate(async () => {
     const { requestId, ...brief } = briefInput(raw), now = new Date().toISOString();
     const title = requestedTitle?.trim();
@@ -2823,46 +3107,10 @@ export class GameProjects {
       if (previous.createRequest !== createRequest) throw new GameError('This request ID was already used for a different game', 409);
       return { game: await this.get(id), agentInstruction: instruction(previous, { ...brief, prompt: rawPrompt }) };
     }
-    const game: StoredGame = { ...(createRequest ? { createRequest } : {}), rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
     const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
-    if (title) {
-      game.title = title;
-      game.metadataEdited = true;
-    }
-    const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, async (dir, intent) => {
-      const { kit, files } = await this.starterFiles(brief);
-      game.kit = kit;
-      if (kit === 'coop-3d') game.controls = 'WASD/arrows or touch joystick; mouse aim/fire; auto-fire without aim; defend the crystal.';
-      if (shelf && intent.shelfRequestId) {
-        const project = await shelf.createProject({ requestId: intent.shelfRequestId, title: game.title, files })
-          .catch(error => { throw shelfError(error); });
-        bindCreatedProject(game, key!, project);
-      } else {
-        for (const file of files) {
-          const target = path.join(dir, file.path);
-          await mkdir(path.dirname(target), { recursive: true });
-          await writeFile(target, file.body);
-        }
-      }
-      const { reaction: _reaction, favorite: _favorite, ...unsaved } = game;
-      const stored = jsonCopy(unsaved) as StoredGame;
-      return { stored, result: { game: await galleryCard(jsonCopy(stored), dir, id, 'mine', undefined, () => game.shelfProjectId), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) } };
-    });
-    const bridge = getCloudTrackingBridge(this.root);
-    if (bridge) {
-      const refShareId = typeof raw.refShareId === 'string' ? sanitizeV2EntityId(raw.refShareId) : undefined;
-      void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
-        workId: id,
-        workType: 'game',
-        studio: 'game',
-        createMode: 'brief',
-        ...(refShareId ? { refShareId } : {}),
-        ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
-        caller: bridge.actor.caller ?? 'user',
-        ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
-        createdAt: new Date(now),
-      })).catch(() => {});
-    }
+    const committed = await this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, (dir, intent) =>
+      this.prepareNewGame(id, brief, rawPrompt, title, createRequest, now, key, dir, intent));
+    this.emitWorkCreated(id, raw.refShareId, now);
     return committed;
   }); }
   /**
@@ -4016,11 +4264,11 @@ export class GameProjects {
       ...(assetManifest ? { assetManifest } : {}),
     };
   }
-  async files(id: string) {
+  async files(id: string, revision?: string) {
     const location = await this.locateCard(id);
     const dir = location.source === 'template' && !location.templatePublicationId ? await this.hosted.directory(location.resolvedId, location.dir) : location.dir;
     const projectId = location.source === 'mine' ? await this.getShelfBinding(location.resolvedId) : undefined;
-    return projectId ? (await this.listShelfFiles(projectId)).files : inventory(dir);
+    return projectId ? (await this.listShelfFiles(projectId, revision)).files : inventory(dir);
   }
   async getRemixState(id: string): Promise<GameCard> {
     const card = await this.cardWithViewer(await this.locateCard(id, true));
@@ -4059,12 +4307,13 @@ export class GameProjects {
     if (!this.shelfClient) throw new GameError('Shelf tuning is unavailable', 503);
     return shelfGameTuning(this, this.shelfClient, projectId, revision);
   }
-  private async listShelfFiles(projectId: string): Promise<ShelfFileList> {
+  private async listShelfFiles(projectId: string, revision?: string): Promise<ShelfFileList> {
     const shelf = this.shelfClient;
     const list = this.shelfFileLister ?? (shelf && shelfRemixFileList(shelf));
     if (!list) throw new GameError('Shelf file listing is unavailable', 503);
-    const snapshot = await list(projectId).catch(error => { throw shelfError(error); });
+    const snapshot = await list(projectId, revision).catch(error => { throw shelfError(error); });
     if (!snapshot || typeof snapshot.revision !== 'string' || !snapshot.revision.trim() || !Array.isArray(snapshot.files)) throw new GameError('Invalid Shelf file listing', 502);
+    if (revision && snapshot.revision !== revision) throw new GameError('Requested game revision was not found', 404);
     if (snapshot.files.length > maxGameFiles) throw new GameError('Too many game files', 413);
     const files: ShelfFileList['files'] = [], names = new Set<string>();
     for (const item of snapshot.files) {
@@ -4092,8 +4341,8 @@ export class GameProjects {
     if (!Buffer.isBuffer(data)) throw new GameError('Invalid Shelf file response', 502);
     return data;
   }
-  private async shelfArchiveEntries(projectId: string, maxBytes: number, mode?: GamePublishBundleMode, selected?: ShelfFileList) {
-    const snapshot = selected ?? await this.listShelfFiles(projectId);
+  private async shelfArchiveEntries(projectId: string, maxBytes: number, mode?: GamePublishBundleMode, selected?: ShelfFileList, revision?: string) {
+    const snapshot = selected ?? await this.listShelfFiles(projectId, revision);
     const files = snapshot.files.filter(item => exportableGamePath(item.path));
     const originalBytes = files.reduce((sum, item) => sum + item.bytes, 0);
     if (originalBytes > maxBytes) throw gameExportTooLarge(maxBytes);
@@ -4197,7 +4446,7 @@ export class GameProjects {
           ? 'needs-compliance'
           : 'clean';
       const relevantChecks = status === 'template-risk' ? templateFails : storeFails;
-      const reasons = [...new Set(relevantChecks.flatMap(c => c.findings.map(f => f.rule)))].slice(0, 4);
+      const reasons = [...new Set(relevantChecks.flatMap(c => c.findings.map(f => f.rule)))];
       const summary: GameComplianceAuditSummary = {
         status,
         passed: status === 'clean',
@@ -4269,7 +4518,7 @@ export class GameProjects {
       ...(options.includeMarkdown !== false ? { markdownReport: renderAuditMarkdown(report) } : {}),
     };
   }
-  async exportZip(id: string, options: { maxBytes?: number; bundle?: GamePublishBundleMode } = {}): Promise<{ filename: string; data: Buffer }> {
+  async exportZip(id: string, options: { maxBytes?: number; bundle?: GamePublishBundleMode; revision?: string } = {}): Promise<{ filename: string; data: Buffer }> {
     const offlineServeScript = `import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -4333,7 +4582,7 @@ server.listen(port, '127.0.0.1', () => {
     const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
     const maxBytes = options.maxBytes ?? maxGameExportBytes;
     const entries = projectId
-      ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle)
+      ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle, undefined, options.revision)
       : await this.localArchiveEntries(id, dir, maxBytes, { bundleMode: options.bundle });
     const existing = new Set(entries.map(e => e.name.split('/')[0].toLowerCase()));
     for (const [name, content] of [
@@ -4353,7 +4602,7 @@ server.listen(port, '127.0.0.1', () => {
   }
   async exportChannel(
     id: string,
-    rawOptions: Partial<Omit<ChannelExportOptions, 'slug'>> & { format?: GameChannelExportFormat; outputPath?: string } = {},
+    rawOptions: Partial<Omit<ChannelExportOptions, 'slug'>> & { format?: GameChannelExportFormat; outputPath?: string; revision?: string } = {},
   ): Promise<ChannelExportPackage & { id: string; outputPath: string }> {
     const format: GameChannelExportFormat = rawOptions.format ?? 'playable';
     if (!(GAME_CHANNEL_EXPORT_FORMATS as readonly string[]).includes(format)) {
@@ -4387,7 +4636,7 @@ server.listen(port, '127.0.0.1', () => {
     const slug = game.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || game.id;
     let pkg: ChannelExportPackage;
     if (format === 'zip') {
-      const archive = await this.exportZip(id);
+      const archive = await this.exportZip(id, rawOptions.revision ? { revision: rawOptions.revision } : undefined);
       pkg = { format, fileName: archive.filename, mimeType: 'application/zip', data: archive.data, bytes: archive.data.length, passed: true, checks: [] };
     } else {
       let staged: Array<{ path: string; data: Buffer }> = [];
@@ -4396,7 +4645,7 @@ server.listen(port, '127.0.0.1', () => {
       // Playgama accepts its own (larger) archive budget; other channels keep the 64 MiB cap.
       const stagingMaxBytes = format === 'playgama' ? PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024 : maxGameExportBytes;
       const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
-      const selected = projectId ? await this.listShelfFiles(projectId) : undefined;
+      const selected = projectId ? await this.listShelfFiles(projectId, rawOptions.revision) : undefined;
       const inventoryFiles = format === 'openpaas' ? selected?.files ?? await inventory(dir) : undefined;
       if (inventoryFiles?.some(item => item.path === 'openpaas-minigame/main.js')) {
         openpaasPortFiles = [];
@@ -5347,7 +5596,9 @@ server.listen(port, '127.0.0.1', () => {
     const {resolvedId,root}=await this.trailerLocation(id);
     let job=await this.trailers.read(resolvedId);
     if(!job)return null;
-    if(trailerRunning(job.status)&&activeGameTrailers.get(root)?.runId!==job.runId&&!(await this.trailers.ownerAlive(resolvedId,job))){
+    // A run another process works on is moved on by asking about the work it waits for.
+    if(trailerRunning(job.status)&&this.trailerRunner)job=await this.trailerRunner.advance(resolvedId,job);
+    else if(trailerRunning(job.status)&&activeGameTrailers.get(root)?.runId!==job.runId&&!(await this.trailers.ownerAlive(resolvedId,job))){
       job={...job,status:'failed',error:'Trailer interrupted by a service restart. Start again; existing clips were preserved.',updatedAt:new Date().toISOString()};
       await this.trailers.save(resolvedId,job);
     }
@@ -5390,6 +5641,16 @@ server.listen(port, '127.0.0.1', () => {
     const runId=randomUUID(),job:StoredTrailer={runId,ownerPid:process.pid,status:'recording',progress:0,clips:[],updatedAt:new Date().toISOString()};
     const current=await this.trailers.begin(resolvedId,job);
     if(current.runId!==runId)return publicTrailer(current);
+    if(this.trailerRunner){
+      try{
+        await this.trailerRunner.start({gameId:resolvedId,publicId:id,runId,mode,game,gameDir:copy?.dir??(await this.locate(id)).dir,job});
+      }catch(error){
+        const failed:StoredTrailer={...job,status:'failed',error:('Recording failed: '+(error instanceof Error?error.message:String(error))).slice(0,2000),updatedAt:new Date().toISOString()};
+        await this.trailers.save(resolvedId,failed);
+        return publicTrailer(failed);
+      }
+      return publicTrailer((await this.trailers.read(resolvedId))??job);
+    }
     const stopKeepingAlive=this.trailers.keepAlive(resolvedId,runId);
     const promise=Promise.resolve().then(async()=>{
       try{
@@ -5437,18 +5698,29 @@ server.listen(port, '127.0.0.1', () => {
     const located=await this.locate(game.id);
     // A copied revision brings its own metadata, so the cover path and file come from the same revision.
     const stored:StoredGame=options.gameDir?JSON.parse(await readFile(path.join(options.gameDir,'game.json'),'utf8')):await this.gameMetadata(located);
-    let coverSource:string,coverPath:string;
-    if(stored.cover&&!/^(?:[a-z]+:|\/)/i.test(stored.cover)){
-      coverSource=await safeFile(options.gameDir??located.dir,stored.cover);coverPath='assets/cover'+path.extname(stored.cover).toLowerCase();
-    }else{
-      coverSource=await safeFile(root,'trailer/poster.png',true);coverPath='assets/cover.png';
-      const {ffmpeg}=verificationBinaries();const poster=await execute(ffmpeg,['-y','-ss','0.5','-i',await safeFile(root,clips[0]),'-frames:v','1',coverSource],root,30000);
-      if(poster.code)throw new GameError('Could not create a local gameplay poster: '+poster.stderr.slice(-500));
-    }
+    const {file:coverSource,path:coverPath}=await this.trailerCover(root,options.gameDir??located.dir,stored,clips[0]);
     await project.importAsset((await project.get()).revision,coverSource,coverPath);
     const {files}=gameTrailerComposition(game,media,coverPath,{withAudio:options.withAudio,mode:options.mode});
     await project.writeFiles((await project.get()).revision,files);
     return projectId;
+  }
+  /** The trailer's cover: the game's own cover image, or a frame of the first clip, and its path in the trailer project. */
+  private async trailerCover(root:string,gameDir:string,stored:StoredGame,firstClip:string):Promise<{file:string;path:string}> {
+    if(stored.cover&&!/^(?:[a-z]+:|\/)/i.test(stored.cover))return {file:await safeFile(gameDir,stored.cover),path:'assets/cover'+path.extname(stored.cover).toLowerCase()};
+    const file=await safeFile(root,'trailer/poster.png',true);
+    const {ffmpeg}=verificationBinaries();const poster=await execute(ffmpeg,['-y','-ss','0.5','-i',await safeFile(root,firstClip),'-frames:v','1',file],root,30000);
+    if(poster.code)throw new GameError('Could not create a local gameplay poster: '+poster.stderr.slice(-500));
+    return {file,path:'assets/cover.png'};
+  }
+  /**
+   * Records a trailer's gameplay clips and picks its cover, and composes and renders nothing (OPEND-6533): the cloud
+   * records on worker-render and leaves the rest to the api. Clips are relative to `root`; the cover file is absolute.
+   */
+  async recordTrailerClips(id:string,runId:string,mode:'default'|'playable_fail_close'='default'):Promise<{root:string;clips:string[];hasAudio:boolean;cover:{file:string;path:string}}> {
+    const {root}=await this.trailerLocation(id,true);
+    const recorded=await this.recordTrailer(id,root,runId,async()=>{},{mode});
+    const located=await this.locate(id);
+    return {root,...recorded,cover:await this.trailerCover(root,located.dir,await this.gameMetadata(located),recorded.clips[0])};
   }
   protected async renderTrailer(projectId:string,options:{withAudio?:boolean}={}):Promise<string> {
     // Preflight existing files so exportExpectation's ensureRuntime(false) cannot install dependencies.
@@ -6614,7 +6886,7 @@ server.listen(port, '127.0.0.1', () => {
     return game.shelfProjectId;
   }
 
-  async staticFile(id: string, relative: string, pin?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
+  async staticFile(id: string, relative: string, pin?: string, revision?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
     if (relative.toLowerCase() === 'game.json' || relative.toLowerCase()==='trailer/job.json' || isPublishRecord(relative)) throw new GameError('Private game metadata', 404);
     cleanGamePath(relative);
     if (pin !== undefined) return this.withPublication(id, pin, async dir => {
@@ -6628,7 +6900,7 @@ server.listen(port, '127.0.0.1', () => {
     if (card.source === 'mine' && !relative.startsWith('trailer/') && !/^assets\/playtests\/[^/]+\.png$/i.test(relative)) {
       const projectId = await this.getShelfBinding(card.resolvedId);
       if (projectId) {
-        const data = await this.readShelfFile(projectId, relative);
+        const data = await this.readShelfFile(projectId, relative, revision);
         return { data, mime: mime[path.extname(relative).toLowerCase()] ?? 'application/octet-stream' };
       }
     }
@@ -7143,13 +7415,26 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         return json(200, result.state);
       }
     }
+    const parseOptionalRevision = (): string | undefined => {
+      const raw = url.searchParams.get('revision')?.trim() || undefined;
+      if (!raw) return undefined;
+      if (raw.length > 128 || /[\x00-\x1f\x7f\s]/.test(raw)) {
+        throw new GameError('Invalid revision parameter', 400);
+      }
+      return raw;
+    };
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
-    if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: await service.files(id) });
+    if (action === 'files' && !rest.length && req.method==='GET') {
+      const rawRevision = parseOptionalRevision();
+      return json(200, { files: await service.files(id, rawRevision) });
+    }
     if (action === 'export' && !rest.length && req.method === 'GET') {
+      const rawRevision = parseOptionalRevision();
       const format = url.searchParams.get('format') as GameChannelExportFormat | null;
       if (format && format !== 'zip') {
         const exported = await service.exportChannel(id, {
           format,
+          revision: rawRevision,
           network: url.searchParams.get('network') ?? undefined,
           ios: url.searchParams.get('ios') ?? undefined,
           android: url.searchParams.get('android') ?? undefined,
@@ -7180,6 +7465,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const maxExportBytes = target === 'playgama' ? PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024 : maxGameExportBytes;
       const archive = await service.exportZip(id, {
         maxBytes: maxExportBytes,
+        ...(rawRevision ? { revision: rawRevision } : {}),
         ...(rawBundle === 'es2017' ? { bundle: 'es2017' as const } : {}),
       });
       res.writeHead(200, {
@@ -7195,11 +7481,34 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'play' && req.method === 'GET') {
       const versioned = rest[0] === '.publication';
       const pin = versioned ? rest[1] : selectedPin;
-      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) throw new GameError('Invalid templatePublicationId');
       const relative = (versioned ? rest.slice(2) : rest).join('/') || 'index.html';
       const entry = relative === 'index.html';
-      const card = options.isolatedPreview || entry ? await service.get(id, pin) : undefined;
-      if (options.isolatedPreview && !canUseIsolatedPreview(card!)) return json(404, { error: 'Game preview unavailable' });
+      const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
+      const writeStudioStartupFailure = (error: unknown) => {
+        console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);
+        const status = error instanceof GameError ? error.status : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 404 : 503;
+        res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts" });
+        res.end(`<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`);
+        return true;
+      };
+      // Validate the publication only after the Studio entry is known so `index.html?gameStartup=1`
+      // failures stay inside the sandboxed startup shell instead of surfacing raw JSON in the iframe.
+      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) {
+        const invalidPublication = new GameError('Invalid templatePublicationId');
+        if (studioEntry) return writeStudioStartupFailure(invalidPublication);
+        throw invalidPublication;
+      }
+      let card;
+      try {
+        card = options.isolatedPreview || entry ? await service.get(id, pin) : undefined;
+      } catch (error) {
+        if (studioEntry) return writeStudioStartupFailure(error);
+        throw error;
+      }
+      if (options.isolatedPreview && !canUseIsolatedPreview(card!)) {
+        if (studioEntry) return writeStudioStartupFailure(new GameError('Game preview unavailable', 404));
+        return json(404, { error: 'Game preview unavailable' });
+      }
       if (entry && req.headers?.['sec-fetch-dest'] === 'document' && options.localPreviewUrl && canUseIsolatedPreview(card!)) {
         const target = new URL(url);
         if (pin) target.searchParams.set('templatePublicationId', pin);
@@ -7218,17 +7527,14 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         const target=new URL(url);target.searchParams.set('room',randomUUID().replaceAll('-','').slice(0,8));
         res.writeHead(302,{'Location':target.pathname+target.search,'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});res.end();return true;
       }
-      const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
       let file;
       try {
-        file = await service.staticFile(id,relative,pin);
+        // Keep revision parsing inside the guard: an invalid `revision` is a request failure too, so a
+        // Studio startup iframe receives the sandboxed failure shell instead of raw JSON.
+        file = await service.staticFile(id, relative, pin, parseOptionalRevision());
       } catch (error) {
         if (!studioEntry) throw error;
-        console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);
-        const status = error instanceof GameError ? error.status : (error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 503;
-        res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts" });
-        res.end(`<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`);
-        return true;
+        return writeStudioStartupFailure(error);
       }
       if (studioEntry && file.data.includes('id="GameCanvas"') && file.data.includes('cocos-js')) {
         file.data = injectCocosStartupHtml(file.data);

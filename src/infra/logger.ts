@@ -64,12 +64,15 @@ export interface Logger {
 export interface CreateLoggerOptions {
   level?: LogLevel;
   bindings?: Record<string, unknown>;
+  /** Optional dynamic context provider (e.g. AsyncLocalStorage trace/session IDs). Additive only; never overrides explicit bindings or fields. */
+  contextProvider?: () => Record<string, unknown> | undefined;
   sink?: (level: LogLevel, line: string) => void;
 }
 
 export function createLogger(options: CreateLoggerOptions = {}): Logger {
   const minLevel = options.level ?? 'info';
   const baseBindings = options.bindings ?? {};
+  const contextProvider = options.contextProvider;
   const sink =
     options.sink ??
     ((level: LogLevel, line: string) => {
@@ -82,9 +85,18 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 
   const emit = (level: LogLevel, msg: string, fields?: Record<string, unknown>) => {
     if (LEVEL_RANK[level] < LEVEL_RANK[minLevel]) return;
+    let dynamicContext: Record<string, unknown> | undefined;
+    if (contextProvider) {
+      try {
+        dynamicContext = contextProvider();
+      } catch {
+        dynamicContext = undefined;
+      }
+    }
     const record = redactValue({
       ts: new Date().toISOString(),
       level,
+      ...(dynamicContext ?? {}),
       ...baseBindings,
       ...(fields ?? {}),
       msg,
@@ -101,6 +113,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
       createLogger({
         level: minLevel,
         bindings: { ...baseBindings, ...bindings },
+        contextProvider,
         sink,
       }),
   };

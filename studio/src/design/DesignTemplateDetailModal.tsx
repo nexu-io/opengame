@@ -8,11 +8,11 @@ import {
   type DesignTemplateSummary, type DesignViewportId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
-import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from '../motion/icons';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import './design.css';
 
 /**
@@ -48,19 +48,14 @@ export function DesignTemplateDetailModal({
   useEffect(() => {
     if (!template) return;
     setViewportId(template.scenario === 'mobile-app' ? 'mobile' : 'desktop');
-    const templateId = sanitizeV2EntityId(template.id);
-    trackV2ElementViewed(
-      {
-        page: 'studio',
-        scene: 'design',
-        area: 'template_detail',
-        element: 'detail',
-        ...(templateId ? { template_id: templateId } : {}),
-        position: index + 1,
-      },
-      { studio: 'design', workType: 'design', viewKey: templateId },
-    );
-  }, [template?.id, index]);
+    const workId = sanitizeV2EntityId(template.id);
+    trackV2ElementViewed({
+      page: 'template_detail',
+      area: 'template_detail',
+      element: 'detail',
+      ...(workId ? { work_id: workId } : {}),
+    }, { viewKey: `design_template_detail:${workId ?? template.id}`, studio: 'design' });
+  }, [template?.id]);
 
   useEffect(() => {
     if (!template) return;
@@ -75,32 +70,21 @@ export function DesignTemplateDetailModal({
 
   if (!template) return null;
 
+  const workId = sanitizeV2EntityId(template.id);
+  const trackClick = (element: string, optionValue?: string) => {
+    trackV2ElementClicked({
+      page: 'template_detail',
+      area: 'template_detail',
+      element,
+      ...(workId ? { work_id: workId } : {}),
+      ...(optionValue ? { option_value: sanitizeSnakeEnum(optionValue) ?? 'other' } : {}),
+    }, { studio: 'design' });
+  };
   const scen = findDesignScenario(template.scenario);
   const vp = designViewports.find(v => v.id === viewportId) ?? designViewports[0];
-  const templateId = sanitizeV2EntityId(template.id);
-  const trackDetailClick = (
-    element: 'viewport_toggle' | 'open_external_preview' | 'remix' | 'use_in_chat' | 'recreate_template' | 'close_detail',
-    optionValue?: string,
-  ) => {
-    trackV2ElementClicked(
-      {
-        page: 'studio',
-        scene: 'design',
-        area: 'template_detail',
-        element,
-        ...(templateId ? { template_id: templateId } : {}),
-        ...(optionValue ? { option_value: sanitizeSnakeEnum(optionValue) } : {}),
-      },
-      { studio: 'design', workType: 'design' },
-    );
-  };
-  const closeWithReason = (reason: 'close_button' | 'backdrop') => {
-    trackDetailClick('close_detail', reason);
-    onClose();
-  };
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) closeWithReason('backdrop'); }}>
+    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-design-dialog-backdrop" />
         <Dialog.Popup ref={popupRef} className="om-media-detail-surface om-media-detail-popup om-design-tpl-detail-popup" data-feedback-modal={studioActions || undefined} aria-label={template.title}>
@@ -117,7 +101,7 @@ export function DesignTemplateDetailModal({
                       variant={viewportId === item.id ? 'secondary' : 'ghost'}
                       icon={<RemixIcon name={item.icon} size={13} />}
                       onClick={() => {
-                        if (viewportId !== item.id) trackDetailClick('viewport_toggle', item.id);
+                        trackClick('filter', item.id);
                         setViewportId(item.id);
                       }}
                     >
@@ -129,7 +113,7 @@ export function DesignTemplateDetailModal({
                   aria-label={t('Open preview in new tab')}
                   icon={<RemixIcon name="external-link-line" size={14} />}
                   onClick={() => {
-                    trackDetailClick('open_external_preview');
+                    trackClick('open', 'preview_new_tab');
                     window.open(template.previewUrl, '_blank', 'noopener,noreferrer');
                   }}
                 />
@@ -154,10 +138,10 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => closeWithReason('close_button')} />
+                <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
-                <IconButton aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => onNavigate((index - 1 + total) % total)} />
-                <IconButton aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => onNavigate((index + 1) % total)} />
+                <IconButton aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
+                <IconButton aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
               </div>
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -199,16 +183,10 @@ export function DesignTemplateDetailModal({
                 )}
 
                 {!studioActions && <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--motion-border-subtle)' }}>
-                  <Button type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => {
-                    trackDetailClick('remix');
-                    onRemix(template);
-                  }}>
+                  <Button type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
                     {t('Remix')}
                   </Button>
-                  <Button type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => {
-                    trackDetailClick('use_in_chat');
-                    onUseWithAgent(template);
-                  }}>
+                  <Button type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
                     {t('Use with Agent')}
                   </Button>
                 </div>}
@@ -217,14 +195,8 @@ export function DesignTemplateDetailModal({
                 key={template.id}
                 popupRef={popupRef}
                 remixing={remixing}
-                onRecreate={() => {
-                  trackDetailClick('recreate_template');
-                  return onUseWithAgent(template);
-                }}
-                onRemix={() => {
-                  trackDetailClick('remix');
-                  onRemix(template);
-                }}
+                onRecreate={() => { trackClick('copy_instruction', 'recreate'); return onUseWithAgent(template); }}
+                onRemix={() => { trackClick('remix'); onRemix(template); }}
               />}
             </aside>
           </div>

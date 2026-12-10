@@ -1,0 +1,206 @@
+/**
+ * Shared read-only Design Studio catalogue HTTP handler and preview header/guard helpers.
+ * Used by both the desktop service (`design-projects.ts`) and the Cloud API (`src/entrypoints/api.ts`)
+ * so bundled starter templates, design systems, and skills serve identically without auth or disk writes.
+ */
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { designCatalog } from './design-catalog.ts';
+
+export const DESIGN_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  cjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+  bmp: 'image/bmp',
+  md: 'text/markdown; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  xml: 'application/xml; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  wasm: 'application/wasm',
+  pdf: 'application/pdf',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+export function designMimeFor(filePath: string): string {
+  return DESIGN_MIME_BY_EXT[path.extname(filePath).slice(1).toLowerCase()] ?? 'application/octet-stream';
+}
+
+/** Response headers of a project or template file served for preview: HTML runs sandboxed with an opaque origin. */
+export function designPreviewHeaders(mime: string, cacheControl: string): Record<string, string> {
+  return {
+    // Sandboxed preview frames run without allow-same-origin (origin 'null'), so relative fetches need ACAO.
+    'Access-Control-Allow-Origin': '*',
+    'Content-Type': mime,
+    'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff',
+    ...(mime.startsWith('text/html') ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads' } : {}),
+  };
+}
+
+const THUMB_PERF_SCRIPT = `<style data-om-thumb-style>html:not([data-om-thumb-play="1"]) *,html:not([data-om-thumb-play="1"]) *::before,html:not([data-om-thumb-play="1"]) *::after{animation-play-state:paused!important;transition:none!important;}</style><script data-om-thumb-guard>(function(){try{Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1;},configurable:true});}catch(e){}var nRaf=window.requestAnimationFrame.bind(window),nCaf=window.cancelAnimationFrame.bind(window),nSetInt=window.setInterval.bind(window),nClearInt=window.clearInterval.bind(window);var playing=false,budget=3,q=[],nextId=1,intervals=[],glContexts=[];try{var origGetContext=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type){var ctx=origGetContext.apply(this,arguments);if(ctx&&(type==='webgl'||type==='webgl2'||type==='experimental-webgl')){if(glContexts.indexOf(ctx)===-1)glContexts.push(ctx);}return ctx;};}catch(e){}window.requestAnimationFrame=function(cb){if(playing||budget>0){if(!playing)budget--;return nRaf(cb);}var id=nextId++;if(q.length<64)q.push({id:id,cb:cb});return id;};window.cancelAnimationFrame=function(id){nCaf(id);q=q.filter(function(x){return x.id!==id;});};window.setInterval=function(fn,delay){if(typeof fn!=='function'){var rawId=nSetInt.apply(window,arguments);intervals.push(rawId);return rawId;}var args=Array.prototype.slice.call(arguments,2);var id=nSetInt(function(){if(playing)fn.apply(window,args);},delay);intervals.push(id);return id;};window.clearInterval=function(id){nClearInt(id);var idx=intervals.indexOf(id);if(idx!==-1)intervals.splice(idx,1);};function dispose(){playing=false;q.length=0;while(intervals.length){try{nClearInt(intervals.pop());}catch(e){}}while(glContexts.length){var ctx=glContexts.pop();try{var ext=ctx&&ctx.getExtension&&ctx.getExtension('WEBGL_lose_context');if(ext&&ext.loseContext)ext.loseContext();}catch(e){}}}window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('message',function(e){var d=e.data;if(!d)return;if(d.type==='om:thumb-dispose'){dispose();return;}if(d.type!=='om:thumb-play')return;playing=Boolean(d.play);document.documentElement.setAttribute('data-om-thumb-play',playing?'1':'0');if(playing&&q.length){var batch=q.splice(0,q.length);for(var i=0;i<batch.length;i++)nRaf(batch[i].cb);}});})();</script>`;
+
+const THUMB_READY_SCRIPT = `<script data-om-thumb-ready>window.addEventListener('load',function(){window.parent.postMessage({type:'om:thumb-ready'},'*');},{once:true});</script>`;
+
+/** Scrolls a thumbnail page to where a comment was made once it has laid out, before its frame reports the load. */
+const thumbScrollScript = (y: number) =>
+  `<script data-om-thumb-scroll>window.addEventListener('load',function(){window.scrollTo({top:${y},left:0,behavior:'instant'});},{once:true});</script>`;
+
+/** The vertical scroll a thumbnail asks for with `scrollY`; undefined when absent or not a whole number of pixels. */
+export function thumbScrollY(params: URLSearchParams): number | undefined {
+  const raw = params.get('scrollY');
+  if (raw === null || !/^\d{1,7}$/.test(raw)) return undefined;
+  return Number(raw);
+}
+
+export function injectThumbPerfGuard(buf: Buffer, notifyReady = false, scrollY?: number): Buffer {
+  const html = buf.toString('utf8');
+  const scripts = THUMB_PERF_SCRIPT + (notifyReady ? THUMB_READY_SCRIPT : '') + (scrollY ? thumbScrollScript(scrollY) : '');
+  const injected = /<head\b[^>]*>/i.test(html)
+    ? html.replace(/<head\b[^>]*>/i, m => `${m}\n${scripts}`)
+    : `${scripts}\n${html}`;
+  return Buffer.from(injected, 'utf8');
+}
+
+export type DesignCatalogHttpResult = {
+  status: number;
+  headers: Record<string, string>;
+  body?: Buffer;
+};
+
+export type ServeDesignCatalogOptions = {
+  previewCacheControl?: string;
+  root?: string;
+};
+
+const JSON_HEADERS: Record<string, string> = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+};
+
+const jsonResponse = (status: number, body: unknown): DesignCatalogHttpResult => ({
+  status,
+  headers: { ...JSON_HEADERS },
+  body: Buffer.from(JSON.stringify(body)),
+});
+
+function decodeCatalogSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new URIError('Invalid URL encoding');
+  }
+}
+
+/**
+ * Serves read-only Design Studio catalog endpoints and static template preview assets.
+ * `sub` is the path suffix after `/api/design/` or `/motion-api/design/`. Returns `null` when
+ * `sub` does not match a catalog route.
+ */
+export async function serveDesignCatalog(
+  method: string,
+  sub: string,
+  searchParams: URLSearchParams,
+  options: ServeDesignCatalogOptions = {},
+): Promise<DesignCatalogHttpResult | null> {
+  const catalog = designCatalog(options.root);
+  const previewCacheControl = options.previewCacheControl ?? 'private, max-age=300';
+
+  try {
+    if (sub === 'catalog/scenarios' && method === 'GET') {
+      return jsonResponse(200, { scenarios: catalog.scenarios() });
+    }
+    if (sub === 'catalog/templates' && method === 'GET') {
+      return jsonResponse(200, catalog.templates({
+        scenario: searchParams.get('scenario') ?? undefined,
+        q: searchParams.get('q') ?? undefined,
+        limit: searchParams.has('limit') ? Number(searchParams.get('limit')) : undefined,
+        cursor: searchParams.get('cursor') ?? undefined,
+      }));
+    }
+    const tplPreview = /^catalog\/templates\/([^/]+)\/preview\/(.*)$/.exec(sub);
+    if (tplPreview) {
+      if (method === 'OPTIONS') {
+        return {
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Range',
+            'Cache-Control': 'no-store',
+          },
+        };
+      }
+      if (method === 'GET' || method === 'HEAD') {
+        const id = decodeCatalogSegment(tplPreview[1]);
+        const rel = decodeCatalogSegment(tplPreview[2]);
+        const file = catalog.templateFile(id, rel);
+        if (!file) return jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'Template preview file not found' } });
+        const mime = designMimeFor(file);
+        let data: Buffer = await readFile(file);
+        if (searchParams.get('thumb') === '1' && mime.startsWith('text/html')) {
+          data = injectThumbPerfGuard(data, searchParams.get('thumbReady') === '1');
+        }
+        return {
+          status: 200,
+          headers: designPreviewHeaders(mime, previewCacheControl),
+          ...(method === 'HEAD' ? {} : { body: data }),
+        };
+      }
+    }
+    const tplDetail = /^catalog\/templates\/([^/]+)$/.exec(sub);
+    if (tplDetail && method === 'GET') {
+      const detail = catalog.template(decodeCatalogSegment(tplDetail[1]));
+      return detail
+        ? jsonResponse(200, { template: detail })
+        : jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'Template not found' } });
+    }
+    if (sub === 'catalog/systems' && method === 'GET') {
+      return jsonResponse(200, {
+        systems: catalog.systems({
+          q: searchParams.get('q') ?? undefined,
+          category: searchParams.get('category') ?? undefined,
+        }),
+      });
+    }
+    const sysDetail = /^catalog\/systems\/([^/]+)$/.exec(sub);
+    if (sysDetail && method === 'GET') {
+      const detail = catalog.system(decodeCatalogSegment(sysDetail[1]));
+      return detail
+        ? jsonResponse(200, { system: detail })
+        : jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'Design system not found' } });
+    }
+    if (sub === 'catalog/skills' && method === 'GET') {
+      return jsonResponse(200, {
+        skills: catalog.skills({
+          scenario: searchParams.get('scenario') ?? undefined,
+          q: searchParams.get('q') ?? undefined,
+        }),
+      });
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof URIError) {
+      return jsonResponse(400, { error: { code: 'INVALID_ARGUMENT', message: error.message } });
+    }
+    throw error;
+  }
+}

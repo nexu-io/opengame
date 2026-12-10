@@ -4,7 +4,7 @@ import { isHostedPackageTarget, type SuperAgentChat } from '../../../shared/supe
 import { gatewayRequest } from '../motion/gatewayClient';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { savedPermissionMode } from '../utils/superAgentPreferences';
-import { createSuperAgentChat, deleteSuperAgentChat, startSuperAgentTurn } from './superAgentClient';
+import { createSuperAgentChat } from './superAgentClient';
 
 export type BackgroundSuperAgentTask =
   | { ok: true; chat: SuperAgentChat }
@@ -22,14 +22,12 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
     : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const repair = payload.attachments?.find(item => item.kind === 'game-project' && isHostedPackageTarget(item.publishTarget) && item.publishAction === 'fix');
   if (repair && getCachedCloudDisklessMode()) {
-    const { conversation } = await createSuperAgentChat({ title: payload.title, intent: 'game' });
-    try {
-      const result = await startSuperAgentTurn(conversation.id, { requestId, text: payload.prompt, mode: 'game', attachments: [repair] });
-      return { ok: true, chat: result.conversation ?? conversation };
-    } catch (error) {
-      await deleteSuperAgentChat(conversation.id).catch(() => {});
-      throw error;
-    }
+    const { conversation } = await createSuperAgentChat({
+      title: payload.title,
+      intent: 'game',
+      turn: { requestId, text: payload.prompt, mode: 'game', attachments: [repair] },
+    });
+    return { ok: true, chat: conversation };
   }
   const directory = await gatewayRequest<AgentDirectory>('settings/agents');
   const agents = Array.isArray(directory?.agents) ? directory.agents : [];
@@ -39,23 +37,24 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
   const model = choice?.model?.trim() || 'default';
   const reasoning = choice?.reasoning?.trim() || 'default';
   const permissionMode = savedPermissionMode();
-  const created = await createSuperAgentChat({
+  // The conversation and its first message go in one request: a send that fails keeps no empty conversation.
+  const { conversation } = await createSuperAgentChat({
     engine: agent.id,
     ...(model !== 'default' ? { model } : {}),
     permissionMode,
     ...(payload.title ? { title: payload.title } : {}),
+    turn: {
+      requestId,
+      text: payload.prompt,
+      ...(payload.hiddenInstructions?.trim() ? { hiddenInstructions: payload.hiddenInstructions.trim() } : {}),
+      ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+      ...(payload.mode ? { mode: payload.mode } : {}),
+      engine: agent.id,
+      model,
+      reasoning,
+      permissionMode,
+      attachments: payload.attachments ?? [],
+    },
   });
-  const result = await startSuperAgentTurn(created.conversation.id, {
-    requestId,
-    text: payload.prompt,
-    ...(payload.hiddenInstructions?.trim() ? { hiddenInstructions: payload.hiddenInstructions.trim() } : {}),
-    ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
-    ...(payload.mode ? { mode: payload.mode } : {}),
-    engine: agent.id,
-    model,
-    reasoning,
-    permissionMode,
-    attachments: payload.attachments ?? [],
-  });
-  return { ok: true, chat: result.conversation ?? created.conversation };
+  return { ok: true, chat: conversation };
 }

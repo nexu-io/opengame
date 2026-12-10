@@ -14,6 +14,8 @@ import type { Translate } from '../i18n/manifest';
 import { RemixIcon } from '../icons/RemixIcons';
 import { genreLabels } from '../motion/game/gameCatalog';
 import { fetchWorkspaceResources, uploadSuperAgentFile } from './superAgentClient';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 export type ResourceCategoryTab =
   | 'all'
@@ -198,6 +200,13 @@ export function resourceDisplaySubtitle({ kind, subtitle, scenario, modality, si
   }).join(' · ');
 }
 
+/**
+ * Resource picker panel with its own upload queue.
+ *
+ * Note: the Studio composer does not mount this panel; it uploads through
+ * `ConversationStream.handleFilesUpload`, which also keeps a batch's successful files when a later file fails.
+ * The panel is retained for reuse and keeps the same partial-success retention so a future mount inherits it.
+ */
 export function ResourcePickerPanel({
   open,
   chatId,
@@ -308,19 +317,27 @@ export function ResourcePickerPanel({
     setUploading(true);
     try {
       const added: SuperAgentResourceAttachment[] = [];
+      const failed: string[] = [];
       for (const file of Array.from(files)) {
         if (uploadSessionRef.current !== sessionAtStart) break;
-        const uploaded = await uploadSuperAgentFile(file, undefined, { chatId, signal: controller.signal });
-        if (uploadSessionRef.current !== sessionAtStart) break;
-        added.push(uploaded);
+        try {
+          const uploaded = await uploadSuperAgentFile(file, undefined, { chatId, signal: controller.signal });
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          added.push(uploaded);
+        } catch (error) {
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          failed.push(error instanceof Error && error.message ? error.message : t('Could not upload file'));
+        }
       }
       if (uploadSessionRef.current !== sessionAtStart) return;
-      onAddItems(added);
-      setRetryToken(value => value + 1);
-      onUploaded?.();
-    } catch (error) {
-      if (uploadSessionRef.current !== sessionAtStart) return;
-      onError(error instanceof Error ? error.message : t('Could not upload file'));
+      if (added.length > 0) {
+        onAddItems(added);
+        setRetryToken(value => value + 1);
+        onUploaded?.();
+      }
+      if (failed.length > 0) {
+        onError(failed[0]!);
+      }
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       if (activeUploadIdRef.current === uploadId) {
@@ -385,7 +402,15 @@ export function ResourcePickerPanel({
             role="tab"
             aria-selected={category === tab.id}
             className="om-sa-resource-tab"
-            onClick={() => setCategory(tab.id)}
+            onClick={() => {
+              trackV2ElementClicked({
+                page: 'chat',
+                area: 'modal',
+                element: 'filter',
+                option_value: sanitizeSnakeEnum(tab.id) ?? 'all',
+              }, { studio: 'super_agent' });
+              setCategory(tab.id);
+            }}
           >
             <RemixIcon name={tab.icon} size={13} />
             <span>{t(tab.label)}</span>
@@ -435,7 +460,17 @@ export function ResourcePickerPanel({
                 className="om-sa-resource-row"
                 data-selected={isSelected || undefined}
                 aria-pressed={isSelected}
-                onClick={() => onToggle(item)}
+                onClick={() => {
+                  const workId = sanitizeV2EntityId(item.id);
+                  trackV2ElementClicked({
+                    page: 'chat',
+                    area: 'modal',
+                    element: 'use_template',
+                    ...(workId ? { work_id: workId } : {}),
+                    option_value: sanitizeSnakeEnum(item.kind) ?? 'other',
+                  }, { studio: 'super_agent' });
+                  onToggle(item);
+                }}
               >
                 <div className="om-sa-resource-thumb" aria-hidden="true">
                   <ResourceThumbImage src={thumbUrl} fallback={fallbackThumb} />

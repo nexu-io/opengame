@@ -4,6 +4,7 @@ import {
   type DesktopHandoffPlanTier,
 } from '../../shared/desktop-auth-handoff.ts';
 import {
+  normalizeEffectiveWriteAccess,
   type AmrWorkspaceRole,
   type AuthContext,
   type EffectiveWriteAccess,
@@ -62,7 +63,7 @@ export interface AmrOneTapExchangeRequest {
   readonly challengeId: string;
   readonly idToken: string;
   readonly expectedOrigin: string;
-  readonly surface: 'cloud_web' | 'motion_web';
+  readonly surface: 'motion_web';
   readonly browserBindingHash: string;
   readonly attribution?: AmrOneTapAttribution;
   readonly referralCode?: string;
@@ -202,6 +203,7 @@ export function amrIdentityClientFromAppConfig(
   >,
   cache?: AuthKeyValueCache,
   logger?: Pick<Logger, 'warn'>,
+  fetcher?: typeof fetch,
 ): AmrIdentityClient | undefined {
   const token = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
   if (!token) return undefined;
@@ -212,6 +214,7 @@ export function amrIdentityClientFromAppConfig(
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
     cache,
     logger,
+    ...(fetcher ? { fetcher } : {}),
     cacheTtlSec: config.AMR_IDENTITY_CACHE_TTL_SEC,
   });
 }
@@ -504,10 +507,20 @@ export class AmrIdentityClient {
 
     // Recompute scopes on EVERY request (even on cache hit!):
     // browser sessions get full role scopes; tokens strictly intersect with live AMR role ceiling.
+    // Fail-closed: when AMR reports the workspace is not writable (read_only / unknown),
+    // cap effective scopes to viewer so all write/billing/export/admin scopes are stripped.
+    const effectiveWriteAccess = normalizeEffectiveWriteAccess(ws.effectiveWriteAccess);
+    const isWritable = effectiveWriteAccess === 'writable';
+    const scopeRoleCeiling: WorkspaceRole = isWritable ? mappedRole : 'viewer';
+    const writeAccessBlockedReason = isWritable
+      ? undefined
+      : effectiveWriteAccess === 'read_only'
+        ? ('workspace_read_only' as const)
+        : ('workspace_write_access_unknown' as const);
     const effectiveScopes: PatScope[] =
       localAuth.authMethod === 'session_cookie'
-        ? [...roleAllowedScopes(mappedRole)]
-        : intersectScopesWithRole(localAuth.scopes, mappedRole);
+        ? [...roleAllowedScopes(scopeRoleCeiling)]
+        : intersectScopesWithRole(localAuth.scopes, scopeRoleCeiling);
 
     return {
       ...localAuth,
@@ -521,7 +534,8 @@ export class AmrIdentityClient {
       amrWorkspaceMemberId: ws.workspaceMemberId,
       amrWorkspaceRole: ws.role,
       amrWorkspaceLifecycleState: ws.lifecycleState,
-      effectiveWriteAccess: ws.effectiveWriteAccess,
+      effectiveWriteAccess,
+      ...(writeAccessBlockedReason ? { writeAccessBlockedReason } : {}),
       email: lookup.data.email ?? localAuth.email ?? null,
       displayName: lookup.data.name ?? localAuth.displayName,
       avatarUrl: lookup.data.image ?? localAuth.avatarUrl ?? null,

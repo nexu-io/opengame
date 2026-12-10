@@ -55,7 +55,7 @@ For newly assigned names, use this order:
 
 Supply a BCP 47 language tag, such as `zh-CN` or `en`, when creating the project. For an existing project without a saved language, set it with the guarded project-edit operation before assigning names. Change a saved language only on explicit user instruction; a single-asset exception does not change it. Later conversation or interface language changes do not change the project's naming language or translate existing names.
 
-Keep established brand, product and font spellings. Write added descriptions in the selected language: `Dia 参考视频－原声` in Chinese, `Dia reference – original audio` in English. Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
+Keep established brand, product and font spellings. Write added descriptions in the selected language (for example, `Dia reference – original audio` in English, or the natural equivalent in the target language). Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
 
 ### 3. Write a recognizable name
 
@@ -64,7 +64,7 @@ Keep established brand, product and font spellings. Write added descriptions in 
 - Keep meaningful dates, version numbers, segment ranges and other distinguishing details.
 - For a derived asset, use **source name – segment or transformation**, such as `Founder interview – 00:12–00:20` or `Product photo – transparent background`.
 - For an unnamed font, use its parsed family and distinguishing weight/style, such as `Inter 700` or `EB Garamond Italic`. Do not infer the family from a UUID.
-- If content cannot be identified confidently, use the localized media type and a short sequence, such as `音频 1` or `Audio 1`. Do not infer narration, music or a subject from the extension alone.
+- If content cannot be identified confidently, use the localized media type and a short sequence, such as `Audio 1` (or its equivalent in the target language). Do not infer narration, music or a subject from the extension alone.
 
 ### 4. Save and confirm
 
@@ -87,3 +87,20 @@ Apply this pipeline whenever the same product, person or recurring setting spans
 3. **Verify every first frame as action-ready before I2V**: inspect each prepared still before submitting video generation — confirm subject identity and key details match the anchor, aspect ratio matches the film canvas (omitting `ratio` or using `"adaptive"` where I2V follows the first frame), the subject starts in the **beginning pose** of the requested action rather than an already-finished state, and every moving part has clear space inside the frame.
 4. **Reuse one visual style anchor and plan cut bridges**: carry one concise lighting, color-temperature, lens and texture description across all shots, changing only framing, pose and action per shot. Connect shots intentionally with continuation frames, motion cuts, clean hard cuts or native transitions.
 5. **Cross-check frames side-by-side before delivery**: inspect the anchor still alongside each clip's start, mid and end frames to confirm shape, details, palette and cut continuity before polishing or exporting.
+## Replacing existing shots
+
+Apply this when a template adaptation, recreation, or edit generates media to replace shots that already exist in the source film:
+
+1. **Replace only clearly matching shots**: Check each shot against the user's replacement scope. Shots that only partly fit (for example a product, tag, or packaging close-up showing only hands or sleeves when the request replaces people) stay outside the replacement scope—keep the original shot and update old brand names, logos, or text in place with native cover, crop, or overlay layers, following the spend and authorization rules in [Media Generation](../SKILL.md).
+2. **Derive prompts from the original shot**: Inspect the original shot's frames first and preserve its setting, background, lighting, shot size, camera angle, subject count/placement, action, camera movement, and duration—changing only what the user asked to change. Compare the generated result against the original shot on those dimensions before adopting it.
+
+## Mixed-media recreation boundaries
+
+When a reference video combines motion graphics with live-action footage, product photography, portraits, narration, or music:
+
+- **Faithfully rebuildable**: Native editable typography, UI, charts, logos, captions, and graphic transitions layered above generated or supplied visual plates and aligned sound, preserving the reference's story, framing, holds, and hard cuts.
+- **Approximate replacement only (state plainly, never overclaim)**:
+  - **Identifiable real people and synced lip performance**: Generation routes do not clone a specific real person's likeness or voice, or produce frame-accurate lip-sync. Use a matching-vibe generated performer or user-supplied footage, and disclose when new narration plays over a speaking person whose mouth will not match.
+  - **Unprovided physical product details or complex multi-object physics**: Without supplied or official photos, generated pixels cannot guarantee exact logos, ports, or inscriptions—prefer supplied imagery first or disclose the approximation.
+  - **Narration mixed inseparably with background music**: Do not claim clean vocal removal when stems cannot be split; offer keeping the original mix, muting to build new narration plus music, or waiting for separate audio.
+  - **Predominantly live-action footage with minimal editable structure**: State directly that Motion projects excel at mixed motion graphics, editable overlays/captions, and targeted generated shots rather than regenerating an entire live-action film shot-for-shot.

@@ -28,7 +28,7 @@ import type {
 } from '../../tracking/v2/enums.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
-import type { MediaGenerateJobName, MediaGeneratePayloadMap } from '../contracts/jobs.ts';
+import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
@@ -44,6 +44,8 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
+import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
 import {
   defaultGenerateThumbnailBuffer,
   normalizeSdrPngFileIfApplicable,
@@ -137,7 +139,7 @@ export interface MediaGenerateDeps {
   readonly generateThumbnailBuffer?: (
     filePath: string,
     media: ProbedMediaInfo,
-    options: { width: number },
+    options: { width: number; format?: ThumbnailFormat },
   ) => Promise<Buffer | null>;
   /** Library files in Shelf (OPEND-6234): generated results are committed here and references read from here. */
   readonly library?: LibraryFileStore | null;
@@ -620,6 +622,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       return { skipped: true, jobId };
     }
     claimedJob = claimedRows[0];
+    const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
 
     // Subscribe to Redis cancellation notifications (`om:cancel:{jobId}`).
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
@@ -910,7 +913,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const probeFn = deps.probeMedia ?? defaultProbeGeneratedMedia;
     const thumbFn =
       deps.generateThumbnailBuffer ??
-      ((file: string, media: ProbedMediaInfo, opts: { width: number }) =>
+      ((file: string, media: ProbedMediaInfo, opts: { width: number; format?: ThumbnailFormat }) =>
         defaultGenerateThumbnailBuffer(file, media, opts));
 
     for (const [index, output] of outputs.entries()) {
@@ -925,6 +928,17 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
       if (thumbBuf && thumbBuf.byteLength > 0) {
         await deps.storage.putObject(thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg', thumbBuf.byteLength);
+      }
+      if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
+        const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => null);
+        if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
+          await deps.storage.putObject(
+            thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC),
+            galleryThumbBuf,
+            'image/webp',
+            galleryThumbBuf.byteLength,
+          );
+        }
       }
 
       preparedOutputs.push({ sha256, sizeBytes: bytes.byteLength, bytes, probed });
@@ -1056,6 +1070,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         remoteId,
         libraryAssets,
         ...(pollResult?.metadata ? { providerResult: pollResult.metadata } : {}),
+        // Keep the retry_save request identity so the API can answer a replay of that request
+        // with this saved result instead of a conflict.
+        ...(retrySaveRequestId ? { retrySaveRequestId } : {}),
       };
 
       await tx

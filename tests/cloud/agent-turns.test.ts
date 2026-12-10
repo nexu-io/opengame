@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { StoredPilotGrant } from '../../src/contracts/pilot-turns.ts';
-import { createPgPilotTurnStores, turnHolderValue } from '../../src/services/agent-turns.ts';
+import { createPgPilotTurnStores, findActiveMotionAgentTurn, turnHolderValue } from '../../src/services/agent-turns.ts';
 
 const devConfig = { PILOT_GRANT_ENCRYPTION_KEY: undefined, AUTH_MODE: 'dev', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'test' } as const;
 const keyConfig = { ...devConfig, AUTH_MODE: 'oidc', NODE_ENV: 'production', PILOT_GRANT_ENCRYPTION_KEY: 'k'.repeat(32) } as const;
@@ -131,6 +131,103 @@ test('PostgreSQL turn store: one replica holds a turn, another takes it over onl
       try {
         await pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);
         await pool.query('DELETE FROM users WHERE id = ANY($1)', [[owner.userId, other.userId]]);
+      } finally {
+        await handle.close();
+      }
+    }
+  });
+
+test('PostgreSQL soft lock: findActiveMotionAgentTurn tracks live holds, stale heartbeats, detached grant TTL, terminal states, and first-turn attachments',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const projectId = randomUUID();
+    const { pool } = handle;
+    try {
+      await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const replica = createPgPilotTurnStores(handle.db, keyConfig, { holder: 'replica-soft-lock' }).forOwner(owner);
+
+      // 1. Live hold + running chat referencing motion-project artifact -> locked.
+      await pool.query(
+        'INSERT INTO agent_chats(workspace_id,user_id,chat_id,version,data) VALUES($1,$2,$3,1,$4::jsonb)',
+        [owner.workspaceId, owner.userId, 'chat-artifact', JSON.stringify({
+          state: 'running',
+          artifacts: [{ kind: 'motion-project', projectId }],
+        })],
+      );
+      assert.equal(await replica.hold('chat-artifact'), true);
+      assert.deepEqual(
+        await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId),
+        { chatId: 'chat-artifact', state: 'running' },
+      );
+      assert.equal(await findActiveMotionAgentTurn(handle.db, owner.workspaceId, randomUUID()), null);
+
+      // 2. Stale heartbeat without detached grant -> unlocked.
+      await pool.query(
+        `UPDATE agent_turns SET heartbeat_at = now() - interval '2 minutes' WHERE workspace_id = $1 AND chat_id = 'chat-artifact'`,
+        [owner.workspaceId],
+      );
+      assert.equal(await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId), null);
+
+      // 3. Detached grant within TTL -> locked; past 30m TTL -> unlocked.
+      assert.equal(await replica.hold('chat-artifact'), true);
+      assert.equal(await replica.saveGrant('chat-artifact', storedGrant('grant-lock')), true);
+      await replica.release('chat-artifact');
+      assert.deepEqual(
+        await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId),
+        { chatId: 'chat-artifact', state: 'running' },
+      );
+      await pool.query(
+        `UPDATE agent_turns SET updated_at = now() - interval '35 minutes' WHERE workspace_id = $1 AND chat_id = 'chat-artifact'`,
+        [owner.workspaceId],
+      );
+      assert.equal(await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId), null);
+
+      // 4. Terminal chat state (`idle`) unlocks immediately even while hold is fresh.
+      assert.equal(await replica.hold('chat-artifact'), true);
+      await pool.query(
+        `UPDATE agent_chats SET data = $3::jsonb WHERE workspace_id = $1 AND chat_id = $2`,
+        [owner.workspaceId, 'chat-artifact', JSON.stringify({
+          state: 'idle',
+          artifacts: [{ kind: 'motion-project', projectId }],
+        })],
+      );
+      assert.equal(await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId), null);
+      await replica.removeGrant('chat-artifact', 'grant-lock');
+      await replica.release('chat-artifact');
+
+      // 5. First-turn attachment fallback finds latest user message even after >10 non-user messages.
+      await pool.query(
+        'INSERT INTO agent_chats(workspace_id,user_id,chat_id,version,data) VALUES($1,$2,$3,1,$4::jsonb)',
+        [owner.workspaceId, owner.userId, 'chat-attach', JSON.stringify({ state: 'running', artifacts: [] })],
+      );
+      await pool.query(
+        'INSERT INTO agent_chat_messages(workspace_id,user_id,chat_id,message_id,position,data) VALUES($1,$2,$3,$4,0,$5::jsonb)',
+        [owner.workspaceId, owner.userId, 'chat-attach', 'msg-user', JSON.stringify({
+          role: 'user',
+          attachments: [{ kind: 'motion-project', id: projectId }],
+        })],
+      );
+      for (let i = 1; i <= 12; i += 1) {
+        await pool.query(
+          'INSERT INTO agent_chat_messages(workspace_id,user_id,chat_id,message_id,position,data) VALUES($1,$2,$3,$4,$5,$6::jsonb)',
+          [owner.workspaceId, owner.userId, 'chat-attach', `msg-tool-${i}`, i, JSON.stringify({ role: 'assistant', text: `step ${i}` })],
+        );
+      }
+      assert.equal(await replica.hold('chat-attach'), true);
+      assert.deepEqual(
+        await findActiveMotionAgentTurn(handle.db, owner.workspaceId, projectId),
+        { chatId: 'chat-attach', state: 'running' },
+      );
+    } finally {
+      try {
+        await pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);
+        await pool.query('DELETE FROM users WHERE id = $1', [owner.userId]);
       } finally {
         await handle.close();
       }

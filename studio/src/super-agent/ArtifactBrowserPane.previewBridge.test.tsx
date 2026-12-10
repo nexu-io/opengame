@@ -58,9 +58,10 @@ afterEach(() => {
 });
 
 function renderPane(props: {
+  chatId?: string;
   artifacts: SuperAgentArtifact[];
   activeTabId: string;
-  onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
+  onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean, sourceChatId?: string | null) => void;
 }) {
   const noop = vi.fn();
   return act(async () => {
@@ -68,7 +69,7 @@ function renderPane(props: {
       <I18nProvider initialLocale="en">
         <ArtifactBrowserPane
           active
-          chatId="chat-sc4"
+          chatId={props.chatId ?? 'chat-sc4'}
           artifacts={props.artifacts}
           openTabIds={props.artifacts.map(item => item.id)}
           activeTabId={props.activeTabId}
@@ -340,10 +341,11 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
       .toHaveLength(previewUrlCallsAfterReturn + 1);
   });
 
-  it('redacts tokens across picked annotations, canvas screenshots, and preview-snapshot fallback cleanPath with revision metadata', async () => {
+  it.each(['uploaded', 'timed out'] as const)('attaches sanitized preview metadata when the annotation screenshot upload %s', async uploadResult => {
     const gameA = makeGameArtifact('artifact-game-a', 'proj-game-a', 'Game Alpha', 'rev-a9');
     const onAttach = vi.fn();
     const snapshotBodies: Array<{ path?: string }> = [];
+    let annotationUploadSignal: AbortSignal | null | undefined;
 
     vi.stubGlobal(
       'fetch',
@@ -365,6 +367,10 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
           });
         }
         if (url.includes('/annotations') && init?.method === 'POST') {
+          if (uploadResult === 'timed out' && !annotationUploadSignal) {
+            annotationUploadSignal = init.signal;
+            return new Promise<Response>(() => {});
+          }
           return new Response(
             JSON.stringify({
               id: 'shot-sc4',
@@ -461,20 +467,42 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
       noteInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
     const attachBtn = container.querySelector<HTMLButtonElement>('.om-sa-annot-attach-btn')!;
-    await act(async () => attachBtn.click());
+    const sendImmediately = uploadResult === 'timed out';
+    if (sendImmediately) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => noteInput.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', ctrlKey: true, bubbles: true,
+      })));
+    } else {
+      await act(async () => attachBtn.click());
+    }
     await flush(6);
+    if (uploadResult === 'timed out') {
+      expect(attachBtn.disabled).toBe(true);
+      expect(attachBtn.getAttribute('aria-busy')).toBe('true');
+      expect(attachBtn.textContent).toBe('Sending…');
+      expect(annotationUploadSignal?.aborted).toBe(false);
+      expect(onAttach).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(9_000));
+      expect(annotationUploadSignal?.aborted).toBe(true);
+      vi.useRealTimers();
+    }
 
     expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(onAttach.mock.calls[0]![1]).toBe(sendImmediately);
     const pickAttachment = onAttach.mock.calls[0]![0] as SuperAgentResourceAttachment;
     expect(pickAttachment.annotation).toMatchObject({
       mode: 'select',
+      comment: 'Make start button brighter',
       artifactId: 'artifact-game-a',
       artifactKind: 'game-project',
       projectId: 'proj-game-a',
       revision: 'rev-a9',
       pageUrl: '/motion-api/games/proj-game-a/play/index.html?rev=rev-a9',
-      screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-sc4.png',
     });
+    expect(pickAttachment.annotation?.screenshotUrl).toBe(uploadResult === 'uploaded'
+      ? '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-sc4.png'
+      : undefined);
     expect(pickAttachment.annotation?.element?.pageUrl).toBe('/motion-api/games/proj-game-a/play/index.html?rev=rev-a9');
     expect(JSON.stringify(pickAttachment)).not.toMatch(/om_gpt_|omBridge|gpt=|preview\.opengame\.test/);
 
@@ -598,5 +626,182 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
     const decoded = Buffer.from(uploadedDataUrls[0]!.slice('data:image/png;base64,'.length), 'base64');
     expect(decoded.readUInt32BE(16)).toBe(1600);
     expect(decoded.readUInt32BE(20)).toBe(900);
+  });
+
+  it('drops late screenshot annotation callbacks when chatId switches while upload is in flight (OPEND-6676)', async () => {
+    const gameA = makeGameArtifact('artifact-game-switch', 'proj-game-switch', 'Game Switch', 'rev-s1');
+    const onAttach = vi.fn();
+    let resolveAnnotationUpload!: (response: Response) => void;
+    const annotationUploadPromise = new Promise<Response>(resolve => {
+      resolveAnnotationUpload = resolve;
+    });
+
+    const tinyPng = `data:image/png;base64,${Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10,
+    ]).toString('base64')}`;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/games/proj-game-switch/preview-url')) {
+          return new Response(
+            JSON.stringify({
+              url: `${PREVIEW_ORIGIN}/motion-api/games/proj-game-switch/play/~t/om_gpt_sw.sig/index.html`,
+              expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/games/proj-game-switch/card')) {
+          return new Response(JSON.stringify({ id: 'proj-game-switch', title: 'Game Switch', source: 'mine', status: 'ready' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/annotations') && init?.method === 'POST') {
+          return annotationUploadPromise;
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+
+    await renderPane({
+      chatId: 'chat-origin',
+      artifacts: [gameA],
+      activeTabId: gameA.id,
+      onAttachBrowserAnnotation: onAttach,
+    });
+    await flush(6);
+
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Game Switch"]')!;
+    const token = new URL(iframe.getAttribute('src')!).searchParams.get('omBridge')!;
+    vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
+      const msg = message as { type?: string; requestId?: string };
+      if (msg?.type === 'om:preview-capture' && msg.requestId) {
+        window.dispatchEvent(new MessageEvent('message', {
+          source: iframe.contentWindow,
+          origin: PREVIEW_ORIGIN,
+          data: { type: 'om:preview-capture-result', token, requestId: msg.requestId, dataUrl: tinyPng, width: 16, height: 16 },
+        }));
+      }
+    });
+
+    const captureBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Capture screenshot to chat"]')!;
+    await act(async () => captureBtn.click());
+    await flush(4);
+
+    // Switch to another conversation while the annotation image upload is still pending.
+    await renderPane({
+      chatId: 'chat-other',
+      artifacts: [gameA],
+      activeTabId: gameA.id,
+      onAttachBrowserAnnotation: onAttach,
+    });
+    await flush(4);
+
+    resolveAnnotationUpload(new Response(
+      JSON.stringify({
+        id: 'shot-stale',
+        screenshotUrl: '/cloud-api/super-agent/chats/chat-origin/annotations/shot-stale.png',
+        screenshotPath: '/tmp/shot-stale.png',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    await flush(6);
+
+    expect(onAttach).not.toHaveBeenCalled();
+  });
+
+  it('waits past 450ms for isolated preview capture responses without falling back to cloud-absent preview-snapshot', async () => {
+    const gameA = makeGameArtifact('game:proj-slow-shot@rev-slow', 'proj-slow-shot', 'Slow Capture Game', 'rev-slow');
+    const onAttach = vi.fn();
+    const onNotify = vi.fn();
+    let snapshotCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/games/proj-slow-shot/preview-url')) {
+          return new Response(
+            JSON.stringify({
+              url: `${PREVIEW_ORIGIN}/motion-api/games/proj-slow-shot/play/~t/om_gpt_slow.sig/index.html?rev=rev-slow`,
+              // Mirror the real `/games/:id/preview-url` contract, which echoes the resolved revision so
+              // pinned artifacts can be matched against it.
+              revision: 'rev-slow',
+              expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/games/proj-slow-shot/card')) {
+          return new Response(JSON.stringify({ id: 'proj-slow-shot', title: 'Slow Capture Game', source: 'mine', status: 'ready' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/annotations') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              id: 'shot-slow',
+              screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-slow.png',
+              screenshotPath: '/tmp/shot-slow.png',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/preview-snapshot')) {
+          snapshotCalls += 1;
+          return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+
+    await renderPane({
+      artifacts: [gameA],
+      activeTabId: gameA.id,
+      onAttachBrowserAnnotation: onAttach,
+      onNotify,
+    });
+    await flush(6);
+
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Slow Capture Game"]')!;
+    const token = new URL(iframe.getAttribute('src')!).searchParams.get('omBridge')!;
+    vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
+      const msg = message as { type?: string; requestId?: string };
+      if (msg?.type === 'om:preview-capture' && msg.requestId) {
+        setTimeout(() => {
+          window.dispatchEvent(new MessageEvent('message', {
+            source: iframe.contentWindow,
+            origin: PREVIEW_ORIGIN,
+            data: { type: 'om:preview-capture-result', token, requestId: msg.requestId, dataUrl: TINY_PNG_DATA_URL, width: 640, height: 360 },
+          }));
+        }, 600);
+      }
+    });
+
+    const captureBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Capture screenshot to chat"]')!;
+    await act(async () => {
+      captureBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 700));
+    });
+    await flush(6);
+
+    expect(snapshotCalls).toBe(0);
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    const shotAttachment = onAttach.mock.calls[0]![0] as SuperAgentResourceAttachment;
+    expect(shotAttachment.annotation).toMatchObject({
+      mode: 'screenshot',
+      artifactId: 'game:proj-slow-shot@rev-slow',
+      artifactKind: 'game-project',
+      projectId: 'proj-slow-shot',
+      revision: 'rev-slow',
+      screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-slow.png',
+    });
   });
 });

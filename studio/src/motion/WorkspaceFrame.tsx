@@ -1,7 +1,8 @@
-import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
+import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
+import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -499,7 +500,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
-  const { account: hostedAccount } = useAccountSummary({ eager: false });
+  const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
+  useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
   useEffect(() => {
     if (!guestMode || typeof window === 'undefined') return;
@@ -519,22 +521,28 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
-    saveAuthPendingDraft({
+    const draftOnly = intent.action === 'create_game';
+    const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
       idempotencyKey: intent.idempotencyKey,
       returnTo,
-      autoResume: true,
+      autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
+      // Home Send only saves the draft when the user actually starts sign-in.
+      // Returning from the login page must not start a billable generation.
+      if (!draftOnly) persistDraft();
       openEntitlementModal({
         mode: 'guest',
-        hookId: intent.action === 'create_game' ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
+        hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
         returnTo,
+        ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
+    persistDraft();
     const loginUrl = buildLoginUrl(returnTo);
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
@@ -543,13 +551,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
-    if (draft.action === 'create_game') {
-      if (draft.instruction) {
-        queueSuperAgentHandoff(gameBriefHandoff(draft.instruction, draft.idempotencyKey));
-        navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
-      }
-      return true;
-    }
+    // Home drafts are restored by the original composer, never replayed.
+    if (draft.action === 'create_game') return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
       const GAME_INTERACTION_RESUME_TTL_MS = 5 * 60_000;
       if (Date.now() - draft.savedAt > GAME_INTERACTION_RESUME_TTL_MS) return true;
@@ -592,6 +595,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         return false;
       }
     }
+    if (!matchesAuthReturnPath(draft.returnTo)) return false;
     if (draft.action === 'use_template' && draft.templateId) {
       return sessionId
         ? workspace.createArtifact(sessionId, draft.templateId, draft.idempotencyKey)
@@ -628,13 +632,21 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const pending = readAuthPendingDraft();
     if (!pending?.autoResume) return;
-    const isGameDraft = pending.action === 'create_game' || pending.action === 'game_reaction' || pending.action === 'game_favorite';
+    const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
       hostedAccount?.state === 'signed-out' || hostedAccount?.state === 'reauth-required';
     if (isGameDraft) {
       if (guestMode || hostedSignedOut || (hostedAccount?.state !== 'signed-in' && !workspace.status)) return;
     } else {
       if (!workspace.status || guestMode || workspace.busy) return;
+      if (!matchesAuthReturnPath(pending.returnTo)) {
+        // Desktop sign-in can finish after the user leaves the source page.
+        // Preserve the draft for an explicit Continue on that page, never replay it here.
+        window.clearTimeout(autoResumeTimer.current);
+        autoResumeRef.current = null;
+        saveAuthPendingDraft({ ...pending, autoResume: false });
+        return;
+      }
       if (pending.action === 'open_editor' && !workspace.catalogLoaded) return;
     }
     const previous = autoResumeRef.current?.key === pending.idempotencyKey ? autoResumeRef.current : null;
@@ -652,6 +664,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (ok) {
         release();
         clearAuthPendingDraft();
+      } else if (!isGameDraft && !matchesAuthReturnPath(latest.returnTo)) {
+        release();
+        if (latest.autoResume) saveAuthPendingDraft({ ...latest, autoResume: false });
       } else if (latest.autoResume && attempt.failures < AUTO_RESUME_RETRY_DELAYS_MS.length) {
         // A sign-in failure replaces the intent without autoResume, so only other failures retry here.
         autoResumeTimer.current = window.setTimeout(() => {
@@ -665,9 +680,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           clearAuthPendingDraft();
           return;
         }
+        // Closing the inert template dialog is an intentional route change.
+        // Bind the manual retry to its parent so the Continue prompt is usable there.
+        const retryReturnTo = readWorkspacePage(location.search, location.hash, location.pathname).template
+          ? workspacePageHref(location.href, { template: null })
+          : latest.returnTo;
         saveAuthPendingDraft({
           action: latest.action,
-          returnTo: latest.returnTo,
+          returnTo: retryReturnTo,
           idempotencyKey: latest.idempotencyKey,
           templateId: latest.templateId,
           instruction: latest.instruction,
@@ -676,12 +696,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           autoResume: false,
         });
         // The template detail is a modal dialog that makes the Continue prompt behind it inert.
-        if (readWorkspacePage(location.search, location.hash, location.pathname).template) {
-          writeWorkspaceHistory(workspacePageHref(location.href, { template: null }), true);
-        }
+        if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
     });
-  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry]);
+  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
   const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
   const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);
@@ -722,10 +740,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const reconnecting = Boolean(workspace.connectionError && isConnectionFailure(workspace.connectionError));
   const workspaceNotice = workspace.errorSource === 'connection' && reconnecting ? '' : workspace.error;
   const notice = workspaceNotice || message || editorState?.message || "";
+  const agentLockNotice = notice === 'Super Agent is updating this project. Editing is locked until the run finishes.'
+    || notice === 'Super Agent is updating this project. Wait for the run to finish before renaming.';
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const noticeKey = `${workspaceNotice ? workspace.errorSource : 'editor'}:${notice || ''}`;
   // Hiding a notice never clears an editor's write guard. New errors reset the dismissal.
   const visibleNotice = notice && dismissedNotice !== noticeKey;
+  const dismissNotice = () => {
+    setDismissedNotice(noticeKey);
+    if (workspaceNotice) workspace.clearError();
+  };
   if (!notice && dismissedNotice !== null) setDismissedNotice(null);
   const openLibraryImplRef = useRef<WorkspaceChrome['openLibrary']>(() => {});
   openLibraryImplRef.current = (trigger, template, collection, industry) => {
@@ -1217,6 +1241,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     },
     onOpenBrandKit: brandKitEnabled ? kitId => navigatePage({ settings: 'brand-kit', brandKit: kitId ?? null, assets: false, skills: false, templates: false }) : undefined,
     onOpenMcp: () => openMcp(undefined, undefined, false),
+    onOpenModelHub: openModelHub,
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
@@ -1232,6 +1257,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1321,8 +1347,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
       <div className="motion-workspace-content" hidden={!desktopEditorVisible} aria-hidden={!desktopEditorVisible} inert={!desktopEditorVisible}>
-        {visibleNotice && <ErrorNotice key={noticeKey} message={notice}
-          onDismiss={() => { setDismissedNotice(noticeKey); if (workspaceNotice) workspace.clearError(); }} />}
+        {visibleNotice && (agentLockNotice ? (
+          <div key={noticeKey} className="motion-agent-lock-notice">
+            <div className="motion-agent-lock-status" role="status">
+              <RemixIcon name="information-line" size={16} />
+              <span title={t(notice)}>{t(notice)}</span>
+            </div>
+            <IconButton type="button" variant="ghost" size="sm" aria-label={t('Dismiss notice')}
+              onClick={dismissNotice} icon={<RemixIcon name="close-line" size={14} />} />
+          </div>
+        ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
         <ArtifactViewActive.Provider value={desktopEditorVisible}>
           {children}
         </ArtifactViewActive.Provider>
@@ -1409,12 +1443,14 @@ export function WorkspaceGoogleOneTap({
   showToast,
   dismissToast,
   navigateToLogin,
+  stayOnPage,
 }: {
   bfBannerVisible: boolean;
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
   navigateToLogin?: (url: string) => void;
+  stayOnPage?: boolean | (() => boolean);
 }) {
   const { locale, t } = useI18n();
   const { account, error, refresh } = useAccountSummary();
@@ -1467,6 +1503,7 @@ export function WorkspaceGoogleOneTap({
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={stayOnPage}
       refreshAccount={async () => { await refresh(false); }}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}

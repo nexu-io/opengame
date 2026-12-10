@@ -91,10 +91,28 @@ export function slimGameCardsForLocale<T extends Pick<GameCard, 'i18n'>>(
   });
 }
 
-/** Relative assets and the entry point share the selected publication's directory. */
-export function gameCardUrls(id: string, api: string, cover: string | null, cleanPath: (file: string) => string, publicationId?: string) {
+/**
+ * Adds a content version to a mutable play asset URL so a new game version gets a new URL.
+ * Edge caches may keep the unversioned play path for hours. `rev`/`revision` are reserved: the play route reads them
+ * as a Shelf revision pin. `updatedAt` matches the cache-busting parameter Studio deliverable cards already use, so a
+ * card never adds a second one.
+ */
+export function versionedPlayAssetUrl(url: string, version: string | undefined): string {
+  if (!version) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}updatedAt=${encodeURIComponent(version)}`;
+}
+
+/**
+ * Relative assets and the entry point share the selected publication's directory. Publication paths are immutable;
+ * pass `coverVersion` for a person's own game, whose cover file changes in place.
+ */
+export function gameCardUrls(id: string, api: string, cover: string | null, cleanPath: (file: string) => string, publicationId?: string, coverVersion?: string) {
   const base = `${api}/games/${id}/play/` + (publicationId ? `.publication/${publicationId}/` : '');
-  return { playUrl: base + 'index.html', cover: cover && !/^(?:[a-z]+:|\/)/i.test(cover) ? base + cleanPath(cover) : cover ?? null };
+  const relative = cover && !/^(?:[a-z]+:|\/)/i.test(cover);
+  return {
+    playUrl: base + 'index.html',
+    cover: relative ? versionedPlayAssetUrl(base + cleanPath(cover), publicationId ? undefined : coverVersion) : cover ?? null,
+  };
 }
 
 /** Expose gallery fields without authoring metadata or account-specific state. */

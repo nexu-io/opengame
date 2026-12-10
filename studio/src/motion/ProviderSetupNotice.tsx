@@ -1,7 +1,7 @@
 import * as tracking from './pageTracking';
 import type { MouseEvent } from 'react';
-import { buildSubscriptionUrl } from './accountOffer';
-import { markExternalCheckoutPending } from './entitlementModalBus';
+import { buildModelSubscriptionUrl } from './accountOffer';
+import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModalBus';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import { Button } from 'open-design-ui/button';
 import { useToast } from '../hooks/useToast';
@@ -20,13 +20,15 @@ import styles from './GenerationOffer.module.css';
 
 export { isUnifiedCloudGateway } from './imageMenuModels';
 
+/** Setup notice for model/provider recovery. Omit the action row entirely when a caller
+ * gates every action (for example Cloud Phase 1 hiding provider settings) so no empty row renders. */
 export function ProviderSetupNotice({ message, children }: {
-  message: string; children: ReactNode;
+  message: string; children?: ReactNode;
 }) {
   return <div className="om-creation-setup om-provider-setup" role="status">
     <RemixIcon name="information-line" size={18} />
     <p className="om-muted">{message}</p>
-    <div className="om-control-row">{children}</div>
+    {children ? <div className="om-control-row">{children}</div> : null}
   </div>;
 }
 
@@ -116,12 +118,11 @@ export function CloudEmptyModelsNotice({
   onOpenSubscription: () => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const message = t('Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.');
   const openUpgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.detail === 0 && event.button === 0) {
-      event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-        persistAuthContext: true,
-      });
+      event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
     }
     markExternalCheckoutPending('studio_free_gate');
     tracking.reportSettingsClick('provider_detail', 'view_plans');
@@ -130,13 +131,11 @@ export function CloudEmptyModelsNotice({
     <a
       className="om-button"
       data-primary
-      href={buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription')}
+      href={buildModelSubscriptionUrl(consoleUrl, cloudWeb)}
       target="_blank"
       rel="noreferrer"
       onPointerDown={event => {
-        event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-          persistAuthContext: true,
-        });
+        event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
       }}
       onClick={openUpgrade}
       onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}

@@ -66,7 +66,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -77,7 +77,7 @@ function render(
           key={overrides?.key ?? id}
           active
           chat={null}
-          requestedMode="game"
+          requestedMode={overrides?.mode ?? 'game'}
           requestedDesignModule={null}
           loading={false}
           loadFailed={false}
@@ -244,18 +244,19 @@ it('opens the guest onboarding modal instead of redirecting directly when the mo
     expect(modalRequests[0]).toMatchObject({
       mode: 'guest',
       hookId: 'studio_generate',
-      preferPopup: true,
       attribution: { studioId: 'game' },
     });
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
-    // The popup-blocked fallback persists the draft just before navigation.
+    expect(modalRequests[0].preferPopup).toBeFalsy();
+    expect(modalRequests[0].onAuthSuccess).toBeUndefined();
+    // The confirmation persists the draft just before document navigation.
     await act(async () => { modalRequests[0].onBeforeAuthRedirect?.(); });
     expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
       text: 'Build a cozy island farming game',
-      autoSend: true,
     });
+    expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!).autoSend).toBeUndefined();
 
-    // Dismissing the modal cancels the pending auto-send draft while keeping the typed prompt in the composer.
+    // Dismissing the modal clears the pending redirect draft while keeping the typed prompt in the composer.
     await act(async () => { modalRequests[0].onAuthCancel?.(); });
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(container!.textContent).toContain('Build a cozy island farming game');
@@ -264,57 +265,7 @@ it('opens the guest onboarding modal instead of redirecting directly when the mo
   }
 });
 
-it.each(['success', 'cancelled', 'edited'] as const)('only submits the current popup draft once after verified sign-in (%s)', async outcome => {
-  const modalRequests: EntitlementModalRequest[] = [];
-  const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
-  const cloudRuntime: AgentRuntimeInfo = {
-    id: PILOT_RUNTIME_ID,
-    kind: 'remote-service',
-    name: 'Cloud',
-    status: 'online',
-    agents: [{
-      id: PILOT_AGENT_ID, label: 'Cloud', bin: PILOT_AGENT_ID, icon: 'cloud', website: '',
-      installed: true, auth: 'signed-in', models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
-    }],
-    runnableAgentIds: [PILOT_AGENT_ID],
-  };
-  const options = {
-    key: 9999,
-    runtimes: [cloudRuntime],
-    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' } as AgentSelection,
-  };
-  try {
-    const { onSend } = render('Build a cozy island farming game', undefined, options);
-    await flush();
-    const composer = container!.querySelector('[contenteditable="true"]');
-    await act(async () => { sendButton()!.click(); });
-    const request = modalRequests[0]!;
-    expect(request.preferPopup).toBe(true);
-    expect(onSend).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
-    if (outcome === 'edited') {
-      render('A different prompt', undefined, options);
-      await flush();
-    }
-    await act(async () => {
-      if (outcome === 'cancelled') request.onAuthCancel?.();
-      await request.onAuthSuccess?.();
-      await request.onAuthSuccess?.();
-    });
-    expect(onSend).not.toHaveBeenCalled();
-    cloudState.guest = false;
-    const signedIn = render(undefined, undefined, options);
-    await flush();
-    expect(container!.querySelector('[contenteditable="true"]')).toBe(composer);
-    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
-    expect(signedIn.onSend).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
-    if (outcome === 'success') expect(signedIn.onSend).toHaveBeenCalledWith('Build a cozy island farming game', expect.objectContaining({ mode: 'game' }));
-  } finally {
-    unsubscribe();
-  }
-});
-
-it('automatically submits the saved prompt once after returning signed in with a runnable cloud engine (OPEND-6439)', async () => {
+it('restores the saved prompt and requires an explicit Send even for legacy auto-send drafts', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
     text: 'Make a retro arcade shooter',
     example: false,
@@ -348,6 +299,10 @@ it('automatically submits the saved prompt once after returning signed in with a
   await flush();
 
   expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(container!.textContent).toContain('Make a retro arcade shooter');
+  expect(sendButton()!.disabled).toBe(false);
+  await act(async () => sendButton()!.click());
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(onSend).toHaveBeenCalledWith(
     'Make a retro arcade shooter',
@@ -433,4 +388,48 @@ it('does not auto-submit a stale saved draft older than 30 minutes', async () =>
 
   expect(onSend).not.toHaveBeenCalled();
   expect(container!.textContent).toContain('Old prompt from yesterday');
+});
+
+it('leaves a redirect draft untouched on a different route', async () => {
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+    text: 'Route-specific prompt', example: false, gameTemplate: null,
+    modeId: 'game', returnTo: '/studios/game', savedAt: Date.now(),
+  }));
+  history.replaceState(null, '', '/agent');
+  try {
+    cloudState.guest = false;
+    const { onSend } = render();
+    await flush();
+    expect(sessionStorage.getItem(DRAFT_KEY)).not.toBeNull();
+    expect(container!.textContent).not.toContain('Route-specific prompt');
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
+
+
+it('opens media sign-in in place and preserves the template model if sign-in redirects', async () => {
+  const modalRequests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => modalRequests.push(request));
+  try {
+    const { onSend } = render(undefined, undefined, { mode: 'image' });
+    await flush();
+    const templateCard = container!.querySelector<HTMLButtonElement>('button[aria-label="Use this prompt: Paint an anime character"]')!;
+    await act(async () => templateCard.click());
+    await act(async () => sendButton()!.click());
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(startAccountLogin).not.toHaveBeenCalled();
+    expect(modalRequests[0]).toMatchObject({ mode: 'guest', hookId: 'studio_generate', preferPopup: true });
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    modalRequests[0].onBeforeAuthRedirect?.();
+    expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+      text: expect.stringContaining('a young witch'),
+      modeId: 'design',
+      modeOptions: { designFormat: 'image', imageModelId: 'gpt-image-2.6-flare' },
+    });
+  } finally {
+    unsubscribe();
+  }
 });

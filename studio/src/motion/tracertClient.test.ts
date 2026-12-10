@@ -5,6 +5,7 @@ import {
   captureTracertEvent,
   configureTracert,
   flushTracert,
+  getActiveCloudLens,
   getTracertStatus,
   resetTracertForTests,
   resetTracertIdentity,
@@ -13,7 +14,27 @@ import {
   setTracertSdkLoaderForTests,
   syncTracertIdentity,
   type TracertClientLike,
+  type TracertModuleLike,
 } from './tracertClient';
+import {
+  initBrowserObservability,
+  resetBrowserObservabilityForTests,
+  type SentryBrowserSdkLike,
+} from '@openmotion/observability/browser';
+import {
+  TRACKING_RUNTIME_CONFIG_ELEMENT_ID,
+  buildBrowserTrackingRuntimeConfig,
+} from '../../../shared/tracking-runtime-config';
+import {
+  initializeTracking,
+  resetMotionTrackingForTests,
+  trackMotion,
+} from './tracking';
+import {
+  resetMotionTrackingIdentity,
+  syncMotionTrackingIdentity,
+} from './trackingIdentity';
+import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 
 function createFakeTracertModule() {
   const calls = {
@@ -150,7 +171,12 @@ describe('tracertClient adapter', () => {
       appVersion: '0.1.0',
       enabled: true,
       consent: { initial: 'granted' },
-      plugins: [],
+      autoClick: true,
+      autoExpo: true,
+      autoSubmit: true,
+      autoChange: true,
+      autoDeadClick: true,
+      spmPre: true,
     });
     // Explicitly force-syncs consent after init and sets runtime context.
     expect(calls.setConsent).toEqual(['granted']);
@@ -458,6 +484,228 @@ describe('tracertClient adapter', () => {
     } finally {
       if (previous === undefined) delete win.__OM_SOURCE_PRODUCT__;
       else win.__OM_SOURCE_PRODUCT__ = previous;
+    }
+  });
+
+  it('boots via @powerformer/lens with 4-segment SPM auto-instrumentation, root scopeId, and Sentry tag linkage', async () => {
+    const happyDomCtrl = (globalThis as unknown as { happyDOM?: { setURL: (url: string) => void } }).happyDOM;
+    const prevHref = window.location.href;
+    happyDomCtrl?.setURL('https://app.open-design.ai/');
+    const collectorRequests: Array<{ spmA: unknown; scope_id?: unknown; batch: Array<Record<string, unknown>> }> = [];
+    const originalWindowFetch = window.fetch;
+    const fetchSpy = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+        spmA: unknown;
+        scope_id?: unknown;
+        batch: Array<{ id: string } & Record<string, unknown>>;
+      };
+      collectorRequests.push(parsed);
+      return new Response(
+        JSON.stringify({
+          schema_version: 1,
+          request_id: 'cloud-lens-req',
+          results: parsed.batch.map((ev, index) => ({ index, id: ev.id, status: 'accepted' })),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    window.fetch = fetchSpy as unknown as typeof fetch;
+
+    const sentryTags: Record<string, string | undefined> = {};
+    const sentryBreadcrumbs: Array<Record<string, unknown>> = [];
+    const sentryExceptions: unknown[] = [];
+    let beforeBreadcrumbHook: ((b: Record<string, unknown>) => Record<string, unknown> | null) | undefined;
+
+    const fakeSentry: SentryBrowserSdkLike = {
+      init: ((opts: Record<string, unknown>) => {
+        beforeBreadcrumbHook = opts.beforeBreadcrumb as typeof beforeBreadcrumbHook;
+      }) as SentryBrowserSdkLike['init'],
+      browserTracingIntegration: (() => ({ name: 'BrowserTracing' })) as unknown as SentryBrowserSdkLike['browserTracingIntegration'],
+      captureException: ((err: unknown) => {
+        sentryExceptions.push(err);
+        return 'evt-1';
+      }) as SentryBrowserSdkLike['captureException'],
+      captureReactException: (() => 'evt-2') as unknown as SentryBrowserSdkLike['captureReactException'],
+      reactErrorHandler: (() => () => {}) as unknown as SentryBrowserSdkLike['reactErrorHandler'],
+      setUser: () => {},
+      setTag: (key: string, value: unknown) => {
+        sentryTags[key] = value === undefined ? undefined : String(value);
+      },
+      setContext: () => {},
+      addBreadcrumb: (crumb: Record<string, unknown>) => {
+        sentryBreadcrumbs.push(crumb);
+      },
+      flush: async () => true,
+      metrics: { distribution: () => {} } as unknown as SentryBrowserSdkLike['metrics'],
+    };
+
+    const section = document.createElement('section');
+    section.setAttribute('data-tracert-spm-c', 'game_stage');
+    const playBtn = document.createElement('button');
+    playBtn.setAttribute('data-tracert-spm-d', 'play_btn');
+    playBtn.textContent = 'Play Now';
+    section.appendChild(playBtn);
+    document.body.appendChild(section);
+
+    try {
+      await initBrowserObservability({
+        config: {
+          dsn: 'https://publickey@sentry.example.invalid/42',
+          environment: 'test',
+          tracesSampleRate: 0.1,
+          appVersion: '0.2.0',
+          deploymentMode: 'cloud-container',
+        },
+        sdk: fakeSentry,
+      });
+
+      const realMod = await import('@powerformer/tracert');
+      setTracertSdkLoaderForTests(async () => realMod as unknown as TracertModuleLike);
+      configureTracert(
+        {
+          spmA: 'opengame_ugc',
+          scopeId: 'game_cloud_99',
+          endpoint: 'http://127.0.0.1:4173/t/events',
+          environment: 'test',
+          appVersion: '0.2.0',
+        },
+        true,
+      );
+      await flushTracert();
+
+      // Trigger autoClick (4-segment SPM) + next page_view (consumes spm_pre) + Lens captureError
+      playBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      captureTracertEvent(
+        'page_view',
+        { page_name: 'game_play' },
+        { eventId: '77777777-7777-4777-8777-777777777777', occurredAt: new Date() },
+      );
+      const lens = getActiveCloudLens();
+      expect(lens).not.toBeNull();
+      expect(lens!.getContext().scopeId).toBe('game_cloud_99');
+      lens!.captureError(new Error('cloud-lens-verify'), { area: 'game_stage' });
+      await flushTracert();
+
+      const allEvents = collectorRequests.flatMap((req) => req.batch);
+      expect(collectorRequests.length).toBeGreaterThan(0);
+      expect(collectorRequests.every((req) => req.spmA === 'opengame_ugc' && req.scope_id === 'game_cloud_99')).toBe(true);
+
+      const clickEvent = allEvents.find((ev) => ev.event === 'element_click');
+      expect(clickEvent?.properties).toMatchObject({
+        spm_a: 'opengame_ugc',
+        spm_c: 'game_stage',
+        spm_d: 'play_btn',
+      });
+      const clickSpm = (clickEvent?.properties as Record<string, unknown>)?.spm;
+      expect(typeof clickSpm).toBe('string');
+
+      const pageView = allEvents.find((ev) => ev.event === 'page_view');
+      expect((pageView?.properties as Record<string, unknown>)?.spm_pre).toBe(clickSpm);
+
+      // Existing Sentry instance received linked scope_id, matching session_id, and error via Lens bridge
+      const tracertSessionId = (pageView?.identity as Record<string, unknown>)?.session_id;
+      expect(sentryTags.scope_id).toBe('game_cloud_99');
+      expect(sentryTags.session_id).toBe(tracertSessionId);
+      expect(sentryExceptions).toHaveLength(1);
+      // Tracert /t/events breadcrumbs are filtered out from existing Sentry
+      expect(beforeBreadcrumbHook?.({ category: 'fetch', data: { url: 'https://tracert-analytics.com/t/events' } })).toBeNull();
+
+      // Presigned-storage redirect URLs MUST NOT receive X-Tracert-* headers (avoids S3/R2 CORS preflight),
+      // while normal same-origin API calls DO receive X-Tracert-Session-Id.
+      const seenHeaders = new Map<string, Headers>();
+      const wrappedFetch = window.fetch;
+      fetchSpy.mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        seenHeaders.set(url, new Headers(init?.headers));
+        return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 200 });
+      });
+      await wrappedFetch('/api/projects');
+      await wrappedFetch('/api/projects/p1/preview/index.html');
+      await wrappedFetch('/api/assets/a1/versions/v1/file');
+      await wrappedFetch('/api/exports/e1/download');
+      await wrappedFetch('/motion-api/template-source');
+
+      expect(seenHeaders.get('/api/projects')?.get('x-tracert-session-id')).toBeTruthy();
+      expect(seenHeaders.get('/api/projects/p1/preview/index.html')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/api/assets/a1/versions/v1/file')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/api/exports/e1/download')?.get('x-tracert-session-id')).toBeNull();
+      expect(seenHeaders.get('/motion-api/template-source')?.get('x-tracert-session-id')).toBeNull();
+
+      // Identity, consent denial, and teardown all stay synced through `activeLens` without writing fallback sessionStorage
+      syncTracertIdentity({ signedIn: true, userId: 'usr_lens_sync' });
+      expect(lens!.getContext().userId).toBe('usr_lens_sync');
+      setTracertEnabled(false);
+      expect(sessionStorage.getItem('lens.fallback.session.v1')).toBeNull();
+
+      resetTracertForTests();
+      expect(sentryTags.session_id).toBeUndefined();
+      expect(sentryTags.scope_id).toBeUndefined();
+    } finally {
+      section.remove();
+      window.fetch = originalWindowFetch;
+      resetBrowserObservabilityForTests();
+      if (prevHref) happyDomCtrl?.setURL(prevHref);
+    }
+  });
+
+  it('boots createWebLens in Cloud protocol: v2 via initializeTracking() without rotating od_device_id or dual-reporting legacy trackMotion', async () => {
+    resetMotionTrackingForTests();
+    const { mod: fakeMod, calls } = createFakeTracertModule();
+    setTracertSdkLoaderForTests(async () => fakeMod);
+
+    const runtimeCfg = buildBrowserTrackingRuntimeConfig({
+      posthogEnabled: false,
+      allowlistEnabled: true,
+      protocol: 'v2',
+      env: 'test',
+      surface: 'cloud_web',
+      appVersion: '0.2.0',
+      appCommit: '1234567',
+      tracert: {
+        spmA: 1,
+        endpoint: '/t/events',
+        environment: 'test',
+        appVersion: '0.2.0',
+        scopeId: 'opengame',
+      },
+    });
+    const script = document.createElement('script');
+    script.id = TRACKING_RUNTIME_CONFIG_ELEMENT_ID;
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(runtimeCfg);
+    document.head.appendChild(script);
+
+    try {
+      await initializeTracking();
+      await flushTracert();
+
+      const lens = getActiveCloudLens();
+      expect(lens).not.toBeNull();
+      expect(lens!.getContext().scopeId).toBe('opengame');
+      expect(calls.init).toHaveLength(1);
+
+      // Legacy trackMotion() remains strictly disabled in Cloud v2 (no dual-report of v2 business events)
+      const legacyStatus = await trackMotion('page_view', {
+        page_name: 'explore',
+        view_id: crypto.randomUUID(),
+        embedded: false,
+        has_project: false,
+      });
+      expect(legacyStatus).toBe('disabled');
+      expect(calls.capture).toHaveLength(0);
+
+      // Identity syncs through activeLens while preserving od_device_id across sign-in/sign-out/reset
+      const initialDeviceId = getBrowserTrackingDeviceId();
+      syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_v2_1', workspaceId: 'ws_v2_1' });
+      expect(lens!.getContext().userId).toBe('acct_v2_1');
+      expect(getBrowserTrackingDeviceId()).toBe(initialDeviceId);
+
+      resetMotionTrackingIdentity();
+      expect(lens!.getContext().userId).toBeNull();
+      expect(getBrowserTrackingDeviceId()).toBe(initialDeviceId);
+    } finally {
+      script.remove();
+      resetMotionTrackingForTests();
     }
   });
 });

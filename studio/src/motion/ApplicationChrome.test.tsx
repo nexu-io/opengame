@@ -16,6 +16,7 @@ const accountHook = vi.hoisted(() => ({
   account: null as Record<string, unknown> | null,
   syncIdentity: vi.fn(),
   resetIdentity: vi.fn(),
+  refresh: vi.fn(async () => {}),
   tracertEnabled: false,
 }));
 vi.mock('./WorkspaceFrame', () => ({ useWorkspaceChrome: () => ({ openHome: vi.fn(), openLibrary: vi.fn(), switchingDisabled: false, navigationCollapsed: false }) }));
@@ -23,7 +24,7 @@ vi.mock('./WorkspaceFrame', () => ({ useWorkspaceChrome: () => ({ openHome: vi.f
 // while the summary hook stays test-controlled.
 vi.mock('./AccountSettings', async importOriginal => ({
   ...await importOriginal<typeof import('./AccountSettings')>(),
-  useAccountSummary: () => ({ account: accountHook.account, refresh: async () => {} }),
+  useAccountSummary: () => ({ account: accountHook.account, refresh: accountHook.refresh }),
   AccountSettings: () => null,
   buildLoginUrl: () => '/auth/login',
 }));
@@ -48,6 +49,7 @@ beforeEach(() => {
   accountHook.tracertEnabled = false;
   accountHook.syncIdentity.mockClear();
   accountHook.resetIdentity.mockClear();
+  accountHook.refresh.mockClear();
   resetAccountSummaryCacheForTest();
   localStorage.clear();
   sessionStorage.clear();
@@ -68,6 +70,27 @@ afterEach(() => {
 });
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 const click = async (element: Element | null) => { expect(element).not.toBeNull(); act(() => (element as HTMLElement).click()); await settle(); };
+
+it('refreshes billing on sign-in and return, not on each SPA route change', async () => {
+  accountHook.account = { state: 'signed-in' };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = trackedRoot(container);
+  const openSettings = () => {};
+  const render = (trackingPage: 'explore' | 'studio') => {
+    act(() => root.render(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} trackingPage={trackingPage} /></I18nProvider>));
+  };
+  render('explore');
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true]]);
+  render('studio');
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true]]);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Both events request the automatic coalescing path, not an explicit read.
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true], [true, true], [true, true]]);
+});
 
 it('switches the shared locale from the account submenu and keeps settings in sync', async () => {
   mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings="general" openSettings={() => {}} /><SettingsCenter section="general" onSection={() => {}} openConnections={() => {}} /></I18nProvider>);

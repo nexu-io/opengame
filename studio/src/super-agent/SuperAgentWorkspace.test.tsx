@@ -252,12 +252,48 @@ let root: Root;
 let originalFetch: typeof fetch;
 let originalEventSource: typeof EventSource | undefined;
 
+/**
+ * The per-test fetch mocks answer conversation creation and turns as separate requests. Since OPEND-6641 a new
+ * conversation's first message travels inside the create request (`turn`), and the server creates the conversation,
+ * then starts the turn, and returns the turn's error without keeping the conversation. This plays that server part
+ * on top of whichever mock a test installs, so each test keeps asserting the create and turn bodies it expects.
+ */
+function serveFirstTurnInCreate(mock: typeof fetch): typeof fetch {
+  const mocked = mock as unknown as ReturnType<typeof vi.fn>;
+  const implementation = typeof mocked.getMockImplementation === 'function' ? mocked.getMockImplementation() : undefined;
+  if (!implementation) return mock;
+  mocked.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.method === 'POST' && typeof init.body === 'string' && /\/super-agent\/chats$/.test(url.split('?')[0])
+      ? JSON.parse(init.body)
+      : undefined;
+    if (!body?.turn) return implementation(input, init);
+    const { turn, ...createBody } = body;
+    const created = await mock(input, { ...init, body: JSON.stringify(createBody) });
+    if (!created.ok) return created;
+    const { conversation } = await created.clone().json() as { conversation: SuperAgentChat };
+    const started = await mock(`${url.split('?')[0]}/${conversation.id}/turn`, { ...init, body: JSON.stringify(turn) });
+    if (!started.ok) return started;
+    const startedBody = await started.clone().json().catch(() => ({})) as { conversation?: SuperAgentChat };
+    return new Response(JSON.stringify({ conversation: startedBody.conversation ?? conversation, turnStarted: true }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  return mock;
+}
+
 beforeEach(() => {
   resetAccountHandoffSessions();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   originalFetch = globalThis.fetch;
+  let installedFetch = originalFetch;
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    get: () => installedFetch,
+    set: (value: typeof fetch) => { installedFetch = serveFirstTurnInCreate(value); },
+  });
   originalEventSource = globalThis.EventSource;
   MockEventSource.instances = [];
   (globalThis as any).EventSource = MockEventSource;
@@ -348,7 +384,7 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith('motion.super-agent.read-result.')) localStorage.removeItem(key);
   }
-  globalThis.fetch = originalFetch;
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
   (globalThis as any).EventSource = originalEventSource;
   vi.restoreAllMocks();
 });
@@ -519,6 +555,158 @@ it('keeps the account card retryable when continuing the conversation is rejecte
   expect(turnBodies[1].attachments).toEqual([]);
   // A retry replays the same logical continuation, so the gateway can deduplicate it.
   expect(turnBodies[1].requestId).toBe(turnBodies[0].requestId);
+});
+
+it('sends a new conversation and its first message in one request, and keeps the draft when the send is refused (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let refuse = true;
+  // A plain function, so the requests are seen exactly as the page sends them.
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' && url.startsWith(`${SUPER_AGENT_API}/chats`)) {
+      const body = JSON.parse(String(init.body || '{}'));
+      requests.push({ url, body });
+      if (refuse) {
+        return new Response(JSON.stringify({ error: 'Finish an active conversation before starting another' }), {
+          status: 400, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const created: SuperAgentChat = {
+        ...sampleChat, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', state: 'running', artifacts: [], approvals: [],
+        activeArtifactId: undefined, messages: [{ id: 'u1', role: 'user', text: String((body.turn as { text?: string })?.text), createdAt: 1 }],
+      };
+      return new Response(JSON.stringify({ conversation: created, turnStarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <SuperAgentWorkspace
+          active chatId={null} onChatIdChange={changeChat}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const editor = getComposerEditor(container);
+  await typeInComposer(editor, 'Make a platformer');
+  const send = () => container.querySelector<HTMLButtonElement>('.om-sa-composer button[type="submit"], .om-sa-composer button[aria-label="发送"]')!;
+  await act(async () => send().click());
+  await flush();
+
+  expect(requests).toHaveLength(1);
+  expect(requests[0].url).toBe(`${SUPER_AGENT_API}/chats`);
+  expect(requests[0].body.turn).toMatchObject({ text: 'Make a platformer', requestId: expect.any(String) });
+  // The refused send opens no conversation, keeps the draft, and names the cause.
+  expect(changeChat).not.toHaveBeenCalled();
+  expect(editor.textContent).toContain('Make a platformer');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('已有多个对话在进行，请等其中一个结束后再开始新对话'));
+
+  refuse = false;
+  await act(async () => send().click());
+  await flush();
+  expect(requests).toHaveLength(2);
+  expect(requests.every(request => !request.url.endsWith('/turn'))).toBe(true);
+  expect(changeChat).toHaveBeenCalledWith('cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+});
+
+async function renderNewConversation(chatId: string | null, changeChat: (...args: unknown[]) => void) {
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active chatId={chatId} onChatIdChange={changeChat}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+}
+
+it('does not pull the user back to a first send that finishes after they opened another conversation (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const createdId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+      await new Promise<void>(resolve => { release = resolve; });
+      const created: SuperAgentChat = { ...sampleChat, id: createdId, state: 'running', artifacts: [], approvals: [], activeArtifactId: undefined };
+      return new Response(JSON.stringify({ conversation: created, turnStarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+  await renderNewConversation(CHAT_ID, changeChat);
+  await act(async () => { release(); });
+  await flush();
+
+  expect(changeChat).not.toHaveBeenCalledWith(createdId, true);
+});
+
+it('does not restore a failed first send into the conversation the user opened meanwhile (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+      await new Promise<void>(resolve => { release = resolve; });
+      return new Response(JSON.stringify({ error: 'Finish an active conversation before starting another' }), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+  await renderNewConversation(CHAT_ID, changeChat);
+  await act(async () => { release(); });
+  await flush();
+
+  expect(getComposerEditor(container).textContent).not.toContain('Make a platformer');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Finish an active conversation before starting another'));
+});
+
+it('starts the first message itself when the server ignored it during a rolling deploy (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const createdId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' && url.startsWith(`${SUPER_AGENT_API}/chats`)) {
+      const body = JSON.parse(String(init.body || '{}'));
+      posts.push({ url, body });
+      // An older server answers creation only, without `turnStarted`.
+      const conversation: SuperAgentChat = { ...sampleChat, id: createdId, state: url.endsWith('/turn') ? 'running' : 'idle', messages: [], artifacts: [], approvals: [], activeArtifactId: undefined };
+      return new Response(JSON.stringify({ conversation }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  await renderNewConversation(null, vi.fn());
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await flush();
+
+  expect(posts.map(post => post.url)).toEqual([`${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${createdId}/turn`]);
+  expect(posts[1].body).toEqual(posts[0].body.turn);
 });
 
 it('republishes the same target once after signing in from the publish card', async () => {
@@ -2227,6 +2415,145 @@ it('dispatches existing-chat handoffs only to the matching loaded conversation',
   expect(onChatIdChange).not.toHaveBeenCalled();
 });
 
+/** Shared harness for a pending auto-send handoff whose chat creation resolves after a scope switch. */
+function setUpPendingAutoSendHandoffCreate() {
+  const otherChat: SuperAgentChat = {
+    ...sampleChat,
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    title: 'Conversation opened while creating',
+    intent: 'game',
+    state: 'idle',
+    messages: [],
+    artifacts: [],
+    approvals: [],
+  };
+  const handoffChat: SuperAgentChat = {
+    ...sampleChat,
+    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    title: 'Handoff conversation',
+    intent: 'game',
+    state: 'idle',
+    messages: [],
+    artifacts: [],
+    approvals: [],
+  };
+  const chatPath = `${SUPER_AGENT_API}/chats`;
+  const onChatIdChange = vi.fn();
+  const turns: Record<string, any>[] = [];
+  let createStarted = false;
+  let settleCreate!: (value: Response) => void;
+  let failCreate!: (reason?: unknown) => void;
+  const createResponse = new Promise<Response>((resolve, reject) => {
+    settleCreate = resolve;
+    failCreate = reject;
+  });
+  const fallbackFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/agent-runtimes')) {
+      const agent = { id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5' }] };
+      return Response.json({
+        runtimes: [{ id: 'pilot', kind: 'cloud', status: 'online', name: 'Cloud', agents: [agent], runnableAgentIds: ['codex'] }],
+      });
+    }
+    if (url === chatPath && init?.method === 'POST') {
+      createStarted = true;
+      return createResponse;
+    }
+    if (url === `${chatPath}/${handoffChat.id}/turn` && init?.method === 'POST') {
+      turns.push(JSON.parse(String(init.body)));
+      return Response.json({ conversation: { ...handoffChat, state: 'running' } });
+    }
+    if (url === `${chatPath}/${otherChat.id}`) return Response.json({ conversation: otherChat });
+    return fallbackFetch(input, init);
+  };
+  const render = (chatId: string | null) => act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace active chatId={chatId} onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  return {
+    otherChat,
+    handoffChat,
+    onChatIdChange,
+    turns,
+    render,
+    title: () => container.querySelector('.om-sa-stream-title')?.textContent,
+    createStarted: () => createStarted,
+    settleCreate: (value: Response) => settleCreate(value),
+    failCreate: (reason?: unknown) => failCreate(reason ?? new Error('Super Agent service unavailable')),
+  };
+}
+
+const pendingAutoSendArtifact = {
+  id: 'handoff-artifact',
+  kind: 'game-project' as const,
+  projectId: 'handoff-game',
+  title: 'Handoff game',
+  url: '/motion-api/games/handoff-game/play/index.html',
+};
+
+it('leaves a chat created by a pending auto-send handoff unrouted when the user opens another conversation first (OPEND-6676)', async () => {
+  clearSuperAgentCache();
+  const harness = setUpPendingAutoSendHandoffCreate();
+
+  await harness.render(null);
+  await act(async () => queueSuperAgentHandoff({
+    autoSend: true, mode: 'game', prompt: 'Build the handoff game', initialArtifact: pendingAutoSendArtifact,
+  }));
+  await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+
+  // The user opens another conversation while the handoff chat is still being created.
+  await harness.render(harness.otherChat.id);
+  await vi.waitFor(() => expect(harness.title()).toBe(harness.otherChat.title));
+
+  await act(async () => { harness.settleCreate(Response.json({ conversation: harness.handoffChat })); });
+  await flush();
+  await flush();
+
+  // A create that resolves after the switch must not pull the user into the created chat.
+  expect(harness.title()).toBe(harness.otherChat.title);
+  expect(harness.onChatIdChange).not.toHaveBeenCalled();
+  // The requested turn still runs in the created chat; only the UI routing is withheld.
+  expect(harness.turns.map(turn => turn.text)).toEqual(['Build the handoff game']);
+});
+
+it('does not restore a failed auto-send handoff draft into the conversation opened while it was pending (OPEND-6676)', async () => {
+  clearSuperAgentCache();
+  const harness = setUpPendingAutoSendHandoffCreate();
+
+  await harness.render(null);
+  await act(async () => queueSuperAgentHandoff({
+    autoSend: true,
+    mode: 'game',
+    prompt: 'Build the handoff game from the brief',
+    attachments: [{
+      kind: 'file', id: 'att-handoff', title: 'handoff-brief.md',
+      filePath: 'handoff-brief.md', mimeType: 'text/markdown', sizeBytes: 12,
+    }],
+    initialArtifact: pendingAutoSendArtifact,
+  }));
+  await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+
+  await harness.render(harness.otherChat.id);
+  await vi.waitFor(() => expect(harness.title()).toBe(harness.otherChat.title));
+
+  await act(async () => { harness.failCreate(new Error('Super Agent service unavailable')); });
+  await flush();
+  await flush();
+
+  // The stale failure must not inject the old handoff prompt, attachments or error into the new chat.
+  expect(harness.title()).toBe(harness.otherChat.title);
+  expect(getComposerEditor(container).textContent?.trim() ?? '').toBe('');
+  expect(container.textContent).not.toContain('handoff-brief.md');
+  expect(container.textContent).not.toContain('Build the handoff game from the brief');
+  expect(container.textContent).not.toContain('Super Agent service unavailable');
+  expect(harness.onChatIdChange).not.toHaveBeenCalled();
+});
+
 it('binds a standalone publish session to the conversation holding the game and routes TapTap back to it', async () => {
   clearSuperAgentCache();
   resetGamePublishStore();
@@ -2564,7 +2891,9 @@ it('keeps the standalone TapTap preview and manual downloads with the new cloud 
       creates(body);
       chat.artifacts = [body.initialArtifact];
       chat.activeArtifactId = body.initialArtifact.id;
-      return Response.json({ conversation: chat });
+      // The first message starts in the same request (OPEND-6641).
+      if (body.turn) turns(body.turn);
+      return Response.json({ conversation: chat, ...(body.turn ? { turnStarted: true } : {}) });
     }
     if (url === chatPath + '/' + chat.id + '/turn') {
       turns(JSON.parse(String(init?.body)));
@@ -4254,7 +4583,7 @@ it('opens only explicit media presentations for the selected chat and keeps its 
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
 });
 
-it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifact is presented via presentedAt', async () => {
+it.each([false, true])('preserves the game viewer flow when play while waiting is %s', async playWhileWaiting => {
   const GAME_CHAT_ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
   const GAME_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
   const baseChat: SuperAgentChat = {
@@ -4293,13 +4622,14 @@ it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifa
     return json({});
   }) as any;
 
+  const onChatIdChange = vi.fn();
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
         <SuperAgentWorkspace
           active
           chatId={GAME_CHAT_ID}
-          onChatIdChange={vi.fn()}
+          onChatIdChange={onChatIdChange}
           onOpenDesignProject={vi.fn()}
           onOpenMotionProject={vi.fn()}
           onOpenGameStudio={vi.fn()}
@@ -4351,7 +4681,47 @@ it('auto-opens and re-opens the right Artifact Viewer tab whenever a game artifa
       },
     ],
   };
-  await emitChat(presentedOnce);
+  if (playWhileWaiting) {
+    await emitChat({
+      ...baseChat,
+      state: 'running',
+      updatedAt: 4000,
+      activeArtifactId: `game:${GAME_ID}`,
+      artifacts: [
+        {
+          id: `game:${GAME_ID}`,
+          kind: 'game-project',
+          title: 'Celestial Star Journey',
+          subtitle: 'story · Game Studio',
+          projectId: GAME_ID,
+          scenario: 'landscape',
+          buildPhase: 'building',
+          createdAt: 4000,
+          updatedAt: 4000,
+          presentedAt: 4000,
+        },
+      ],
+    });
+    const play = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === 'Play games while you wait')!;
+    expect(play).toBeTruthy();
+    await act(async () => play.click());
+    await flush();
+    const trial = container.querySelector('[data-game-feed-stage]');
+    expect(trial).not.toBeNull();
+    expect(container.textContent).toContain('Build Celestial Star Journey');
+    expect(onChatIdChange).not.toHaveBeenCalled();
+    expect(document.querySelector('.om-sa-build-wait-banner-action')?.textContent).toBe('Back to my game');
+    await emitChat(presentedOnce);
+    expect(container.querySelector('[data-game-feed-stage]')).toBe(trial);
+    const playBuilt = document.querySelector<HTMLButtonElement>('.om-sa-build-wait-banner-action')!;
+    expect(playBuilt.textContent).toBe('Play now');
+    await act(async () => playBuilt.click());
+    await flush();
+    expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
+  } else {
+    await emitChat(presentedOnce);
+  }
 
   let viewer = document.querySelector('.om-sa-viewer')!;
   expect(viewer).toBeTruthy();
@@ -5598,6 +5968,10 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     await flush();
     expect(container.querySelector('.om-sa-game-remix-chip')).toBeNull();
 
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+    expect(getComposerEditor().textContent?.trim()).toBeTruthy();
+    expect(getComposerEditor().textContent?.trim()).not.toBe('Make a game based on Lantern Hop.');
+
     const templateCover = container.querySelector<HTMLButtonElement>('.om-sa-game-tile-cover[aria-label="Try game: Lantern Hop"]')!;
     await act(async () => templateCover.click());
     await flush();
@@ -5621,6 +5995,8 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     expect(sweeps[0]).not.toBe(prevSweep);
     // Flowing glowing border stays active after programmatic focus until the user hovers or activates the composer.
     expect(container.querySelectorAll('[data-testid="composer-remix-glow"]')).toHaveLength(1);
+    expect(container.querySelector('.om-sa-remix-cue')?.textContent).toBe('Describe what to change, or send as is.');
+    expect(document.activeElement).toBe(getComposerEditor());
     const dockFrame = container.querySelector<HTMLElement>('.om-sa-dock-frame')!;
     await act(async () => {
       dockFrame.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -5632,6 +6008,11 @@ it('stages an unpinned template from its tile and viewer before creating a game'
     });
     await flush();
     expect(container.querySelectorAll('[data-testid="composer-remix-glow"]')).toHaveLength(1);
+    await typeInComposer(getComposerEditor(), ' Make the lantern blue.');
+    await act(async () => viewerRemixBtn.click());
+    await flush();
+    expect(getComposerEditor().textContent).toContain('Make the lantern blue.');
+    expect(container.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Lantern Hop');
   } finally {
     globalThis.fetch = origFetch;
   }

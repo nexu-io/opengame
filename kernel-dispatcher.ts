@@ -19,14 +19,14 @@ import {
   build3dBudgetCapResponse,
   capabilityDiscover,
   capabilityRun,
-  commit3dSpendSlot,
+  commit3dSpendSlotAsync,
   compute3dSpendWeight,
-  is3dSpendSlotCommitted,
+  is3dSpendSlotCommittedAsync,
   jobManage,
-  reserve3dSpendSlot,
+  reserve3dSpendSlotAsync,
   resolve3dBudgetCapUnits,
   resolve3dBudgetScopeId,
-  rollback3dSpendSlot,
+  rollback3dSpendSlotAsync,
 } from './gateway/capability-center.ts';
 import { AssetLibrary } from './gateway/asset-library.ts';
 import { brandKitOperation } from './gateway/brand-kit-operation.ts';
@@ -1296,7 +1296,7 @@ export async function dispatchKernelTool(
       if (!isDryRun && weightInfo.units > 0) {
         resolved3dScopeId = resolve3dBudgetScopeId(args, options) ?? 'session:default';
         resolved3dCapUnits = resolve3dBudgetCapUnits(options.budget3dCapUnits);
-        const slot = reserve3dSpendSlot({
+        const slot = await reserve3dSpendSlotAsync({
           workspaceDir,
           scopeId: resolved3dScopeId,
           requestId: args.requestId,
@@ -1340,14 +1340,24 @@ export async function dispatchKernelTool(
               }
             : undefined,
         );
-        if (reserved3d && options.capabilityRunExecutor) {
-          commit3dSpendSlot(workspaceDir, reserved3d.scopeId, reserved3d.requestId);
+        const isBudgetCapResponse = Boolean(
+          res && typeof res === 'object' && (res as { code?: unknown }).code === 'BUDGET_3D_CAP_REACHED',
+        );
+        if (reserved3d && options.capabilityRunExecutor && !isBudgetCapResponse) {
+          await commit3dSpendSlotAsync(workspaceDir, reserved3d.scopeId, reserved3d.requestId).catch(err => {
+            console.warn('[budget3d] kernel commit failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         return res;
       } catch (error) {
-        if (reserved3d?.owned && !is3dSpendSlotCommitted(workspaceDir, reserved3d.scopeId, reserved3d.requestId)) {
-          if (!options.capabilityRunExecutor || isRetrySafeCapabilityError(isDryRun, error)) {
-            rollback3dSpendSlot(workspaceDir, reserved3d.scopeId, reserved3d.requestId);
+        if (reserved3d?.owned) {
+          const committed = await is3dSpendSlotCommittedAsync(workspaceDir, reserved3d.scopeId, reserved3d.requestId).catch(() => false);
+          if (!committed && (!options.capabilityRunExecutor || isRetrySafeCapabilityError(isDryRun, error))) {
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3d.scopeId, reserved3d.requestId).catch(err => {
+              console.warn('[budget3d] kernel rollback failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
           }
         }
         if (error && typeof error === 'object') {

@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { activeAccountOffer, buildSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
+import { activeAccountOffer, buildModelSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import * as tracking from './pageTracking';
 import { notifyProvidersChanged, useProviderDirectory, type CloudProviderDirectory } from './useProviderDirectory';
@@ -239,12 +239,11 @@ function EmptyModelCatalogCard({
   openAccount?: () => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const offer = activeAccountOffer();
   const openUpgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.detail === 0 && event.button === 0) {
-      event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-        persistAuthContext: true,
-      });
+      event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
     }
     tracking.reportSettingsClick('provider_detail', 'view_plans');
   };
@@ -273,13 +272,11 @@ function EmptyModelCatalogCard({
         <a
           className="om-button"
           data-primary
-          href={buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription')}
+          href={buildModelSubscriptionUrl(consoleUrl, cloudWeb)}
           target="_blank"
           rel="noreferrer"
           onPointerDown={event => {
-            event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-              persistAuthContext: true,
-            });
+            event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
           }}
           onClick={openUpgrade}
           onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}

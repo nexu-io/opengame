@@ -131,7 +131,7 @@ export const StudioLeftPanels = memo(function StudioLeftPanels({
             }}
             onAddToTimeline={mvp ? undefined : onAddCompositionToTimeline}
             onRenderComposition={mvp ? undefined : handleRenderComposition}
-            isRendering={renderQueue.isRendering}
+            isRendering={renderQueue.exportBusy}
             lintFindingsByFile={lintFindingsByFile}
           />
         </PanelColumn>

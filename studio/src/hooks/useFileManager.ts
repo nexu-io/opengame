@@ -8,6 +8,7 @@ import { FONT_EXT, isMediaFile } from "../utils/mediaTypes";
 import { type ImportedFontAsset, type FontImportInput } from "../components/editor/fontAssets";
 import { findTagByTarget, type PatchTarget } from "../utils/sourcePatcher";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
+import { confirmedSource, forgetSource } from "../utils/confirmedTextSources";
 import { serializeStudioFileMutation } from "../utils/studioFileMutationCoordinator";
 import { useFileTree } from "./useFileTree";
 import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
@@ -74,6 +75,16 @@ export function useFileManager({
 
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
+  const activeUploadControllersRef = useRef<Set<AbortController>>(new Set());
+  useEffect(() => {
+    const controllers = activeUploadControllersRef.current;
+    return () => {
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, [projectId]);
 
   const pendingSource = useRef<EditorSaveHandle["getPendingCandidate"]>(null);
   const acknowledgeSource = useRef<EditorSaveHandle["acknowledgeSource"]>(null);
@@ -168,6 +179,23 @@ export function useFileManager({
   const overwriteExternalConflict = useCallback(
     async (conflict: StudioFileConflictError) => {
       await serializeStudioFileMutation(writeProjectFile, conflict.filePath, async () => {
+        const pid = projectIdRef.current;
+        // Null is the create-only sentinel, not an unknown version of existing content.
+        if (conflict.currentVersion == null && conflict.currentContent != null) {
+          fileVersions.delete(conflict.filePath);
+        } else {
+          fileVersions.set(conflict.filePath, conflict.currentVersion);
+        }
+        if (pid) {
+          const known = confirmedSource(pid, conflict.filePath);
+          const matchesKnown =
+            known != null &&
+            (conflict.currentContent != null
+              ? known.content === conflict.currentContent &&
+                (conflict.currentVersion == null || known.version === conflict.currentVersion)
+              : conflict.currentVersion != null && known.version === conflict.currentVersion);
+          if (!matchesKnown) forgetSource(pid, conflict.filePath);
+        }
         if (conflict.currentContent != null) {
           await writeProjectFile(
             conflict.filePath,
@@ -175,7 +203,6 @@ export function useFileManager({
             conflict.currentContent,
           );
         } else {
-          fileVersions.set(conflict.filePath, conflict.currentVersion);
           await writeProjectFile(conflict.filePath, conflict.attemptedContent);
         }
       });
@@ -256,6 +283,9 @@ export function useFileManager({
       const pid = projectIdRef.current;
       let fileList = Array.from(files);
       if (!pid || fileList.length === 0 || (attempt && manualImportsInFlight.current.has(pid))) return [];
+      const uploadController = new AbortController();
+      activeUploadControllersRef.current.add(uploadController);
+      const isUploadStale = () => uploadController.signal.aborted || projectIdRef.current !== pid;
       let itemIds = attempt?.itemIds ?? fileList.map((_, index) => String(index));
       const requestedCount = fileList.length;
       const finish = attempt ? beginStudioIo(attempt.action ?? 'import_files', { requested_count: requestedCount }) : undefined;
@@ -294,7 +324,7 @@ export function useFileManager({
           }
           fileList = readable; itemIds = readableIds;
           if (!fileList.length) return [];
-          if (projectIdRef.current !== pid) {
+          if (isUploadStale()) {
             cancelledBeforeUpload = true;
             markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'failed', reason: t('Import did not start because the active project changed. Choose the file again.') })));
             return [];
@@ -345,13 +375,14 @@ export function useFileManager({
           const workerCount = Math.min(2, directPlan.length);
           const runWorker = async () => {
             for (;;) {
+              if (isUploadStale()) return;
               const idx = cursor;
               cursor += 1;
               if (idx >= directPlan.length) return;
               const entry = directPlan[idx];
               // The two upload workers also bound local video decodes. Reading a poster never delays the upload start.
               const previewWork = captureLocalFilePreview(entry.file).catch(() => null).then(preview => {
-                if (preview) update(batch => ({
+                if (preview && !isUploadStale()) update(batch => ({
                   ...batch, items: batch.items.map(item =>
                     item.id === entry.id ? { ...item, previewUrl: preview.url } : item),
                 }));
@@ -361,7 +392,9 @@ export function useFileManager({
                 projectId: pid,
                 file: entry.file,
                 targetPath: entry.targetPath,
+                signal: uploadController.signal,
                 onProgress: ({ phase, progress }) => {
+                  if (isUploadStale()) return;
                   update(batch => ({
                     ...batch,
                     items: batch.items.map(item =>
@@ -376,7 +409,7 @@ export function useFileManager({
               const [outcome, preview] = await Promise.all([upload, previewWork]);
 
               if (outcome.status === 'imported' && outcome.path) {
-                if (preview && projectIdRef.current === pid) {
+                if (preview && !isUploadStale()) {
                   setLocalUploadPreview(pid, outcome.path, preview.url, preview.isObjectUrl);
                 } else if (preview?.isObjectUrl) {
                   URL.revokeObjectURL(preview.url);
@@ -399,22 +432,27 @@ export function useFileManager({
                 if (preview?.isObjectUrl) {
                   try { URL.revokeObjectURL(preview.url); } catch { /* ignore */ }
                 }
+                if (isUploadStale()) {
+                  markResults([{ id: entry.id, name: entry.file.name, status: 'failed', targetPath: entry.targetPath, reason: t('Import did not start because the active project changed. Choose the file again.') }]);
+                  continue;
+                }
                 if (outcome.category && !failureCategory) failureCategory = outcome.category;
                 const reason = outcome.reason ? t(outcome.reason) : t('The server rejected this upload before adding files. Choose the files again.');
                 if (outcome.diagnostic) {
                   update(batch => ({ ...batch, diagnostic: outcome.diagnostic }));
                 }
                 markResults([{ id: entry.id, name: entry.file.name, status: 'failed', targetPath: entry.targetPath, reason }]);
-                if (!attempt) showToast(reason, 'error');
+                if (!attempt && !isUploadStale()) showToast(reason, 'error');
               } else {
                 if (preview?.isObjectUrl) {
                   try { URL.revokeObjectURL(preview.url); } catch { /* ignore */ }
                 }
+                if (isUploadStale()) continue;
                 if (outcome.diagnostic) {
                   update(batch => ({ ...batch, diagnostic: outcome.diagnostic }));
                 }
                 markResults([{ id: entry.id, name: entry.file.name, status: 'unknown', targetPath: entry.targetPath, reason: t(UNKNOWN_IMPORT_REASON) }]);
-                if (!attempt) showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+                if (!attempt && !isUploadStale()) showToast(t(UNKNOWN_IMPORT_REASON), 'error');
               }
             }
           };
@@ -422,13 +460,13 @@ export function useFileManager({
           await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
         }
 
-        if (legacyEntries.length > 0) {
+        if (legacyEntries.length > 0 && !isUploadStale()) {
           const legacyFiles = legacyEntries.map((entry) => entry.file);
           const legacyIds = legacyEntries.map((entry) => entry.id);
           const formData = new FormData();
           for (const file of legacyFiles) formData.append('file', file);
           const qs = dir ? `?dir=${encodeURIComponent(dir)}` : '';
-          const res = await studioApiFetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, { method: 'POST', body: formData });
+          const res = await studioApiFetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, { method: 'POST', body: formData, signal: uploadController.signal });
           if (res.ok) {
             const data: UploadResponse = await res.json();
             legacyPaths = Array.isArray(data.files) ? data.files : [];
@@ -439,7 +477,7 @@ export function useFileManager({
               : data.invalid?.length ? importErrorCategory(String(data.invalid[0].reason)) : failureCategory;
             // Manual batches already show each result and its reason. Repeating
             // legacy notices can imply that the entire batch failed.
-            if (!attempt) {
+            if (!attempt && !isUploadStale()) {
               if (data.skipped?.length) showToast(`"${data.skipped.join(', ')}" exceeds the size limit. Compress or replace the file.`, 'error');
               if (data.invalid?.length) {
                 const names = data.invalid.map(entry => entry.name).join(', ');
@@ -450,14 +488,14 @@ export function useFileManager({
                 showToast(t('Added {name}, {message}', { name: names, message: importValidationMessage(data.unchecked[0].reason, t) }), 'info');
               }
             }
-          } else {
+          } else if (!isUploadStale()) {
             legacyHadHttpFailure = true;
             const body = await res.clone().json().catch(() => null);
             if (res.status === 409 && body?.code === 'NATIVE_RUNTIME_NOT_READY') {
               if (projectIdRef.current === pid) setPendingImport({ projectId: pid, files: legacyFiles, dir, entryPoint, attempt: attempt ? { ...attempt, itemIds: legacyIds } : undefined });
               failureCategory = 'runtime_not_ready';
               markResults(legacyFiles.map((file, index) => ({ id: legacyIds[index], name: file.name, status: 'pending', reason: t('Media components are preparing. Selected files are kept for retry.') })));
-              showToast(t('Media components are preparing. Selected files are kept for retry.'), 'info');
+              if (!isUploadStale()) showToast(t('Media components are preparing. Selected files are kept for retry.'), 'info');
             } else {
               update(batch => ({ ...batch, diagnostic: `HTTP ${res.status}${typeof body?.error === 'string' ? `: ${body.error}` : ''}` }));
               const knownRejection = res.status === 413 || body?.applied === false;
@@ -465,14 +503,14 @@ export function useFileManager({
               const reason = res.status === 413 ? t('Upload rejected: payload too large. Choose smaller files.') : knownRejection ? t('The server rejected this upload before adding files. Choose the files again.') : t(UNKNOWN_IMPORT_REASON);
               markResults(legacyFiles.map((file, index) => ({ id: legacyIds[index], name: file.name, status: knownRejection ? 'failed' : 'unknown', reason })));
               if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
-              showToast(reason, 'error');
+              if (!isUploadStale()) showToast(reason, 'error');
             }
           }
         }
 
         const paths = [...directPaths, ...legacyPaths];
         const shouldRefreshListing =
-          directPaths.length > 0 || (legacyEntries.length > 0 && !legacyHadHttpFailure);
+          !isUploadStale() && (directPaths.length > 0 || (legacyEntries.length > 0 && !legacyHadHttpFailure));
 
         if (shouldRefreshListing) {
           setPendingImport(previous => previous?.projectId === pid && previous.dir === dir && previous.files.length === fileList.length && previous.files.every((file, index) => file === fileList[index]) ? null : previous);
@@ -484,20 +522,23 @@ export function useFileManager({
             await refreshFileTree({ projectId: pid, requiredPaths: paths });
             listingStatus = 'ready';
             update(batch => ({ ...batch, listing: 'ready' }));
-            if (projectIdRef.current === pid) setRefreshKey(k => k + 1);
+            if (!isUploadStale()) setRefreshKey(k => k + 1);
           } catch {
             listingStatus = 'failed';
             update(batch => ({ ...batch, listing: 'failed' }));
-            if (projectIdRef.current === pid) showToast(t(paths.length ? 'Files were imported, but the asset list could not reload.' : 'The asset list could not reload. Check the connection and try again.'), 'error');
+            if (!isUploadStale()) showToast(t(paths.length ? 'Files were imported, but the asset list could not reload.' : 'The asset list could not reload. Check the connection and try again.'), 'error');
           }
           return paths;
         }
       } catch (error) {
-        update(batch => ({ ...batch, diagnostic: error instanceof Error ? `${error.name}: ${error.message}` : 'Upload response unavailable' }));
-        markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'unknown', reason: t(UNKNOWN_IMPORT_REASON) })));
-        if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
-        showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+        if (!isUploadStale()) {
+          update(batch => ({ ...batch, diagnostic: error instanceof Error ? `${error.name}: ${error.message}` : 'Upload response unavailable' }));
+          markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'unknown', reason: t(UNKNOWN_IMPORT_REASON) })));
+          if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
+          showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+        }
       } finally {
+        activeUploadControllersRef.current.delete(uploadController);
         // Both event families describe this selection, never the accumulated
         // batch. Unknown receipts and pending preparation are not failures.
         const statuses = [...results.values()];

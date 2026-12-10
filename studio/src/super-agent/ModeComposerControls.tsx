@@ -32,6 +32,7 @@ import {
 } from '../motion/game/gameCatalog';
 import { providerRank, providerReady } from '../motion/imageMenuModels';
 import { ModelAvatar } from '../motion/settingsPrimitives';
+import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
 import {
@@ -127,7 +128,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: '10s' | '15s' | '20s' | '30s';
+  motionDuration: '5s' | '10s' | '15s' | '20s' | '30s';
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -832,8 +833,7 @@ export function formatModePromptPrefix(
       preferredFilter,
       extra?.providers,
     );
-    const modelLabel = findModelLabel(selectedId)
-      ?? (effectiveModel ? `${effectiveModel.label} (${effectiveModel.id})` : null);
+    const modelLabel = effectiveModel ? `${effectiveModel.label} (${effectiveModel.id})` : findModelLabel(selectedId);
     const labelKey = modality === 'image' ? 'Image Model' : modality === 'video' ? 'Video Model' : 'Audio Model';
     if (modelLabel) parts.push(`${labelKey}: ${modelLabel}`);
 
@@ -1027,7 +1027,7 @@ export function buildModeContextTags(
       preferredFilter,
       extra?.providers,
     );
-    const modelLabel = findModelLabel(selectedId) ?? effectiveModel?.label;
+    const modelLabel = effectiveModel?.label ?? findModelLabel(selectedId);
     if (modelLabel) tags.push({ kind: 'param', label: modelLabel });
 
     const submitted = resolveSubmittedMediaParameters(
@@ -1425,10 +1425,10 @@ export function ModeComposerTopBar({
       preferredFilter,
       providers,
     );
-    const selectedModel = selectedId !== 'auto' ? list.find(item => item.id === selectedId) : undefined;
+    const selectedModel = selectedId !== 'auto' ? findPreferredTemplateModel(list, selectedId, undefined, providers) : undefined;
     const displayModel = selectedModel ?? defaultRouteModel;
     const label = displayModel?.label ?? fallbackLabel;
-    const autoSelected = modelsActive && selectedId === 'auto';
+    const autoSelected = modelsActive && !selectedModel;
 
     return (
       <Popover
@@ -1497,7 +1497,7 @@ export function ModeComposerTopBar({
             </Button>
 
             {list.map(model => {
-              const isSelected = modelsActive && selectedId === model.id;
+              const isSelected = modelsActive && selectedModel?.id === model.id;
               const ready = isModelRunnableOnProvider(model, providers);
               return (
                 <Button
@@ -4595,7 +4595,7 @@ export function ModeComposerControls({
           <div className="om-sa-mode-field">
             <span className="om-sa-popover-label">{t('Duration')}</span>
             <div className="om-sa-popover-pills">
-              {(['10s', '15s', '20s', '30s'] as const).map(dur => (
+              {(['5s', '10s', '15s', '20s', '30s'] as const).map(dur => (
                 <Button
                   key={dur}
                   variant="plain"

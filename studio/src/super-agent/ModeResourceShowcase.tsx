@@ -1,13 +1,19 @@
 import { useGameGallery } from '../motion/game/useGameGallery';
-import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
+import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { designScenarios, isDesignScenario } from '../../../shared/design-project';
+import {
+  designScenarios,
+  isDesignScenario,
+  type DesignSkillSummary,
+  type DesignTemplateSummary,
+} from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
@@ -18,6 +24,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
+import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
 import { useNearViewport } from '../hooks/useNearViewport';
@@ -36,6 +43,8 @@ import { ChipRail } from '../motion/game/ChipRail';
 import { DesignModuleDeck } from './DesignModuleDeck';
 import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
 import { reportCreativeClick } from '../motion/exploreTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -66,7 +75,7 @@ import {
   searchGamesWithFallback,
 } from '../motion/game/gameSearch';
 import { GameSearchRecovery } from '../motion/game/GameSearchRecovery';
-import { findRemixSource, gameStatusBadge } from '../motion/game/gameStatusBadge';
+import { gameStatusBadge, type GameStatusBadge } from '../motion/game/gameStatusBadge';
 import {
   GAME_SEARCH_SETTLE_MS,
   isReportableGameSearchQuery,
@@ -113,7 +122,7 @@ import {
   type VisualizationType,
 } from './ModeComposerControls';
 import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
-import { fetchWorkspaceResources } from './superAgentClient';
+import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
 
@@ -608,7 +617,11 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
       poster: item.example.poster,
       posterPosition: item.example.posterPosition,
       prompt: item.example.prompt,
-      optionsPatch: { imageScene: isEdit ? 'image-edit' : 'text-to-image' },
+      optionsPatch: {
+        imageScene: isEdit ? 'image-edit' : 'text-to-image',
+        imageModelId: 'gpt-image-2.6-flare',
+        imageParams: {},
+      },
       ...(isEdit
         ? {
             referenceImage: {
@@ -761,7 +774,7 @@ function buildCinemaCardsByCategory(
       seconds: tpl.duration,
       poster: tpl.poster,
       prompt: copy.prompt,
-      ...(videoOptionsPatch ? { optionsPatch: videoOptionsPatch } : {}),
+      optionsPatch: { ...videoOptionsPatch, videoModelId: tpl.model.id, videoParams: {} },
       ...(referenceImage ? { referenceImage } : {}),
     };
   });
@@ -781,7 +794,7 @@ function buildCinemaCardsByCategory(
       poster: item.example.poster,
       posterPosition: item.example.posterPosition,
       prompt: item.example.prompt,
-      ...(videoOptionsPatch ? { optionsPatch: videoOptionsPatch } : {}),
+      optionsPatch: { ...videoOptionsPatch, videoModelId: 'hub:seedance-2-5', videoParams: {} },
       ...(referenceImage ? { referenceImage } : {}),
     };
   });
@@ -805,7 +818,8 @@ function buildCinemaCardsByCategory(
     prompt: ex.prompt,
     optionsPatch: {
       audioType: ex.kind === 'Sound effect' ? 'sfx' : 'music',
-      audioModelId: 'auto',
+      audioModelId: ex.modelId ?? 'auto',
+      audioParams: {},
     },
   }));
   const speech: CuratedShowcaseCard[] = sceneExamples.speech.map((ex, idx) => ({
@@ -954,12 +968,68 @@ type ResourceListState =
 
 const loadingResources: ResourceListState = { status: 'loading' };
 
+function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
+  return {
+    id: tpl.id,
+    kind: 'design-template',
+    title: tpl.title,
+    subtitle: `${tpl.scenario} · ${tpl.category}`,
+    scenario: tpl.scenario,
+    previewUrl: tpl.previewUrl,
+    tags: tpl.tags,
+  };
+}
+
+function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceAttachment {
+  return {
+    id: skill.id,
+    kind: 'design-skill',
+    title: skill.title,
+    subtitle: skill.description,
+    scenario: skill.scenario ?? undefined,
+    tags: skill.category ? [skill.category] : undefined,
+  };
+}
+
+function brandCatalogEntryToAttachment(entry: BrandCatalog['entries'][number]): SuperAgentResourceAttachment {
+  return {
+    id: `catalog:${entry.id}`,
+    kind: 'brand-kit',
+    title: entry.name,
+    subtitle: `${entry.category} · Official Brand Kit`,
+    previewUrl: brandCatalogFile(entry.id, 'style-cover.svg'),
+    swatches: entry.sample?.colors?.slice(0, 5) ?? entry.colors?.slice(0, 5),
+    tags: entry.tags,
+  };
+}
+
+async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
+  const out: SuperAgentResourceAttachment[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page += 1) {
+    const res = await designClient.listTemplates({ limit: 200, cursor });
+    out.push(...res.items.map(designTemplateToAttachment));
+    if (!res.nextCursor) break;
+    cursor = res.nextCursor;
+  }
+  return out;
+}
+
+async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
+  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
+  if (!res.ok) return [];
+  const data = (await res.json()) as Partial<BrandCatalog> | null;
+  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  return entries.map(brandCatalogEntryToAttachment);
+}
+
 function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, modality?: Modality, query = '') {
   const key = JSON.stringify([kind, modality, query]);
   const cloudGuest = useIsKnownCloudGuest();
   // The shell keeps this workspace mounted, so a guest that signs in (or a user who signs out
-  // in place) only re-reads these private lists when the account epoch changes.
+  // in place) only re-reads these private lists when the account epoch or workspace owner changes.
   const accountEpoch = useCloudAccountEpoch();
+  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const initial: { key: string; state: ResourceListState; offset: number; attempt: number } = {
     key, state: loadingResources, offset: 0, attempt: 0,
   };
@@ -970,15 +1040,41 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
 
   useEffect(() => {
     if (!enabled) return;
-    // A confirmed guest owns no private resources: show the empty list instead of keeping the
-    // previous account's assets or brand kits on screen.
+    // A confirmed guest owns no private workspace assets or personal brand kits: return empty assets
+    // without touching `/resources`, and load only the public official Brand Kit catalog when needed.
     if (cloudGuest) {
+      if (kind !== 'brand-kit') {
+        setRequest(previous => previous.key !== key ? previous : {
+          ...previous,
+          offset: 0,
+          state: { status: 'ready', items: [], total: 0, nextOffset: null },
+        });
+        return;
+      }
       setRequest(previous => previous.key !== key ? previous : {
         ...previous,
         offset: 0,
-        state: { status: 'ready', items: [], total: 0, nextOffset: null },
+        state: loadingResources,
       });
-      return;
+      const controller = new AbortController();
+      void loadPublicBrandKits(controller.signal)
+        .then(items => {
+          if (controller.signal.aborted) return;
+          setRequest(previous => previous.key !== key ? previous : {
+            ...previous,
+            offset: 0,
+            state: { status: 'ready', items, total: items.length, nextOffset: null },
+          });
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setRequest(previous => previous.key !== key ? previous : {
+            ...previous,
+            offset: 0,
+            state: { status: 'ready', items: [], total: 0, nextOffset: null },
+          });
+        });
+      return () => controller.abort();
     }
     const controller = new AbortController();
     const load = () => {
@@ -998,8 +1094,8 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
             nextOffset: assetPage?.nextOffset ?? null,
           } };
         });
-      }).catch(() => {
-        if (controller.signal.aborted) return;
+      }).catch((error: unknown) => {
+        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
         setRequest(previous => previous.key !== key ? previous : {
           ...previous,
           state: offset && previous.state.status === 'ready'
@@ -1014,7 +1110,7 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
       clearTimeout(timer);
       controller.abort();
     };
-  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch]);
+  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch, cacheOwner]);
 
   const loadMore = useCallback(() => {
     if (state.status !== 'ready' || state.nextOffset === null || loadingMore) return;
@@ -1044,12 +1140,36 @@ function filterByShowcaseQuery(items: SuperAgentResourceAttachment[], query: str
   );
 }
 
-function GameTilePoster({ cover, title, register }: {
+type CoverLoadState = 'loading' | 'loaded' | 'failed';
+const MAX_COVER_LOAD_CACHE = 1200;
+
+function GameTilePoster({
+  cover,
+  title,
+  register,
+  readCoverState,
+  onSettled,
+}: {
   cover: string | null;
   title: string;
   register: ReturnType<typeof useGameCoverLookahead>;
+  readCoverState?: (cover: string) => 'loaded' | 'failed' | undefined;
+  onSettled?: (cover: string, state: 'loaded' | 'failed') => void;
 }) {
-  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [state, setState] = useState<CoverLoadState>(
+    () => (cover ? readCoverState?.(cover) : undefined) ?? 'loading',
+  );
+  const attachImg = useCallback(
+    (node: HTMLImageElement | null) => {
+      if (node && cover && node.complete && node.naturalWidth > 0) {
+        onSettled?.(cover, 'loaded');
+        setState('loaded');
+        return;
+      }
+      return register?.(node);
+    },
+    [cover, onSettled, register],
+  );
   if (!cover || state === 'failed') return (
     <span className="om-sa-game-tile-placeholder">
       <RemixIcon name="gamepad-line" size={24} />
@@ -1058,10 +1178,219 @@ function GameTilePoster({ cover, title, register }: {
   );
   return <>
     {state === 'loading' && <Skeleton className="om-gallery-poster-skeleton" animated={false} />}
-    <img ref={state === 'loading' ? register : undefined} src={cover} alt="" loading="lazy" decoding="async"
-      onLoad={() => setState('loaded')} onError={() => setState('failed')} />
+    <img
+      ref={state === 'loading' ? attachImg : undefined}
+      src={cover}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onLoad={() => {
+        onSettled?.(cover, 'loaded');
+        setState('loaded');
+      }}
+      onError={() => {
+        onSettled?.(cover, 'failed');
+        setState('failed');
+      }}
+    />
   </>;
 }
+
+const ShowcaseGameTile = memo(function ShowcaseGameTile({
+  game,
+  coverAspectRatio,
+  preview,
+  locale,
+  isSelected,
+  isPlaying,
+  status,
+  canPlay,
+  canDeploy,
+  registerGameCover,
+  readCoverState,
+  onCoverSettled,
+  onPlay,
+  onDeploy,
+  onRemix,
+  onOpenSkin,
+  onWarmTrial,
+  onCancelTrial,
+}: {
+  game: GameCard;
+  coverAspectRatio: number;
+  preview: ReactNode;
+  locale: string;
+  isSelected: boolean;
+  isPlaying: boolean;
+  status: GameStatusBadge | null;
+  canPlay: boolean;
+  canDeploy: boolean;
+  registerGameCover: ReturnType<typeof useGameCoverLookahead>;
+  readCoverState: (cover: string) => 'loaded' | 'failed' | undefined;
+  onCoverSettled: (cover: string, state: 'loaded' | 'failed') => void;
+  onPlay: (game: GameCard) => void;
+  onDeploy: (game: GameCard) => void;
+  onRemix: (game: GameCard, isSelected: boolean) => void;
+  onOpenSkin: (game: GameCard) => void;
+  onWarmTrial: (game: GameCard) => void;
+  onCancelTrial: () => void;
+}) {
+  const { t } = useI18n();
+  const title = localizedGameTitle(game, locale);
+  const cover = coverUrl(game) ?? (game.source === 'mine' ? genreCovers[game.genre] : null);
+  const isMine = game.source === 'mine';
+  const reskinTemplate = useMemo(
+    () => (!isMine && !game.multiplayer && canPlay ? readRemixSpec(game) : null),
+    [canPlay, game, isMine],
+  );
+  const isTopEarning = isTopEarningGame(game);
+
+  return (
+    <article
+      className="om-sa-game-tile om-sa-game-showcase-card"
+      style={{ aspectRatio: coverAspectRatio }}
+      data-orientation={game.orientation ?? 'landscape'}
+      data-game-preview-id={!isMine ? game.id : undefined}
+      data-selected={isSelected || undefined}
+      data-playing={isPlaying || undefined}
+    >
+      <Button
+        variant="plain"
+        type="button"
+        className="om-sa-game-tile-cover"
+        aria-label={canPlay ? t('Try game: {title}', { title }) : t('Play {title}', { title })}
+        disabled={game.multiplayer && !canPlay}
+        onPointerEnter={() => onWarmTrial(game)}
+        onPointerLeave={onCancelTrial}
+        onFocus={() => onWarmTrial(game)}
+        onBlur={onCancelTrial}
+        onClick={() => onPlay(game)}
+      >
+        <GameTilePoster
+          key={cover ?? ''}
+          cover={cover}
+          title={title}
+          register={registerGameCover}
+          readCoverState={readCoverState}
+          onSettled={onCoverSettled}
+        />
+        {preview}
+        {isTopEarning && !status && !(game.external && !game.external.embeddable) && !game.multiplayer && (
+          <span className="om-sa-game-top-badge">
+            <RemixIcon name="sparkling-fill" size={11} />
+            <span>{t('Top earning')}</span>
+          </span>
+        )}
+        {status && (
+          <span className="om-sa-game-status" data-tone={game.status}>
+            {game.status === 'building' && <RemixIcon name="loader-4-line" size={12} />}
+            {t(status)}
+          </span>
+        )}
+        {game.external && !game.external.embeddable && (
+          <span className="om-sa-game-status">
+            <RemixIcon name="external-link-line" size={12} />
+            {t('External link')}
+          </span>
+        )}
+        {game.multiplayer && !status && (
+          <span className="om-sa-game-status">
+            <RemixIcon name="group-line" size={12} />
+            {t('{count} players', { count: game.maxPlayers })}
+          </span>
+        )}
+      </Button>
+
+      {(!game.multiplayer || canDeploy) && (
+        <div className="om-sa-game-tile-actions" data-visible={isSelected || undefined}>
+          {canDeploy && (game.status === 'ready' || game.status === 'published') && (
+            <IconButton
+              variant="plain"
+              type="button"
+              className="om-sa-game-tile-deploy"
+              title={t('Share')}
+              aria-label={`${t('Share')}: ${title}`}
+              onClick={() => onDeploy(game)}
+              icon={<RemixIcon name="share-forward-line" size={13} />}
+            />
+          )}
+          {/* The 1-click reskin entry sits between share and remix and opens the template detail directly. */}
+          {reskinTemplate && (
+            <GameSkinStrip
+              template={reskinTemplate}
+              onOpen={() => onOpenSkin(game)}
+            />
+          )}
+          {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-game-tile-remix"
+              data-composer-source
+              data-selected={isSelected ? true : undefined}
+              aria-pressed={isSelected}
+              title={`${isMine ? t('Attach') : t('Remix', undefined, 'game')}: ${title}`}
+              aria-label={`${isMine ? t('Attach') : t('Remix', undefined, 'game')}: ${title}`}
+              onClick={() => onRemix(game, isSelected)}
+            >
+              <RemixIcon
+                name={isMine ? (isSelected ? 'check-line' : 'add-line') : 'sparkling-line'}
+                size={12}
+              />
+              <span>
+                {isMine ? (isSelected ? t('Selected') : t('Attach')) : t('Remix', undefined, 'game')}
+              </span>
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div className="om-sa-game-tile-meta">
+        {cover && (
+          <span className="om-sa-game-tile-icon" aria-hidden="true">
+            <img src={cover} alt="" loading="lazy" decoding="async" />
+          </span>
+        )}
+        <strong>{title}</strong>
+        <div className="om-sa-game-tile-play-meta">
+          {isMine && game.shareStats?.status === 'published' ? (
+            <span className="om-sa-game-tile-plays" data-testid="sa-game-tile-live-stats">
+              {gameSharePlayCounts(game.shareStats).plays > 0 ? (
+                <>
+                  <RemixIcon name="bar-chart-box-line" size={13} />
+                  <span>
+                    {t('{players} players · {plays} plays', {
+                      players: gameSharePlayCounts(game.shareStats).uniquePlayers.toLocaleString(locale),
+                      plays: gameSharePlayCounts(game.shareStats).plays.toLocaleString(locale),
+                    })}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="om-web-publish-dot" aria-hidden="true" />
+                  <span>{t('Live')}</span>
+                </>
+              )}
+            </span>
+          ) : !game.external && game.plays > 0 && (
+            <span className="om-sa-game-tile-plays">
+              <RemixIcon name="play-circle-line" size={13} />
+              {formatPlays(game.plays, locale)}
+            </span>
+          )}
+          <span
+            className="om-sa-showcase-action-cue"
+            data-playing={isPlaying || undefined}
+            aria-hidden="true"
+          >
+            <RemixIcon name="play-fill" size={13} />
+            <span>{isPlaying ? t('Playing') : t('Try game')}</span>
+          </span>
+        </div>
+      </div>
+    </article>
+  );
+});
 
 export function ModeResourceShowcase({
   active = true,
@@ -1142,6 +1471,8 @@ export function ModeResourceShowcase({
   const cloud = useCloudDisklessMode();
   const cloudGuest = useIsKnownCloudGuest();
   const accountEpoch = useCloudAccountEpoch();
+  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
+  const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
@@ -1532,7 +1863,7 @@ export function ModeResourceShowcase({
     setDesignTemplates(null);
     setDesignProjects(null);
     setDesignSkills(null);
-  }, [cloudGuest, accountEpoch]);
+  }, [cloudGuest, accountEpoch, cacheOwner, designStudioEnabled]);
 
   // Fetch the remaining design and game catalogs as needed.
   useEffect(() => {
@@ -1541,6 +1872,34 @@ export function ModeResourceShowcase({
       if (kind === 'design-template' && designTemplates !== null) return;
       if (kind === 'design-project' && designProjects !== null) return;
       if (kind === 'design-skill' && designSkills !== null) return;
+      if (cloudGuest) {
+        if (kind === 'design-project') {
+          setDesignProjects([]);
+          return;
+        }
+        if (mode.id === 'design' && !designStudioEnabled) {
+          if (kind === 'design-template') setDesignTemplates([]);
+          if (kind === 'design-skill') setDesignSkills([]);
+          return;
+        }
+        setLoadingKind(kind);
+        try {
+          if (kind === 'design-template') {
+            const items = await loadPublicDesignTemplates();
+            if (!cancelled) setDesignTemplates(items);
+          } else if (kind === 'design-skill') {
+            const { skills } = await designClient.listSkills();
+            if (!cancelled) setDesignSkills(skills.map(designSkillToAttachment));
+          }
+        } catch (error: unknown) {
+          if (cancelled || (error instanceof Error && error.name === 'AbortError')) return;
+          if (kind === 'design-template') setDesignTemplates([]);
+          if (kind === 'design-skill') setDesignSkills([]);
+        } finally {
+          if (!cancelled) setLoadingKind(prev => (prev === kind ? null : prev));
+        }
+        return;
+      }
       setLoadingKind(kind);
       try {
         const res = await fetchWorkspaceResources({ kind, limit: 600 });
@@ -1548,7 +1907,10 @@ export function ModeResourceShowcase({
         if (kind === 'design-template') setDesignTemplates(res.items);
         if (kind === 'design-project') setDesignProjects(res.items);
         if (kind === 'design-skill') setDesignSkills(res.items);
-      } catch {
+      } catch (error: unknown) {
+        // An in-flight workspace-owner change (e.g. cold-start identity hydration) throws AbortError;
+        // leave the state unset so the cacheOwner reset re-fetches cleanly instead of pinning [].
+        if (cancelled || (error instanceof Error && error.name === 'AbortError')) return;
         if (cancelled) return;
         if (kind === 'design-template') setDesignTemplates([]);
         if (kind === 'design-project') setDesignProjects([]);
@@ -1585,7 +1947,7 @@ export function ModeResourceShowcase({
     return () => {
       cancelled = true;
     };
-  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames]);
+  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloudGuest, cacheOwner, designStudioEnabled]);
 
   // Resolve active curated cards (Image / Cinema / Audio / AI Video).
   const curatedCards = useMemo<CuratedShowcaseCard[] | null>(() => {
@@ -1877,178 +2239,149 @@ export function ModeResourceShowcase({
     onPickPrompt(t(card.prompt), { optionsPatch: card.optionsPatch, referenceImage: card.referenceImage ?? null });
     onApplyTemplate();
   }
-  const visibleGames = showGameCards ? (pagedGames ? filteredGames : filteredGames.slice(0, visibleCount)) : null;
-  const renderShowcaseGameCard = (
-    game: GameCard,
-    coverAspectRatio: number,
-    preview: ReactNode,
-    sourceList: readonly GameCard[],
-  ) => {
-    const title = localizedGameTitle(game, locale);
-    const cover = coverUrl(game) ?? (game.source === 'mine' ? genreCovers[game.genre] : null);
-    const isMine = game.source === 'mine';
-    const reskinTemplate = !isMine && !game.multiplayer && onPlayGame ? readRemixSpec(game) : null;
-    const mineAttachment = isMine ? toGameResourceAttachment(game, title) : null;
-    const isSelected = isMine
-      ? Boolean(mineAttachment && selectedKeys.has(resourceKey(mineAttachment)))
-      : isSelectedGameTemplate(game);
-    const isPlaying = playingGameId === game.id;
-
-    // Tiles here play the game on click, so a remix draft copied from a playable game is not "waiting".
-    const status = gameStatusBadge(game, findRemixSource(game, gameCatalog));
-    const isTopEarning = isTopEarningGame(game);
-
-    return (
-      <article
-        key={game.id}
-        className="om-sa-game-tile om-sa-game-showcase-card"
-        style={{ aspectRatio: coverAspectRatio }}
-        data-orientation={game.orientation ?? 'landscape'}
-        data-game-preview-id={game.source !== 'mine' ? game.id : undefined}
-        data-selected={isSelected || undefined}
-        data-playing={isPlaying || undefined}
-      >
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-game-tile-cover"
-          aria-label={onPlayGame ? t('Try game: {title}', { title }) : t('Play {title}', { title })}
-          disabled={game.multiplayer && !onPlayGame}
-          onPointerEnter={() => trialIntent.warm(game)}
-          onPointerLeave={trialIntent.cancel}
-          onFocus={() => trialIntent.warm(game)}
-          onBlur={trialIntent.cancel}
-          onClick={() => {
-            const position = sourceList.indexOf(game);
-            playShowcaseGame(game, position >= 0 ? { position } : undefined);
-          }}
-        >
-          <GameTilePoster key={cover} cover={cover} title={title} register={registerGameCover} />
-          {preview}
-          {isTopEarning && !status && !(game.external && !game.external.embeddable) && !game.multiplayer && (
-            <span className="om-sa-game-top-badge">
-              <RemixIcon name="sparkling-fill" size={11} />
-              <span>{t('Top earning')}</span>
-            </span>
-          )}
-          {status && (
-            <span className="om-sa-game-status" data-tone={game.status}>
-              {game.status === 'building' && <RemixIcon name="loader-4-line" size={12} />}
-              {t(status)}
-            </span>
-          )}
-          {game.external && !game.external.embeddable && (
-            <span className="om-sa-game-status">
-              <RemixIcon name="external-link-line" size={12} />
-              {t('External link')}
-            </span>
-          )}
-          {game.multiplayer && !status && (
-            <span className="om-sa-game-status">
-              <RemixIcon name="group-line" size={12} />
-              {t('{count} players', { count: game.maxPlayers })}
-            </span>
-          )}
-        </Button>
-
-        {(!game.multiplayer || onDeployGame) && (
-          <div className="om-sa-game-tile-actions" data-visible={isSelected || undefined}>
-            {onDeployGame && (game.status === 'ready' || game.status === 'published') && (
-              <IconButton
-                variant="plain"
-                type="button"
-                className="om-sa-game-tile-deploy"
-                title={t('Share')}
-                aria-label={`${t('Share')}: ${title}`}
-                onClick={() => onDeployGame(game)}
-                icon={<RemixIcon name="share-forward-line" size={13} />}
-              />
-            )}
-            {/* The 1-click reskin entry sits between share and remix and opens the template detail directly. */}
-            {reskinTemplate && (
-              <GameSkinStrip
-                template={reskinTemplate}
-                onOpen={() => {
-                  requestRemixPanelOpen(game.id, game.templatePublicationId);
-                  reportGameRemixClick('skin_option', game, 'open');
-                  playShowcaseGame(game, { clickAlreadyReported: true });
-                }}
-              />
-            )}
-            {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && (
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-game-tile-remix"
-                data-composer-source
-                data-selected={isSelected ? true : undefined}
-                aria-pressed={isSelected}
-                title={`${isMine ? t('Attach') : t('Remix', undefined, 'game')}: ${title}`}
-                aria-label={`${isMine ? t('Attach') : t('Remix', undefined, 'game')}: ${title}`}
-                onClick={() => {
-                  if (!isMine && !isSelected) reportGameClick('game_market', 'remix_game', game);
-                  selectGameForAgent(game);
-                }}
-              >
-                <RemixIcon
-                  name={isMine ? (isSelected ? 'check-line' : 'add-line') : 'sparkling-line'}
-                  size={12}
-                />
-                <span>
-                  {isMine ? (isSelected ? t('Selected') : t('Attach')) : t('Remix', undefined, 'game')}
-                </span>
-              </Button>
-            )}
-          </div>
-        )}
-
-
-        <div className="om-sa-game-tile-meta">
-          {cover && (
-            <span className="om-sa-game-tile-icon" aria-hidden="true">
-              <img src={cover} alt="" loading="lazy" decoding="async" />
-            </span>
-          )}
-          <strong>{title}</strong>
-          <div className="om-sa-game-tile-play-meta">
-            {isMine && game.shareStats?.status === 'published' ? (
-              <span className="om-sa-game-tile-plays" data-testid="sa-game-tile-live-stats">
-                {gameSharePlayCounts(game.shareStats).plays > 0 ? (
-                  <>
-                    <RemixIcon name="bar-chart-box-line" size={13} />
-                    <span>
-                      {t('{players} players · {plays} plays', {
-                        players: gameSharePlayCounts(game.shareStats).uniquePlayers.toLocaleString(locale),
-                        plays: gameSharePlayCounts(game.shareStats).plays.toLocaleString(locale),
-                      })}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="om-web-publish-dot" aria-hidden="true" />
-                    <span>{t('Live')}</span>
-                  </>
-                )}
-              </span>
-            ) : !game.external && game.plays > 0 && (
-              <span className="om-sa-game-tile-plays">
-                <RemixIcon name="play-circle-line" size={13} />
-                {formatPlays(game.plays, locale)}
-              </span>
-            )}
-            <span
-              className="om-sa-showcase-action-cue"
-              data-playing={isPlaying || undefined}
-              aria-hidden="true"
-            >
-              <RemixIcon name="play-fill" size={13} />
-              <span>{isPlaying ? t('Playing') : t('Try game')}</span>
-            </span>
-          </div>
-        </div>
-      </article>
-    );
+  const visibleGames = useMemo(
+    () => (showGameCards ? (pagedGames ? filteredGames : filteredGames.slice(0, visibleCount)) : null),
+    [showGameCards, pagedGames, filteredGames, visibleCount],
+  );
+  const gameCatalogById = useMemo(
+    () => new Map(gameCatalog.map(item => [item.id, item])),
+    [gameCatalog],
+  );
+  // Retain settled poster states across virtual unmount/remount cycles within this session
+  // so scrolling back over previously decoded or failed covers avoids redundant skeleton flashes.
+  const coverLoadStatesRef = useRef<Map<string, 'loaded' | 'failed'>>(new Map());
+  const readCoverState = useCallback(
+    (cover: string) => coverLoadStatesRef.current.get(cover),
+    [],
+  );
+  const rememberCoverState = useCallback((cover: string, state: 'loaded' | 'failed') => {
+    const cache = coverLoadStatesRef.current;
+    if (cache.get(cover) === state) return;
+    if (cache.size >= MAX_COVER_LOAD_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(cover, state);
+  }, []);
+  const tileActionsRef = useRef({
+    playShowcaseGame,
+    onDeployGame,
+    selectGameForAgent,
+    trialIntent,
+    visibleGames,
+    fallbackGames: gameSearchOutcome.fallbackGames,
+  });
+  tileActionsRef.current = {
+    playShowcaseGame,
+    onDeployGame,
+    selectGameForAgent,
+    trialIntent,
+    visibleGames,
+    fallbackGames: gameSearchOutcome.fallbackGames,
   };
+  const handlePlayMainTile = useCallback((game: GameCard) => {
+    const list = tileActionsRef.current.visibleGames ?? [];
+    const position = list.indexOf(game);
+    tileActionsRef.current.playShowcaseGame(game, position >= 0 ? { position } : undefined);
+  }, []);
+  const handlePlayFallbackTile = useCallback((game: GameCard) => {
+    const list = tileActionsRef.current.fallbackGames;
+    const position = list.indexOf(game);
+    tileActionsRef.current.playShowcaseGame(game, position >= 0 ? { position } : undefined);
+  }, []);
+  const handleDeployTile = useCallback((game: GameCard) => {
+    tileActionsRef.current.onDeployGame?.(game);
+  }, []);
+  const handleRemixTile = useCallback((game: GameCard, isSelected: boolean) => {
+    if (game.source !== 'mine' && !isSelected) reportGameClick('game_market', 'remix_game', game);
+    tileActionsRef.current.selectGameForAgent(game);
+  }, []);
+  const handleOpenSkinTile = useCallback((game: GameCard) => {
+    requestRemixPanelOpen(game.id, game.templatePublicationId);
+    reportGameRemixClick('skin_option', game, 'open');
+    tileActionsRef.current.playShowcaseGame(game, { clickAlreadyReported: true });
+  }, []);
+  const handleWarmTrial = useCallback((game: GameCard) => {
+    tileActionsRef.current.trialIntent.warm(game);
+  }, []);
+  const handleCancelTrial = useCallback(() => {
+    tileActionsRef.current.trialIntent.cancel();
+  }, []);
+
+  const canPlayGame = Boolean(onPlayGame);
+  const canDeployGame = Boolean(onDeployGame);
+  const selectedTemplateId = modeOptions?.gameTemplate?.id ?? null;
+  const selectedTemplatePubId = modeOptions?.gameTemplate?.templatePublicationId;
+
+  const buildShowcaseGameCard = useCallback(
+    (
+      game: GameCard,
+      coverAspectRatio: number,
+      preview: ReactNode,
+      onPlay: (target: GameCard) => void,
+    ) => {
+      const isMine = game.source === 'mine';
+      const isSelected = isMine
+        ? selectedKeys.has(resourceKey(toGameResourceAttachment(game, localizedGameTitle(game, locale))))
+        : selectedTemplateId === game.id && selectedTemplatePubId === game.templatePublicationId;
+      const isPlaying = playingGameId === game.id;
+      // Tiles here play the game on click, so a remix draft copied from a playable game is not "waiting".
+      const status = isMine
+        ? gameStatusBadge(game, game.remixOf ? gameCatalogById.get(game.remixOf) : undefined)
+        : null;
+      return (
+        <ShowcaseGameTile
+          key={game.id}
+          game={game}
+          coverAspectRatio={coverAspectRatio}
+          preview={preview}
+          locale={locale}
+          isSelected={isSelected}
+          isPlaying={isPlaying}
+          status={status}
+          canPlay={canPlayGame}
+          canDeploy={canDeployGame}
+          registerGameCover={registerGameCover}
+          readCoverState={readCoverState}
+          onCoverSettled={rememberCoverState}
+          onPlay={onPlay}
+          onDeploy={handleDeployTile}
+          onRemix={handleRemixTile}
+          onOpenSkin={handleOpenSkinTile}
+          onWarmTrial={handleWarmTrial}
+          onCancelTrial={handleCancelTrial}
+        />
+      );
+    },
+    [
+      canDeployGame,
+      canPlayGame,
+      gameCatalogById,
+      handleCancelTrial,
+      handleDeployTile,
+      handleOpenSkinTile,
+      handleRemixTile,
+      handleWarmTrial,
+      locale,
+      playingGameId,
+      readCoverState,
+      registerGameCover,
+      rememberCoverState,
+      selectedKeys,
+      selectedTemplateId,
+      selectedTemplatePubId,
+    ],
+  );
+  const renderMainGameCard = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
+      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayMainTile),
+    [buildShowcaseGameCard, handlePlayMainTile],
+  );
+  const renderFallbackGameCard = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
+      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayFallbackTile),
+    [buildShowcaseGameCard, handlePlayFallbackTile],
+  );
   const visibleCurated = !showGameCards && curatedCards ? curatedCards.slice(0, visibleCount) : null;
   const visibleResources = !showGameCards && !curatedCards
     ? assetPage ? resourceItems : resourceItems.slice(0, visibleCount)
@@ -2060,11 +2393,28 @@ export function ModeResourceShowcase({
     onFocusComposer?.();
   }
 
+  useEffect(() => {
+    if (!active || mode.id === 'game' || mode.id === 'coding') return;
+    trackV2ElementViewed(
+      { page: 'studio', area: 'template_library', element: 'open_template' },
+      { viewKey: `mode_resource_showcase:${mode.id}`, studio: normalizeStudio(mode.id) },
+    );
+  }, [active, mode.id]);
+
   function renderGameNews() {
     return (
       <GameCommunityFeed
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-        onRequireSignIn={() => void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings)}
+        onRequireSignIn={() => {
+          trackV2ElementClicked({
+            page: 'studio',
+            area: 'game_community',
+            element: 'sign_in',
+            hook_id: 'onboarding_signin',
+            entry_id: newTrackingId(),
+          }, { studio: 'game' });
+          void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
+        }}
         games={publishedGameTemplates}
         getGameTitle={game => localizedGameTitle(game, locale)}
         onPlayGame={game => playShowcaseGame(game)}
@@ -2463,6 +2813,13 @@ export function ModeResourceShowcase({
                   if (mode.id === 'game' && activeFilter !== id) {
                     const categoryKey = id.startsWith('genre:') ? id.slice(6) : id;
                     reportGameClick('game_market', 'category_select', null, optionFilter(categoryKey));
+                  } else if (mode.id !== 'game' && activeFilter !== id) {
+                    trackV2ElementClicked({
+                      page: 'studio',
+                      area: 'template_library',
+                      element: 'filter',
+                      option_value: sanitizeSnakeEnum(id) ?? 'other',
+                    }, { studio: normalizeStudio(mode.id) });
                   }
                   setActiveFilter(id);
                   if (mode.id === 'game' && id !== 'all') {
@@ -2712,8 +3069,7 @@ export function ModeResourceShowcase({
                     gap={12}
                     className="om-sa-game-masonry"
                     columnClassName="om-sa-game-masonry-column"
-                    render={(game, coverAspectRatio, preview) =>
-                      renderShowcaseGameCard(game, coverAspectRatio, preview, gameSearchOutcome.fallbackGames)}
+                    render={renderFallbackGameCard}
                   />
                 )}
               </div>
@@ -2730,8 +3086,7 @@ export function ModeResourceShowcase({
               gap={12}
               className="om-sa-game-masonry"
               columnClassName="om-sa-game-masonry-column"
-              render={(game, coverAspectRatio, preview) =>
-                renderShowcaseGameCard(game, coverAspectRatio, preview, visibleGames)}
+              render={renderMainGameCard}
             />
           )
         ) : (

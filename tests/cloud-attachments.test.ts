@@ -2,11 +2,15 @@
 // Shelf, and each cloud turn hands Pilot an attachment list built from what the server stored.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { setMotionProjectLister, runWithMotionProjectScope } from '../gateway/cloud/motion-projects.ts';
+import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
   PILOT_ATTACHMENT_LIMITS,
@@ -14,15 +18,16 @@ import {
   attachedGameId,
   libraryAttachmentPath,
   preparePilotAttachments,
+  withMotionTitles,
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
 import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
+import { sanitizeBrowserAnnotation } from '../shared/preview-bridge.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
-import { collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
 import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
@@ -67,7 +72,15 @@ function fakeShelf(options: { full?: boolean } = {}) {
       return body ? { path: input.path, size: body.byteLength, etag: 'e' } : null;
     },
   } as unknown as ShelfClient;
-  return { client, files, creates, commits, has: (projectId: string, path: string) => files.has(key(projectId, path)) };
+  return {
+    client,
+    files,
+    creates,
+    commits,
+    has: (projectId: string, path: string) => files.has(key(projectId, path)),
+    /** The project created by a request ID that starts with `prefix`. */
+    projectOf: (prefix: string) => [...projects].find(([requestId]) => requestId.startsWith(prefix))?.[1],
+  };
 }
 
 test('an upload keeps its folder path; .. and empty segments are not kept', () => {
@@ -153,14 +166,21 @@ function parse(text: string): Array<Record<string, any>> {
   return JSON.parse(match[1]);
 }
 
-/** What a turn hands Pilot for these attachments, with the session bound to `projectId`. */
+/** Where the game `game-1` is mounted in the sandbox. */
+const GAME_DIR = '/workspace/projects/game-1/';
+
+/**
+ * What a turn hands Pilot for these attachments, with the files going to the Shelf project `projectId`, mounted at
+ * `mountDir` (the game's directory by default).
+ */
 async function handOver(
   attachments: SuperAgentResourceAttachment[],
-  options: { projectId?: string; showImages?: boolean; sources?: PilotAttachmentSources } = {},
+  options: { projectId?: string; mountDir?: string; showImages?: boolean; sources?: PilotAttachmentSources } = {},
 ) {
   const prepared = await preparePilotAttachments(attachments, options.sources ?? sources());
   assert.ok(prepared);
-  return prepared.handOver({ projectId: options.projectId, showImages: options.showImages ?? false });
+  const target = options.projectId ? { shelfProjectId: options.projectId, mountDir: options.mountDir ?? GAME_DIR } : undefined;
+  return prepared.handOver({ ...(target ? { target } : {}), showImages: options.showImages ?? false });
 }
 
 test('the attachment list names same-named uploads by name and path in the game project, and writes out annotations and errors', async () => {
@@ -199,8 +219,8 @@ test('the attachment list names same-named uploads by name and path in the game 
     const entries = parse(text);
     assert.deepEqual(entries.map(entry => entry.type), ['uploaded-file', 'uploaded-file', 'project-file', 'preview-annotation', 'runtime-errors']);
     assert.deepEqual(entries.slice(0, 2).map(entry => [entry.name, entry.path]), [
-      ['levels/one/map.json', '.openmotion/attachments/u-1/levels/one/map.json'],
-      ['levels/two/map.json', '.openmotion/attachments/u-2/levels/two/map.json'],
+      ['levels/one/map.json', `${GAME_DIR}.openmotion/attachments/u-1/levels/one/map.json`],
+      ['levels/two/map.json', `${GAME_DIR}.openmotion/attachments/u-2/levels/two/map.json`],
     ]);
     assert.deepEqual(entries[2], { type: 'project-file', gameId: 'game-1', path: 'src/main.js' });
     assert.equal(entries[3].gameId, 'game-1');
@@ -209,14 +229,14 @@ test('the attachment list names same-named uploads by name and path in the game 
     assert.equal(entries[3].comment, 'Move this button to the left');
     assert.equal(entries[3].element.html, '<img id="hero" src="/motion-api/games/game-1/play/hero.png">');
     assert.equal(entries[3].element.sourceFile, '/motion-api/games/game-1/play/Hero.tsx');
-    assert.deepEqual(entries[3].screenshot, { path: '.openmotion/attachments/shot-1/shot-1.png', shownToModel: true });
+    assert.deepEqual(entries[3].screenshot, { path: `${GAME_DIR}.openmotion/attachments/shot-1/shot-1.png`, shownToModel: true });
     assert.equal(entries[4].artifactId, 'game:game-1');
     assert.equal(entries[4].revision, 'rev-1');
     assert.deepEqual(entries[4].errors, ['[error] Boom (/motion-api/games/game-1/play/main.js:3)']);
     assert.doesNotMatch(text, /etc\/passwd|omb_secret|om_gpt_|preview\.opengame\.test|\/data\/ws/, 'paths, isolated origin, and tokens from the browser are not passed on');
     assert.deepEqual(copied, [{ projectId: 'game-p', paths: ['u-1/levels/one/map.json', 'u-2/levels/two/map.json', 'shot-1/shot-1.png'] }]);
     assert.deepEqual(attachments, [{
-      kind: 'image', uri: 'shelf://.openmotion/attachments/shot-1/shot-1.png', mimeType: 'image/png', name: 'shot-1.png', sizeBytes: 2048,
+      kind: 'image', uri: 'shelf://projects/game-1/.openmotion/attachments/shot-1/shot-1.png', mimeType: 'image/png', name: 'shot-1.png', sizeBytes: 2048,
     }]);
     assert.equal(await preparePilotAttachments([{ id: 'game-1', kind: 'game-project', title: 'Game' }], sources()), undefined);
   } finally {
@@ -234,6 +254,25 @@ test('without a game project nothing is copied and the files are named without a
   assert.equal(entries[1].screenshot, undefined);
   assert.deepEqual(copied, []);
   assert.deepEqual(attachments, []);
+});
+
+test('in a conversation without a game the files go to its read-only attachments project, and images name its sandbox path (OPEND-6562)', async () => {
+  copied.length = 0;
+  const prepared = await preparePilotAttachments([{ id: 'u-1', kind: 'file', title: 'map.json', rootKey: 'upload' }, annotation()], sources());
+  assert.equal(prepared?.hasFiles, true);
+  const refs = '/workspace/refs/_attachments/';
+  const { text, attachments } = await handOver(
+    [{ id: 'u-1', kind: 'file', title: 'map.json', rootKey: 'upload' }, annotation()],
+    { projectId: 'chat-p', mountDir: refs, showImages: true },
+  );
+  const entries = parse(text);
+  assert.equal(entries[0].path, `${refs}.openmotion/attachments/u-1/levels/one/map.json`);
+  assert.deepEqual(entries[1].screenshot, { path: `${refs}.openmotion/attachments/shot-1/shot-1.png`, shownToModel: true });
+  assert.deepEqual(copied, [{ projectId: 'chat-p', paths: ['u-1/levels/one/map.json', 'shot-1/shot-1.png'] }]);
+  assert.deepEqual(attachments.map(ref => ref.uri), ['shelf://refs/_attachments/.openmotion/attachments/shot-1/shot-1.png']);
+  // A turn with only references to Skills or projects has no file to copy.
+  const none = await preparePilotAttachments([{ id: 'game:game-1:src/main.js', kind: 'file', title: 'main.js', rootKey: 'game:game-1', filePath: 'src/main.js' }], sources());
+  assert.equal(none?.hasFiles, false);
 });
 
 test('images are shown to the model only when it takes them, by type and within Pilot\'s limits', async () => {
@@ -258,7 +297,7 @@ test('images are shown to the model only when it takes them, by type and within 
   assert.equal(shown.attachments.length, PILOT_ATTACHMENT_LIMITS.count);
   assert.deepEqual(names.slice(0, 2), ['i-1.img', 's-0.img']);
   assert.ok(!names.includes('i-2.img') && !names.includes('i-3.img'));
-  assert.ok(shown.attachments.every(item => item.kind === 'image' && item.uri.startsWith('shelf://.openmotion/attachments/')));
+  assert.ok(shown.attachments.every(item => item.kind === 'image' && item.uri.startsWith('shelf://projects/game-1/.openmotion/attachments/')));
   const bytes = shown.attachments.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0);
   assert.ok(bytes <= PILOT_ATTACHMENT_LIMITS.inputImageBytes);
   assert.equal(parse(shown.text).filter(entry => entry.shownToModel).length, PILOT_ATTACHMENT_LIMITS.count);
@@ -299,7 +338,8 @@ test('a preview annotation picks the game of the turn', () => {
 
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot() {
-  const received: { text: string }[] = [];
+  const received: { text: string; attachments?: { uri: string }[] }[] = [];
+  const mounts: { name: string; shelfProjectId: string; access: string; remount?: boolean }[] = [];
   const created = new Set<string>();
   const reply = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -313,22 +353,37 @@ function startPilot() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://pilot.test');
     if (req.method === 'GET' && url.pathname === '/v1/models') {
-      return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true }] });
+      return reply(res, 200, { models: [{ provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku', default: true, inputModalities: ['text', 'image'] }] });
     }
     if (req.method === 'POST' && url.pathname === '/v1/sessions') {
       created.add((await readBody(req)).requestId);
       return reply(res, 200, { sessionId: 's-1' });
     }
     if (req.method === 'POST' && url.pathname === '/v1/sessions/s-1/inputs') {
-      received.push({ text: (await readBody(req)).text });
+      const body = await readBody(req);
+      received.push({ text: body.text, ...(body.attachments ? { attachments: body.attachments } : {}) });
       return reply(res, 200, { commandId: 'cmd-1' });
+    }
+    const mounted = (mount: { name: string; shelfProjectId: string; access: string }) => ({
+      name: mount.name,
+      shelfProjectId: mount.shelfProjectId,
+      path: `/workspace/${mount.access === 'rw' ? 'projects' : 'refs'}/${mount.name}/`,
+      writable: mount.access === 'rw',
+    });
+    if (req.method === 'POST' && url.pathname === '/v1/sessions/s-1/mounts') {
+      const mount = await readBody(req);
+      mounts.push(mount);
+      return reply(res, 200, { mount: mounted(mount) });
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/sessions/s-1') {
+      return reply(res, 200, { sessionId: 's-1', mounts: [...new Map(mounts.map(mount => [mount.name, mounted(mount)])).values()] });
     }
     if (url.pathname === '/v1/sessions/s-1/inputs') {
       return reply(res, 200, { requestId: url.searchParams.get('requestId'), state: 'completed', finalCursor: '1', reason: null });
     }
     return reply(res, 404, { error: { code: 'not_found' } });
   });
-  return { server, received };
+  return { server, received, mounts };
 }
 
 test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fails the send before Pilot', () => fixture(async store => {
@@ -358,15 +413,31 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
     assert.equal(pilot.received.length, 1);
     const [sent] = pilot.received;
     assert.ok(sent.text.startsWith('Use these level maps\n\n<opendesign_turn_attachments>'), sent.text);
-    // This conversation has no game, so the files are named but cannot be put where Pilot reads them.
+    // This conversation has no game: the files go to its own attachments project, mounted read-only (OPEND-6562).
     assert.match(sent.text, /"name": "levels\/one\/map.json"/);
-    assert.match(sent.text, /"name": "levels\/two\/map.json"/);
-    assert.doesNotMatch(sent.text, /\.openmotion\/attachments/);
+    assert.match(sent.text, new RegExp(`"path": "/workspace/refs/_attachments/\\.openmotion/attachments/${first.id}/levels/one/map\\.json"`));
+    assert.match(sent.text, new RegExp(`"path": "/workspace/refs/_attachments/\\.openmotion/attachments/${second.id}/levels/two/map\\.json"`));
+    const chatProject = shelf.projectOf('og-chat-attachments:');
+    assert.ok(chatProject && chatProject !== 'p-1', 'not the workspace attachments project');
+    assert.ok(shelf.has(chatProject, `.openmotion/attachments/${first.id}/levels/one/map.json`));
+    assert.deepEqual(pilot.mounts, [{ name: '_attachments', shelfProjectId: chatProject, access: 'ro' }]);
 
     const missing = { ...first, id: '00000000-0000-4000-8000-000000000999' };
     await assert.rejects(service.start(chat.id, { requestId: 'req-2', text: 'And this one', attachments: [missing] }, runtime),
       (error: unknown) => error instanceof CloudTurnError && error.status === 400);
     assert.equal(pilot.received.length, 1, 'Pilot did not get the refused message');
+
+    // A pasted PNG on a later turn is copied, the read-only mount is refreshed, and the model is shown the image.
+    const star = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const png = await service.saveUploadedFile('star.png', star, 'image/png');
+    await service.start(chat.id, { requestId: 'req-3', text: 'What colour is this star?', attachments: [png] }, runtime);
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+    assert.equal(pilot.received.length, 2);
+    assert.ok(shelf.has(chatProject, `.openmotion/attachments/${png.id}/star.png`));
+    assert.deepEqual(pilot.mounts[1], { name: '_attachments', shelfProjectId: chatProject, access: 'ro', remount: true });
+    assert.deepEqual(pilot.received[1].attachments, [{
+      kind: 'image', uri: `shelf://refs/_attachments/.openmotion/attachments/${png.id}/star.png`, mimeType: 'image/png', name: 'star.png', sizeBytes: star.byteLength,
+    }]);
 
     // Another workspace cannot read this workspace's upload.
     await fixture(async other => {
@@ -406,18 +477,147 @@ test('cloud uploads: the record is kept where every replica reads it, and withou
   }
 }));
 
-test('the cloud resource list offers only the workspace\'s own games', () => fixture(async store => {
+test('the cloud resource list offers workspace games, bundled Design catalog items, official brand kits, and PG+Shelf design projects', () => fixture(async store => {
   const saved = { ...process.env };
   setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
   try {
     process.env.APP_DEPLOYMENT_MODE = 'cloud';
     const { game } = await gameProjectsFor(store.directory).create({ prompt: 'A small space racer', multiplayer: false });
-    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 200 });
-    assert.deepEqual(all.items.map(item => [item.kind, item.id]), [['game-project', game.id]]);
-    assert.deepEqual((await collectWorkspaceResources(store, { kind: 'brand-kit' })).items, []);
+    await designProjectsFor(store.directory).create({ requestId: 'local-design-1', title: 'Local Only Design' });
+
+    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 600 });
+    const kinds = new Set(all.items.map(item => item.kind));
+    assert.deepEqual(
+      [...kinds].sort(),
+      ['brand-kit', 'design-skill', 'design-template', 'game-project'],
+      'cloud excludes local design projects, local saved kits, desktop assets, motion resources, skills, workflows, and models',
+    );
+    assert.deepEqual(
+      all.items.filter(item => item.kind === 'game-project').map(item => item.id),
+      [game.id],
+    );
+    assert.equal(all.counts.designTemplates, 156);
+    assert.equal(all.counts.designSkills, 72);
+    assert.equal(all.counts.officialBrandKits, 152);
+    assert.equal(all.counts.brandKits, 0);
+    assert.equal(all.counts.designProjects, 0, 'local disk design projects remain hidden in cloud mode');
+
+    const brands = await collectWorkspaceResources(store, { kind: 'brand-kit', limit: 300 });
+    assert.equal(brands.items.length, 152);
+    assert.ok(brands.items.every(item => item.id.startsWith('catalog:')));
+
+    const designTemplates = await collectWorkspaceResources(store, { kind: 'design-template', limit: 600 });
+    assert.equal(designTemplates.items.length, 156);
+
+    const designSkills = await collectWorkspaceResources(store, { kind: 'design-skill', limit: 600 });
+    assert.equal(designSkills.items.length, 72);
+
+    // When Design Studio is backed by PG+Shelf stores (`local: false`), cloud lists workspace design projects with signed preview URLs.
+    await fixture(async cloudStore => {
+      const records = diskDesignRecords(path.join(cloudStore.directory, 'design'));
+      const designService = designProjectsFor(cloudStore.directory);
+      designService.setStores({
+        records,
+        files: {
+          snapshot: async () => ({ revision: 'rev-1', files: [] }),
+          revision: async () => 'rev-1',
+          read: async () => Buffer.from('<!doctype html><h1>Hi</h1>'),
+          create: async () => ({ shelfProjectId: 'shelf-design-1' }),
+          commit: async () => ({ revision: 'rev-1', files: [] }),
+          retain: async () => ({}),
+          remove: async () => {},
+          directory: () => undefined,
+        },
+        exports: {
+          save: async () => ({}),
+          read: async () => null,
+          latest: async () => null,
+          removeProject: async () => {},
+        },
+        previewBase: projectId => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/tok/`,
+        local: false,
+      });
+      const created = await designService.create({ requestId: 'cloud-design-1', title: 'Cloud Hosted Design' });
+      const listed = await collectWorkspaceResources(cloudStore, { kind: 'design-project', limit: 50 });
+      assert.equal(listed.items.length, 1);
+      assert.equal(listed.items[0]!.id, created.id);
+      assert.equal(
+        listed.items[0]!.previewUrl,
+        `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
+      );
+
+      // When cloud Motion projects are registered via PG, cloud lists and searches them by title (OPEND-6781).
+      const MOTION_ID = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+      const MOTION_TPL_ID = '9c2f5b41-7e31-4a82-9a14-31bc9c7420aa';
+      setMotionProjectLister(cloudStore.directory, async () => [
+        { id: MOTION_ID, title: '晨光' },
+        { id: MOTION_TPL_ID, title: 'Launch Reel', templateId: 'kinetic-launch' },
+      ]);
+      try {
+        const projects = await collectWorkspaceResources(cloudStore, { kind: 'projects', limit: 50 });
+        assert.equal(projects.counts.motionProjects, 2);
+        const motionItems = projects.items.filter(item => item.kind === 'motion-project');
+        assert.deepEqual(motionItems, [
+          { id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' },
+          { id: MOTION_TPL_ID, kind: 'motion-project', title: 'Launch Reel', subtitle: 'Template · kinetic-launch' },
+        ]);
+
+        const searched = await collectWorkspaceResources(cloudStore, { kind: 'all', query: '晨光', limit: 60 });
+        assert.deepEqual(
+          searched.items.filter(item => item.kind === 'motion-project'),
+          [{ id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' }],
+        );
+      } finally {
+        setMotionProjectLister(cloudStore.directory, undefined);
+      }
+    });
   } finally {
     process.env = saved;
     setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
+  }
+}));
+
+test('an OAuth agent lists only its own Motion projects through the request scope (OPEND-6781)', () => fixture(async store => {
+  const saved = { ...process.env };
+  setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    const owner = '00000000-0000-4000-8000-000000000001';
+    const MINE = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+    const LEGACY = '1f8e3b6a-2c47-4b0f-9f1a-6d0b6b0f7c11';
+    const TEAMMATE = 'c0f4e6f6-0dd0-4a63-8a5a-2c2a5a0f4d22';
+    const listed: Array<{ restrictToOwnerUserId?: string } | undefined> = [];
+    // Stands in for the api's lister, which narrows the same way in SQL.
+    setMotionProjectLister(store.directory, scope => {
+      listed.push(scope);
+      const all = [{ id: MINE, title: 'My cut' }, { id: LEGACY, title: 'Old cut' }, { id: TEAMMATE, title: 'Teammate cut' }];
+      return Promise.resolve(scope?.restrictToOwnerUserId ? all.filter(project => project.id !== TEAMMATE) : all);
+    });
+    try {
+      const workspace = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(workspace.items.length, 3, 'a browser session sees the workspace projects');
+      assert.equal(listed.at(-1), undefined, 'and asks the lister without a scope');
+
+      const agent = await runWithMotionProjectScope({ restrictToOwnerUserId: owner }, () =>
+        collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 }),
+      );
+      assert.deepEqual(listed.at(-1), { restrictToOwnerUserId: owner }, 'the request scope reaches the registered lister');
+      assert.deepEqual(agent.items.map(item => item.id), [MINE, LEGACY], 'a teammate project stays out of an OAuth turn');
+
+      // The scope belongs to its own request: the next call is not narrowed by it.
+      const after = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(after.items.length, 3);
+      assert.equal(listed.at(-1), undefined);
+    } finally {
+      setMotionProjectLister(store.directory, undefined);
+    }
+  } finally {
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
   }
 }));
 
@@ -436,9 +636,9 @@ test('a library asset is copied into the game project pinned to its revision, un
   }]);
   assert.deepEqual(parse(text), [{
     type: 'library-asset', name: 'Hero', assetId: ASSET_ID, versionId: VERSION_ID, mimeType: 'image/png', sizeBytes: 4096,
-    path: `.openmotion/attachments/${target}`, shownToModel: true,
+    path: `${GAME_DIR}.openmotion/attachments/${target}`, shownToModel: true,
   }]);
-  assert.deepEqual(attachments.map(ref => [ref.uri, ref.name]), [[`shelf://.openmotion/attachments/${target}`, 'hero.png']]);
+  assert.deepEqual(attachments.map(ref => [ref.uri, ref.name]), [[`shelf://projects/game-1/.openmotion/attachments/${target}`, 'hero.png']]);
 
   // Without a cloud library, or for a version not in this workspace's library, the send stops.
   await assert.rejects(preparePilotAttachments([asset], sources()),
@@ -516,6 +716,77 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   await rejects({ id: 'design-gone', kind: 'design-project', title: 'Deck' }, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
   // A catalog this deployment does not have refuses the attachment rather than calling it missing.
   await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
+});
+
+test('a Motion project and a Motion editor annotation name the project by ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
+  const MOTION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const project: SuperAgentResourceAttachment = { id: MOTION_ID, kind: 'motion-project', title: 'Promo cut' };
+  const selection = annotation({
+    mode: 'motion-selection',
+    pageUrl: `/motion-api/editor/${MOTION_ID}`,
+    region: undefined,
+    viewport: undefined,
+    screenshotUrl: undefined,
+    comment: 'Shorten the intro',
+    filePath: 'index.html',
+    artifactId: `motion:${MOTION_ID}`,
+    artifactKind: 'motion-project',
+    projectId: MOTION_ID,
+    revision: undefined,
+  });
+  for (const projectId of ['game-p', undefined]) {
+    copied.length = 0;
+    const { text, attachments } = await handOver([project, selection], { projectId });
+    const [projectEntry, selectionEntry] = parse(text);
+    assert.deepEqual(projectEntry, { type: 'motion-project', studio: 'motion', projectId: MOTION_ID, title: 'Promo cut' });
+    assert.equal(selectionEntry.type, 'preview-annotation');
+    assert.equal(selectionEntry.studio, 'motion');
+    assert.equal(selectionEntry.projectId, MOTION_ID);
+    assert.equal(selectionEntry.gameId, undefined);
+    assert.equal(selectionEntry.comment, 'Shorten the intro');
+    assert.deepEqual(attachments, []);
+    assert.deepEqual(copied, [], 'nothing is copied into the game');
+  }
+  const untitled = await handOver([{ ...project, title: '' }]);
+  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: MOTION_ID }]);
+  const refused = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], sources()),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.message === PILOT_ATTACHMENT_MESSAGES.unsupported,
+  );
+  await refused({ ...project, id: '' });
+  await refused({ ...project, id: `${MOTION_ID}${'x'.repeat(20000)}` });
+  const legacy = await handOver([annotation({ artifactKind: 'motion-project', projectId: 'not-a-project-id', screenshotUrl: undefined })]);
+  const [legacyEntry] = parse(legacy.text);
+  assert.equal(legacyEntry.type, 'preview-annotation', 'an annotation without a valid project ID is still handed over');
+  assert.equal(legacyEntry.projectId, undefined);
+});
+
+test('a Motion project the workspace does not have, or keeps in the trash, stops the send; its title is the workspace\'s (OPEND-6673)', async () => {
+  const LIVE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const GONE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const asked: string[] = [];
+  const withMotion = sources({
+    motionProject: async projectId => { asked.push(projectId); return projectId === LIVE ? { title: 'Promo cut' } : null; },
+  });
+  const sent: SuperAgentResourceAttachment[] = [{ id: LIVE, kind: 'motion-project', title: 'Stale title' }, { id: 'game-1', kind: 'game-project', title: 'Game' }];
+  const { text } = await handOver(sent, { sources: withMotion });
+  assert.deepEqual(parse(text), [{ type: 'motion-project', studio: 'motion', projectId: LIVE, title: 'Promo cut' }]);
+  // The conversation keeps the workspace title too, so later turn contexts list the same name.
+  const prepared = await preparePilotAttachments(sent, withMotion);
+  assert.deepEqual(withMotionTitles(sent, prepared?.motionTitles), [{ id: LIVE, kind: 'motion-project', title: 'Promo cut' }, sent[1]]);
+  const unchecked = await preparePilotAttachments(sent, sources());
+  assert.deepEqual(withMotionTitles(sent, unchecked?.motionTitles), sent, 'a title nothing checked stays as sent');
+  const notFound = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], withMotion),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'motion_project_not_found'
+      && error.message === PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound,
+  );
+  await notFound({ id: GONE, kind: 'motion-project', title: 'Deleted' });
+  await notFound(annotation({ artifactKind: 'motion-project', projectId: GONE, screenshotUrl: undefined }));
+  assert.deepEqual(asked, [LIVE, LIVE, GONE, GONE]);
+  const failing = sources({ motionProject: async () => { throw new Error('database down'); } });
+  await assert.rejects(preparePilotAttachments([{ id: LIVE, kind: 'motion-project', title: 'x' }], failing),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 503 && error.code === 'motion_projects_unavailable');
 });
 
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
@@ -787,3 +1058,77 @@ test('two conversations claiming one draft upload at once: one wins and the othe
     await replicaB.close();
   }
 }));
+
+test('motion-project attachments and motion editor annotations serialize for cloud Pilot turns', async () => {
+  const projectId = '11111111-1111-4111-8111-111111111111';
+  const motionAttachment: SuperAgentResourceAttachment = {
+    id: projectId,
+    kind: 'motion-project',
+    title: 'Launch Reel',
+  };
+  const motionAnnotation: SuperAgentResourceAttachment = {
+    id: 'motion-sel-1',
+    kind: 'browser-annotation',
+    title: 'Headline · 2.4s',
+    annotation: {
+      mode: 'motion-selection',
+      pageUrl: `/#project/${projectId}`,
+      pageTitle: 'Launch Reel',
+      artifactId: `motion:${projectId}`,
+      artifactKind: 'motion-project',
+      projectId,
+      compositionPath: 'scenes/intro.html',
+      timeSec: 2.4,
+      durationSec: 12,
+      timeRange: { start: 2.0, end: 4.5 },
+      comment: 'Make this headline brighter',
+      selectedElements: [
+        {
+          label: 'Headline',
+          tagName: 'h1',
+          selector: '#hero-title',
+          hfId: 'hf-1',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          text: 'Config 2026 https://preview.example/~t/om_gpt_secret123.sig456/index.html?omBridge=tok_secret',
+        },
+      ],
+      timelineClips: [
+        {
+          id: 'clip-1',
+          label: 'Intro ?omBridge=tok_secret',
+          start: 0,
+          duration: 4.5,
+          track: 0,
+          kind: 'composition',
+          sourceFile: '/~t/om_gpt_secret123.sig456/scenes/intro.html?omBridge=tok_secret',
+          selector: '#clip-1[data-url="https://preview.example/~t/om_gpt_secret123.sig456/clip.mp4?omBridge=tok_secret"]',
+          src: 'https://preview.example/~t/om_gpt_secret123.sig456/assets/intro.mp4?omBridge=tok_secret',
+        },
+      ],
+    },
+  };
+  const sanitized = sanitizeBrowserAnnotation(motionAnnotation.annotation!);
+  assert.doesNotMatch(
+    JSON.stringify(sanitized.timelineClips),
+    /om_gpt_secret123|omBridge|tok_secret/,
+    'sanitizeBrowserAnnotation redacts timeline clip sourceFile, selector, and src',
+  );
+  const { text } = await handOver([motionAttachment, motionAnnotation], { projectId: 'game-p' });
+  const entries = parse(text);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[0], {
+    type: 'motion-project',
+    studio: 'motion',
+    projectId,
+    title: 'Launch Reel',
+  });
+  assert.equal(entries[1].type, 'preview-annotation');
+  assert.equal(entries[1].studio, 'motion');
+  assert.equal(entries[1].projectId, projectId);
+  assert.equal(entries[1].compositionPath, 'scenes/intro.html');
+  assert.equal(entries[1].timeSec, 2.4);
+  assert.deepEqual(entries[1].timeRange, { start: 2.0, end: 4.5 });
+  assert.equal((entries[1].timelineClips as Array<{ id: string }>)[0].id, 'clip-1');
+  assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
+  assert.doesNotMatch(text, /om_gpt_secret123|omBridge|tok_secret/, 'Motion selection fields redact preview tokens');
+});

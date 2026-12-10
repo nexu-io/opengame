@@ -81,6 +81,7 @@ import {
   computeSpriteTileDimensions,
   computeVideoProxyBitratePlan,
   computeVideoProxyDimensions,
+  handleExtractAssetReadJob,
   handleExtractWaveformPeaksJob,
   handleFreezeFrameJob,
   handleGeneratePreviewProxyJob,
@@ -726,6 +727,33 @@ describe('worker-media: Offloaded Studio Jobs (#11 §3)', () => {
       );
       assert.equal(thumbRes.key, thumbnailKey(WID_A, pngSha, 'w32'));
       assert.ok(storage.objects.has(thumbRes.key));
+
+      // 1b. image_thumbnail WebP spec writes image/webp to a .webp key
+      const webpThumbRes = await handleImageThumbnailJob(
+        {
+          ...baseDeps,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 64,
+            height: 64,
+          }),
+        },
+        {
+          workspaceId: WID_A,
+          blobScope: 'workspace',
+          sha256: pngSha,
+          spec: 'w640_webp',
+          width: 640,
+        },
+      );
+      assert.equal(webpThumbRes.key, thumbnailKey(WID_A, pngSha, 'w640_webp'));
+      assert.ok(webpThumbRes.key.endsWith('/w640_webp.webp'));
+      assert.equal(storage.objects.get(webpThumbRes.key)?.contentType, 'image/webp');
+      const webpMeta = await sharp(storage.objects.get(webpThumbRes.key)!.bytes).metadata();
+      assert.equal(webpMeta.format, 'webp');
 
       // 2. extract_waveform_peaks
       const peaksRes = await handleExtractWaveformPeaksJob(
@@ -3142,6 +3170,8 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     const sha = createHash('sha256').update('png!').digest('hex');
     assert.equal(version.sha256, sha);
     assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w320')));
+    assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w640_webp')));
+    assert.equal(storage.objects.get(thumbnailKey(WID_A, sha, 'w640_webp'))?.contentType, 'image/webp');
     assert.equal(storage.objects.has(workspaceBlobKey(WID_A, sha)), false);
 
     // The same file indexed again (a retried job) names the same asset and version.
@@ -3222,3 +3252,104 @@ describe('worker-media: modality poll timeout policy', () => {
     assert.equal(CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS.video, 30 * 60_000);
   });
 });
+
+describe('worker-media: extract_asset_read (OPEND-6565)', () => {
+  it('decodes the requested frames of the pinned version into derived storage and returns only their keys', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    try {
+      const storage = new InMemoryStorage();
+      const source = Buffer.from('old red video revision');
+      const sha256 = createHash('sha256').update(source).digest('hex');
+      await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'video/mp4');
+      const assetId = randomUUID(), versionId = randomUUID();
+      const db = createFakeDb({ selectQueue: [[{
+        modality: 'video',
+        version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+      }]] });
+      const seeks: string[] = [];
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          const seek = args[args.indexOf('-ss') + 1];
+          seeks.push(seek);
+          await writeFile(args[args.length - 1], `frame-${seek}`);
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: 1, width: 64, height: 36 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, timestamps: [0.6, 3.2] });
+
+      assert.deepEqual(seeks, ['0.6', '3.2']);
+      assert.equal(result.previews.length, 2);
+      assert.deepEqual(result.previews.map(preview => preview.timestamp), [0.6, 3.2]);
+      assert.equal(new Set(result.previews.map(preview => preview.key)).size, 2);
+      for (const [index, preview] of result.previews.entries()) {
+        assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`));
+        assert.equal((await storage.getObjectBuffer(preview.key)).toString(), `frame-${[0.6, 3.2][index]}`);
+        assert.equal(preview.mimeType, 'image/png');
+        assert.ok(!('data' in preview));
+      }
+      assert.deepEqual(await readdir(tmpRoot), []);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('worker-media: extract_asset_read audio and failures (OPEND-6565)', () => {
+  async function run(
+    modality: 'audio' | 'video',
+    payload: Partial<MediaIngestPayloadMap['extract_asset_read']>,
+    writeOutput: boolean,
+  ) {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    const storage = new InMemoryStorage();
+    const source = Buffer.from(`old ${modality} revision`);
+    const sha256 = createHash('sha256').update(source).digest('hex');
+    await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'application/octet-stream');
+    const assetId = randomUUID(), versionId = randomUUID();
+    const db = createFakeDb({ selectQueue: [[{
+      modality,
+      version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+    }]] });
+    const calls: string[][] = [];
+    try {
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          calls.push(args);
+          if (writeOutput) await writeFile(args[args.length - 1], 'RIFFwave');
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'audio', mimeType: 'audio/wav', extension: 'wav', sizeBytes: 8, durationSec: 2.5 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, ...payload });
+      return { result, calls, storage, sha256 };
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  it('cuts a mono 16 kHz WAV clip of the requested span and stores it under the version bytes', async () => {
+    const { result, calls, storage, sha256 } = await run('audio', { start: 1.5, duration: 2.5 }, true);
+    const args = calls[0];
+    assert.equal(args[args.indexOf('-ss') + 1], '1.5');
+    assert.equal(args[args.indexOf('-t') + 1], '2.5');
+    assert.equal(args[args.indexOf('-ac') + 1], '1');
+    assert.equal(args[args.indexOf('-ar') + 1], '16000');
+    const [preview] = result.previews;
+    assert.equal(preview.start, 1.5);
+    assert.equal(preview.mimeType, 'audio/wav');
+    assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`) && preview.key.endsWith('.wav'));
+    assert.equal((await storage.getObjectBuffer(preview.key)).toString(), 'RIFFwave');
+  });
+
+  it('reports a time past the last frame as a coded request failure, not a temporary error', async () => {
+    await assert.rejects(
+      run('video', { timestamps: [9] }, false),
+      (error: Error) => !isCloudErrorLike(error) && /^INVALID_ARGUMENT: /.test(error.message),
+    );
+  });
+});
+
+function isCloudErrorLike(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string';
+}

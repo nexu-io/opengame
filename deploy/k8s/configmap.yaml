@@ -89,9 +89,18 @@ data:
   SENTRY_RELEASE: ""
   SENTRY_TRACES_SAMPLE_RATE: "0.1"
 
+  # Backend OTLP/HTTP trace export -> Tempo via refly-observability OTel Collector (empty = disabled)
+  # Cluster default: "http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces"
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ""
+  OTEL_TRACES_SAMPLE_RATE: "1"
+
   # Cloud web & worker analytics (PostHog + optional Tracert; empty = disabled)
   APP_TRACKING_ENABLED: "0"
-  # Required when tracking is enabled: "production" | "test" | "development" (empty stays fail-closed).
+  # Optional explicit override: "production" | "test" | "development".
+  # When empty in NODE_ENV=production, inferred from APP_PUBLIC_ORIGIN against the production host allowlist:
+  # an allowlisted HTTPS host infers "production", other HTTPS hosts infer "test" with a startup warning.
+  # Fails closed when APP_PUBLIC_ORIGIN is missing or invalid, and for loopback, non-HTTPS, and placeholder
+  # example.com/org/net origins, so set this explicitly when a deployment runs on such an origin.
   APP_TRACKING_ENV: ""
   APP_TRACKING_PROD_HOSTS: ""
   APP_TRACKING_COLD_ARCHIVE_ENABLED: "false"

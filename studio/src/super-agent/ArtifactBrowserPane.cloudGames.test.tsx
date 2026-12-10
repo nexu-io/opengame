@@ -633,3 +633,116 @@ describe('ArtifactBrowserPane cloud quick-open games', () => {
     }
   });
 });
+
+describe('cloud game preview error fallback and narrow mobile viewport scaling (OPEND-6589, OPEND-6660)', () => {
+  it('shows a retryable error state instead of falling back to an unauthenticated main-origin URL when preview-url fails (OPEND-6589)', async () => {
+    const pane = ownedGamePane('ready');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let failPreview = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        if (failPreview) {
+          return new Response(JSON.stringify({ error: 'Game not found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return Response.json({
+          url: '/motion-api/games/owned-runner/play/~t/om_gpt_recovered.sig/index.html',
+          expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render();
+      expect(pane.frame()).toBeNull();
+      const alert = pane.container.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain('Could not load game files');
+      const retryBtn = [...pane.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        btn => btn.textContent?.trim() === 'Retry',
+      );
+      expect(retryBtn).toBeTruthy();
+
+      failPreview = false;
+      await act(async () => {
+        retryBtn!.click();
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(pane.frame()?.src).toContain('/play/~t/om_gpt_recovered.sig/index.html');
+    } finally {
+      await act(async () => pane.root.unmount());
+    }
+  });
+
+  it('proportionally scales mobile 390x844 preset inside a narrow 350x278 split pane instead of squishing the iframe (OPEND-6660)', async () => {
+    const settings = window.happyDOM.settings;
+    const loadFrames = settings.enableIframePageLoading;
+    settings.enableIframePageLoading = false;
+    onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb; }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const game: GameCard = {
+      id: 'stardust-tap', source: 'mine', title: 'Stardust Tap', genre: 'casual', description: '',
+      style: null, setting: null, multiplayer: false, maxPlayers: 1, status: 'ready', cover: null,
+      playUrl: '/motion-api/games/stardust-tap/play/index.html', controls: '', remixOf: null,
+      plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, orientation: 'portrait',
+      createdAt: '2026-12-01', updatedAt: '2026-12-02', deliveredShelfRevision: 'rev-1',
+    };
+    const artifact: SuperAgentArtifact = {
+      id: `game:${game.id}`, projectId: game.id, kind: 'game-project', url: game.playUrl,
+      title: game.title, revision: game.updatedAt, createdAt: 1, updatedAt: 2,
+    };
+    const pane = renderNewTabPane({ activeTabId: artifact.id, artifacts: [artifact] });
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(game);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        return Response.json({ url: '/signed/rev-1/index.html', revision: 'rev-1' });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render({ chatId: null, studioMode: 'game', openedGame: game });
+      const stage = pane.container.querySelector<HTMLElement>('.om-sa-iframe-stage')!;
+      expect(stage.getAttribute('data-viewport')).toBe('mobile');
+      const initialIframe = pane.container.querySelector<HTMLIFrameElement>('iframe[title="Stardust Tap"]')!;
+      expect(initialIframe).toBeTruthy();
+      Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 350 });
+      Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 278 });
+
+      await act(async () => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+
+      const frame = pane.container.querySelector<HTMLElement>('.om-sa-iframe-frame')!;
+      expect(frame.getAttribute('data-scaled')).toBe('true');
+      expect(pane.container.querySelector<HTMLIFrameElement>('iframe[title="Stardust Tap"]')).toBe(initialIframe);
+      const scaledWidth = parseFloat(frame.style.width);
+      const scaledHeight = parseFloat(frame.style.height);
+      expect(scaledWidth).toBeLessThanOrEqual(350);
+      expect(scaledHeight).toBeLessThanOrEqual(278);
+      // Preserves portrait 390:844 ratio (~0.462) rather than clamping into a 350x278 landscape box.
+      expect(scaledWidth / scaledHeight).toBeCloseTo(390 / 844, 1);
+
+      const scaleBox = pane.container.querySelector<HTMLElement>('.om-sa-iframe-scale-box')!;
+      expect(scaleBox).toBeTruthy();
+      expect(scaleBox.style.width).toBe('390px');
+      expect(scaleBox.style.height).toBe('844px');
+      expect(scaleBox.style.transform).toMatch(/^scale\(0\.\d+\)$/);
+    } finally {
+      vi.unstubAllGlobals();
+      await act(async () => pane.root.unmount());
+    }
+  });
+});

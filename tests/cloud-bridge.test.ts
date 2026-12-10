@@ -154,6 +154,63 @@ describe('cloud bridge requests', () => {
     assert.ok(existsSync(cloudDataDir(dataDir, { workspaceId: WORKSPACE_B, userId: USER_1 })));
   });
 
+  it('narrows the workspace Motion projects to the caller for an OAuth agent request (OPEND-6781)', async () => {
+    const motionDataDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-bridge-motion-'));
+    const MINE = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+    const TEAMMATE = 'c0f4e6f6-0dd0-4a63-8a5a-2c2a5a0f4d22';
+    const listed: Array<{ workspaceId: string; scope?: { restrictToOwnerUserId?: string } }> = [];
+    const bridge = await createCloudBridge({
+      dataDir: motionDataDir,
+      publicOrigin: PUBLIC_ORIGIN,
+      motionProjects: {
+        find: async () => null,
+        // Stands in for the api's lister, which narrows to the same rows in SQL.
+        list: async (workspaceId, scope) => {
+          listed.push({ workspaceId, ...(scope ? { scope } : {}) });
+          const all = [{ id: MINE, title: 'Promo cut' }, { id: TEAMMATE, title: 'Team cut' }];
+          return scope?.restrictToOwnerUserId ? all.filter(project => project.id !== TEAMMATE) : all;
+        },
+      },
+    });
+    const server = createServer((req, res) => {
+      bridge.handleRequest(
+        req,
+        res,
+        { workspaceId: WORKSPACE_A, userId: USER_1 },
+        undefined,
+        undefined,
+        { oauthRestricted: req.headers['x-test-oauth'] === '1' },
+      ).catch(error => res.writeHead(500).end(String(error)));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const motionBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const listMotion = async (oauthRestricted: boolean) => {
+      const response = await fetch(`${motionBase}/cloud-api/super-agent/resources?kind=motion-project`, {
+        headers: { origin: PUBLIC_ORIGIN, ...(oauthRestricted ? { 'x-test-oauth': '1' } : {}) },
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      const { items } = (await response.json()) as { items: Array<{ id: string }> };
+      return items.map(item => item.id);
+    };
+    try {
+      assert.deepEqual(await listMotion(false), [MINE, TEAMMATE], 'a signed-in browser session sees the workspace projects');
+      assert.deepEqual(listed.at(-1), { workspaceId: WORKSPACE_A }, 'and asks the lister without a scope');
+
+      assert.deepEqual(await listMotion(true), [MINE], 'an OAuth agent token sees only its own person\'s projects');
+      assert.deepEqual(
+        listed.at(-1),
+        { workspaceId: WORKSPACE_A, scope: { restrictToOwnerUserId: USER_1 } },
+        'the request passes its owner down to the lister',
+      );
+
+      assert.deepEqual((await listMotion(false)).length, 2, 'a scope does not outlive its request');
+    } finally {
+      await bridge.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(motionDataDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps two people in the same workspace apart', async () => {
     const asUser = (userId: string, url: string, init: RequestInit = {}) =>
       request(WORKSPACE_A, url, { ...init, headers: { 'x-test-user': userId, ...(init.headers ?? {}) } });
@@ -500,7 +557,8 @@ describe('cloud bridge pickup of cloud turns', () => {
       assert.equal(scans, 2, 'and on every scan interval');
       for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve));
       await otherServer.publishTurnDetached(owner, 'chat-before-drain');
-      for (let i = 0; i < 100 && grantReads < 1; i += 1) await new Promise(resolve => setImmediate(resolve));
+      const deadline = Date.now() + 2_000;
+      while (grantReads < 1 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(grantReads, 1, 'a turn another server hands over is picked up');
       bridge.drain();
       mock.timers.tick(PILOT_TURN_SCAN_MS * 3);

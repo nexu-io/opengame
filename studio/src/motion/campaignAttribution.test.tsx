@@ -174,6 +174,14 @@ it('always routes browser cloud OIDC Pricing clicks through /auth/upgrade-handof
   expect(url.searchParams.get('expectedAppUserId')).toBe('usr_app_b');
   expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
   expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
+
+  // A missing handoff configuration is reported by the same-origin route,
+  // not converted into a direct link to an unbound production account.
+  accountSummaryHook.account = { ...accountSummaryHook.account, upgradeHandoffEnabled: false };
+  render(<PricingEntry trackingPage="studio" />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('requireAuth')).toBe('1');
 });
 
 it('registers every reported campaign event in the closed schema', () => {

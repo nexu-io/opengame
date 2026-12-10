@@ -14,6 +14,7 @@ import {
   currentReturnToPath,
   hadAuthenticatedSession,
   hasPreservedUnsavedDraft,
+  matchesAuthReturnPath,
   readAuthPendingDraft,
   restoreHomeDraftIfMissing,
   saveAuthPendingDraft,
@@ -80,6 +81,7 @@ export function AuthRecoveryNotice({
     };
     const onLocationChanged = () => {
       setRecovery(null);
+      setPendingDraft(readAuthPendingDraft());
     };
     const onPendingDraftChanged = () => {
       const draft = readAuthPendingDraft();
@@ -133,7 +135,7 @@ export function AuthRecoveryNotice({
   }, [onRetry]);
 
   const handleResumeDraft = useCallback(async () => {
-    if (!pendingDraft || resuming) return;
+    if (!pendingDraft || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
     setResuming(true);
     try {
       const ok = onResumePendingDraft ? await onResumePendingDraft(pendingDraft) : true;
@@ -198,7 +200,7 @@ export function AuthRecoveryNotice({
   }
 
   const canManuallyResume = Boolean(
-    pendingDraft &&
+    pendingDraft && pendingDraft.action !== 'create_game' && matchesAuthReturnPath(pendingDraft.returnTo) &&
       (pendingDraft.templateId ||
         pendingDraft.instruction ||
         pendingDraft.action === 'create_project' ||

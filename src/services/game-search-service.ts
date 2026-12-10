@@ -1,9 +1,9 @@
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { GameReadersByOwner } from '../contracts/game-store.ts';
 import { communityGames } from '../../shared/community-games.ts';
-import { taxonomySearchTerms } from '../../shared/game-gallery.ts';
+import { taxonomySearchTerms, versionedPlayAssetUrl } from '../../shared/game-gallery.ts';
 import { rankSearchResults, type SearchDocumentInput } from '../../shared/fuzzy-search.ts';
 import { readGameAdsManifest } from '../../shared/game-sdk/schema.ts';
 import {
@@ -279,7 +279,7 @@ function normalizeStoredStatus(raw: unknown): GameProjectRecord['status'] {
     : 'draft';
 }
 
-function normalizeUserCover(gameId: string, cover: unknown): string | null {
+function normalizeUserCover(gameId: string, cover: unknown, updatedAt: string): string | null {
   if (typeof cover !== 'string') return null;
   const trimmed = cover.trim();
   if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\')) {
@@ -288,7 +288,7 @@ function normalizeUserCover(gameId: string, cover: unknown): string | null {
   try {
     const normalized = normalizeGamePlayAssetPath(trimmed);
     if (!normalized) return null;
-    return `/motion-api/games/${encodeURIComponent(gameId)}/play/${normalized}`;
+    return versionedPlayAssetUrl(`/motion-api/games/${encodeURIComponent(gameId)}/play/${normalized}`, updatedAt || undefined);
   } catch {
     return null;
   }
@@ -347,7 +347,7 @@ export class CloudUserGameProjectReadPort implements GameProjectReadPort {
         genre: normalizeStoredGenre(parsed.genre),
         style: normalizeStoredStyle(parsed.style),
         status: normalizeStoredStatus(parsed.status),
-        cover: normalizeUserCover(gameId, parsed.cover),
+        cover: normalizeUserCover(gameId, parsed.cover, updatedAt),
         ...(ads ? { ads } : {}),
         revision: revisionFromUpdatedAt(updatedAt),
         updatedAt,
@@ -462,11 +462,20 @@ export class GameSearchService {
     const scope = parseSearchScope(input.scope);
     const limit = clampSearchLimit(input.limit);
 
+    const canReadProjects = Boolean(input.auth && hasScope(input.auth, 'projects:read'));
+    if (scope === 'projects' && input.auth && !canReadProjects) {
+      throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'projects:read'", {
+        status: 403,
+        applied: false,
+        details: { requiredScope: 'projects:read' },
+      });
+    }
+
     const [rawTemplates, rawProjects] = await Promise.all([
       scope === 'projects'
         ? Promise.resolve<readonly GameTemplateSearchRecord[]>([])
         : this.templates.searchTemplates(query, limit),
-      scope === 'templates' || !input.auth
+      scope === 'templates' || !input.auth || !canReadProjects
         ? Promise.resolve<readonly GameProjectRecord[]>([])
         : this.projects.searchProjects(input.auth, query, limit),
     ]);

@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { Suspense, type RefObject } from "react";
+import { Suspense, useEffect, type RefObject } from "react";
 import { RenderQueuePanel } from "../studioPanelImports";
 import { preloadableComponent } from "../../utils/preloadableComponent";
 import { warmModule } from "../../utils/chunkLoadRecovery";
@@ -8,6 +8,8 @@ import { useI18n } from "../../i18n/I18n";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { IconButton } from "open-design-ui/icon-button";
 import { Tabs, TabsList, Tab, TabPanel } from "../ui/Tabs";
+import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
+import { sanitizeSnakeEnum } from "../../../../tracking/v2/contract";
 
 const { Component: CaptionExportPanel, load: loadCaptionExport } = preloadableComponent(
   () => import("./CaptionExportPanel").then(m => ({ default: m.CaptionExportPanel })),
@@ -24,6 +26,13 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
 }) {
   const { t } = useI18n();
   const externalAgentSetup = useExternalAgentSetupAvailable();
+  useEffect(() => {
+    if (!open) return;
+    trackV2ElementViewed(
+      { page: 'studio', area: 'modal', element: 'export' },
+      { viewKey: 'export_dialog', studio: 'motion' },
+    );
+  }, [open]);
   return <Popover.Root modal open={open} onOpenChange={onOpenChange}>
     <Popover.Portal>
       <Popover.Backdrop className="fixed inset-0 z-140" />
@@ -35,7 +44,14 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
           <Popover.Title className="text-step-14 font-semibold">{t("Export")}</Popover.Title>
           <Popover.Close render={<IconButton aria-label={t("Close")} icon={<RemixIcon name="close-line" size={16} />} />} />
         </div>
-        <Tabs defaultValue="file" className="flex min-h-0 flex-1 flex-col overflow-hidden" onKeyDown={event => event.stopPropagation()}>
+        <Tabs defaultValue="file" onValueChange={value => {
+          trackV2ElementClicked({
+            page: 'studio',
+            area: 'modal',
+            element: 'nav_item',
+            option_value: sanitizeSnakeEnum(String(value)) ?? 'file',
+          }, { studio: 'motion' });
+        }} className="flex min-h-0 flex-1 flex-col overflow-hidden" onKeyDown={event => event.stopPropagation()}>
           <TabsList aria-label={t("Export method")} className="mx-3 mb-3 flex shrink-0">
             <Tab value="file" className="flex-1 gap-1.5"><RemixIcon name="download-2-line" size={14} />{t("Video")}</Tab>
             <Tab value="captions" onPointerEnter={() => void warmModule(loadCaptionExport)} onFocus={() => void warmModule(loadCaptionExport)} className="flex-1 gap-1.5"><RemixIcon name="closed-captioning-line" size={14} />{t("Captions")}</Tab>

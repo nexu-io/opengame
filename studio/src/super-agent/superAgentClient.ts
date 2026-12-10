@@ -29,6 +29,11 @@ import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity, subscribePrivateSwrIdentity } from '../motion/swrCache';
+import {
+  ANNOTATION_PNG_MAX_BYTES,
+  compressAnnotationPngDataUrl,
+  estimateDataUrlDecodedBytes,
+} from './annotationImageCompression';
 
 const MAX_CACHED_CHATS = 24;
 const CHAT_CACHE_TTL_MS = 30_000;
@@ -392,11 +397,28 @@ export async function createSuperAgentChat(body: {
   permissionMode?: SuperAgentPermissionMode;
   /** Creating again with the same ID returns the same conversation. */
   requestId?: string;
+  /**
+   * The first message, started in the same request. If it cannot start, the conversation is not kept and the
+   * request fails with the turn's error (OPEND-6641).
+   */
+  turn?: SuperAgentTurnInput;
 } = {}) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>('/chats', 'POST', body);
+  let res: { conversation: SuperAgentChat; turnStarted?: boolean };
+  try {
+    res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body);
+  } catch (error) {
+    // Another tab may have listed the conversation before the server removed it.
+    invalidateChatListCache();
+    throw error;
+  }
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
-  return res;
+  // A server from before OPEND-6641 (still serving during a rolling deploy) creates the conversation and ignores
+  // the message: start it the old way.
+  if (body.turn && res?.conversation && !res.turnStarted) {
+    return { conversation: (await startSuperAgentTurn(res.conversation.id, body.turn)).conversation };
+  }
+  return { conversation: res.conversation };
 }
 
 export async function getSuperAgentChat(id: string, { fresh = false }: { fresh?: boolean } = {}) {
@@ -520,6 +542,11 @@ export async function approveSuperAgentAction(
   return res;
 }
 
+/** `EventSource.CLOSED`: the browser will not reconnect this stream by itself. */
+const EVENT_SOURCE_CLOSED = 2;
+const STREAM_REOPEN_BASE_MS = 1_000;
+const STREAM_REOPEN_MAX_MS = 30_000;
+
 export function subscribeSuperAgentChat(
   id: string,
   onChat: (chat: SuperAgentChat) => void,
@@ -532,6 +559,8 @@ export function subscribeSuperAgentChat(
   /** The SSE ID of the event `current` came from; a patch applies only to that state. */
   let currentEventId = '';
   let closed = false;
+  let reopenTimer: ReturnType<typeof setTimeout> | null = null;
+  let reopenAttempt = 0;
   const isCurrent = () => {
     if (closed) return false;
     if (owner === superAgentCacheOwner()) return true;
@@ -550,6 +579,7 @@ export function subscribeSuperAgentChat(
     source = new EventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
     source.addEventListener('chat', event => {
       if (!isCurrent()) return;
+      reopenAttempt = 0;
       try {
         show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
         currentEventId = (event as MessageEvent).lastEventId;
@@ -577,12 +607,41 @@ export function subscribeSuperAgentChat(
       if (!closed) open();
     });
     source.onerror = () => {
-      if (isCurrent()) onError?.();
+      if (!isCurrent()) return;
+      onError?.();
+      // The browser retries a dropped stream by itself, but a stream answered with an error status (a 503
+      // during a rolling deploy) stays closed for good.
+      if (source.readyState === EVENT_SOURCE_CLOSED) reopenAfterClose();
     };
+  };
+  const reopenAfterClose = () => {
+    if (closed || reopenTimer !== null) return;
+    const delay = Math.min(STREAM_REOPEN_MAX_MS, STREAM_REOPEN_BASE_MS * 2 ** reopenAttempt);
+    reopenAttempt += 1;
+    reopenTimer = setTimeout(() => {
+      reopenTimer = null;
+      if (!isCurrent()) return;
+      // EventSource hides the status that closed it. The conversation request tells a conversation that is
+      // gone or no longer readable apart from a restarting or briefly unavailable server.
+      void getSuperAgentChat(id, { fresh: true }).then(
+        () => {
+          if (isCurrent()) open();
+        },
+        (error: unknown) => {
+          if (!isCurrent()) return;
+          const status = (error as { status?: unknown } | null)?.status;
+          if (status === 401 || status === 403 || status === 404) return;
+          if ((error as { name?: unknown } | null)?.name === 'AbortError') return;
+          reopenAfterClose();
+        },
+      );
+    }, delay);
   };
   open();
   return () => {
     closed = true;
+    if (reopenTimer !== null) clearTimeout(reopenTimer);
+    reopenTimer = null;
     source.close();
   };
 }
@@ -615,6 +674,7 @@ export async function uploadSuperAgentAnnotationImage(
   chatId: string | null,
   dataUrl: string,
   previewSessionId = 'preview',
+  signal?: AbortSignal,
 ): Promise<{ id: string; screenshotUrl: string; screenshotPath: string }> {
   const endpoint = chatId
     ? `${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/annotations`
@@ -623,10 +683,43 @@ export async function uploadSuperAgentAnnotationImage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dataUrl }),
+    signal,
   });
   const value = await response.json();
   if (!response.ok) throw new Error(value?.error || `HTTP ${response.status}`);
   return value as { id: string; screenshotUrl: string; screenshotPath: string };
+}
+
+/** Spend at most nine seconds on the optional image before submitting annotation metadata. */
+export async function tryUploadSuperAgentAnnotationScreenshot(
+  chatId: string | null,
+  capture: (signal: AbortSignal) => Promise<string | null>,
+  previewSessionId?: string,
+) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, 9_000);
+  });
+
+  const upload = async () => {
+    const dataUrl = await capture(controller.signal);
+    if (!dataUrl || controller.signal.aborted) return null;
+    const compressed = await compressAnnotationPngDataUrl(dataUrl);
+    if (estimateDataUrlDecodedBytes(compressed) >= ANNOTATION_PNG_MAX_BYTES) return null;
+    controller.signal.throwIfAborted();
+    return uploadSuperAgentAnnotationImage(chatId, compressed, previewSessionId, controller.signal);
+  };
+  try {
+    return await Promise.race([upload(), deadline]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Captures a server-rendered PNG snapshot of a same-origin Design or Game HTML preview. */
@@ -635,10 +728,12 @@ export async function captureSuperAgentPreviewSnapshot(
   previewPath: string,
   width?: number,
   height?: number,
+  signal?: AbortSignal,
 ): Promise<BrowserScreenshotResult> {
   const response = await fetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/preview-snapshot`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       path: previewPath,
       ...(typeof width === 'number' ? { width } : {}),

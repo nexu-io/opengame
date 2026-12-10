@@ -13,6 +13,30 @@ const sourceResponse = (content: string, n: number) => Response.json({ content, 
   { headers: { 'X-OpenMotion-Text-Edits': '1' } });
 const receipt = (paths: string[], n: number) => Response.json({ versions: Object.fromEntries(paths.map(path => [path, version(n)])), changedPaths: paths });
 
+it.each([2, 3])('refreshes a mismatched legacy cache before deciding a conflict (server revision %s)', async current => {
+  const project = 'legacy-command-cache-' + current, path = 'intro.html';
+  const html = (text: string) => '<h1 data-hf-id="title">' + text + '</h1>';
+  const displayed = html('Displayed');
+  const peer = html('Peer');
+  const predicted = '<h1 data-hf-id="title" style="color:red">Displayed</h1>';
+  const fetch = vi.fn().mockResolvedValueOnce(sourceResponse(html('Cached'), 1))
+    .mockResolvedValueOnce(sourceResponse(current === 2 ? displayed : peer, current))
+    .mockResolvedValueOnce(receipt([path], 4));
+  vi.stubGlobal('fetch', fetch);
+  await readProjectFileContent(project, path);
+  const edit = tryStudioCommandPatches(project, [{ kind: 'editElements', compositionPath: path,
+    patches: [{ target: { hfId: 'title' }, operations: [{ type: 'inline-style', property: 'color', value: 'red' }] }] }],
+    { [path]: version(2) }, undefined, () => predicted);
+  if (current === 2) {
+    await expect(edit).resolves.toMatchObject({ versions: { [path]: version(4) } });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } else {
+    await expect(edit).rejects.toMatchObject({ currentVersion: version(3), currentContent: peer, attemptedContent: predicted });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }
+  expect(fetch.mock.calls[1][0]).toBe('/api/projects/' + project + '/files/' + path);
+});
+
 it('sends a cached host patch and the catalog dependency together, without a separate install request', async () => {
   const project = 'catalog-patch', path = 'intro.html';
   const before = '<main data-hf-id="hf-main">' + ' '.repeat(800) + '</main>';

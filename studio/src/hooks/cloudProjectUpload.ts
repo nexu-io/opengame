@@ -78,8 +78,8 @@ interface SavedMultipartSession {
   expiresAt: string;
 }
 
-function multipartStorageKey(projectId: string, file: File): string {
-  return `${MULTIPART_STORAGE_PREFIX}${projectId}:${file.name}:${file.size}:${file.lastModified}`;
+function multipartStorageKey(projectId: string, targetPath: string, file: File): string {
+  return `${MULTIPART_STORAGE_PREFIX}${projectId}:${targetPath}:${file.name}:${file.size}:${file.lastModified}`;
 }
 
 function readSavedMultipartSession(key: string): SavedMultipartSession | null {
@@ -134,6 +134,9 @@ async function waitForMediaCommitJob(
   onProgress?: (update: CloudFileUploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<{ state: "completed" | "failed" | "timeout"; projectPath?: string; sha256?: string; error?: string }> {
+  if (signal?.aborted) {
+    return { state: "failed", error: "Upload cancelled" };
+  }
   const maxWaitMs = UPLOAD_COMMIT_MAX_WAIT_MS;
   const deadline = Date.now() + maxWaitMs;
 
@@ -283,7 +286,7 @@ export async function uploadCloudProjectFile(params: {
     : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const mimeType = inferUploadMimeType(file);
   const shouldUseMultipart = file.size >= multipartThresholdBytes;
-  const storageKey = multipartStorageKey(projectId, file);
+  const storageKey = multipartStorageKey(projectId, targetPath, file);
 
   // Step 0: Constant-memory streaming SHA-256 for same-workspace CAS instant dedupe ("秒传").
   let expectedSha256: string | undefined;
@@ -453,6 +456,9 @@ export async function uploadCloudProjectFile(params: {
   }
 
   // Step 3: Confirm upload & wait for worker-media CAS + PG commit.
+  if (signal?.aborted) {
+    return { status: "failed", reason: "Upload cancelled", category: "other" };
+  }
   onProgress?.({ phase: "processing", progress: 10, stage: "probing" });
   let confirmRes: Awaited<ReturnType<typeof confirmUploadTicket>>;
   try {

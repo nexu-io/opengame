@@ -258,7 +258,10 @@ describe('GameSearchService + CatalogGameTemplateSearchPort + CloudUserGameProje
         userAResult.projects.map((p) => p.id),
         ['star-runner', 'disk-puzzle', 'slash-cover-puzzle', 'traversal-cover-puzzle'],
       );
-      assert.equal(userAResult.projects[0]?.cover, '/motion-api/games/star-runner/play/cover.png');
+      assert.equal(
+        userAResult.projects[0]?.cover,
+        `/motion-api/games/star-runner/play/cover.png?updatedAt=${encodeURIComponent('2026-12-02T10:00:00.000Z')}`,
+      );
       assert.equal(userAResult.projects[1]?.cover, null);
       assert.equal(userAResult.projects[2]?.cover, null);
       assert.equal(userAResult.projects[3]?.cover, null);

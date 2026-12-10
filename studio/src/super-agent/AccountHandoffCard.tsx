@@ -5,8 +5,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
-import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
-import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
+import { trackV2ElementClicked } from '../motion/trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
@@ -50,33 +50,15 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (viewed.current || !entryId) return;
     viewed.current = true;
     // Once per card, with the entry_id its first click reuses.
-    trackV2ElementViewed(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: 'gate',
-        hook_id: v2HookId,
-        entry_id: entryId,
-      },
-      { studio: 'super_agent' },
-    );
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game', entry_id: entryId,
       ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
       ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
     });
-  }, [entryId, hookId, v2HookId, campaign, publish, card.targetKind]);
+    reportAgentGateViewV2(hookId, entryId);
+  }, [entryId, hookId, campaign, publish, card.targetKind]);
   const track = (element: 'start_sign_in' | 'open_pricing', id: string) => {
-    trackV2ElementClicked(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: element === 'start_sign_in' ? 'sign_in' : 'upgrade',
-        hook_id: v2HookId,
-        entry_id: id,
-      },
-      { studio: 'super_agent' },
-    );
+    reportAgentGateClickV2(element, hookId, id);
     reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
   };
   const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' }) : undefined;
@@ -89,16 +71,6 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       parsed.searchParams.get('entry_id') ??
       parsed.searchParams.get('od_entry_id')?.replace(/^[a-z]+-(?=[0-9a-f]{8}-)/, '');
     if (!stored) return;
-    trackV2ElementClicked(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: 'upgrade',
-        hook_id: v2HookId,
-        entry_id: stored,
-      },
-      { studio: 'super_agent' },
-    );
     if (cloud) {
       event.currentTarget.href = campaignPricingUrl(locale, 'opengame_agent_upgrade', stored, {
         studioId: 'game',
@@ -110,7 +82,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     routeUpgradeClick(event, 'opengame_agent_upgrade', stored, {
       context: { studioId: 'game', modality: 'all' },
       signedIn: true,
-      report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: stored, destination, ...campaignFields }),
+      report: destination => { reportAgentGateClickV2('open_pricing', hookId, stored); reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: stored, destination, ...campaignFields }); },
     });
   };
   // The plans anchor shows only to a signed-in Free/Go account, so it opens the console plans dialog directly.
@@ -127,20 +99,10 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       openPlans(clickPricingUrl);
       return;
     }
-    trackV2ElementClicked(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: 'upgrade',
-        hook_id: v2HookId,
-        entry_id: entryId,
-      },
-      { studio: 'super_agent' },
-    );
     routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
       context: { studioId: 'game', modality: 'all' },
       signedIn: true,
-      report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: entryId, destination, ...campaignFields }),
+      report: destination => { reportAgentGateClickV2('open_pricing', hookId, entryId); reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: entryId, destination, ...campaignFields }); },
     });
     openPlans(pricingUrl);
   };

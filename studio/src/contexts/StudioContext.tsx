@@ -31,7 +31,10 @@ export interface StudioShellValue {
   reloadPreview: (path?: string | readonly string[]) => void;
   renderQueue: {
     jobs: unknown[];
+    /** An active render locks editor work. */
     isRendering: boolean;
+    /** Starting another export would be refused right now. */
+    exportBusy: boolean;
     loadError: string | null;
     actionError: string | null;
     dismissActionError: () => void;

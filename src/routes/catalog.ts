@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
-import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { CatalogTemplateKind } from '../db/schema/blobs-assets.ts';
 import type { Logger } from '../infra/logger.ts';
@@ -394,6 +394,7 @@ export function createCatalogRoutes(deps: CatalogRoutesDeps): Hono<CatalogRouteE
   // 7. Zero-copy clone into workspace project (enforces AuthContext + workspace_id isolation)
   const handleClone = async (c: Context<CatalogRouteEnv>) => {
     const auth = resolveRequiredAuth(c, getAuthContext);
+    assertWorkspaceWritable(auth);
     if (!hasScope(auth, 'projects:write')) {
       throw new CloudError('INSUFFICIENT_SCOPE', 'Scope projects:write is required to clone templates', {
         status: 403,

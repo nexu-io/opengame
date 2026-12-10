@@ -208,7 +208,7 @@ test('templates are optional, read-only and remix into independent owned files',
   await assert.rejects(service.delete('racer'),/not found/); await assert.rejects(service.publish('racer'),/not found/);
   const remix=await service.remix('racer'); await service.write(remix.game.id,[{path:'index.html',content:'<title>Remixed</title>'}]);
   assert.equal((await service.read('racer','index.html')).content,'<title>Template</title>');
-  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png`);
+  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png?updatedAt=${encodeURIComponent(remix.game.updatedAt)}`);
   assert.equal(remix.game.tags,undefined);
   assert.equal(remix.game.source,'mine'); assert.equal(remix.game.status,'draft');
   await service.interact('racer','favorite',true); assert.equal((await service.get('racer')).favorite,true);
@@ -822,7 +822,7 @@ test('metadata tool persists safe owned fields and locale merges, preserves coun
   const tool=gameTools.find(t=>t.name==='openmotion_game_update_meta')!;validateInput(tool.inputSchema,patch);
   assert.throws(()=>validateInput(tool.inputSchema,{...patch,i18n:{'zh-CN':{unknown:'bad'}}}));
   const updated:any=await dispatchGameTool(tool.name,patch,workspace);assert.equal(updated.title,patch.title);assert.equal(updated.plays,1);
-  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
+  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg?updatedAt=${encodeURIComponent(updated.updatedAt)}`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
   const stored=JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8'));assert.equal(stored.cover,'assets/cover.svg');assert.equal(stored.rawPrompt,brief.prompt);
   await service.publish(game.id);
   const translated=await dispatchGameTool('motion_game_update_meta',{id:game.id,i18n:{'zh-CN':{controls:'触控移动'},en:{title:'Orbit Guard'}}},workspace) as any;
@@ -1229,6 +1229,7 @@ function sharedTrailerStores(){
     read:async gameId=>trailers.get(gameId)??null,
     begin:async(gameId,trailer)=>{const current=trailers.get(gameId);if(current&&['recording','composing','rendering'].includes(current.status)&&alive.has(current.runId))return current;trailers.set(gameId,trailer);return trailer;},
     save:async(gameId,trailer)=>{trailers.set(gameId,trailer);},
+    replace:async(gameId,expected,next)=>{const current=trailers.get(gameId);if(current?.runId!==expected.runId||current.updatedAt!==expected.updatedAt)return false;trailers.set(gameId,next);return true;},
     ownerAlive:async(_gameId,trailer)=>alive.has(trailer.runId),
     keepAlive:(_gameId,runId)=>{alive.add(runId);return()=>alive.delete(runId);},
     remove:async gameId=>{trailers.delete(gameId);},
@@ -1240,6 +1241,25 @@ function sharedTrailerStores(){
   };
   return {trailers,media,alive,trailerStore,mediaStore};
 }
+
+test('with a trailer runner, the run is handed off instead of recorded here, and status reads move it on (OPEND-6533)',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const started:Array<{gameId:string;publicId:string;mode:string;files:string[]}>=[],advanced:string[]=[];let failStart=false;
+  service.setTrailerRunner({
+    start:async run=>{if(failStart)throw Error('queue down');started.push({gameId:run.gameId,publicId:run.publicId,mode:run.mode,files:(await readdir(run.gameDir)).sort()});},
+    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1',claimedAt:new Date().toISOString(),retrying:{step:'rendering',since:new Date().toISOString()}};await shared.trailerStore.save(gameId,next);return next;},
+  });
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  const start=await service.startTrailer(game.id,{mode:'playable_fail_close'});
+  assert.equal(start.status,'recording');assert.deepEqual(service.stages,[],'nothing is recorded in this process');
+  assert.equal(started.length,1);assert.equal(started[0].mode,'playable_fail_close');assert(started[0].files.includes('game.json'),'the runner gets the game folder');
+  const status=await service.trailer(game.id);assert.equal(status.status,'rendering');assert.deepEqual(advanced,['recording']);
+  for(const field of ['exportJobId','claimedAt','retrying'])assert.equal((status as any)[field],undefined,`${field} stays private`);assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
+  // A run the runner could not take fails at once, with the reason.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,status:'failed'});failStart=true;
+  const failed=await service.startTrailer(game.id);assert.equal(failed.status,'failed');assert.match(failed.error!,/^Recording failed: queue down/);
+}));
 
 test('cloud trailers are recorded in the trailer store and their files kept in the media store, so another server serves them',()=>fixture(async(_,workspace)=>{
   const shared=sharedTrailerStores();
@@ -3319,4 +3339,112 @@ test('re-confirming the current status keeps updatedAt, a real status change mov
   await new Promise(resolve => setTimeout(resolve, 5));
   const building = await service.status(game.id, 'building');
   assert.notEqual(building.updatedAt, ready.updatedAt);
+}));
+
+test('gameHttp returns sandboxed opengame:startup failure HTML instead of raw JSON when game is missing for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  let status = 0;
+  let headers: Record<string, string> = {};
+  let body = '';
+  const handled = await gameHttp(
+    { method: 'GET', headers: {} } as any,
+    {
+      writeHead(code: number, values: Record<string, string>) {
+        status = code;
+        headers = values;
+      },
+      end(chunk: unknown) {
+        body = String(chunk ?? '');
+      },
+    } as any,
+    new URL('/motion-api/games/nonexistent-game-id/play/index.html?gameStartup=1', 'http://localhost'),
+    workspace,
+    async () => ({}),
+  );
+  assert.equal(handled, true);
+  assert.equal(status, 404);
+  assert.match(headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!body.includes('"Game not found"'));
+}));
+
+test('gameHttp keeps an invalid revision request inside the sandboxed startup shell for gameStartup=1 (OPEND-6589, OPEND-6569)', () => fixture(async (service, workspace) => {
+  const request = async (path: string) => {
+    let status = 0;
+    let headers: Record<string, string> = {};
+    let body = '';
+    const handled = await gameHttp(
+      { method: 'GET', headers: {} } as any,
+      {
+        writeHead(code: number, values: Record<string, string>) {
+          status = code;
+          headers = values;
+        },
+        end(chunk: unknown) {
+          body = String(chunk ?? '');
+        },
+      } as any,
+      new URL(path, 'http://localhost'),
+      workspace,
+      async () => ({}),
+    );
+    return { handled, status, headers, body };
+  };
+
+  const { game } = await service.create(brief);
+  await service.write(game.id, [{ path: 'index.html', content: '<!doctype html><html><body><canvas id="GameCanvas"></canvas></body></html>' }]);
+  const invalidRevision = 'r'.repeat(200);
+
+  // Revision pinning (OPEND-6569) must not surface raw JSON inside the Studio startup iframe.
+  const startup = await request(`/motion-api/games/${game.id}/play/index.html?gameStartup=1&revision=${invalidRevision}`);
+  assert.equal(startup.handled, true);
+  assert.equal(startup.status, 400);
+  assert.match(startup.headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(startup.body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!startup.body.includes('Invalid revision parameter'));
+
+  // Non-entry requests keep the existing JSON contract.
+  const plain = await request(`/motion-api/games/${game.id}/play/index.html?revision=${invalidRevision}`);
+  assert.equal(plain.handled, true);
+  assert.equal(plain.status, 400);
+  assert.match(plain.headers['Content-Type'] ?? '', /application\/json/i);
+  assert.equal(JSON.parse(plain.body).error, 'Invalid revision parameter');
+}));
+
+test('gameHttp keeps invalid templatePublicationId inside the sandboxed startup shell for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  const request = async (path: string) => {
+    let status = 0;
+    let headers: Record<string, string> = {};
+    let body = '';
+    const handled = await gameHttp(
+      { method: 'GET', headers: {} } as any,
+      {
+        writeHead(code: number, values: Record<string, string>) {
+          status = code;
+          headers = values;
+        },
+        end(chunk: unknown) {
+          body = String(chunk ?? '');
+        },
+      } as any,
+      new URL(path, 'http://localhost'),
+      workspace,
+      async () => ({}),
+    );
+    return { handled, status, headers, body };
+  };
+
+  // An invalid publication on the Studio entry must fail through the sandboxed startup HTML, not raw JSON.
+  const startup = await request('/motion-api/games/any-game-id/play/index.html?gameStartup=1&templatePublicationId=not-a-publication');
+  assert.equal(startup.handled, true);
+  assert.equal(startup.status, 400);
+  assert.match(startup.headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(startup.body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!startup.body.includes('Invalid templatePublicationId'));
+
+  // Non-entry requests keep the existing JSON contract.
+  const plain = await request('/motion-api/games/any-game-id/play/index.html?templatePublicationId=not-a-publication');
+  assert.equal(plain.handled, true);
+  assert.equal(plain.status, 400);
+  assert.match(plain.headers['Content-Type'] ?? '', /application\/json/i);
+  assert.equal(JSON.parse(plain.body).error, 'Invalid templatePublicationId');
 }));

@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Hono } from 'hono';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { readProjectZip } from '../../shared/project-zip.ts';
 import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
 import type { AuthEnv } from '../../src/auth/index.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
-import { webPublicationRoutes } from '../../src/routes/games/publication.ts';
+import { gameFileRoutes, webPublicationRoutes } from '../../src/routes/games/publication.ts';
 import { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import type { GameProjectRecord } from '../../src/services/game-ports.ts';
 import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
@@ -244,6 +245,86 @@ test('webPublicationRoutes allows approval-gated clients to approve and freeze a
     const served = await service.readFile(published.publication.slug!, 'index.html');
     assert.ok(served);
     assert.match(served.data.toString('utf8'), /<main>V1-GATED<\/main>/);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('GET /:id/export?revision=4 exports historical R1 ZIP bytes even after HEAD advances to R2 revision 5 (OPEND-6569)', async () => {
+  const workspaceId = randomUUID();
+  const userId = randomUUID();
+  const actor: AuthContext = {
+    userId,
+    workspaceId,
+    role: 'owner',
+    authMode: 'oidc',
+    authMethod: 'session_cookie',
+    scopes: ['projects:read', 'projects:write'],
+  };
+  const game: GameProjectRecord = {
+    id: 'game-opend-6569',
+    workspaceId,
+    ownerUserId: userId,
+    title: 'Red vs Blue',
+    description: '',
+    genre: 'casual',
+    style: null,
+    cover: null,
+    revision: '5',
+    status: 'ready',
+    shelfProjectId: 'shelf-opend-6569',
+    updatedAt: '2026-12-09T00:00:00Z',
+  };
+
+  const r1Html = '<!doctype html><body style="background:red"><script src="./game.js"></script></body>';
+  const r1Js = 'export const COLOR = "red-r1";';
+  const r2Html = '<!doctype html><body style="background:blue"><script src="./game.js"></script></body>';
+  const r2Js = 'export const COLOR = "blue-r2";';
+  const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+
+  const shelf = mockShelfForRevisions({
+    '4': { 'index.html': r1Html, 'game.js': r1Js },
+    '5': { 'index.html': r2Html, 'game.js': r2Js },
+  }, '5');
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'game-export-rev-'));
+  try {
+    const files = new GameBundleFiles(dataDir, shelf);
+    const service = new GameWebPublishService({
+      projects: {
+        async getProject(_auth, id) { return id === game.id ? game : null; },
+        async searchProjects() { return []; },
+      },
+      store: memoryPublicationStore(),
+      files,
+      origin: 'https://preview.example.test',
+    });
+    const app = new Hono<AuthEnv>();
+    app.route(
+      '/motion-api/games',
+      gameFileRoutes(service, async (c, next) => {
+        c.set('auth', actor);
+        await next();
+      }),
+    );
+
+    const r1Res = await app.request(`https://app.example.test/motion-api/games/${game.id}/export?revision=4`);
+    assert.equal(r1Res.status, 200);
+    const r1Entries = readProjectZip(Buffer.from(await r1Res.arrayBuffer()));
+    assert.equal(sha256(r1Entries.get('index.html')!), sha256(r1Html));
+    assert.equal(sha256(r1Entries.get('game.js')!), sha256(r1Js));
+    assert.notEqual(sha256(r1Entries.get('index.html')!), sha256(r2Html));
+
+    const r2Res = await app.request(`https://app.example.test/motion-api/games/${game.id}/export?revision=5`);
+    assert.equal(r2Res.status, 200);
+    const r2Entries = readProjectZip(Buffer.from(await r2Res.arrayBuffer()));
+    assert.equal(sha256(r2Entries.get('index.html')!), sha256(r2Html));
+    assert.equal(sha256(r2Entries.get('game.js')!), sha256(r2Js));
+
+    const headRes = await app.request(`https://app.example.test/motion-api/games/${game.id}/export`);
+    assert.equal(headRes.status, 200);
+    const headEntries = readProjectZip(Buffer.from(await headRes.arrayBuffer()));
+    assert.equal(sha256(headEntries.get('index.html')!), sha256(r2Html));
+    assert.equal(sha256(headEntries.get('game.js')!), sha256(r2Js));
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

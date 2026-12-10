@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { createPortal } from 'react-dom';
@@ -26,9 +27,7 @@ import { FableModelHubView } from './FableModelHubView';
 import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
-import { reportHubCardImpression, reportHubClick, reportHubPageView } from './exploreTracking';
-import { trackV2ElementViewed } from './trackingV2';
-import { normalizeHookId } from '../../../tracking/v2/contract.ts';
+import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPromoPillViewV2 } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -191,6 +190,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
+  const refreshAccount = account.refresh;
+  useEffect(() => {
+    if (cloudWeb && id === 'nano-banana-3' && signedIn) void refreshAccount(true, true);
+  }, [cloudWeb, id, signedIn, refreshAccount]);
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const activeWorkspaceId = account.account?.activeWorkspace?.id;
   useEffect(() => {
@@ -310,17 +313,6 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     const impressionEntryId = bfPillImpressionEntryRef.current?.hubId === hub.id
       ? bfPillImpressionEntryRef.current.entryId
       : entryId;
-    trackV2ElementViewed(
-      {
-        page: 'explore',
-        scene: 'model_hub',
-        area: 'hub_header',
-        element: 'banner',
-        hook_id: normalizeHookId('model_hub_bf_pill'),
-        entry_id: impressionEntryId,
-      },
-      { viewKey: hub.id },
-    );
     send('surface_view', {
       page_name: 'model_hub',
       area: 'hub_header',
@@ -331,6 +323,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       ...slugField('hub_id', hub.id),
       signed_in: signedIn,
     });
+    reportHubPromoPillViewV2(hub.id, impressionEntryId);
   }, [hub, showBfPill, accountKnown, entryId, signedIn]);
   const normalizedQuery = query.trim().toLowerCase();
   const filteredCases: HubShowcaseCase[] = (hub?.cases ?? []).filter(item => {
@@ -357,7 +350,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
         seenShowcaseImpressions.set(impressionResultKey, seen);
       }
       seen.add(templateId);
-      reportHubCardImpression(hub.id, templateId, position + 1, signedIn, selectedTag);
+      reportHubCardImpression(hub.id, templateId, position, signedIn, selectedTag);
       return true;
     },
     'data-template-id',
@@ -406,8 +399,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
   const openDestination = (destination: StudioDestination, seed?: string | AssetDraft) => {
     const matched = matchHubModel(destination.scene);
-    const resolved = sceneDestination(destination.scene, destination, matched?.id ?? null);
-    const nextSeed = seed ?? (!matched && !catalog && !failed ? {
+    // Resolve NB3 against the signed-in catalog after navigation, not a guest/old-plan preview.
+    const nb3Hub = cloudWeb && hub.id === 'nano-banana-3';
+    const resolved = sceneDestination(destination.scene, destination, nb3Hub ? null : matched?.id ?? null);
+    const nextSeed = seed ?? (nb3Hub || (!matched && !catalog && !failed) ? {
       modality: destination.scene.modality,
       prompt: '',
       preferredModel: `hub:${hub.id}`,
@@ -433,7 +428,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     const draft: AssetDraft = {
       modality,
       prompt,
-      preferredModel: matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
+      preferredModel: cloudWeb && hub.id === 'nano-banana-3' ? `hub:${hub.id}` : matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
       shotPreferences: { aspect, duration: modality === 'video' ? Math.round(item.durationSec ?? 5) : undefined },
       guideExample: {
         title: t(item.title),
@@ -448,7 +443,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     setActiveCaseId(null);
     track(area, 'start_use', {
       template: item.id,
-      ...(position >= 0 ? { position: position + 1 } : {}),
+      ...(position >= 0 ? { position } : {}),
       model: matched?.id ?? primaryMatchedModel?.id ?? hub.id,
       promptEdited,
     });
@@ -458,7 +453,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const openShowcaseDetail = (item: HubShowcaseCase, position: number) => {
     track('hub_videos', 'open_detail', {
       template: item.id,
-      ...(position >= 0 ? { position: position + 1 } : {}),
+      ...(position >= 0 ? { position } : {}),
       filter: selectedTag,
     });
     setActiveCaseId(item.id);
@@ -471,7 +466,25 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const summaryText = t(hub.summary);
+  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
+    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
+  );
+  const grant = account.account?.signupGrant;
+  const grantState = signupGrantState(grant);
+  const summaryText = nb3FreeView
+    ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
+    : t(hub.summary);
+  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') ? undefined : !signedIn
+    ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
+    : grantState === 'active' && grant && grant.allowedModels.includes(NB3_LITE_MODEL)
+      ? t('Shared signup gift remaining: ${amount}. Expires {date}.', {
+        amount: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(grant.remainingUsd)), date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
+      })
+      : grantState === 'active'
+        ? t('This signup gift does not cover Nano Banana 3 Lite.')
+        : grantState === 'unknown'
+        ? t('Signup gift status is unavailable. Check your account before generating.')
+        : t('No active signup gift remains.');
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -567,6 +580,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                   )}
                 </div>
                 <p>{summaryText}</p>
+                {nb3GrantText && <p className="om-muted">{nb3GrantText}</p>}
               </div>
 
               <div className="om-hub-editorial-controls">
@@ -1033,7 +1047,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
       {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
-        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
+        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span><strong>{model.label}</strong><small>{model.provider} · {model.modelId}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
           </Button>)}</div>
@@ -1056,7 +1070,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
     {companions.length > 0 && <section>
       <h2 className="om-subtitle">{t('Pair with {vendor} media models', { vendor: 'Google' })}</h2>
-      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index + 1 }); onModel(model.id); }}>
+      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index }); onModel(model.id); }}>
         <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
         <span><strong>{model.label}</strong><small>{t(mediaLabels[model.modality])} · {model.provider}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
       </Button>)}</div>

@@ -33,6 +33,7 @@ const TOP_PLANS = new Set(['max', 'ultra', 'team', 'enterprise']);
 
 export function WorkspaceUtilityActions({ openSettings }: { openSettings: (section: SettingsSection) => void }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const item = (label: string, icon: string, action: () => void) => (
     <Tooltip label={t(label)} side="top">
       <IconButton variant="ghost" className="motion-icon-button" aria-label={t(label)} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')} onClick={action} icon={<RemixIcon name={icon} size={18} />} />
@@ -40,7 +41,7 @@ export function WorkspaceUtilityActions({ openSettings }: { openSettings: (secti
   );
   return <nav className="motion-sidebar-utilities" aria-label={t('Application navigation')}>
     {item('Settings', 'settings-3-line', () => openSettings('general'))}
-    {item('Model providers', 'brain-line', () => openSettings('providers'))}
+    {modelProvidersEnabled && item('Model providers', 'brain-line', () => openSettings('providers'))}
     {item('Help', 'question-line', () => openSettings('help'))}
   </nav>;
 }
@@ -89,15 +90,16 @@ export function ApplicationAccountMenu({
     if (previousState.current === 'authorizing' && accountState !== 'signed-in' && account?.errorCode && trackingPage) openSettings('account');
     previousState.current = accountState;
   }, [accountState, account?.errorCode, trackingPage, openSettings]);
-  // Plan and balance load with a billing refresh, once per sign-in.
-  useEffect(() => { if (trackingPage && accountState === 'signed-in') void refresh(true); }, [trackingPage, accountState, refresh]);
+  // Plan and balance load once per sign-in, not again on every SPA route.
+  const showAccountBilling = Boolean(trackingPage);
+  useEffect(() => { if (showAccountBilling && accountState === 'signed-in') void refresh(true, true); }, [showAccountBilling, accountState, refresh]);
   // Top-ups happen in the browser: read the balance again when the visitor comes back to Studio.
   useEffect(() => {
-    if (!trackingPage || accountState !== 'signed-in') return;
-    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true); };
+    if (!showAccountBilling || accountState !== 'signed-in') return;
+    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true, true); };
     window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
     return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
-  }, [trackingPage, accountState, refresh]);
+  }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   async function signOut() {

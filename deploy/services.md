@@ -90,6 +90,10 @@ Point your MCP client at the Streamable HTTP endpoint using the `DEV_PAT` from `
 
 In production (`AUTH_MODE=oidc`), remote MCP clients authenticate via **OAuth 2.1 + PKCE** (`/.well-known/oauth-protected-resource`) or workspace-scoped **Personal Access Tokens (PATs)** created in Studio.
 
+For embedded sign-in, explicit game reactions and favorites can resume after a confirmed session, including a hosted-provider return on the original route. An existing authoring draft takes precedence over redirecting a game interaction; in that case, the player repeats the click after returning. Creation drafts are preserved for manual submission, never automatically sent.
+
+The AMR v1 embedded email result establishes a local Studio session only. It does not issue the AMR Motion session proof required for billing handoff or console SSO. Opening Pricing or managing a subscription from an embedded email session therefore requires a fresh hosted OpenDesign sign-in; the existing upgrade handoff asks for reauthentication and returns to the requested billing page. Do not synthesize a proof from the email result or enable a proof-based handoff without an explicit AMR contract.
+
 ## Key Environment Variables
 
 All runtime variables are validated strictly by [`src/infra/config.ts`](../src/infra/config.ts):
@@ -98,6 +102,10 @@ All runtime variables are validated strictly by [`src/infra/config.ts`](../src/i
 | --- | --- | --- |
 | `APP_PUBLIC_ORIGIN` | `http://127.0.0.1:4173` | Canonical external origin for OAuth metadata, MCP URLs, S3 CORS, and CSRF checks. |
 | `PREVIEW_PUBLIC_ORIGIN` | *(empty)* | Optional cookie-less preview origin (e.g. `https://preview.openmotion.example.com`). When configured on a distinct host, `api` isolates preview iframes from session cookies and blocks `/motion-api/*`, `/auth/*`, `/oauth/*`, `/mcp`, and mutations with `403 PREVIEW_ORIGIN_ISOLATED`. Leave empty for single-host local Compose dev. |
+| `STUDIO_CSP_ENFORCE` | Test cloud deployments: true; otherwise false | Enforce the existing Studio document CSP. Requires HTTPS app, preview and public share origins, with all executable content on hostnames distinct from the app. Anti-framing is enforced even in report-only mode. Enable in production only after reviewing CSP violation counts and testing the relevant browser journeys. Reports go to the same-origin `/api/security/csp-report`, which logs only the normalized directive and blocked resource origin (bounded and rate-limited). |
+| `AMR_EMBEDDED_AUTH_ENABLED` | false | Enables the first-party AMR embedded login modal and fixed BFF routes only after enforcing CSP, HTTPS content isolation, approved ingress, AMR identity/Pilot configuration, and enrollment are available. Keep disabled until the security and browser acceptance gates are complete. |
+| `AMR_EMBEDDED_AUTH_ORIGIN` | *(empty)* | Exact enrolled HTTPS AMR service origin for the dedicated embedded authentication protocol, not a generic proxy target. |
+| `AMR_EMBEDDED_AUTH_CLIENT_ID`, `AMR_EMBEDDED_AUTH_CLIENT_SECRET` | *(empty)* | Dedicated first-party AMR enrollment credentials, managed server-side and separate from OAuth clients. Never expose these in Studio or deployment logs. |
 | `PREVIEW_TOKEN_TTL_SEC` | `900` | Lifetime (seconds) of HS256 project-scoped preview tokens minted by `POST /api/projects/:id/preview-token`. |
 | `AUTH_MODE` | `dev` | `dev` for local Compose; `oidc` required in production (`NODE_ENV=production` refuses `AUTH_MODE=dev` unless `ALLOW_INSECURE_DEV_AUTH=true`). |
 | `DEV_PAT` | `om_pat_devlocal_...` | Synthetic local Bearer token for `/mcp` when `AUTH_MODE=dev`. |

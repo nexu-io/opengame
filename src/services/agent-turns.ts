@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { and, eq, isNotNull, isNull, ne, or, lt, gte, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, ne, or, lt, gte, sql, type SQL } from 'drizzle-orm';
 import {
   PILOT_TURN_HOLD_TTL_MS,
   parseStoredPilotGrant,
@@ -11,12 +11,16 @@ import {
 } from '../contracts/pilot-turns.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
+import { agentChatMessages, agentChats } from '../db/schema/agent-conversations.ts';
 import { agentTurns } from '../db/schema/agent-turns.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { openSecret, sealSecret, secretBoxKey } from '../infra/secret-box.ts';
 
 /** Heartbeats older than this belong to a process that is gone. Compared with the database clock. */
 const staleBefore = sql`now() - make_interval(secs => ${Math.ceil(PILOT_TURN_HOLD_TTL_MS / 1000)}::int)`;
+/** Maximum window a detached Pilot grant without a live holder may keep a Motion project soft-locked. */
+const DETACHED_GRANT_LOCK_MAX_AGE_MS = 30 * 60 * 1000;
+const detachedGrantCutoff = sql`now() - make_interval(secs => ${Math.ceil(DETACHED_GRANT_LOCK_MAX_AGE_MS / 1000)}::int)`;
 
 /** This process's name as a turn holder; the conversation store checks it before a turn's save. */
 export const PROCESS_TURN_HOLDER = `${hostname().replaceAll('#', '_')}:${process.pid}:${randomUUID()}`;
@@ -24,6 +28,145 @@ export const PROCESS_TURN_HOLDER = `${hostname().replaceAll('#', '_')}:${process
 /** Encodes an optional per-turn monotonic fencing token into the `agent_turns.holder` value. */
 export function turnHolderValue(holder: string, token?: boolean | string): string {
   return typeof token === 'string' && token.length > 0 ? `${holder}#${token}` : holder;
+}
+
+export interface ActiveProjectAgentTurn {
+  readonly chatId: string;
+  readonly state: 'running' | 'waiting';
+}
+
+export function extractActiveAgentTurnState(chatData: unknown): 'running' | 'waiting' | null {
+  if (!chatData || typeof chatData !== 'object') return null;
+  const state = (chatData as { state?: unknown }).state;
+  return state === 'running' || state === 'waiting' ? state : null;
+}
+
+/**
+ * Checks whether a serialized Super Agent conversation header (`agent_chats.data` or in-memory
+ * `SuperAgentChat`) references a specific Motion project via artifacts or external handoff.
+ */
+export function chatReferencesMotionProject(chatData: unknown, projectId: string): boolean {
+  if (!projectId || !chatData || typeof chatData !== 'object') return false;
+  const record = chatData as {
+    artifacts?: unknown;
+    externalHandoff?: unknown;
+    messages?: unknown;
+  };
+  if (Array.isArray(record.artifacts)) {
+    for (const item of record.artifacts) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        (item as { kind?: unknown }).kind === 'motion-project' &&
+        (item as { projectId?: unknown }).projectId === projectId
+      ) {
+        return true;
+      }
+    }
+  }
+  if (
+    record.externalHandoff &&
+    typeof record.externalHandoff === 'object' &&
+    (record.externalHandoff as { studio?: unknown }).studio === 'motion' &&
+    (record.externalHandoff as { projectId?: unknown }).projectId === projectId
+  ) {
+    return true;
+  }
+  if (Array.isArray(record.messages)) {
+    for (let i = record.messages.length - 1; i >= 0; i -= 1) {
+      const msg = record.messages[i];
+      if (msg && typeof msg === 'object' && (msg as { role?: unknown }).role === 'user') {
+        return messageReferencesMotionProject(msg, projectId);
+      }
+    }
+  }
+  return false;
+}
+
+/** Checks whether a Super Agent user message attaches a specific Motion project. */
+export function messageReferencesMotionProject(messageData: unknown, projectId: string): boolean {
+  if (!projectId || !messageData || typeof messageData !== 'object') return false;
+  const attachments = (messageData as { attachments?: unknown }).attachments;
+  if (!Array.isArray(attachments)) return false;
+  return attachments.some(
+    (att) =>
+      att &&
+      typeof att === 'object' &&
+      (att as { kind?: unknown }).kind === 'motion-project' &&
+      (att as { id?: unknown }).id === projectId,
+  );
+}
+
+/**
+ * Looks up whether any live Super Agent turn in the workspace is currently running or waiting
+ * against the given Motion project (OPEND-6424). Reads PostgreSQL `agent_turns` + `agent_chats`
+ * so every API replica sees the same soft-lock state and releases immediately on terminal states
+ * (`idle` / `failed` / `cancelled`) or stale heartbeat expiry.
+ */
+export async function findActiveMotionAgentTurn(
+  db: Database,
+  workspaceId: string,
+  projectId: string,
+): Promise<ActiveProjectAgentTurn | null> {
+  if (!projectId) return null;
+  const rows = await db
+    .select({
+      chatId: agentTurns.chatId,
+      userId: agentTurns.userId,
+      chatData: agentChats.data,
+    })
+    .from(agentTurns)
+    .innerJoin(
+      agentChats,
+      and(
+        eq(agentChats.workspaceId, agentTurns.workspaceId),
+        eq(agentChats.userId, agentTurns.userId),
+        eq(agentChats.chatId, agentTurns.chatId),
+      ),
+    )
+    .where(
+      and(
+        eq(agentTurns.workspaceId, workspaceId),
+        or(
+          and(isNotNull(agentTurns.holder), gte(agentTurns.heartbeatAt, staleBefore)),
+          and(isNotNull(agentTurns.grantId), gte(agentTurns.updatedAt, detachedGrantCutoff)),
+        ),
+      ),
+    );
+
+  const candidates: Array<{ chatId: string; userId: string; state: 'running' | 'waiting' }> = [];
+  for (const row of rows) {
+    const state = extractActiveAgentTurnState(row.chatData);
+    if (!state) continue;
+    if (chatReferencesMotionProject(row.chatData, projectId)) {
+      return { chatId: row.chatId, state };
+    }
+    candidates.push({ chatId: row.chatId, userId: row.userId, state });
+  }
+
+  // Fallback for a first-turn Motion continuation where the project was attached on the latest
+  // user message before being added to `chat.artifacts`. Filter to `role = 'user'` in SQL so
+  // turns with many tool/reasoning rows never push the user message out of the window.
+  for (const candidate of candidates) {
+    const [latestUserMessage] = await db
+      .select({ data: agentChatMessages.data })
+      .from(agentChatMessages)
+      .where(
+        and(
+          eq(agentChatMessages.workspaceId, workspaceId),
+          eq(agentChatMessages.userId, candidate.userId),
+          eq(agentChatMessages.chatId, candidate.chatId),
+          sql`${agentChatMessages.data}->>'role' = 'user'`,
+        ),
+      )
+      .orderBy(desc(agentChatMessages.position))
+      .limit(1);
+    if (latestUserMessage && messageReferencesMotionProject(latestUserMessage.data, projectId)) {
+      return { chatId: candidate.chatId, state: candidate.state };
+    }
+  }
+
+  return null;
 }
 
 type GrantKeyConfig = Pick<AppConfig, 'PILOT_GRANT_ENCRYPTION_KEY' | 'AUTH_MODE' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV'>;

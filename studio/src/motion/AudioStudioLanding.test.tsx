@@ -13,7 +13,10 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const music: Model = { id: 'opendesign:elevenlabs-music-v2', modelId: 'elevenlabs-music-v2', provider: 'opendesign',
   label: 'Eleven Music v2', modality: 'audio', mode: 'text-to-audio', source: 'live' };
+const alternateMusic: Model = { ...music, id: 'opendesign:other-music', modelId: 'other-music', label: 'Other music' };
 const generate = vi.fn();
+let musicRoute: Model;
+
 let root: Root, host: HTMLElement;
 
 beforeEach(() => {
@@ -21,11 +24,12 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   generate.mockClear();
+  musicRoute = music;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const { pathname } = new URL(url, location.origin);
     const hosted = getCachedCloudDisklessMode();
-    if (pathname === (hosted ? '/motion-api/models/catalog' : '/motion-api/models')) return Response.json({ models: [music], defaults: {}, nextOffset: null });
-    if (pathname === (hosted ? '/motion-api/models/status' : '/motion-api/models/capabilities')) return Response.json({ providers: [{ id: music.provider, available: true }], routes: {}, agents: [], capabilities: [] });
+    if (pathname === (hosted ? '/motion-api/models/catalog' : '/motion-api/models')) return Response.json({ models: musicRoute === music ? [music] : [musicRoute, music], defaults: {}, nextOffset: null });
+    if (pathname === (hosted ? '/motion-api/models/status' : '/motion-api/models/capabilities')) return Response.json({ providers: [{ id: music.provider, available: true }], routes: { audio: musicRoute.id }, agents: [], capabilities: [] });
     if (pathname.endsWith('/phase1/call')) {
       const args = JSON.parse(String(init?.body)).arguments;
       if (args.action === 'generate') {
@@ -60,6 +64,7 @@ it.each([
 ] as const)('opens the %s template in the %s composer with its full prompt (hosted=%s)', async (title, tab, hosted) => {
   setCachedCloudDisklessMode(hosted);
   const template = sceneExamples.music.find(example => example.title === title)!;
+  if (tab === 'music') musicRoute = alternateMusic;
   savePersistedStudioDraft(`sound/${tab}`, { modality: 'audio', references: [], prompt: 'Previous draft' });
   await openPage('/sound');
   const article = [...host.querySelectorAll('article')].find(card => card.querySelector('strong')?.textContent === title)!;
@@ -71,6 +76,7 @@ it.each([
   const submit = host.querySelector<HTMLButtonElement>('.om-sound-submit button[data-primary]')!;
   expect(submit.textContent).toContain(tab === 'music' ? 'Generate music' : 'Generate sound effect');
   if (tab === 'sfx') expect(submit.disabled).toBe(true);
+  else expect(host.querySelector('button[aria-label="Generation model"]')?.textContent).toContain(music.label);
   expect(generate).not.toHaveBeenCalled();
 });
 

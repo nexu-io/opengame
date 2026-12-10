@@ -11,7 +11,7 @@ import { send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
-import { clearAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { HorizontalRail } from './HorizontalRail';
 import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
@@ -41,9 +41,8 @@ function AgentCard({ hostedGame, onSubmit }: { hostedGame: boolean; onSubmit: (h
   const chrome = useOptionalWorkspaceChrome();
   const [draft, setDraft] = useState(() => {
     const pending = hostedGame ? readAuthPendingDraft() : null;
-    if (pending?.action !== 'create_game') return '';
-    const cancelled = new URLSearchParams(window.location.search).get('auth_cancelled') === '1';
-    return !pending.autoResume || cancelled || isKnownCloudGuest() ? pending.instruction ?? '' : '';
+    return pending?.action === 'create_game' && matchesAuthReturnPath(pending.returnTo)
+      ? pending.instruction ?? '' : '';
   });
   const hints = hostedGame ? GAME_HINTS : AGENT_HINTS;
   const hint = hints[useRotatingIndex(hints.length) % hints.length];
@@ -55,13 +54,13 @@ function AgentCard({ hostedGame, onSubmit }: { hostedGame: boolean; onSubmit: (h
       onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false });
     } else if (hostedGame) {
       if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-        chrome.startGuestSignIn({ action: 'create_game', instruction: prompt });
+        chrome.startGuestSignIn({ action: 'create_game', instruction: draft });
         return;
       }
       const pending = readAuthPendingDraft();
-      const saved = pending?.action === 'create_game' ? pending : null;
+      const saved = pending?.action === 'create_game' && matchesAuthReturnPath(pending.returnTo) ? pending : null;
       if (saved) clearAuthPendingDraft();
-      onSubmit(gameBriefHandoff(prompt, saved?.instruction === prompt ? saved.idempotencyKey : crypto.randomUUID()));
+      onSubmit(gameBriefHandoff(prompt, saved?.instruction?.trim() === prompt ? saved.idempotencyKey : crypto.randomUUID()));
     } else {
       onSubmit({ prompt, newChat: true, autoSend: true });
     }

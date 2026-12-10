@@ -6,10 +6,11 @@ import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
-import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { MotionApp } from './MotionApp';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
@@ -40,12 +41,15 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+  // Assert that the Home entry never opens an OIDC popup.
+  vi.spyOn(window, 'open').mockReturnValue(null);
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   assign.mockRestore();
+  vi.mocked(window.open).mockRestore();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
@@ -200,7 +204,9 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(returnTo).toBe('/explore');
     expect(input.value).toBe(prompt);
     const pending = readAuthPendingDraft();
-    expect(pending).toMatchObject({ action: 'create_game', instruction: prompt, autoResume: true });
+    expect(pending).toMatchObject({ action: 'create_game', instruction: prompt });
+    expect(pending?.autoResume).toBeUndefined();
+    expect(window.open).not.toHaveBeenCalled();
     expectedKey = pending!.idempotencyKey;
     expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && /\/(games|chats|turn)$/.test(String(url)))).toEqual([]);
     act(() => root.unmount());
@@ -210,13 +216,13 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     setCloudAuthHint('authenticated');
     writes = stubGameApi();
     await mountApp();
-    if (entry === 'cancelled sign-in') {
-      expect(writes).toEqual([]);
-      expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
-      expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
-      expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
-      await act(async () => send().click());
-    }
+    expect(writes).toEqual([]);
+    expect(location.pathname).toBe('/explore');
+    expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
+    expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+    expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+    expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+    await act(async () => send().click());
   } else {
     await act(async () => send().click());
   }
@@ -239,6 +245,25 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(writes[1].body.attachments ?? []).toEqual([]);
   expect(writes[1].body.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
   expect(readAuthPendingDraft()).toBeNull();
+});
+
+it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('authenticated');
+  history.replaceState(null, '', '/explore');
+  const prompt = 'Race gliders through a canyon.';
+  sessionStorage.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify({
+    action: 'create_game', instruction: prompt, returnTo: '/explore',
+    autoResume: true, savedAt: Date.now(), idempotencyKey: 'legacy-brief',
+  }));
+  const writes = stubGameApi();
+  await mountApp();
+  await settle();
+  expect(location.pathname).toBe('/explore');
+  expect(host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')?.value).toBe(prompt);
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(writes).toEqual([]);
 });
 
 it('rotates only game examples on hosted Home and opens the selected example as an editable game draft', async () => {
@@ -276,6 +301,7 @@ async function signInFrom(click: () => HTMLButtonElement | undefined) {
   expect(assign).toHaveBeenCalledTimes(1);
   const loginUrl = new URL(String(assign.mock.calls[0]![0]), location.origin);
   expect(loginUrl.pathname).toBe('/auth/login');
+  expect(loginUrl.searchParams.has('popup')).toBe(false);
   return loginUrl.searchParams.get('returnTo')!;
 }
 
@@ -337,6 +363,25 @@ it('creates exactly one blank project after a guest signs in from New project, r
   expect(location.pathname).toBe(`/editor/${CREATED}`);
 });
 
+it.each(['create_project', 'use_template'] as const)('does not automatically replay a %s intent after sign-in on another route', async action => {
+  const intent = saveAuthPendingDraft({
+    action,
+    templateId: action === 'use_template' ? 'custom-agents' : undefined,
+    returnTo: action === 'use_template' ? '/explore?template=custom-agents' : '/motion',
+    autoResume: true,
+  });
+  history.replaceState(null, '', '/explore');
+  const api = stubSignedInApi({ failures: 0 });
+  await mountApp();
+  await settle(() => false, 400);
+  expect(api.calls.filter(call => call.method === 'POST' && /\/motion-api\/(sessions|projects)/.test(call.path))).toEqual([]);
+  expect(api.createdProjects()).toEqual([]);
+  expect(location.pathname + location.search).toBe('/explore');
+  expect(readAuthPendingDraft()).toMatchObject({ idempotencyKey: intent.idempotencyKey, returnTo: intent.returnTo });
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+});
+
 /** Lets the initial automatic resume and its three timed retries run and fail. */
 async function exhaustAutomaticRetries() {
   for (const delay of [1_000, 3_000, 6_000]) {
@@ -348,6 +393,23 @@ async function exhaustAutomaticRetries() {
 function sessionPosts(calls: Call[]) {
   return calls.filter(call => call.method === 'POST' && call.path === '/motion-api/sessions');
 }
+
+it('cancels scheduled automatic retries when the user leaves the saved route', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  history.replaceState(null, '', '/explore?template=custom-agents');
+  const intent = saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
+  const api = stubSignedInApi({ failures: 4 });
+  await mountApp();
+  expect(sessionPosts(api.calls)).toHaveLength(1);
+  await act(async () => { await navigateWorkspaceHistory('/motion'); });
+  await settle();
+  await exhaustAutomaticRetries();
+  expect(sessionPosts(api.calls)).toHaveLength(1);
+  expect(readAuthPendingDraft()).toMatchObject({ idempotencyKey: intent.idempotencyKey, returnTo: intent.returnTo });
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
+  expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+  expect(location.pathname).toBe('/motion');
+});
 
 it('closes the template detail and offers a usable Continue prompt once automatic retries are exhausted', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -419,4 +481,15 @@ it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in cre
   expect(api.calls.filter(call => call.method === 'POST' && /\/motion-api\/(sessions|projects)/.test(call.path))).toEqual([]);
   expect(api.createdProjects()).toEqual([]);
   expect(location.pathname + location.search).toBe('/explore?template=custom-agents');
+});
+
+it('retains an empty NB3 hub intent across sign-in before a prompt has been entered', async () => {
+  const { savePersistedStudioDraft, readPersistedStudioDrafts, clearPersistedStudioDraft } = await import('./authRecoveryStore');
+  const key = 'test/nb3-empty';
+  try {
+    savePersistedStudioDraft(key, { modality: 'image', prompt: '', references: [], preferredModel: 'hub:nano-banana-3' });
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt: '' });
+  } finally {
+    clearPersistedStudioDraft(key);
+  }
 });

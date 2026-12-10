@@ -1,3 +1,5 @@
+import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export const STUDIO_DRAFTS_STORAGE_KEY = 'openmotion.studio.drafts.v1';
@@ -96,11 +98,17 @@ function hasMeaningfulStudioDraft(draft: unknown): boolean {
     references?: unknown;
     relight?: unknown;
     videoChoices?: unknown;
+    preferredModel?: unknown;
+    parameters?: unknown;
+    batchCount?: unknown;
   };
   if (typeof record.prompt === 'string' && record.prompt.trim().length > 0) return true;
+  if (typeof record.preferredModel === 'string' && record.preferredModel.startsWith('hub:')) return true;
   if (Array.isArray(record.references) && record.references.length > 0) return true;
   if (record.relight && typeof record.relight === 'object' && Object.keys(record.relight).length > 0) return true;
   if (record.videoChoices && typeof record.videoChoices === 'object' && Object.keys(record.videoChoices).length > 0) return true;
+  if (record.parameters && typeof record.parameters === 'object' && !Array.isArray(record.parameters) && Object.keys(record.parameters).length > 0) return true;
+  if (typeof record.batchCount === 'number' && Number.isInteger(record.batchCount) && record.batchCount > 1 && record.batchCount <= 4) return true;
   return false;
 }
 
@@ -126,6 +134,9 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
       if (typeof record.preferredModel === 'string') serializable.preferredModel = record.preferredModel;
       if (typeof record.model === 'string') serializable.model = record.model;
       if (record.parameters !== undefined) serializable.parameters = record.parameters;
+      if (typeof record.batchCount === 'number' && Number.isInteger(record.batchCount) && record.batchCount >= 1 && record.batchCount <= 4) {
+        serializable.batchCount = record.batchCount;
+      }
       current[key] = serializable;
     }
     if (Object.keys(current).length === 0) {
@@ -220,6 +231,25 @@ export function currentReturnToPath(): string {
   return target.startsWith('/') ? target : '/';
 }
 
+/** A sign-in draft belongs to the page that originally requested authentication. */
+export function matchesAuthReturnPath(returnTo: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const origin = window.location.origin;
+    const expected = new URL(returnTo, origin);
+    const actual = new URL(window.location.href);
+    if (expected.origin !== origin) return false;
+    for (const url of [expected, actual]) url.searchParams.delete('auth_cancelled');
+    const localized = parseLocalizedModelHubPath(actual.pathname);
+    // Old NB3 sign-in returns keep the exact intent after the pathname-only redirect.
+    const samePath = expected.pathname === actual.pathname || (localized !== null
+      && localizedModelHubRedirect(expected.pathname, '', '', localized.locale) === actual.pathname);
+    return samePath && expected.search === actual.search && expected.hash === actual.hash;
+  } catch {
+    return false;
+  }
+}
+
 export function saveAuthPendingDraft(
   input: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'> & {
     returnTo?: string;
@@ -259,7 +289,7 @@ export function saveAuthPendingDraft(
     ...(input.reactionValue !== undefined ? { reactionValue: input.reactionValue } : {}),
     ...(input.favoriteValue !== undefined ? { favoriteValue: input.favoriteValue } : {}),
     ...(homeDraftSnapshot !== undefined ? { homeDraftSnapshot } : {}),
-    ...(input.autoResume ? { autoResume: true } : {}),
+    ...(input.autoResume && input.action !== 'create_game' ? { autoResume: true } : {}),
     savedAt: Date.now(),
   };
   if (typeof window !== 'undefined') {
@@ -304,7 +334,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       ...(validReactionValue !== undefined ? { reactionValue: validReactionValue } : {}),
       ...(typeof parsed.favoriteValue === 'boolean' ? { favoriteValue: parsed.favoriteValue } : {}),
       ...(parsed.homeDraftSnapshot !== undefined ? { homeDraftSnapshot: parsed.homeDraftSnapshot } : {}),
-      ...(parsed.autoResume === true ? { autoResume: true } : {}),
+      ...(parsed.autoResume === true && parsed.action !== 'create_game' ? { autoResume: true } : {}),
       savedAt: parsed.savedAt,
     };
   } catch {

@@ -178,6 +178,7 @@ export type CampaignPricingContext = {
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
+  recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
   persistAuthContext?: boolean;
@@ -213,6 +214,7 @@ export function campaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   });

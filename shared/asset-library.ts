@@ -60,6 +60,40 @@ export const assetMediaUrl = (assetId: string, versionId: string) => `/motion-ap
 export const assetDownloadUrl = (assetId: string, versionId: string, title: string) =>
   `${assetMediaUrl(assetId, versionId)}?${new URLSearchParams({ download: '', title })}`;
 
+export const ASSET_THUMBNAIL_SPEC_WIDTHS = {
+  w320: 320,
+  w640: 640,
+  w960: 960,
+  w640_webp: 640,
+  w960_webp: 960,
+} as const;
+export type AssetThumbnailSpec = keyof typeof ASSET_THUMBNAIL_SPEC_WIDTHS;
+
+export const DEFAULT_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w640_webp';
+export const LARGE_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w960_webp';
+
+export const assetThumbnailUrl = (
+  assetId: string,
+  versionId: string,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
+
+/**
+ * Returns a resized thumbnail URL for raster images in gallery/card views, while keeping
+ * animated GIFs and vector SVGs on the original `/file` endpoint.
+ */
+export function assetImagePreviewUrl(
+  assetId: string,
+  version: Pick<AssetVersion, 'id' | 'mimeType'>,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+): string {
+  const mime = version.mimeType.toLowerCase();
+  if (mime === 'image/svg+xml' || mime === 'image/gif') {
+    return assetMediaUrl(assetId, version.id);
+  }
+  return assetThumbnailUrl(assetId, version.id, spec);
+}
+
 export type ParsedLibraryAssetRef = {
   assetId: string;
   versionId: string;
@@ -177,6 +211,55 @@ export type AssetReadResult = {
   previews: AssetReadPreview[];
   content: AssetReadContent[];
 };
+/** At most this many video frames are decoded by one read; more requested timestamps are sampled evenly. */
+export const ASSET_READ_MAX_VIDEO_FRAMES = 4;
+
+export type AssetReadSelection = { timestamps?: number[]; start?: number; duration?: number; warning?: string };
+
+/**
+ * What one `read` of a pinned version decodes, shared by the local read and the cloud worker read so both accept
+ * the same arguments. Throws `INVALID_ARGUMENT: …`; `start`/`duration` are filled in (0 s, 10 s) for audio only.
+ */
+export function selectAssetRead(
+  modality: AssetModality,
+  durationSec: number | undefined,
+  input: { timestamps?: unknown; start?: unknown; duration?: unknown },
+): AssetReadSelection {
+  const available = (time: number) => durationSec === undefined || time < durationSec;
+  const selection: AssetReadSelection = {};
+  if (input.timestamps !== undefined) {
+    const list = input.timestamps;
+    if (
+      modality !== 'video'
+      || !Array.isArray(list)
+      || !list.length
+      || list.some(time => typeof time !== 'number' || !Number.isFinite(time) || time < 0 || !available(time))
+    ) {
+      throw new Error('INVALID_ARGUMENT: timestamps must select available video frames');
+    }
+    const times = list as number[];
+    if (times.length <= ASSET_READ_MAX_VIDEO_FRAMES) {
+      selection.timestamps = times;
+    } else {
+      const last = ASSET_READ_MAX_VIDEO_FRAMES - 1;
+      selection.timestamps = Array.from({ length: ASSET_READ_MAX_VIDEO_FRAMES }, (_, i) => times[Math.round((i * (times.length - 1)) / last)]);
+      selection.warning = `Sampled ${ASSET_READ_MAX_VIDEO_FRAMES} of ${times.length} requested video timestamps (${selection.timestamps.join(', ')}s); at most ${ASSET_READ_MAX_VIDEO_FRAMES} frames are decoded per read.`;
+    }
+  }
+  if ((input.start !== undefined || input.duration !== undefined) && modality !== 'audio') {
+    throw new Error('INVALID_ARGUMENT: start and duration are audio-only');
+  }
+  if (modality !== 'audio') return selection;
+  const start = input.start ?? 0, duration = input.duration ?? 10;
+  if (
+    typeof start !== 'number' || !Number.isFinite(start) || start < 0 || !available(start)
+    || typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0.1 || duration > 15
+  ) {
+    throw new Error('INVALID_ARGUMENT: audio start must be available and duration must be 0.1–15 seconds');
+  }
+  return { start, duration };
+}
+
 /** Media belongs in native content, never duplicated in JSON metadata or persisted chat messages. */
 export function assetReadToolResult(value: AssetReadResult) {
   const { content, ...metadata } = value;

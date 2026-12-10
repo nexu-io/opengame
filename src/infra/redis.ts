@@ -55,6 +55,12 @@ export function jobChannel(jobId: string): string {
   return `om:job:${jobId}`;
 }
 
+/** Where worker-render announces that a game trailer run's recording ended (OPEND-6533). */
+export function gameTrailerRecordChannel(runId: string): string {
+  assertUuid(runId, 'runId');
+  return `om:trailer-record:${runId}`;
+}
+
 export function cancelChannel(jobId: string): string {
   assertUuid(jobId, 'jobId');
   return `om:cancel:${jobId}`;
@@ -166,10 +172,26 @@ export class RedisEventBus {
     ready: Promise<unknown>;
     listeners: Map<EventBusListener, number>;
   }>();
+  private readonly reconnectListeners = new Set<() => void>();
+  private subscriberWasReady = false;
 
   constructor(redisUrl: string) {
     this.pub = createRedisClient(redisUrl, 'command');
     this.sub = createRedisClient(redisUrl, 'pubsub');
+    this.sub.on('ready', () => {
+      // ioredis subscribes the channels again after a reconnect, but messages published while it was
+      // disconnected are gone; listeners use this to read what they missed.
+      if (this.subscriberWasReady) {
+        for (const listener of [...this.reconnectListeners]) {
+          try {
+            listener();
+          } catch {
+            // One listener must not keep the others from catching up.
+          }
+        }
+      }
+      this.subscriberWasReady = true;
+    });
     this.sub.on('message', (channel: string, rawMessage: string) => {
       const bucket = this.channels.get(channel);
       if (!bucket) return;
@@ -225,6 +247,14 @@ export class RedisEventBus {
         this.channels.delete(channel);
         await observeDependencyOp('redis', 'unsubscribe', () => this.sub.unsubscribe(channel));
       }
+    };
+  }
+
+  /** Calls `listener` each time the subscriber connection is ready again after a disconnect. */
+  onReconnect(listener: () => void): () => void {
+    this.reconnectListeners.add(listener);
+    return () => {
+      this.reconnectListeners.delete(listener);
     };
   }
 

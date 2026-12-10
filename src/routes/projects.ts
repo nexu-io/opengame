@@ -6,6 +6,7 @@ import type { AuthStore } from '../auth/store.ts';
 import { resolveAuthClientAppRaw, type AuthContext, type PatScope, type WorkspaceRole } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectType } from '../db/schema/projects.ts';
+import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
 import type { AssetNamesService } from '../services/asset-names-service.ts';
 import type { CatalogPort } from '../services/catalog-service.ts';
 import type { ExportService } from '../services/export-service.ts';
@@ -17,6 +18,7 @@ import type { WorkRoundsService } from '../services/work-rounds-service.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import { assertNoActiveMotionAgentTurn, PROJECT_AGENT_ACTIVE_MESSAGE } from '../studio/agent-turn-lock.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import type { WorkspaceService } from '../services/workspace-service.ts';
 import { assertAuthAccess } from '../studio/context.ts';
@@ -41,10 +43,25 @@ export interface ProjectsRouterDeps {
   readonly archives?: ProjectArchiveService;
   readonly catalog?: Pick<CatalogPort, 'cloneTemplateToProject'>;
   readonly exports?: Pick<ExportService, 'listProjectExports'>;
+  readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
   readonly authStore?: AuthStore;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
   readonly resolveAuth?: (c: Context<{ Variables: ProductRouteVariables }>) => AuthContext | Promise<AuthContext>;
+}
+
+/** Read-only status projections stay fail-open so status polling degrades instead of erroring. */
+async function resolveActiveAgentTurnSafe(
+  resolver: ProjectsRouterDeps['resolveActiveAgentTurn'],
+  auth: AuthContext,
+  projectId: string,
+): Promise<ActiveProjectAgentTurn | null> {
+  if (!resolver) return null;
+  try {
+    return await resolver(auth, projectId);
+  } catch {
+    return null;
+  }
 }
 
 async function resolveActiveExportJob(
@@ -194,17 +211,23 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
         projectTitle: '',
         revision: '',
         exportJob: null,
+        activeAgentTurn: null,
         project: null,
         projects: catalog?.projects ?? [],
       });
     }
     const project = await deps.workspace.getProject(auth, requestedId, { allowTrashed: true });
+    const [exportJob, activeAgentTurn] = await Promise.all([
+      resolveActiveExportJob(deps.exports, auth, project.id),
+      resolveActiveAgentTurnSafe(deps.resolveActiveAgentTurn, auth, project.id),
+    ]);
     const status = {
       projectId: project.id,
       projectTitle: project.title,
       sessionId: project.sessionId,
       revision: project.revision,
-      exportJob: await resolveActiveExportJob(deps.exports, auth, project.id),
+      exportJob,
+      activeAgentTurn,
     };
     // The workspace polls this projection and uses its revision to guard project switches.
     if (summaryOnly) return c.json(status);
@@ -247,9 +270,11 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       paths: virtual.listFiles().map((f) => f.path),
     });
     const info = infoInMemory(virtual);
+    const activeAgentTurn = await resolveActiveAgentTurnSafe(deps.resolveActiveAgentTurn, auth, projectId);
 
     return c.json({
       ...project,
+      activeAgentTurn,
       files: virtual.listFiles().map((f) => ({
         path: f.path,
         size: f.sizeBytes,
@@ -264,10 +289,29 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     });
   });
 
+  const assertNoActiveAgentTurn = async (
+    auth: AuthContext,
+    projectId: string,
+    message = PROJECT_AGENT_ACTIVE_MESSAGE,
+  ): Promise<void> => {
+    if (auth.authMethod === 'pilot_turn' || !projectId) return;
+    // Writes fail closed: an unverifiable lock state returns a retryable 503 instead of allowing the write.
+    await assertNoActiveMotionAgentTurn(
+      deps.resolveActiveAgentTurn ? (targetProjectId) => deps.resolveActiveAgentTurn!(auth, targetProjectId) : undefined,
+      projectId,
+      message,
+    );
+  };
+
   // PATCH /motion-api/projects/:id — Rename project.
   app.patch('/motion-api/projects/:id', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(
+      auth,
+      projectId,
+      'Super Agent is updating this project. Wait for the run to finish before renaming.',
+    );
     const body = (await c.req.json().catch(() => ({}))) as {
       title?: string;
       expectedTitle?: string;
@@ -307,15 +351,19 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   // POST /motion-api/projects/:id/trash — Move project to trash.
   app.post('/motion-api/projects/:id/trash', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as { requestId?: string };
-    return c.json(await deps.workspace.trashProject(auth, c.req.param('id'), { requestId: body.requestId }));
+    return c.json(await deps.workspace.trashProject(auth, projectId, { requestId: body.requestId }));
   });
 
   // POST /motion-api/projects/:id/restore — Restore project from trash.
   app.post('/motion-api/projects/:id/restore', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as { requestId?: string };
-    return c.json(await deps.workspace.restoreProject(auth, c.req.param('id'), { requestId: body.requestId }));
+    return c.json(await deps.workspace.restoreProject(auth, projectId, { requestId: body.requestId }));
   });
 
   // POST /motion-api/projects/:id/duplicate — Duplicate project via CAS refs.
@@ -394,8 +442,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   // DELETE /motion-api/projects/:id — Permanently delete trashed project and decrement all CAS refs.
   app.delete('/motion-api/projects/:id', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(auth, projectId);
     const requestId = c.req.query('requestId') ?? c.req.header('x-request-id') ?? undefined;
-    return c.json(await deps.workspace.deleteProjectPermanently(auth, c.req.param('id'), { requestId }));
+    return c.json(await deps.workspace.deleteProjectPermanently(auth, projectId, { requestId }));
   });
 
   // GET & POST /motion-api/projects/:id/conversation — Project session conversation.
@@ -435,6 +485,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       requestId?: string;
     };
     const projectId = c.req.param('id') ?? '';
+    await assertNoActiveAgentTurn(auth, projectId);
     return c.json(
       await deps.assetNames.updateAssetNames(auth, projectId, {
         ...body,
@@ -460,6 +511,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
 
   app.post('/motion-api/projects/:id/versions/:versionId/restore', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as {
       expectedRevision?: string;
       expectedVersionId?: string;

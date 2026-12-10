@@ -194,7 +194,7 @@ describe("cloudProjectUpload", () => {
 
     // Seed an active interrupted multipart session where part 1 was already uploaded to S3!
     window.localStorage.setItem(
-      `om:multipart:v1:proj-1:huge-clip.mp4:${largeFile.size}:1700000000000`,
+      `om:multipart:v1:proj-1:assets/huge-clip.mp4:huge-clip.mp4:${largeFile.size}:1700000000000`,
       JSON.stringify({
         uploadId: "up-mp-resume",
         targetPath: "assets/huge-clip.mp4",
@@ -263,8 +263,59 @@ describe("cloudProjectUpload", () => {
     expect(result.resumed).toBe(true);
     expect(uploadedPartNumbers.sort()).toEqual([2, 3]);
     expect(
-      window.localStorage.getItem(`om:multipart:v1:proj-1:huge-clip.mp4:${largeFile.size}:1700000000000`),
+      window.localStorage.getItem(`om:multipart:v1:proj-1:assets/huge-clip.mp4:huge-clip.mp4:${largeFile.size}:1700000000000`),
     ).toBeNull();
+  });
+
+  it("isolates multipart resume storage keys across different target directories (OPEND-6676)", async () => {
+    window.localStorage.clear();
+    const payload = new Uint8Array(1024 * 3);
+    payload.fill(0x33);
+    const largeFile = new File([payload], "clip.mp4", { type: "video/mp4", lastModified: 1700000000000 });
+
+    window.localStorage.setItem(
+      `om:multipart:v1:proj-1:assets/dir-a/clip.mp4:clip.mp4:${largeFile.size}:1700000000000`,
+      JSON.stringify({
+        uploadId: "up-dir-a",
+        targetPath: "assets/dir-a/clip.mp4",
+        partSize: 1024,
+        totalParts: 3,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      }),
+    );
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requestedUrls.push(url);
+        if (url === "/motion-api/assets/uploads/tickets") {
+          return Response.json(
+            {
+              instantCommitted: true,
+              projectPath: "assets/dir-b/clip.mp4",
+              sha256: "d".repeat(64),
+            },
+            { status: 201 },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    const result = await uploadCloudProjectFile({
+      projectId: "proj-1",
+      file: largeFile,
+      targetPath: "assets/dir-b/clip.mp4",
+      multipartThresholdBytes: 2048,
+    });
+
+    expect(result.status).toBe("imported");
+    expect(result.path).toBe("assets/dir-b/clip.mp4");
+    expect(requestedUrls).toEqual(["/motion-api/assets/uploads/tickets"]);
+    expect(
+      window.localStorage.getItem(`om:multipart:v1:proj-1:assets/dir-a/clip.mp4:clip.mp4:${largeFile.size}:1700000000000`),
+    ).not.toBeNull();
   });
 
   it("recovers via idempotent /confirm polling if media-job SSE disconnects", async () => {

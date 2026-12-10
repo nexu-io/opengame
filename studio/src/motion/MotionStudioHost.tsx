@@ -87,16 +87,40 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
   // WebCodecs render or a local-disk native render is active.
   const renderBlocksWorkspace =
     renderQueue.isRendering && (!cloudDiskless || hasActiveBrowserLocalRender(renderQueue.jobs));
-  const blocked = renderBlocksWorkspace || historyOperation.busy || Boolean(writeBlockedReason);
-  useStudioAutosave({ projectId, blocked, flush: () => waitForPendingDomEditSaves({ blur: false }) });
-  const saveState = t(historyOperation.busy ? 'Updating version…' : renderQueue.isRendering ? 'Rendering…' : writeBlockedReason ? 'Needs attention' : saving ? 'Saving…' : '');
+  const agentLocked = Boolean(
+    chrome?.workspace.status?.activeAgentTurn && chrome.workspace.status.projectId === projectId,
+  );
+  // The workspace frame uses the canonical key to identify and translate the lock notice.
+  const agentBlockedKey = 'Super Agent is updating this project. Editing is locked until the run finishes.';
+  const agentBlockedMessage = agentLocked ? agentBlockedKey : '';
+  const autosaveBlocked = renderBlocksWorkspace || historyOperation.busy || agentLocked || Boolean(writeBlockedReason);
+  const nonAgentWriteBlocked = Boolean(writeBlockedReason)
+    && writeBlockedReason !== agentBlockedKey
+    && writeBlockedReason !== t(agentBlockedKey);
+  // Active Super Agent turns pause edits and autosave on this project without trapping the user from switching away.
+  const navigationBlocked = renderBlocksWorkspace || historyOperation.busy || nonAgentWriteBlocked;
+  useStudioAutosave({ projectId, blocked: autosaveBlocked, flush: () => waitForPendingDomEditSaves({ blur: false }) });
+  const saveState = t(
+    historyOperation.busy
+      ? 'Updating version…'
+      : renderQueue.isRendering
+        ? 'Rendering…'
+        : agentLocked
+          ? 'Agent updating…'
+          : writeBlockedReason
+            ? 'Needs attention'
+            : saving
+              ? 'Saving…'
+              : '',
+  );
+  const blockedMessage = agentBlockedMessage || writeBlockedReason || '';
   useEffect(() => {
-    register?.({ waitForSaves: waitForPendingDomEditSaves, blocked, saveState, message: writeBlockedReason || '' });
+    register?.({ waitForSaves: waitForPendingDomEditSaves, blocked: navigationBlocked, saveState, message: blockedMessage });
     return () => register?.(null);
-  }, [register, waitForPendingDomEditSaves, blocked, saveState, writeBlockedReason]);
+  }, [register, waitForPendingDomEditSaves, navigationBlocked, saveState, blockedMessage]);
   const editor = <MediaGatewayProvider><HistoryRestoreFeedback />{children}</MediaGatewayProvider>;
   if (chrome) return editor;
-  return <WorkspaceFrame projectId={projectId} waitForSaves={waitForPendingDomEditSaves} blocked={blocked} message={writeBlockedReason || ''} saveState={saveState}>{editor}</WorkspaceFrame>;
+  return <WorkspaceFrame projectId={projectId} waitForSaves={waitForPendingDomEditSaves} blocked={navigationBlocked} message={blockedMessage} saveState={saveState}>{editor}</WorkspaceFrame>;
 }
 
 function HistoryRestoreFeedback() {

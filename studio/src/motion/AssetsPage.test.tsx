@@ -9,6 +9,8 @@ import { AssetUploadError } from './assetUploadError';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
 import { gameApi } from './game/gameCatalog';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { clearPersistedStudioDraft, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match)), formatDate: () => 'Nov 15' }) }));
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
@@ -16,7 +18,10 @@ let lastComposerOnCreated: ((job: import('../../../shared/gateway').GenerationJo
 let lastShowCurrentJob: boolean | undefined;
 let lastComposerOnUploadFiles: ((files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void) | undefined;
 let lastComposerUploadingReferences: boolean | undefined;
-vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
+let lastComposerDockCollapsed: boolean | undefined;
+let lastComposerCanCollapseDock: boolean | undefined;
+let lastComposerOnDockCollapsedChange: ((collapsed: boolean) => void) | undefined;
+vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob, dockCollapsed, canCollapseDock, onDockCollapsedChange }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; lastComposerDockCollapsed = dockCollapsed; lastComposerCanCollapseDock = canCollapseDock; lastComposerOnDockCollapsedChange = onDockCollapsedChange; return <><input aria-label="Creation draft" data-prompt={draft.prompt} data-reference-count={draft.references.length} data-dock-collapsed={dockCollapsed ? 'true' : 'false'} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
@@ -1788,4 +1793,201 @@ it('assigns first_frame and last_frame roles for dropped/pasted files in video f
   });
   await flush();
   expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
+});
+
+it('keeps curated studio backgrounds for Model Hub remix drafts and collapses the Image dock on gallery scroll', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const generatedImg: LibraryAsset = {
+    id: 'img-gen-1',
+    name: 'Emerald Bottle',
+    modality: 'image',
+    createdAt: 2000,
+    updatedAt: 2000,
+    currentVersionId: 'img-gen-v1',
+    versions: [{
+      id: 'img-gen-v1',
+      createdAt: 2000,
+      source: 'generate',
+      filename: 'bottle.png',
+      mimeType: 'image/png',
+      bytes: 2048,
+      sha256: 'imgsha',
+      width: 1024,
+      height: 1024,
+      prompt: 'Emerald bottle',
+      references: [],
+    }],
+  };
+  records.clear();
+  records.set(generatedImg.id, generatedImg);
+
+  const studio = {
+    destination: mediaEditorDestination('text-to-image'),
+    initialDraft: {
+      modality: 'image' as const,
+      prompt: 'Couture portrait from hub template',
+      guideExample: { title: 'Couture Template', prompt: 'Couture portrait from hub template', poster: '/hub-template.jpg' },
+      references: [],
+    },
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  // Model Hub remix draft stays on the Generations gallery instead of hijacking the background with the template card.
+  expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
+  expect(container.querySelectorAll('.om-gen-card')).toHaveLength(1);
+  expect(lastComposerCanCollapseDock).toBe(true);
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  // Scrolling down the Generations gallery auto-collapses the floating dock.
+  const mainEl = container.querySelector<HTMLElement>('.om-assets-main')!;
+  Object.defineProperty(mainEl, 'scrollTop', { configurable: true, writable: true, value: 160 });
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(true);
+  expect(container.querySelector('.om-image-dock-shell')?.getAttribute('data-collapsed')).toBe('true');
+
+  // Manually expanding holds against small jitter scroll until scrolling further down, and resets at top.
+  await act(async () => lastComposerOnDockCollapsedChange?.(false));
+  expect(lastComposerDockCollapsed).toBe(false);
+  mainEl.scrollTop = 180;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  mainEl.scrollTop = 260;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(true);
+
+  mainEl.scrollTop = 0;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  // Switching to How it works renders the curated 5-card exhibition, never the single template override.
+  await click('How it works'); await flush();
+  expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
+  expect(container.querySelector('.om-canvas-deck[data-curated="true"]')).not.toBeNull();
+});
+
+it('uses WebP thumbnails, fetch priority tiers, and /file fallback in the Image Generation Gallery while keeping lightbox and downloads full-resolution', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  records.clear();
+  for (let i = 1; i <= 8; i++) {
+    const isSvg = i === 7;
+    const isGif = i === 8;
+    const ext = isSvg ? 'svg' : isGif ? 'gif' : 'png';
+    const mimeType = isSvg ? 'image/svg+xml' : isGif ? 'image/gif' : 'image/png';
+    records.set(`img-${i}`, {
+      id: `img-${i}`,
+      name: `Image ${i}`,
+      modality: 'image',
+      createdAt: 10_000 - i * 100,
+      updatedAt: 10_000 - i * 100,
+      currentVersionId: `img-v${i}`,
+      versions: [{
+        id: `img-v${i}`,
+        createdAt: 10_000 - i * 100,
+        source: 'generated',
+        filename: `img-${i}.${ext}`,
+        mimeType,
+        bytes: 4_000_000,
+        sha256: `sha-${i}`,
+        width: 1536,
+        height: 1536,
+        prompt: `Prompt ${i}`,
+        references: [],
+      }],
+    });
+  }
+
+  const studio = {
+    destination: mediaEditorDestination('text-to-image'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  const imgs = [...container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')];
+  expect(imgs).toHaveLength(8);
+
+  // Raster cards default to w640_webp thumbnails; SVG and GIF stay on /file.
+  expect(imgs[0].getAttribute('src')).toBe('/motion-api/assets/img-1/versions/img-v1/thumbnail?spec=w640_webp');
+  expect(imgs[5].getAttribute('src')).toBe('/motion-api/assets/img-6/versions/img-v6/thumbnail?spec=w640_webp');
+  expect(imgs[6].getAttribute('src')).toBe('/motion-api/assets/img-7/versions/img-v7/file');
+  expect(imgs[7].getAttribute('src')).toBe('/motion-api/assets/img-8/versions/img-v8/file');
+
+  // Above-the-fold first row is eager + high priority; below-the-fold cards are lazy + low priority.
+  for (let i = 0; i < 4; i++) {
+    expect(imgs[i].getAttribute('loading')).toBe('eager');
+    expect(imgs[i].getAttribute('fetchpriority')).toBe('high');
+  }
+  expect(imgs[4].getAttribute('loading')).toBe('eager');
+  expect(imgs[6].getAttribute('loading')).toBe('lazy');
+  expect(imgs[6].getAttribute('fetchpriority')).toBe('low');
+
+  // Download links and Lightbox preview stay on the full-resolution /file endpoint.
+  const firstDownload = container.querySelector<HTMLAnchorElement>('.om-gen-card a[download]')!;
+  expect(firstDownload.getAttribute('href')).toBe('/motion-api/assets/img-1/versions/img-v1/file?download=1');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-gen-card .om-gen-open')!.click()); await flush();
+  expect(container.querySelector('.om-gen-lightbox img')?.getAttribute('src')).toBe('/motion-api/assets/img-1/versions/img-v1/file');
+  await click('Close');
+
+  // Switching to Large preview upgrades thumbnails to w960_webp.
+  await click('Large preview');
+  expect(container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0].getAttribute('src')).toBe(
+    '/motion-api/assets/img-1/versions/img-v1/thumbnail?spec=w960_webp',
+  );
+
+  // A thumbnail load error falls back to the original /file URL for that version.
+  const firstImg = container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0];
+  await act(async () => firstImg.dispatchEvent(new Event('error')));
+  expect(container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0].getAttribute('src')).toBe(
+    '/motion-api/assets/img-1/versions/img-v1/file',
+  );
+});
+
+it('reopens AI Create with the persisted cloud library draft after sign-in and clears it once created', async () => {
+  setCachedCloudDisklessMode(true);
+  savePersistedStudioDraft('assets/create', { modality: 'image', prompt: 'Retro pixel sword', references: [] });
+  try {
+    await render();
+    const draftInput = container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]');
+    expect(draftInput).not.toBeNull();
+    expect(draftInput?.dataset.prompt).toBe('Retro pixel sword');
+    await act(async () => {
+      lastComposerOnCreated?.({
+        id: 'job-created-1',
+        modality: 'image',
+        prompt: 'Retro pixel sword',
+        model: 'opendesign:gpt-image-2.6-flare',
+        state: 'queued',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        libraryAssets: [],
+      } as unknown as import('../../../shared/gateway').GenerationJob);
+    });
+    expect(readPersistedStudioDrafts()['assets/create']).toBeUndefined();
+  } finally {
+    clearPersistedStudioDraft('assets/create');
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('restores the persisted cloud library draft when cloud mode resolves asynchronously after mount', async () => {
+  setCachedCloudDisklessMode(false);
+  savePersistedStudioDraft('assets/create', { modality: 'image', prompt: 'Async cloud draft', references: [] });
+  try {
+    await render();
+    expect(container.querySelector('[aria-label="Creation draft"]')).toBeNull();
+    await act(async () => {
+      setCachedCloudDisklessMode(true);
+    });
+    const draftInput = container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]');
+    expect(draftInput).not.toBeNull();
+    expect(draftInput?.dataset.prompt).toBe('Async cloud draft');
+  } finally {
+    clearPersistedStudioDraft('assets/create');
+    setCachedCloudDisklessMode(null);
+  }
 });

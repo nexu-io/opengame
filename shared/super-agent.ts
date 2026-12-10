@@ -163,6 +163,9 @@ export type SuperAgentFollowUpMode = 'steer' | 'queue';
 
 export type PaidGenerationPolicy = 'auto' | 'ask' | 'forbid';
 
+/** Versioned, per-input paid media policy understood by Pilot. */
+export type PilotMediaPolicy = { version: 1; mode: PaidGenerationPolicy };
+
 export const DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const MIN_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 100;
 export const MAX_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -293,10 +296,12 @@ export type SuperAgentResourceAttachment = {
   id: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
-  publishTarget?: 'taptap' | HostedPackageTarget;
-  publishAction?: 'guide' | 'sdk' | 'fix';
-  /** Source labels of failed Studio checks. Pilot recognizes only known check labels. */
+  publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
+  publishAction?: 'guide' | 'sdk' | 'fix' | 'remake';
+  /** Source labels of failed Studio checks (or allowlisted compliance rule IDs for publishTarget='compliance'). */
   publishChecks?: string[];
+  /** Whether China store compliance checks are included when publishTarget='compliance'. */
+  publishChinaStore?: boolean;
   title: string;
   subtitle?: string;
   playableAd?: boolean;
@@ -542,7 +547,7 @@ export type SuperAgentActionCard = {
 
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
 export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
 export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
@@ -587,7 +592,7 @@ export type SuperAgentToolEvent = {
   callId: string;
   tool: string;
   label: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'completed' | 'failed' | 'blocked';
   category?: SuperAgentToolCategory;
   /** Structured UI semantics emitted by backend so timeline rendering does not parse tool names. */
   domain?: string;
@@ -716,9 +721,13 @@ export type SuperAgentQueuedMessage = {
   model?: string;
   reasoning?: string;
   permissionMode?: SuperAgentPermissionMode;
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  approvalTimeoutMs?: number;
+  failFastOnApproval?: boolean;
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
+  activeArtifactId?: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -802,8 +811,14 @@ export type SuperAgentPilotSession = {
 export type SuperAgentPilotInput = {
   /** The Pilot input request ID, `og-turn:<chat ID>:<turn request ID>`. */
   requestId: string;
+  /** The initial Pilot request ID when a restricted policy required a new input for the same user turn. */
+  originalRequestId?: string;
   sessionId: string;
   startedAt: number;
+  /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
+  mediaPolicy?: PilotMediaPolicy;
+  /** A newly created session still needs the preceding conversation summary on its first input. */
+  needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */
@@ -1001,6 +1016,8 @@ export type SuperAgentTurnInput = {
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
+  /** Currently visible artifact tab in the viewer when the user sends this turn (OPEND-6599). */
+  activeArtifactId?: string;
   followUpBehavior?: SuperAgentFollowUpMode;
   /** Optional per-turn override for approval wait timeout (ms). */
   approvalTimeoutMs?: number;
@@ -1164,6 +1181,19 @@ export function resolveStructuredToolEventMeta(
     }
   }
 
+  if (normalized === 'list_skills') {
+    return { domain: 'workspace', operation: 'skills:list', readOnly: true, progressKey: 'catalog:skills', healKey: 'catalog:skills' };
+  }
+  if (normalized === 'read_skill') {
+    return { domain: 'workspace', operation: 'skills:get', readOnly: true, progressKey: 'catalog:workflows', healKey: 'catalog:workflows' };
+  }
+  if (normalized === 'list_media_models') {
+    return { domain: 'media', operation: 'models', readOnly: true, progressKey: 'discover:models', healKey: 'discover:models' };
+  }
+  if (normalized === 'generate_media') {
+    return { domain: 'media', operation: 'generate', readOnly: false, progressKey: 'capability_run', healKey: 'capability_run:generate_media' };
+  }
+
   // Legacy openmotion_* / motion_* structured semantics
   const canonical = normalized.replace(/^motion_/, 'openmotion_');
   if (canonical === 'openmotion_game_validate') return { domain: 'game', operation: 'validate', readOnly: true, progressKey: 'verify:validate', healKey: 'verify:validate' };
@@ -1233,7 +1263,19 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       case 'opendesign_asset_read':
         return action === 'read' ? 'Inspected workspace asset' : action.startsWith('brand_kit') ? 'Read brand kit' : 'Listed workspace assets';
       case 'opendesign_verify':
-        return verifier === 'playtest' ? 'Playtested game in headless browser' : verifier === 'simulate' ? 'Simulated game rules' : verifier === 'lint' ? 'Linted motion composition' : verifier === 'verify' ? 'Verified design layout & visuals' : 'Validated project';
+        return verifier === 'playtest'
+          ? 'Playtested game in headless browser'
+          : verifier === 'simulate'
+            ? 'Simulated game rules'
+            : verifier === 'compliance'
+              ? 'Audited game originality & store compliance'
+              : verifier === 'lint'
+                ? 'Linted motion composition'
+                : verifier === 'info'
+                  ? 'Inspected motion composition'
+                  : verifier === 'verify'
+                    ? 'Verified design layout & visuals'
+                    : 'Validated project';
       case 'opendesign_project_write':
         if (args?.studio === 'game') {
           return action === 'create'
@@ -1278,6 +1320,11 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
                   : 'Tuned game feel parameters';
         }
         if (action === 'comments') return 'Updated design annotations';
+        if (action === 'customize') return 'Updated game customization';
+        if (action === 'search_game_props') return 'Searched 3D prop catalog';
+        if (action === 'import_game_prop') return 'Imported 3D prop into game';
+        if (action === 'canvas') return 'Updated canvas layout';
+        if (action === 'work_round') return 'Updated composition progress';
         if (action === 'export') return args?.studio === 'game' ? 'Exported game package' : 'Requested export';
         return `Ran studio action (${action || 'action'})`;
       }
@@ -1298,6 +1345,14 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
     }
   }
   switch (normalized) {
+    case 'list_skills':
+      return 'Browsed skills';
+    case 'read_skill':
+      return 'Read workflow guide';
+    case 'list_media_models':
+      return 'Listed media models';
+    case 'generate_media':
+      return 'Generated media';
     case 'openmotion_workspace_resources':
       return 'Scanned workspace resources';
     case 'openmotion_asset_models':
@@ -1762,6 +1817,22 @@ export function classifySuperAgentTool(
     }
     const defaultSummary = firstString(args.capabilityId, args.model, args.title, args.verifier, args.target, args.kind, args.action);
     return { ...semantics, category: 'mcp', label: humanLabel, ...(defaultSummary ? { summary: defaultSummary } : {}) };
+  }
+
+  // 0b. Cloud Pilot built-in skill & legacy media tools
+  if (normalized === 'list_skills' || normalized === 'read_skill' || normalized === 'list_media_models' || normalized === 'generate_media') {
+    const humanLabel = formatSuperAgentToolLabel(normalized, args);
+    const summary = normalized === 'read_skill'
+      ? firstString(args.name, args.skill, args.id, args.path)
+      : normalized === 'generate_media'
+        ? firstString(args.filename, args.kind, args.model)
+        : undefined;
+    return {
+      ...semantics,
+      category: 'mcp',
+      label: humanLabel,
+      ...(summary ? { summary } : {}),
+    };
   }
 
   // 1. OpenMotion first-class MCP tools

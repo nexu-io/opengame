@@ -2,6 +2,8 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
 import { I18nProvider } from '../i18n/I18n';
 import type { LocalAgent } from '../../../shared/local-agents';
@@ -132,4 +134,15 @@ it('pins bookmarked cloud models once, searches the full list, and removes empty
   } finally {
     localStorage.removeItem('om.superAgent.favoriteModels.v1');
   }
+});
+
+it('renders the model picker popover with the opaque floating-surface override class (OPEND-6659)', async () => {
+  await mount({ mediaToolsExpected: false, models: [{ id: 'alpha', label: 'Alpha', source: 'alias' }] });
+  const popup = document.querySelector<HTMLElement>('.om-sa-model-popover');
+  expect(popup).toBeTruthy();
+  expect(popup?.classList.contains('hf-od-floating-surface')).toBe(true);
+  const superAgentCss = readFileSync(path.resolve(__dirname, 'superAgent.css'), 'utf8');
+  expect(superAgentCss).toMatch(
+    /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-raised\)[\s\S]*?backdrop-filter:\s*none/,
+  );
 });

@@ -10,6 +10,7 @@ import { observePreviewDocument, PREVIEW_BRIDGE_SOURCE, type PreviewBridgeMessag
 import { liveTime, usePlayerStore } from "../../player/store/playerStore";
 import { announcePreviewPromoted } from "../../player/sceneSwap";
 import { paintWithIsolatedSelection, type SelectionPaintReply } from "../../player/isolatedSelectionPaint";
+import { markStudioConflictReported, StudioFileConflictError } from "../../utils/studioSaveDiagnostics";
 
 const state = vi.hoisted(() => ({
   writeBlockedReason: null as string | null,
@@ -375,6 +376,37 @@ it("persists one text edit against the file and element picked by the user", asy
     patches: [{ target: { id: result.elementId }, operations: [{ type: "rich-text", property: "", value: "<b>Updated</b>" }] }],
   }], { label: "Edit text", coalesceKey: pick.editId });
   expect(messages.at(-1)).toMatchObject({ phase: "commit", editId: pick.editId });
+});
+
+it("keeps the local inline text visible without error toast when a conflict choice banner handles the rejection", async () => {
+  const conflict = markStudioConflictReported(
+    new StudioFileConflictError({
+      filePath: result.sourceFile,
+      currentVersion: "v2",
+      currentContent: "<html>Cloud B</html>",
+      attemptedContent: "<html>Local A</html>",
+      syncLatest: true,
+    }),
+  );
+  state.commitDomEditPatchBatches.mockImplementationOnce(async () => {
+    // Simulate conflict banner activating writeBlockedReason before the rejection settles.
+    state.writeBlockedReason = "an external change to this file is waiting to be resolved";
+    act(() => root.render(<IsolatedCanvasOverlay />));
+    throw conflict;
+  });
+  const pick = await openText();
+  await act(async () => { finishText(pick, { html: "Local A" }); });
+  expect(messages.filter(m => m.type === "inline-text" && m.phase === "cancel")).toHaveLength(0);
+  expect(messages.at(-1)).toMatchObject({ type: "inline-text", phase: "commit", editId: pick.editId });
+  expect(state.showToast).not.toHaveBeenCalled();
+});
+
+it("cancels and toasts when an inline text save rejects with an ordinary error", async () => {
+  state.commitDomEditPatchBatches.mockRejectedValueOnce(new Error("network failed"));
+  const pick = await openText();
+  await act(async () => { finishText(pick, { html: "Local A" }); });
+  expect(messages.at(-1)).toMatchObject({ type: "inline-text", phase: "cancel", editId: pick.editId });
+  expect(state.showToast).toHaveBeenCalledWith("network failed", "error");
 });
 
 it("never saves an unrequested text edit or a completion from a replaced document", async () => {

@@ -199,20 +199,12 @@ describe('@openmotion/observability/browser', () => {
     expect(options.dsn).toBe(TEST_DSN);
     expect(options.environment).toBe('production');
     expect(options.release).toBe('openmotion@1.0.0');
-    expect(options.dataCollection).toEqual({
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-      urlQueryParams: false,
-    });
+    expect(options.sendDefaultPii).toBe(false);
+    expect(options.propagateTraceparent).toBe(true);
     expect(options.tracesSampleRate).toBe(0.25);
     expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(
       expect.objectContaining({
-        instrumentPageLoad: true,
-        instrumentNavigation: true,
-        enableLongTask: true,
-        enableLongAnimationFrame: true,
+        shouldCreateSpanForRequest: expect.any(Function),
       }),
     );
 

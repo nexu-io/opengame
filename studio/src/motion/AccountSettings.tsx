@@ -1,17 +1,20 @@
+import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
   isCloudSignOutDispatch,
   isKnownCloudGuest,
+  markInitialAccountHydrationEvent,
   resolvePendingCloudDisklessMode,
   setCloudAuthHint,
   useCloudDisklessMode,
   useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, setPrivateSwrIdentity } from './swrCache';
+import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import { trackV2ElementViewed } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
@@ -96,6 +99,7 @@ export interface CloudAccountSummary extends AccountSummary {
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  signupGrant?: SignupGrant | null;
   modelGateway?: {
     provider: string;
     mode: 'opendesign' | 'mock';
@@ -125,6 +129,7 @@ interface CloudSummaryApiResponse {
     plan?: string;
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
+    signupGrant?: unknown;
     balanceUsd?: number | null;
     unavailable?: boolean;
   };
@@ -196,6 +201,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
+    signupGrant: parseSignupGrant(raw.billing?.signupGrant),
     modelGateway: raw.modelGateway,
   };
 }
@@ -365,11 +371,81 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
 }
 function subscribeHostedAccount(listener: () => void) {
   hostedAccountListeners.add(listener);
-  return () => { hostedAccountListeners.delete(listener); };
+  return () => {
+    hostedAccountListeners.delete(listener);
+    if (hostedAccountListeners.size === 0) {
+      invalidateCloudAccountSummary();
+      invalidateCloudBillingSummary();
+    }
+  };
 }
-let pendingCloudAccountSummary: Promise<CloudSummaryApiResponse> | null = null;
-export function resetAccountSummaryCacheForTest() {
+const CLOUD_ACCOUNT_SUMMARY_FRESH_MS = 5_000;
+const CLOUD_BILLING_SUMMARY_FRESH_MS = 10_000;
+type CloudSummaryEpochStamp = {
+  accountEpoch: number;
+  billingEpoch: number;
+  isBilling: boolean;
+};
+type PendingCloudSummaryEntry = {
+  promise: Promise<CloudSummaryApiResponse>;
+  accountEpoch: number;
+  billingEpoch: number;
+};
+let pendingCloudAccountSummary: PendingCloudSummaryEntry | null = null;
+let pendingCloudBillingSummary: PendingCloudSummaryEntry | null = null;
+let recentCloudAccountSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
+let recentCloudBillingSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
+// An identity change discovered by a successful summary read is announced to
+// other account-scoped consumers, but the shared account store is already fresh.
+const verifiedSummaryEvents = new WeakSet<Event>();
+// Deduplicate cache invalidation per external `motion:account-changed` event so
+// multiple mounted `useAccountSummary()` subscribers coalesce onto one refetch.
+const invalidatedAccountEvents = new WeakSet<Event>();
+// Deduplicate post-silent-sign-in invalidation per `startOdSilentSignInIfEligible()`
+// promise so multiple cold-mounted hooks coalesce onto one fresh summary fetch.
+const invalidatedSilentSignInPromises = new WeakSet<Promise<boolean>>();
+let cloudAccountEpoch = 0;
+let cloudBillingEpoch = 0;
+function invalidateCloudAccountSummary(): void {
   pendingCloudAccountSummary = null;
+  recentCloudAccountSummary = null;
+  cloudAccountEpoch++;
+}
+function invalidateCloudBillingSummary(): void {
+  pendingCloudBillingSummary = null;
+  recentCloudBillingSummary = null;
+  cloudBillingEpoch++;
+}
+function recordFreshCloudSummary(raw: CloudSummaryApiResponse, billing: boolean): void {
+  if (raw.authenticated !== true) return;
+  const at = Date.now();
+  recentCloudAccountSummary = { value: raw, at };
+  if (billing) {
+    recentCloudBillingSummary = { value: raw, at };
+  }
+}
+function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiResponse; isBilling: boolean } | null {
+  const now = Date.now();
+  const billingFresh = recentCloudBillingSummary && now - recentCloudBillingSummary.at < CLOUD_BILLING_SUMMARY_FRESH_MS
+    ? recentCloudBillingSummary
+    : null;
+  if (billing) {
+    return billingFresh ? { value: billingFresh.value, isBilling: true } : null;
+  }
+  const accountFresh = recentCloudAccountSummary && now - recentCloudAccountSummary.at < CLOUD_ACCOUNT_SUMMARY_FRESH_MS
+    ? recentCloudAccountSummary
+    : null;
+  if (billingFresh && (!accountFresh || billingFresh.at >= accountFresh.at)) {
+    return { value: billingFresh.value, isBilling: true };
+  }
+  if (accountFresh) {
+    return { value: accountFresh.value, isBilling: false };
+  }
+  return null;
+}
+export function resetAccountSummaryCacheForTest() {
+  invalidateCloudAccountSummary();
+  invalidateCloudBillingSummary();
   setCloudAuthHint(null);
   publishHostedAccount(null);
 }
@@ -386,39 +462,168 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
   lastSignedInIdentity = next;
 }
 
-function fetchCloudAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<CloudSummaryApiResponse> {
+function fetchCloudAccountSummary(
+  options?: { billing?: boolean; coalesce?: boolean },
+  stamp?: CloudSummaryEpochStamp,
+): Promise<CloudSummaryApiResponse> {
+  const applyStamp = (accountEpoch: number, billingEpoch: number, isBilling: boolean) => {
+    if (!stamp) return;
+    stamp.accountEpoch = accountEpoch;
+    stamp.billingEpoch = billingEpoch;
+    stamp.isBilling = isBilling;
+  };
   if (options?.billing) {
-    pendingCloudAccountSummary = null;
-    return gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true');
+    if (!options.coalesce) {
+      invalidateCloudAccountSummary();
+      invalidateCloudBillingSummary();
+      const change = hostedAccountChange;
+      const accountEpoch = cloudAccountEpoch;
+      const billingEpoch = cloudBillingEpoch;
+      let entry!: PendingCloudSummaryEntry;
+      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
+        .then(raw => {
+          if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
+            const at = Date.now();
+            recentCloudBillingSummary = { value: raw, at };
+            if (accountEpoch === cloudAccountEpoch) recentCloudAccountSummary = { value: raw, at };
+          }
+          return raw;
+        })
+        .finally(() => {
+          if (pendingCloudBillingSummary === entry) pendingCloudBillingSummary = null;
+        });
+      entry = { promise, accountEpoch, billingEpoch };
+      pendingCloudBillingSummary = entry;
+      applyStamp(accountEpoch, billingEpoch, true);
+      return promise;
+    }
+    const fresh = readFreshCloudSummary(true);
+    if (fresh) {
+      applyStamp(cloudAccountEpoch, cloudBillingEpoch, true);
+      return Promise.resolve(fresh.value);
+    }
+    // Background chrome refreshes (mount, focus, visibilitychange, lazy routes) can overlap
+    // or fire back-to-back. Coalesce in-flight and short-window settled reads; explicit reads bypass.
+    if (!pendingCloudBillingSummary) {
+      invalidateCloudAccountSummary();
+      const change = hostedAccountChange;
+      const accountEpoch = cloudAccountEpoch;
+      const billingEpoch = cloudBillingEpoch;
+      let entry!: PendingCloudSummaryEntry;
+      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
+        .then(raw => {
+          if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
+            const at = Date.now();
+            recentCloudBillingSummary = { value: raw, at };
+            if (accountEpoch === cloudAccountEpoch) recentCloudAccountSummary = { value: raw, at };
+          }
+          return raw;
+        })
+        .finally(() => {
+          if (pendingCloudBillingSummary === entry) pendingCloudBillingSummary = null;
+        });
+      entry = { promise, accountEpoch, billingEpoch };
+      pendingCloudBillingSummary = entry;
+    }
+    applyStamp(pendingCloudBillingSummary.accountEpoch, pendingCloudBillingSummary.billingEpoch, true);
+    return pendingCloudBillingSummary.promise;
   }
   if (!options?.coalesce) {
-    pendingCloudAccountSummary = null;
-    return gatewayRequest<CloudSummaryApiResponse>('account/summary');
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    const change = hostedAccountChange;
+    const accountEpoch = cloudAccountEpoch;
+    const billingEpoch = cloudBillingEpoch;
+    let entry!: PendingCloudSummaryEntry;
+    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
+      .then(raw => {
+        if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
+          recentCloudAccountSummary = { value: raw, at: Date.now() };
+        }
+        return raw;
+      })
+      .finally(() => {
+        if (pendingCloudAccountSummary === entry) pendingCloudAccountSummary = null;
+      });
+    entry = { promise, accountEpoch, billingEpoch };
+    pendingCloudAccountSummary = entry;
+    applyStamp(accountEpoch, billingEpoch, false);
+    return promise;
+  }
+  const fresh = readFreshCloudSummary(false);
+  if (fresh) {
+    applyStamp(cloudAccountEpoch, cloudBillingEpoch, fresh.isBilling);
+    return Promise.resolve(fresh.value);
+  }
+  // A fresh billing read also contains the account identity and workspace.
+  // Never issue a second read merely because another automatic consumer needs it.
+  if (pendingCloudBillingSummary) {
+    applyStamp(pendingCloudBillingSummary.accountEpoch, pendingCloudBillingSummary.billingEpoch, true);
+    return pendingCloudBillingSummary.promise;
   }
   if (!pendingCloudAccountSummary) {
-    const request = gatewayRequest<CloudSummaryApiResponse>('account/summary').finally(() => {
-      if (pendingCloudAccountSummary === request) pendingCloudAccountSummary = null;
-    });
-    pendingCloudAccountSummary = request;
+    const change = hostedAccountChange;
+    const accountEpoch = cloudAccountEpoch;
+    const billingEpoch = cloudBillingEpoch;
+    let entry!: PendingCloudSummaryEntry;
+    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
+      .then(raw => {
+        if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
+          recentCloudAccountSummary = { value: raw, at: Date.now() };
+        }
+        return raw;
+      })
+      .finally(() => {
+        if (pendingCloudAccountSummary === entry) pendingCloudAccountSummary = null;
+      });
+    entry = { promise, accountEpoch, billingEpoch };
+    pendingCloudAccountSummary = entry;
   }
-  return pendingCloudAccountSummary;
+  applyStamp(pendingCloudAccountSummary.accountEpoch, pendingCloudAccountSummary.billingEpoch, false);
+  return pendingCloudAccountSummary.promise;
 }
 
-export async function readHostedAccountSummary(billing: boolean, coalesce: boolean, knownGuest = false): Promise<CloudAccountSummary> {
+async function readHostedAccountSummaryWithRaw(
+  billing: boolean,
+  coalesce: boolean,
+  knownGuest = false,
+  stamp?: CloudSummaryEpochStamp,
+): Promise<{ account: CloudAccountSummary; raw: CloudSummaryApiResponse | null; isBilling: boolean; silentSignedIn: boolean }> {
   let signedOut = DEFAULT_CLOUD_GUEST_ACCOUNT;
   if (!knownGuest) {
     try {
-      const account = normalizeAccountSummary(await fetchCloudAccountSummary({ billing, coalesce }));
-      if (account.state !== 'signed-out' || account.authMode === 'dev') return account;
+      const fromBilling = billing || (coalesce && Boolean(pendingCloudBillingSummary || readFreshCloudSummary(true)));
+      const raw = await fetchCloudAccountSummary({ billing, coalesce }, stamp);
+      const account = normalizeAccountSummary(raw);
+      if (account.state !== 'signed-out' || account.authMode === 'dev') {
+        return { account, raw, isBilling: fromBilling, silentSignedIn: false };
+      }
+      // Clear cached settled summaries without bumping epochs so the caller's own
+      // `superseded()` check does not discard this `signed-out` result.
+      recentCloudAccountSummary = null;
+      recentCloudBillingSummary = null;
       signedOut = account;
     } catch (error) {
       if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
+      recentCloudAccountSummary = null;
+      recentCloudBillingSummary = null;
     }
   }
-  if (await startOdSilentSignInIfEligible()) {
-    return normalizeAccountSummary(await fetchCloudAccountSummary({ coalesce: true }));
+  const silentAttempt = startOdSilentSignInIfEligible();
+  if (silentAttempt && await silentAttempt) {
+    if (!invalidatedSilentSignInPromises.has(silentAttempt)) {
+      invalidatedSilentSignInPromises.add(silentAttempt);
+      invalidateCloudAccountSummary();
+      invalidateCloudBillingSummary();
+    }
+    const raw = await fetchCloudAccountSummary({ coalesce: true }, stamp);
+    return { account: normalizeAccountSummary(raw), raw, isBilling: false, silentSignedIn: true };
   }
-  return signedOut;
+  return { account: signedOut, raw: null, isBilling: false, silentSignedIn: false };
+}
+
+export async function readHostedAccountSummary(billing: boolean, coalesce: boolean, knownGuest = false): Promise<CloudAccountSummary> {
+  return (await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest)).account;
 }
 
 /** Coalesces simultaneous cold-start `settings/account` reads without caching settled responses. */
@@ -447,7 +652,8 @@ export function getHostedAccountState(): CloudAccountSummary['state'] | null {
 export function markHostedAccountSignedOut(): void {
   hostedAccountChange++;
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
-  pendingCloudAccountSummary = null;
+  invalidateCloudAccountSummary();
+  invalidateCloudBillingSummary();
   if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
   setMotionSignedIn(false);
   setPrivateSwrIdentity(null);
@@ -478,6 +684,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
  */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange;
+  invalidateCloudBillingSummary();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
       'account/summary?refresh=true',
@@ -490,7 +697,9 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
       return null;
     }
     clearPrivateSwrCache();
-    pendingCloudAccountSummary = null;
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    recordFreshCloudSummary(raw, true);
     setCloudAuthHint('authenticated');
     setMotionSignedIn(true);
     markAuthenticatedSession(true);
@@ -553,30 +762,70 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
     const current = ++request.current;
     const change = hostedAccountChange;
+    const stamp: CloudSummaryEpochStamp = {
+      accountEpoch: cloudAccountEpoch,
+      billingEpoch: cloudBillingEpoch,
+      isBilling: cloud && (billing || (coalesce && Boolean(pendingCloudBillingSummary))),
+    };
+    const superseded = () => current !== request.current || (cloud && (
+      change !== hostedAccountChange
+      || stamp.accountEpoch !== cloudAccountEpoch
+      || (stamp.isBilling && stamp.billingEpoch !== cloudBillingEpoch)
+    ));
     try {
-      const value: CloudAccountSummary = cloud
-        ? await readHostedAccountSummary(billing, coalesce, knownGuest)
-        : await fetchAccountSummary({ billing, coalesce });
-      if (current !== request.current || (cloud && change !== hostedAccountChange)) return;
+      let value: CloudAccountSummary;
+      let rawForCache: CloudSummaryApiResponse | null = null;
+      let cacheAsBilling = false;
+      let silentSignedIn = false;
+      if (cloud) {
+        const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp);
+        value = result.account;
+        rawForCache = result.raw;
+        cacheAsBilling = result.isBilling;
+        silentSignedIn = result.silentSignedIn;
+      } else {
+        value = await fetchAccountSummary({ billing, coalesce });
+      }
+      if (superseded()) return;
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
+      let identityChanged = false;
+      const previousHostedState = hostedAccountSummary?.state ?? null;
+      const previousPrivateIdentity = getPrivateSwrIdentity();
       if (cloud) {
         if (value.state === 'signed-in') {
           setCloudAuthHint('authenticated');
           markAuthenticatedSession(true);
-        } else if (hasDocumentCloudAuthMeta()) {
-          setCloudAuthHint('guest');
+        } else {
+          invalidateCloudAccountSummary();
+          invalidateCloudBillingSummary();
+          if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
-        const changed = setPrivateSwrIdentity(value.state === 'signed-in' ? {
+        identityChanged = setPrivateSwrIdentity(value.state === 'signed-in' ? {
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
-        if (changed) window.dispatchEvent(new Event('motion:account-changed'));
       }
       updateAccount(value); setError(false);
+      if (identityChanged) {
+        hostedAccountChange++;
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+        if (rawForCache && value.state === 'signed-in') {
+          recordFreshCloudSummary(rawForCache, cacheAsBilling);
+        }
+        const event = new Event('motion:account-changed');
+        verifiedSummaryEvents.add(event);
+        if (!silentSignedIn && previousHostedState === null && previousPrivateIdentity === null && !knownGuest && value.state === 'signed-in') {
+          markInitialAccountHydrationEvent(event);
+        }
+        window.dispatchEvent(event);
+      }
       return value;
     } catch (error) {
-      if (current !== request.current || (cloud && change !== hostedAccountChange)) return;
+      if (superseded()) return;
       if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
         if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         setPrivateSwrIdentity(null);
         setAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
@@ -590,11 +839,23 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     if (eager) {
       void refresh(false, true, cloud && isKnownCloudGuest());
     }
-    const update = () => {
+    const update = (event: Event) => {
       if (cloud && isCloudSignOutDispatch()) return;
-      if (cloud && isKnownCloudGuest()) {
-        pendingCloudAccountSummary = null;
-        setCloudAuthHint('unknown');
+      if (cloud && verifiedSummaryEvents.has(event)) {
+        request.current++;
+        setError(false);
+        return;
+      }
+      // Identity/workspace and checkout events must never reuse an older
+      // background summary or billing read, even when the new account is signed in.
+      // Invalidate once per event instance so all mounted hooks coalesce onto one refetch.
+      if (cloud && !invalidatedAccountEvents.has(event)) {
+        invalidatedAccountEvents.add(event);
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+        if (isKnownCloudGuest()) {
+          setCloudAuthHint('unknown');
+        }
       }
       void refresh(false, true);
     };
@@ -642,7 +903,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     const updated = await refresh(true);
     const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
     const stateOrBillingChanged = Boolean(updated && (updated.state !== account?.state || updated.plan?.trim().toLowerCase() !== account?.plan?.trim().toLowerCase()
-      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)));
+      || Boolean(updated.billingUnavailable) !== Boolean(account?.billingUnavailable)
+      || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
     // The header balance reads its own copy of the account; announce a new balance so it follows.
     if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));
@@ -790,8 +1052,12 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   // The connector opens the activation page itself; the link is the fallback, and leads only when opening failed.
   const browserLink = authUrl && <a className="om-button" data-primary={account.browserOpened === false || undefined} href={authUrl} target="_blank" rel="noreferrer" onClick={() => (onOpenBrowserSignIn ? onOpenBrowserSignIn() : tracking.reportSettingsClick('account', 'open_browser_signin'))}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   const copyAuthLinkButton = authUrl && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyAuthorizationUrl()}><RemixIcon name={linkCopied ? 'check-line' : 'file-copy-line'} size={15} />{t(linkCopied ? 'Sign-in link copied' : 'Copy sign-in link')}</Button>;
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   if (!signedIn && !pending && !expired && !failure) return renderSignIn ? renderSignIn() : <SignInGuide action={signIn} />;
-  return <section className="om-card om-account-summary"><div><h2 className="om-subtitle">{t(signedIn ? 'Connected to OpenDesign' : syncing ? 'Finishing sign-in' : pending ? 'Complete sign-in in your browser' : expired ? 'OpenDesign sign-in expired' : 'Sign in to OpenDesign')}</h2><p className="om-muted">{t(signedIn ? 'Account models and your own providers can be selected side by side.' : expired ? 'Sign in again to keep using your account models, subscription and usage.' : 'Sign in with OpenDesign to sync your models, subscription and usage.')}</p>
+  const signedInSubtitle = modelProvidersEnabled
+    ? 'Account models and your own providers can be selected side by side.'
+    : 'One account. Your models, together.';
+  return <section className="om-card om-account-summary"><div><h2 className="om-subtitle">{t(signedIn ? 'Connected to OpenDesign' : syncing ? 'Finishing sign-in' : pending ? 'Complete sign-in in your browser' : expired ? 'OpenDesign sign-in expired' : 'Sign in to OpenDesign')}</h2><p className="om-muted">{t(signedIn ? signedInSubtitle : expired ? 'Sign in again to keep using your account models, subscription and usage.' : 'Sign in with OpenDesign to sync your models, subscription and usage.')}</p>
     {pending && <p className="om-muted" role="status">{t(syncing ? 'Authorized. Syncing your account…' : account.authorizationUrl ? 'Waiting for browser authorization…' : 'Connecting to OpenDesign. Please wait…')}{account.userCode && !syncing && <strong className="om-account-code">{account.userCode}</strong>}</p>}
     {authUrl && <><p className="om-muted">{t('Or copy this link to open it in another browser:')}</p><pre className="om-code-block" data-account-auth-url>{authUrl}</pre></>}
     {account.error && <p className="om-muted" role="alert">{t(account.error)}</p>}
@@ -800,9 +1066,14 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   </section>;
 }
 
-export function AccountSettings({ subscription = false, openProviders }: { subscription?: boolean; openProviders: () => void }) {
+export function AccountSettings({ subscription = false, openProviders, onHome }: {
+  subscription?: boolean;
+  openProviders: () => void;
+  onHome?: () => void;
+}) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
   const cloud = useCloudDisklessMode();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
   const [refreshing, setRefreshing] = useState(false);
   const signedIn = state.account?.state === 'signed-in';
@@ -817,6 +1088,13 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
   const showGuestAvatar = !signedIn;
   const accountKey = `${account?.userId ?? email ?? ''}:${account?.activeWorkspace?.id ?? ''}`;
   return <div className="om-settings-page">
+    {onHome && (
+      <header className="om-settings-actions">
+        <Button type="button" variant="secondary" onClick={onHome} icon={<RemixIcon name="arrow-left-line" size={16} />}>
+          {t('Back to home')}
+        </Button>
+      </header>
+    )}
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
       <div className="om-account-identity">
         <span className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}><RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} /></span>
@@ -839,13 +1117,15 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
           {signedIn && plan !== 'free' && <>{subscriptionOpener.button('manage_subscription')}{!plan && subscriptionOpener.link}</>}
         </section>
       </> : <>
-        <section className="om-card om-settings-row">
-          <div className="om-account-models-copy">
-            <h2 className="om-subtitle">{t('Your models, your choice')}</h2>
-            <p className="om-muted" data-quiet>{t('Use account models or connect your own API keys. Choose a default for each capability.')}</p>
-          </div>
-          <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
-        </section>
+        {modelProvidersEnabled && (
+          <section className="om-card om-settings-row">
+            <div className="om-account-models-copy">
+              <h2 className="om-subtitle">{t('Your models, your choice')}</h2>
+              <p className="om-muted" data-quiet>{t('Use account models or connect your own API keys. Choose a default for each capability.')}</p>
+            </div>
+            <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
+          </section>
+        )}
         {cloud && signedIn && Boolean(account?.patAuthEnabled) && <WorkspaceTokens key={accountKey} showToast={toast.showToast} />}
       </>}
     </>}

@@ -408,7 +408,7 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.ok(guestHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'));
     assert.ok(guestHtml.includes('<meta name="cloud-features" content="gameStudio">'));
     assert.ok(guestHtml.includes('<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">'));
-    assert.ok(guestHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0">'));
+    assert.ok(guestHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0" data-embedded-auth="0">'));
     assert.ok(!guestHtml.includes('data-editor-bootstrap'), 'guests must not receive authenticated editor fetch preloads');
 
     const cn = await requestPage({ 'CF-IPCountry': 'XX', 'X-Vercel-IP-Country': 'cn', 'If-None-Match': guestTag });
@@ -435,7 +435,7 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.notEqual(sessionRes.headers.get('etag'), guestRes.headers.get('etag'));
     const sessionHtml = await sessionRes.text();
     assert.ok(sessionHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));
-    assert.ok(sessionHtml.includes('<meta name="openmotion-auth" content="session" data-one-tap="0">'));
+    assert.ok(sessionHtml.includes('<meta name="openmotion-auth" content="session" data-one-tap="0" data-embedded-auth="0">'));
     assert.ok(sessionHtml.includes('data-editor-bootstrap'));
 
     const silentSession = await createBrowserSession(authStore, {
@@ -478,7 +478,7 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       assert.equal(staleRes.status, 200);
       const staleHtml = await staleRes.text();
       assert.ok(
-        staleHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0">'),
+        staleHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0" data-embedded-auth="0">'),
         'stale or revoked om_session cookies must degrade to the guest shell',
       );
       assert.ok(!staleHtml.includes('data-editor-bootstrap'), 'stale cookies must not receive editor preloads');
@@ -493,11 +493,11 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: 'test-onetap-token',
     });
     const oneTapHtml = await (await oneTapApp.request('/agent?mode=game')).text();
-    assert.ok(oneTapHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="1">'));
+    assert.ok(oneTapHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="1" data-embedded-auth="0">'));
 
     // AUTH_MODE=dev advertises content="dev".
     const { app: devApp } = createOidcTestApi(runtimeRoot, { AUTH_MODE: 'dev' });
     const devHtml = await (await devApp.request('/agent?mode=game')).text();
-    assert.ok(devHtml.includes('<meta name="openmotion-auth" content="dev" data-one-tap="0">'));
+    assert.ok(devHtml.includes('<meta name="openmotion-auth" content="dev" data-one-tap="0" data-embedded-auth="0">'));
   });
 });

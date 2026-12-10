@@ -115,6 +115,14 @@ spec:
       ports:
         - protocol: TCP
           port: 18080
+    # In-cluster OTel Collector (OTLP/HTTP JSON traces -> Tempo in refly-observability)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: refly-observability
+      ports:
+        - protocol: TCP
+          port: 4318
     # External HTTPS (OIDC IdP, OpenDesign Model Gateway, cloud S3/R2) — excludes private & metadata CIDRs
     - to:
         - ipBlock:
@@ -194,6 +202,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+    # In-cluster OTel Collector (OTLP/HTTP JSON traces -> Tempo in refly-observability)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: refly-observability
+      ports:
+        - protocol: TCP
+          port: 4318
     # Public HTTPS only (OpenDesign Gateway, cloud S3/R2, user url_fetch) — blocks RFC1918 & 169.254.169.254/32
     - to:
         - ipBlock:

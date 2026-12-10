@@ -56,12 +56,6 @@ export const jobs = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // DB-enforced single active export per project (prevents cross-pod EXPORT_BUSY race).
-    uniqueIndex('uq_jobs_active_export_per_project')
-      .on(t.projectId)
-      .where(
-        sql`${t.kind} = 'export_render' AND ${t.projectId} IS NOT NULL AND ${t.state} IN ('queued', 'running', 'cancelling')`,
-      ),
     uniqueIndex('uq_jobs_workspace_idempotency')
       .on(t.workspaceId, t.kind, t.idempotencyKey)
       .where(sql`${t.idempotencyKey} IS NOT NULL`),

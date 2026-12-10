@@ -124,6 +124,10 @@ describe("Studio entry shell dependency boundary", () => {
       expect(graph.files.has(path.resolve(studioSrcDir, file)), file).toBe(false);
     }
     expect(graph.externals.has("react")).toBe(false);
+    const i18nDir = path.resolve(studioSrcDir, "i18n") + path.sep;
+    for (const file of graph.files) {
+      expect(file.startsWith(i18nDir) && file.endsWith(".json"), file).toBe(false);
+    }
   });
 
   it("keeps @hyperframes/parsers barrel, heavy editor helpers, and lazy workspace pages out of main.tsx static graph", () => {

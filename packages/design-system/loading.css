@@ -32,6 +32,11 @@ html, body, #root { margin: 0; width: 100%; height: 100%; }
   animation: motion-preview-mark-breathe var(--motion-duration-loading) var(--motion-ease-standard) infinite alternate;
 }
 .motion-loading[data-overlay] { position: absolute; inset: 0; background: transparent; }
+/* A full-page transition uses the light shell tone rather than an almost
+   entirely white content canvas while the startup mark is decoding. */
+:where([data-theme="paper"], [data-theme="light"]) .motion-loading[data-full-page] {
+  background: var(--motion-shell);
+}
 .motion-loading-label {
   color: var(--motion-muted);
   font: var(--motion-text-sm)/var(--motion-leading-body) var(--motion-font-sans);
@@ -83,4 +88,23 @@ body:has(#root > .motion-loading) { background: var(--motion-shell); }
     opacity: 0.85;
     animation: none;
   }
+}
+
+/* The pre-React recovery action must work before shared React controls load. */
+.motion-loading button.motion-loading-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--motion-control);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.motion-loading button.motion-loading-label:focus-visible {
+  outline: 1px solid var(--motion-focus);
+  outline-offset: var(--motion-space-4);
+}
+.motion-loading button.motion-loading-label:disabled {
+  cursor: default;
 }

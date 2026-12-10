@@ -55,11 +55,11 @@ import type {
   V2WorkUsableReachedProps,
 } from '../tracking/v2/contract.ts';
 import {
-  DEFAULT_PROD_HOST_ALLOWLIST,
   InternalPrincipalsMatcher,
   ProdHostAllowlistGate,
   extractCoarseGeoFromHeaders,
   parseClientUserAgent,
+  parseProdHostList,
   resolveTrackingEnvironmentGate,
   type UnknownHostSummary,
 } from '../tracking/v2/ingest-helpers.ts';
@@ -111,6 +111,12 @@ const CLIENT_SPOOFED_IDENTITY_KEYS: ReadonlySet<string> = new Set([
   'is_bot',
 ]);
 
+export interface CloudTrackingRequestContext {
+  readonly traceId?: string | null;
+  readonly sessionId?: string | null;
+  readonly anonymousId?: string | null;
+}
+
 export interface CloudTrackingOptions {
   readonly tracertFetch?: typeof fetch;
   readonly posthogFetch?: typeof fetch;
@@ -118,7 +124,10 @@ export interface CloudTrackingOptions {
   readonly internalPrincipals?: InternalPrincipalsMatcher;
   readonly prodHostAllowlist?: readonly string[];
   readonly onUnregisteredEnv?: (rawEnv: string) => void;
+  readonly onInferredTestOrigin?: (hostname: string) => void;
   readonly onDroppedEvent?: (reason: string, detail?: unknown) => void;
+  /** Optional provider returning active Lens request/job context (`traceId`, `sessionId`, `anonymousId`). */
+  readonly getRequestContext?: () => CloudTrackingRequestContext | null | undefined;
 }
 
 export interface BrowserBatchContext {
@@ -304,15 +313,6 @@ function toIsoTimestamp(value: Date | string | undefined, fallback: Date): strin
   return Number.isFinite(date.getTime()) ? date.toISOString() : fallback.toISOString();
 }
 
-function parseProdHostList(raw: string | undefined): readonly string[] {
-  if (!raw?.trim()) return DEFAULT_PROD_HOST_ALLOWLIST;
-  const extras = raw
-    .split(',')
-    .map((h) => h.trim())
-    .filter(Boolean);
-  return [...DEFAULT_PROD_HOST_ALLOWLIST, ...extras];
-}
-
 function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
@@ -362,17 +362,31 @@ export function createCloudTracking(
     (flag === '1' || flag === 'true') && /^phc_[A-Za-z0-9_]+$/.test(token) && isValidPosthogHost(host);
   const tracertRequested = Boolean(vars.raw('tracertSpmA')?.trim());
 
+  const prodHostAllowlist = options.prodHostAllowlist ?? parseProdHostList(env.APP_TRACKING_PROD_HOSTS);
+
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: vars.raw('trackingEnv'),
     nodeEnv: env.NODE_ENV,
+    publicOrigin: vars.raw('publicOrigin'),
+    prodHostAllowlist,
     hasAnySinkConfigured: posthogRequested || tracertRequested,
-    activeApiKey: token || undefined,
+    activeApiKey: posthogRequested ? token : undefined,
     prodApiKey: env.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: env.APP_TRACKING_NONPROD_API_KEY,
     onUnregisteredEnv: (rawEnv) => {
       options.onUnregisteredEnv?.(rawEnv);
       if (!options.onUnregisteredEnv) {
         console.error(`[tracking-v2] ALERT: unregistered APP_TRACKING_ENV="${rawEnv}"`);
+      }
+    },
+    onInferredTestOrigin: (hostname) => {
+      options.onInferredTestOrigin?.(hostname);
+      if (!options.onInferredTestOrigin) {
+        console.warn(
+          `[tracking-v2] WARNING: APP_TRACKING_ENV is unset in a production container and APP_PUBLIC_ORIGIN host "${hostname}" ` +
+            'is not an allowlisted production host; inferring env="test". Add it to APP_TRACKING_PROD_HOSTS ' +
+            'or set APP_TRACKING_ENV=production if this is a custom production domain.',
+        );
       }
     },
   });
@@ -384,11 +398,13 @@ export function createCloudTracking(
   const trackingEnv: V2Env = envGate.env;
   const effectiveTestRunId = trackingEnv === 'test' ? rawTestRunId : undefined;
 
+  const rawScopeId = vars.get('product')?.trim();
   const tracertConfig: BrowserTracertConfig | null = buildBrowserTracertConfig({
     spmA: vars.raw('tracertSpmA'),
     endpoint: vars.raw('tracertEndpoint'),
     environment: normalizeTracertEnvironment(trackingEnv, trackingEnv === 'production' ? 'prod' : 'test'),
     appVersion,
+    ...(rawScopeId ? { scopeId: rawScopeId } : {}),
   });
 
   let tracertNode: TracertNode | null = null;
@@ -421,9 +437,7 @@ export function createCloudTracking(
 
   const posthogFetch = options.posthogFetch ?? globalThis.fetch;
   const posthogUrl = `${host.replace(/\/+$/, '')}/batch/`;
-  const hostGate = new ProdHostAllowlistGate(
-    options.prodHostAllowlist ?? parseProdHostList(env.APP_TRACKING_PROD_HOSTS),
-  );
+  const hostGate = new ProdHostAllowlistGate(prodHostAllowlist);
 
   let principalsMatcher = options.internalPrincipals ?? new InternalPrincipalsMatcher();
   if (!options.internalPrincipals) {
@@ -539,6 +553,7 @@ export function createCloudTracking(
 
     if (isTracertActive() && tracertNode) {
       try {
+        const reqCtx = options.getRequestContext?.();
         const tracertProps: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(record)) {
           if (v !== null && v !== undefined) {
@@ -549,9 +564,11 @@ export function createCloudTracking(
           event: record.event_name,
           uuid: record.event_id,
           timestamp: new Date(record.occurred_at),
-          identity: record.account_id
-            ? { userId: record.account_id }
-            : { anonymousId: record.distinct_id },
+          identity: {
+            ...(record.account_id ? { userId: record.account_id } : { anonymousId: record.distinct_id }),
+            ...(reqCtx?.sessionId ? { sessionId: reqCtx.sessionId } : {}),
+            ...(record.account_id && reqCtx?.anonymousId ? { anonymousId: reqCtx.anonymousId } : {}),
+          },
           properties: tracertProps as Record<string, string | number | boolean | string[]>,
         });
       } catch {
@@ -588,7 +605,11 @@ export function createCloudTracking(
       return false;
     }
 
-    const traceId = sanitizeV2EntityId(actor.traceId) ?? (spec.requireTraceId ? generateRandomUuid() : undefined);
+    const activeReqCtx = options.getRequestContext?.();
+    const traceId =
+      sanitizeV2EntityId(actor.traceId) ??
+      sanitizeV2EntityId(activeReqCtx?.traceId) ??
+      (spec.requireTraceId ? generateRandomUuid() : undefined);
     const workspaceType: V2WorkspaceType = accountId
       ? normalizeWorkspaceType(actor.workspaceType ?? 'personal')
       : emitter === 'offline' && actor.workspaceType

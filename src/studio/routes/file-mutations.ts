@@ -10,6 +10,7 @@ import { asInsert, asUpdate } from '../../db/helpers.ts';
 import { jobs } from '../../db/schema/jobs.ts';
 import { normalizeSafeProjectPath, type ProjectFileOp } from '../../services/project-files-service.ts';
 import {
+  assertNoActiveAgentTurn,
   studioWriteHistory,
   extractWildcardPath,
   getAuthContext,
@@ -942,6 +943,7 @@ export function createStudioFileMutationsRoutes(
   app.post('/api/projects/:id/file-mutations/batch', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as {
       files?: Array<{ path: string; content?: string; delete?: boolean }>;
       summary?: string;
@@ -986,6 +988,7 @@ export function createStudioFileMutationsRoutes(
   app.post('/api/projects/:id/file-mutations/freeze-frame', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as {
       sourcePath?: string;
       timestampSec?: number;

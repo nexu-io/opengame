@@ -886,10 +886,10 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.equal(billB.mediaEntitlement, 'included');
   });
 
-  it('caches valid getBillingSummary responses for 30s, bypasses on refresh, and never caches unavailable errors', async () => {
-    const store = new Map<string, { value: string; ttlSec: number }>();
+  it('reads current AMR membership without retaining a stale Free or paid gateway snapshot (OPEND-6714)', async () => {
+    const store = new Map<string, string>();
     let billingRequests = 0;
-    let mode: 'unavailable' | 'free' | 'plus' = 'unavailable';
+    let mode: 'unavailable' | 'free' | 'plus' | 'pro' = 'unavailable';
 
     const gateway = new OpenDesignModelGateway({
       apiUrl: 'https://api.example.test',
@@ -897,62 +897,50 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
       internalToken: 'test-token',
       billingSyncEnabled: true,
       cache: {
-        async get(key) {
-          return store.get(key)?.value ?? null;
-        },
-        async set(key, value, ttlSec) {
-          store.set(key, { value, ttlSec });
-        },
-        async del(key) {
-          store.delete(key);
-        },
+        async get(key) { return store.get(key) ?? null; },
+        async set(key, value) { store.set(key, value); },
+        async del(key) { store.delete(key); },
       },
       fetcher: async () => {
         billingRequests++;
         if (mode === 'unavailable') {
           return new Response(JSON.stringify({ error: 'upstream_down' }), { status: 503 });
         }
-        return new Response(
-          JSON.stringify({
-            membershipTier: mode,
-            balanceUsd: mode === 'plus' ? '20.00' : '0',
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
+        return Response.json({
+          membershipTier: mode === 'free' ? null : mode,
+          subscriptionEntitlementStatus: mode === 'free' ? null : 'active',
+          totalAvailableCreditsUsd: '1.00',
+        });
       },
     });
 
     const ctx = { workspaceId: 'ws-bill-cache', appUserId: 'usr-bill-cache' };
+    const read = async (plan: string, entitlement: string, refresh = false) => {
+      const summary = await gateway.getBillingSummary(ctx, { refresh });
+      assert.deepEqual([summary.plan, summary.mediaEntitlement], [plan, entitlement]);
+      return summary;
+    };
 
-    // 1. Unavailable responses are never cached.
-    const first = await gateway.getBillingSummary(ctx);
+    const first = await read('unknown', 'unknown');
     assert.equal(first.unavailable, true);
     assert.equal(billingRequests, 1);
-    assert.equal(store.size, 0);
-
-    // 2. Valid responses are cached for 30s and reused on subsequent reads.
     mode = 'free';
-    const second = await gateway.getBillingSummary(ctx);
-    assert.equal(second.plan, 'free');
-    assert.equal(second.mediaEntitlement, 'not-included');
-    assert.equal(billingRequests, 2);
-    assert.equal(store.size, 1);
-    assert.equal([...store.values()][0]?.ttlSec, 30);
+    await read('free', 'not-included');
 
-    const third = await gateway.getBillingSummary(ctx);
-    assert.equal(third.plan, 'free');
-    assert.equal(billingRequests, 2);
-
-    // 3. Explicit refresh bypasses cache and updates it with the upgraded tier.
+    // An existing cache from the previous deployment must not mask the current subscription.
+    store.set('om:gateway:billing:om:gateway:models:global:usr-bill-cache:/api/internal/billing/summary/usr-bill-cache',
+      JSON.stringify({ plan: 'free', mediaEntitlement: 'not-included', hasBalance: true }));
     mode = 'plus';
-    const refreshed = await gateway.getBillingSummary(ctx, { refresh: true });
-    assert.equal(refreshed.plan, 'plus');
-    assert.equal(refreshed.mediaEntitlement, 'included');
-    assert.equal(billingRequests, 3);
-
-    const fourth = await gateway.getBillingSummary(ctx);
-    assert.equal(fourth.plan, 'plus');
-    assert.equal(billingRequests, 3);
+    await read('plus', 'included');
+    mode = 'pro';
+    await read('pro', 'included');
+    mode = 'free';
+    await read('free', 'not-included');
+    mode = 'pro';
+    await read('pro', 'included', true);
+    mode = 'unavailable';
+    assert.equal((await read('unknown', 'unknown')).unavailable, true);
+    assert.equal(billingRequests, 7);
   });
 
   it('keeps the paid tier until AMR paid coverage ends, including canceled and past_due subscriptions (OPEND-6571)', async () => {
@@ -1039,4 +1027,107 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.match(requestedUrls.at(-1) ?? '', /\/api\/v1\/workspaces\/amr-ws-6571\/billing\/snapshot$/);
     assert.ok(requestedUrls.slice(0, -1).every((url) => url.endsWith('/api/internal/billing/summary/usr-6571')));
   });
+});
+
+describe('NB3 Lite signup gift projection', () => {
+  it('preserves scoped gift detail independently of the aggregate balance and redacts it from model status', async () => {
+    const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+    const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+    const preview = buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!;
+    const live = { ...preview, source: 'live' as const };
+    const grant = {
+      status: 'active', remainingUsd: '0.09', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowedModels: ['nano-banana-3-lite'],
+    };
+    let signupGrant: unknown = grant;
+    const ctx = { workspaceId: 'workspace', externalWorkspaceId: 'amr-workspace', appUserId: 'app-user' };
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (_url, init) => {
+        assert.equal(new Headers(init?.headers).get('x-vela-workspace-id'), 'amr-workspace');
+        return Response.json({ membershipTier: 'free', totalAvailableCreditsUsd: '9.10', signupGrant });
+      },
+    });
+    const billing = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(billing.mediaEntitlement, 'not-included');
+    assert.equal(billing.balanceUsd, '9.10');
+    assert.deepEqual(billing.signupGrant, grant);
+    const status = buildGatewayStatus([live], {}, billing).providers[0]!;
+    assert.equal(status.mediaEntitlement, 'not-included');
+    assert.equal(status.signupGrantState, 'active');
+    assert.equal(status.signupGrantCoversLite, true);
+    assert.deepEqual(status.entitledModelIds, [live.id]);
+    assert.ok(!JSON.stringify(status).includes('0.09'));
+    assert.deepEqual(buildGatewayStatus([preview], {}, billing).providers[0]!.entitledModelIds, []);
+    assert.deepEqual(buildGatewayStatus([], {}, billing).providers[0]!.entitledModelIds, []);
+
+    for (const [value, state] of [
+      [undefined, 'unknown'], [null, 'none'], [{ ...grant, remainingUsd: '0' }, 'exhausted'],
+      [{ ...grant, expiresAt: '2020-01-01T00:00:00Z' }, 'expired'],
+      [{ ...grant, remainingUsd: 'invalid' }, 'unknown'],
+      [{ ...grant, allowedModels: ['another-model'] }, 'active'],
+    ] as const) {
+      signupGrant = value;
+      const nextBilling = await gateway.getBillingSummary(ctx, { refresh: true });
+      const nextStatus = buildGatewayStatus([live], {}, nextBilling).providers[0]!;
+      assert.equal(nextStatus.signupGrantState, state);
+      if (state === 'active') assert.equal(nextStatus.signupGrantCoversLite, false);
+      assert.deepEqual(nextStatus.entitledModelIds, []);
+    }
+  });
+
+  it('distinguishes balance, invalid parameters, tier denial, session and service credentials', async () => {
+    const { normalizeGatewayErrorMessage } = await import('../../src/services/model-gateway.ts');
+    assert.match(normalizeGatewayErrorMessage(undefined, 402), /balance is too low/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 400), /adjust parameters/);
+    assert.match(normalizeGatewayErrorMessage('tier_model_not_entitled', 403), /plan does not include/);
+    assert.match(normalizeGatewayErrorMessage('unauthenticated', 401), /Sign in again/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 403), /API key/);
+    assert.match(normalizeGatewayErrorMessage(undefined, 429), /Wait for running tasks/);
+  });
+});
+
+it('retains actionable upstream failure categories when NB3 task admission is rejected', async () => {
+  for (const [httpStatus, errorBody, expectedCode, message] of [
+    [402, {}, 'insufficient_balance', /balance is too low/],
+    [400, { error: { code: 'unsupported_resolution' } }, 'unsupported_resolution', /adjust parameters/],
+    [403, { error: { code: 'tier_model_not_entitled' } }, 'tier_model_not_entitled', /plan does not include/],
+    [401, { error: { code: 'unauthenticated' } }, 'unauthenticated', /Sign in again/],
+    [403, {}, 'forbidden_api_key', /API key/],
+    [429, {}, 'rate_limited', /Wait for running tasks/],
+  ] as const) {
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+      billingSyncEnabled: false, fetcher: async () => Response.json(errorBody, { status: httpStatus }),
+    });
+    await assert.rejects(gateway.submitTask({ workspaceId: 'workspace' }, {
+      jobId: 'job', modality: 'image', mode: 'text-to-image', modelId: 'nano-banana-3-lite',
+      prompt: 'A glass orchid', parameters: { size: '1K' }, inputs: [],
+    }), (error: unknown) => {
+      assert.ok(error instanceof GatewayError);
+      assert.equal(error.code, expectedCode);
+      assert.equal(error.status, httpStatus);
+      assert.match(error.message, message);
+      return true;
+    });
+  }
+});
+
+it('keeps Go Lite access, rejects its flagship, and trusts a scoped live flagship during a billing outage', async () => {
+  const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+  const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');
+  const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+  const lite = { ...buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!, source: 'live' as const };
+  const flagship = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3' };
+  const go = buildGatewayStatus([flagship, lite], {}, { plan: 'go', mediaEntitlement: 'not-included' }).providers;
+  assert.deepEqual(go[0]!.entitledModelIds, [lite.id]);
+  assert.equal(isModelRunnableOnProvider(lite, go), true);
+  assert.equal(isModelRunnableOnProvider(flagship, go), false);
+  const unknown = buildGatewayStatus([flagship, lite], {}, { plan: 'unknown', mediaEntitlement: 'unknown', unavailable: true }).providers;
+  assert.equal(isModelRunnableOnProvider(flagship, unknown), true);
+  assert.equal(isModelRunnableOnProvider(lite, unknown), false);
+  const publicStatus = buildGatewayStatus([flagship, lite], {}, null).providers;
+  assert.equal(isModelRunnableOnProvider(flagship, publicStatus), false);
+  assert.equal(isModelRunnableOnProvider(lite, publicStatus), false);
 });

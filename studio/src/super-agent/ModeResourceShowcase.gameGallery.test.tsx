@@ -109,3 +109,148 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+it('virtualizes paginated cloud game templates with bounded DOM, preserves settled cover state across scroll cycles, and resets cleanly on filter', async () => {
+  const baseGame = bundledGames[0];
+  const allGames = Array.from({ length: 120 }, (_, index) => ({
+    ...baseGame,
+    id: `cloud-tpl-${index + 1}`,
+    title: `Cloud Template ${index + 1}`,
+    genre: index % 2 === 0 ? 'puzzle' : 'arcade',
+    genreId: index % 2 === 0 ? 'puzzle' : 'arcade',
+    orientation: (index % 3 === 2 ? 'portrait' : 'landscape') as 'portrait' | 'landscape',
+    cover: `/covers/cloud-tpl-${index + 1}.webp`,
+    playUrl: `/play/cloud-tpl-${index + 1}/index.html`,
+    source: 'template' as const,
+    status: 'published' as const,
+  }));
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = new URL(input, location.origin);
+    if (url.pathname !== '/cloud-api/games') return Response.json({ items: [] });
+    const category = url.searchParams.get('category') || 'all';
+    const offset = Number(url.searchParams.get('offset') || 0);
+    const limit = Number(url.searchParams.get('limit') || 24);
+    const filtered = category === 'genre:puzzle'
+      ? allGames.filter(g => g.genre === 'puzzle')
+      : allGames;
+    return Response.json({
+      games: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+      counts: { all: allGames.length, 'genre:puzzle': allGames.filter(g => g.genre === 'puzzle').length },
+      nextOffset: offset + limit < filtered.length ? offset + limit : null,
+      publicationId: 'pub-virtual-1',
+    });
+  }));
+  vi.useFakeTimers();
+  setCachedCloudDisklessMode(true);
+
+  const host = document.createElement('div');
+  host.className = 'om-sa-messages';
+  host.style.overflowY = 'auto';
+  Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => 800 });
+  document.body.append(host);
+
+  const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).classList.contains('om-sa-game-masonry') ? 1120 : 0;
+    },
+  });
+
+  const root = createRoot(host);
+  const gameMode = SUPER_AGENT_MODES.find(mode => mode.id === 'game')!;
+  const renderShowcase = (composerText = '') => act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <ModeResourceShowcase
+        mode={gameMode}
+        attachments={[]}
+        composerText={composerText}
+        composer={null}
+        onToggleAttachment={vi.fn()}
+        onApplyTemplate={vi.fn()}
+        onPickPrompt={vi.fn()}
+        onOpenAllResources={vi.fn()}
+        onClose={vi.fn()}
+        onPlayGame={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+
+  try {
+    await renderShowcase();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+
+    const masonry = host.querySelector<HTMLElement>('.om-sa-game-masonry')!;
+    expect(masonry.getAttribute('data-virtualized')).toBe('true');
+
+    const firstCard = host.querySelector<HTMLElement>('[data-game-preview-id="cloud-tpl-1"]')!;
+    expect(firstCard).toBeTruthy();
+    await act(async () => {
+      firstCard.querySelector('.om-sa-game-tile-cover img')!.dispatchEvent(new Event('load'));
+    });
+    expect(firstCard.querySelector('.om-gallery-poster-skeleton')).toBeNull();
+
+    // Load all 5 pages (24 -> 48 -> 72 -> 96 -> 120): DOM node count stays bounded and visible cards do not remount.
+    for (let page = 2; page <= 5; page += 1) {
+      const btn = host.querySelector<HTMLButtonElement>('.om-sa-load-more-btn')!;
+      expect(btn).toBeTruthy();
+      await act(async () => {
+        btn.click();
+        await vi.advanceTimersByTimeAsync(1);
+      });
+    }
+    expect(host.querySelector('.om-sa-load-more-btn')).toBeNull();
+    expect(host.querySelectorAll('.om-sa-game-tile').length).toBeLessThan(48);
+    expect(host.querySelector('[data-game-preview-id="cloud-tpl-1"]')).toBe(firstCard);
+
+    // Unrelated parent updates (composer typing) must not remount visible tiles.
+    await renderShowcase('make a puzzle shooter');
+    expect(host.querySelector('[data-game-preview-id="cloud-tpl-1"]')).toBe(firstCard);
+
+    // Scrolling deep unmounts top tiles; scrolling back up restores card #1 without flashing its loading skeleton.
+    await act(async () => {
+      host.scrollTop = 4500;
+      host.dispatchEvent(new Event('scroll'));
+    });
+    expect(host.querySelector('[data-game-preview-id="cloud-tpl-1"]')).toBeNull();
+    expect(host.querySelectorAll('.om-sa-game-tile').length).toBeGreaterThan(0);
+    expect(host.querySelectorAll('.om-sa-game-tile').length).toBeLessThan(48);
+
+    await act(async () => {
+      host.scrollTop = 0;
+      host.dispatchEvent(new Event('scroll'));
+    });
+    const restoredFirst = host.querySelector<HTMLElement>('[data-game-preview-id="cloud-tpl-1"]')!;
+    expect(restoredFirst).toBeTruthy();
+    expect(restoredFirst.querySelector('.om-gallery-poster-skeleton')).toBeNull();
+
+    // Switching category directly while scrolled deep must clamp and render visible filtered cards (never a blank frame).
+    await act(async () => {
+      host.scrollTop = 4500;
+      host.dispatchEvent(new Event('scroll'));
+    });
+    const puzzleTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.includes('Puzzle'));
+    expect(puzzleTab).toBeTruthy();
+    await act(async () => {
+      puzzleTab!.click();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(host.querySelector('.om-sa-load-more-btn .om-sa-tab-count')?.textContent).toBe('36');
+    const puzzleTiles = host.querySelectorAll('.om-sa-game-tile').length;
+    expect(puzzleTiles).toBeGreaterThan(0);
+    expect(puzzleTiles).toBeLessThan(48);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+    else delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+    setCachedCloudDisklessMode(null);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { MAX_ASSET_BYTES } from '../../../shared/asset-limits.ts';
 import { preparedFontResponse } from '../../../shared/studio-fonts.ts';
 import {
+  assertNoActiveAgentTurn,
   getAuthContext,
   type DisklessStudioDeps,
   type StudioVariables,
@@ -58,6 +59,7 @@ export function createStudioFontsRoutes(
   app.post('/api/projects/:id/fonts/import', bodyLimit({ maxSize: 4096 }), async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as { family?: unknown } | null;
     if (!body || typeof body.family !== 'string' || !body.family.trim()) {
       return c.json({ error: 'Font family required' }, 400);

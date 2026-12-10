@@ -95,6 +95,18 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
             // A finished or interrupted run stays so.
             .where(and(runRow(gameId, trailer.runId), eq(jobs.state, 'running')));
         },
+        async replace(gameId, expected, next) {
+          const rows = await db
+            .update(jobs)
+            .set(asUpdate(jobs, { ...stateFields(next), resultJson: jsonb(next) }))
+            .where(and(
+              runRow(gameId, expected.runId),
+              eq(jobs.state, 'running'),
+              sql`${jobs.resultJson}->>'updatedAt' = ${expected.updatedAt}`,
+            ))
+            .returning({ id: jobs.id });
+          return rows.length > 0;
+        },
         async ownerAlive(gameId, trailer) {
           const row = await latest(db, gameId);
           return (row?.result as StoredGameTrailer | null | undefined)?.runId === trailer.runId && Boolean(row?.fresh);
@@ -116,4 +128,34 @@ export function createPgGameTrailerStores(db: Database, options: { workerId?: st
       };
     },
   };
+}
+
+/**
+ * Records the end of a trailer run's recording step from `worker-render`, which knows the run but not its owner
+ * (OPEND-6533): the run moves on to composing, or fails with `error`. A run that is no longer recording is left as is.
+ */
+export async function finishGameTrailerRecording(
+  db: Database,
+  run: { workspaceId: string; runId: string },
+  outcome: { error?: string },
+): Promise<boolean> {
+  const patch = outcome.error === undefined
+    ? { status: 'composing' as const, progress: 0.4 }
+    : { status: 'failed' as const, error: outcome.error.slice(0, 2000) };
+  const updatedAt = new Date().toISOString();
+  const rows = await db
+    .update(jobs)
+    .set(asUpdate(jobs, {
+      ...stateFields({ runId: run.runId, ...patch, updatedAt }),
+      resultJson: sql`${jobs.resultJson} || ${jsonb({ ...patch, updatedAt })}`,
+    }))
+    .where(and(
+      eq(jobs.workspaceId, run.workspaceId),
+      eq(jobs.kind, KIND),
+      eq(jobs.requestId, run.runId),
+      eq(jobs.state, 'running'),
+      sql`${jobs.resultJson}->>'status' = 'recording'`,
+    ))
+    .returning({ id: jobs.id });
+  return rows.length > 0;
 }

@@ -29,6 +29,7 @@ import { commitDomStyles } from "./domStyleCommit";
 import { useDomEditAttributeCommits } from "./useDomEditAttributeCommits";
 import type { InlineTextEditCommit } from "./useInlineTextEdit";
 import type { ResolveDomSelectionOptions } from "./useDomSelectionTypes";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 
 // ── Types ──
 
@@ -195,7 +196,7 @@ export function useDomEditTextCommits({
             skipRefresh: true,
             shouldSave: isLatestTextCommit,
           }),
-        shouldRevert: () => isLatestTextCommit(),
+        shouldRevert: (error) => isLatestTextCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement || previousInnerHtml === null) return;
           editedElement.innerHTML = previousInnerHtml;
@@ -295,7 +296,7 @@ export function useDomEditTextCommits({
           });
           if (result?.changed) trackPreviewFeatureUsed("text_edit", "field");
         },
-        shouldRevert: () => isLatestTextCommit(),
+        shouldRevert: (error) => isLatestTextCommit() && !isStudioConflictReported(error),
         revert: () => {
           // An external actor that changed the live node while the request was
           // in flight owns its new value; only roll back the value we submitted.
@@ -371,7 +372,7 @@ export function useDomEditTextCommits({
             importedFont: importedFont ?? undefined,
           });
         },
-        shouldRevert: () => isLatestTextCommit(),
+        shouldRevert: (error) => isLatestTextCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement || previousInnerHtml === null) return;
           editedElement.innerHTML = previousInnerHtml;

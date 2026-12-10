@@ -267,7 +267,10 @@ export function MonetizationGateModal() {
     hookId,
     studioId: gate.studioId ?? 'unknown',
     modality: gate.modality ?? 'all',
+    ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
   });
+  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
+  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
@@ -289,16 +292,16 @@ export function MonetizationGateModal() {
     ? isPastDue
       ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
       : isPlanNotIncluded
-        ? t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.')
+        ? t('Your current plan does not include image, video, or audio generation. Upgrade to Plus or above to unlock.')
         : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.')
     : isResolution
       ? t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel })
       : gate.activeCount != null && gate.limitCount != null
-        ? t('You have {active} of {limit} concurrent tasks running. Wait for a task to finish or upgrade for higher concurrency.', {
+        ? t('Queued ({active} / {limit} concurrent tasks active). Your task continues automatically once a slot opens, or upgrade for higher concurrency.', {
             active: gate.activeCount,
             limit: gate.limitCount,
           })
-        : t('Your current plan reached its concurrent task limit. Wait a moment or upgrade for more parallel builds.');
+        : t('Tasks are queued automatically and will continue once a slot opens. Upgrade for higher concurrency.');
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
@@ -341,6 +344,7 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
+      ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
     });
     routeUpgradeClick(event, source, entryId, {
       context: {
@@ -389,7 +393,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-meta">
                 <span className="om-mg-pill" data-tone={tone}>
                   <RemixIcon name={isBalance ? (isPastDue ? 'lock-line' : isPlanNotIncluded ? 'sparkling-line' : 'flashlight-line') : isResolution ? 'image-line' : 'stack-line'} size={13} />
-                  <span>{isBalance ? (isPlanNotIncluded ? t('Plus and above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
+                  <span>{isBalance ? (isPlanNotIncluded ? t('Recommended for media · Plus & above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
                 </span>
                 <span className="om-mg-pill">{currentPlan}</span>
                 {campaign && (
@@ -481,19 +485,21 @@ export function MonetizationGateModal() {
                 {t("I've updated payment — continue")}
               </Button>
             )}
-            <a
-              className="om-mg-primary"
-              href={pricingHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleOpenPricing}
-              onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
-              data-testid="monetization-gate-cta"
-            >
-              <RemixIcon name="sparkling-line" size={15} />
-              <span>{isBalance && !isPlanNotIncluded ? t('Top up or upgrade') : t('Upgrade plan')}</span>
-              <RemixIcon name="external-link-line" size={14} />
-            </a>
+            {!(gate.kind === 'concurrency' && isTopConcurrencyPlan) && (
+              <a
+                className="om-mg-primary"
+                href={pricingHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleOpenPricing}
+                onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
+                data-testid="monetization-gate-cta"
+              >
+                <RemixIcon name="sparkling-line" size={15} />
+                <span>{isBalance && !isPlanNotIncluded ? t('Top up or upgrade') : isPlanNotIncluded ? t('Upgrade to Plus') : t('Upgrade plan')}</span>
+                <RemixIcon name="external-link-line" size={14} />
+              </a>
+            )}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

@@ -9,14 +9,21 @@
 import type { PilotSessionGame, PilotTurn } from './sessions.ts';
 import { CloudTurnError } from './models.ts';
 import { gamePublishPath, taptapPublishInstructions } from '../../../shared/taptap-publish.ts';
+import {
+  complianceReasonGuidance,
+  filterKnownComplianceReasons,
+  isChinaStoreComplianceReason,
+} from '../../../shared/game-audit-summary.ts';
 import { isHostedPackageTarget, type HostedPackageTarget, type SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
 import { type SuperAgentChat } from '../../../shared/super-agent.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
 import {
   renderTurnContext,
+  resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_REFERENCES,
   TURN_CONTEXT_MAX_SCREENSHOTS,
+  type TurnContextClarification,
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
@@ -143,6 +150,40 @@ function contextProject(item: PilotContextProject): TurnContextProject {
 }
 
 /**
+ * Resolves the optional L4 `<clarification>` guard for a cloud Pilot turn.
+ * Emits `forbid` on evals, coding, publish turns, active/referenced projects, attachments, or follow-up turns;
+ * emits `no_card` when the client cannot render Choice Cards; omits the tag (`undefined`) on card-capable Turn 1.
+ */
+export function resolveCloudTurnClarification(
+  turn: PilotTurn,
+  options: {
+    hasActiveOrReferencedProjects: boolean;
+    hasAttachments: boolean;
+    hasPublishSelection: boolean;
+    hasCompactedHistory?: boolean;
+    supportsChoiceCard?: boolean;
+  },
+): TurnContextClarification | undefined {
+  const messages = turn.chat.messages;
+  const turnIdx = turn.turnUserMessageId
+    ? messages.findIndex(item => item.role === 'user' && item.id === turn.turnUserMessageId)
+    : -1;
+  const priorMessages = turnIdx >= 0
+    ? messages.slice(0, turnIdx)
+    : messages.slice(0, Math.max(0, messages.length - 1));
+  return resolveTurnClarificationGuard({
+    isEval: Boolean(turn.chat.remote?.evalSkillsVersion),
+    isCoding: turn.chat.intent === 'coding',
+    isPublishTurn: options.hasPublishSelection,
+    hasActiveOrReferencedProjects: options.hasActiveOrReferencedProjects,
+    hasAttachments: options.hasAttachments,
+    hasCompactedHistory: Boolean(options.hasCompactedHistory || turn.chat.compactedSummary?.trim()),
+    isFollowUpTurn: priorMessages.some(item => item.role === 'assistant' || item.role === 'user'),
+    supportsChoiceCard: options.supportsChoiceCard,
+  });
+}
+
+/**
  * The `<opendesign_turn_context>` block of one turn: the active project, then the other projects of the
  * conversation, which the block lists by ID.
  */
@@ -151,9 +192,11 @@ export function formatTurnContext(
   active: PilotContextProject | undefined,
   others: readonly PilotContextProject[],
   options: readonly string[] = [],
+  clarification?: TurnContextClarification,
 ): string {
   return renderTurnContext({
     entryMode,
+    ...(clarification ? { clarification } : {}),
     ...(options.length ? { options } : {}),
     ...(active ? { active: contextProject(active) } : {}),
     references: others.slice(0, TURN_CONTEXT_MAX_REFERENCES).map(contextProject),
@@ -207,6 +250,43 @@ export async function pilotPublishInstructions(
   if (game?.gameId !== id || (revision !== undefined &&
     (typeof revision !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(revision)))) throw invalidPublishSelection();
   if (target === 'taptap' && action === undefined && origin) return taptapPublishInstructions(id, origin, revision, orientation);
+  if (target === 'compliance') {
+    if (!game.shelfProjectId || (action !== 'fix' && action !== 'remake')) throw invalidPublishSelection();
+    if (revision && await readRevision?.(game.shelfProjectId).catch(() => undefined) !== revision) {
+      throw new CloudTurnError(409, 'publish_revision_changed', 'The selected revision is no longer current or could not be verified. Open the current game revision before requesting edits.');
+    }
+    const reasons = filterKnownComplianceReasons(selection.publishChecks);
+    const chinaStore = selection.publishChinaStore === true || reasons.some(isChinaStoreComplianceReason);
+    const guidanceLines = reasons
+      .map(reason => {
+        const guidance = complianceReasonGuidance(reason);
+        return guidance ? `- ${reason}: ${guidance}` : null;
+      })
+      .filter((line): line is string => Boolean(line));
+    if (action === 'fix') {
+      return [
+        `Use the game Skill reference references/game-original-remake.md (Audit-first triage Yellow path) to perform a surgical in-place compliance fix on game ${id}${revision ? ` at revision ${revision}` : ''}.`,
+        `Compliance audit scope: chinaStore=${chinaStore ? 'true' : 'false'}.`,
+        ...(reasons.length
+          ? [`Studio compliance audit flagged these specific rules: ${reasons.join(', ')}.`, ...guidanceLines]
+          : []),
+        `First call opendesign_verify(studio="game", projectId="${id}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) to inspect the exact failing rules, file paths, and details before editing.`,
+        'Edit ONLY the mounted game files required to resolve those failing findings. Do NOT rewrite core gameplay and do NOT replace the creator’s working art assets.',
+        `After editing, run opendesign_verify(studio="game", projectId="${id}", verifier="validate") AND re-run opendesign_verify(studio="game", projectId="${id}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) until passed is true with zero remaining reasons.`,
+        `Then call opendesign_project_write(action="set_status", studio="game", projectId="${id}", status="ready") and reply with the updated revision, passed status, and remaining reasons.`,
+      ].join('\n');
+    }
+    return [
+      `Use the game Skill reference references/game-original-remake.md for a Clean-Room Original Remake based on game ${id}${revision ? ` at revision ${revision}` : ''}.`,
+      `Compliance audit scope: chinaStore=${chinaStore ? 'true' : 'false'}.`,
+      ...(reasons.length
+        ? [`Studio compliance audit flagged these risks: ${reasons.join(', ')}.`, ...guidanceLines]
+        : []),
+      `NEVER overwrite or edit game ${id} in place: treat it as read-only reference, create a fresh detached clean project via opendesign_project_write(action="create", studio="game", requestId=..., title=..., prompt=...) copying zero template files, and preserve any intentional user theme/balance edits and original user-uploaded assets.`,
+      `Complete all 5 stages end-to-end in this run: author decoupled clean code and original art/audio in the new project's mounted directory, save assets/cover.png and call opendesign_studio_action(studio="game", projectId=newId, action="capture_cover") BEFORE finalizing provenance, call opendesign_verify(studio="game", projectId=newId, verifier="compliance", params={chinaStore:${chinaStore}}) to obtain server fileDigests (covering assets/cover.png) and write provenance.json, then re-run opendesign_verify(studio="game", projectId=newId, verifier="compliance", params={chinaStore:${chinaStore}}) until passed is true (zero skipped pillars), write that passing markdownReport to COMMERCIAL_AUDIT.md, run opendesign_verify(studio="game", projectId=newId, verifier="validate"), and set status to ready via opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready").`,
+      'State clearly that automated compliance checks are technical pre-submission aids rather than legal advice.',
+    ].join('\n');
+  }
   if (!game.shelfProjectId || !isHostedPackageTarget(target) || !(action === 'fix' || (target === 'crazygames' && (action === 'guide' || action === 'sdk')))) {
     throw invalidPublishSelection();
   }

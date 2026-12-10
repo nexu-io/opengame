@@ -3,18 +3,21 @@
 // (OPEND-6489).
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { GameError, gameProjectsFor } from '../game-projects.ts';
+import { forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
+import { GAME_RECEIPT_CONFLICT, type GameReceiptRecord, type GameStore, type StoredGameRecord } from '../src/contracts/game-store.ts';
+import { withProcessLock } from '../shared/process-lock.ts';
 import { designProjectsFor } from '../design-projects.ts';
 import { createCloudGameTools, type CloudGameToolCall, type CloudGameTools } from '../gateway/cloud/game-tools.ts';
 import { checkPilotDelivery } from '../gateway/cloud/pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from '../gateway/cloud/pilot/sessions.ts';
 import type { ChatProjectRecord, ChatProjectStores } from '../src/contracts/agent-chat-projects.ts';
 import { loadShelfSdk, setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { superAgentConversations } from '../gateway/super-agent.ts';
 import { cloudDataDir, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { WorkspaceStore } from '../workspace.ts';
@@ -298,6 +301,8 @@ describe('cloud game tools', () => {
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'a turn being stopped');
     await write({ session }, 'idle');
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn');
+    await write({ session, activeInput: { requestId: turnId, sessionId: 's-1', startedAt: Date.now() } }, 'failed');
+    assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn whose input stays recorded');
 
 
     // The session's game does not matter: the conversation's project table decides what the turn may touch.
@@ -469,6 +474,688 @@ describe('cloud game tools', () => {
     assert.equal(ready.status, 'ready');
   });
 
+  test('create allows at most one new game per turn across different requestIds, preserves same-requestId replay, and allows next turn / duplicate / design (OPEND-6677)', async () => {
+    const mounts: Array<{ chatId: string; turnId: string; projectId: string }> = [];
+    let createProjectCalls = 0;
+    const countedShelf = {
+      ...shelf.client,
+      async createProject(input: { requestId: string; files?: Array<{ path: string; body: Uint8Array | string }> }) {
+        createProjectCalls += 1;
+        return shelf.client.createProject(input as never);
+      },
+    } as unknown as ShelfClient;
+    const store = await storeFor(OWNER);
+    const games = gameProjectsFor(store.directory);
+    games.setShelfClient(countedShelf, dataDir);
+    try {
+      const creator = createCloudGameTools({
+        storeFor, shelf: countedShelf, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
+        mountProject: async (_owner, turn, project): Promise<PilotProjectMount> => {
+          mounts.push({ chatId: turn.chatId, turnId: turn.turnId, projectId: project.projectId });
+          return { name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true };
+        },
+      });
+      const chatId = 'chat-one-game-per-turn';
+      const turn1 = claims({ chatId, turnId: 'og-turn:one-per-turn:1' });
+      const firstCall = {
+        action: 'create' as const,
+        requestId: 'req-turn1-a',
+        fields: { prompt: 'Pop balloons for points', title: 'Balloon Pop' },
+      };
+      const first = await creator.createGame(turn1, firstCall);
+      assert.equal(first.alreadyExists, undefined);
+      assert.equal(first.note, undefined);
+      assert.equal(createProjectCalls, 1);
+
+      // Same turn, SAME requestId and same brief: exact idempotent replay (identical shape, no alreadyExists/note).
+      const replay = await creator.createGame(turn1, firstCall);
+      assert.deepEqual(replay, first);
+      assert.equal(replay.alreadyExists, undefined);
+      assert.equal(replay.note, undefined);
+      assert.equal(createProjectCalls, 1);
+
+      // Same turn, SAME requestId with DIFFERENT brief: preserves existing 409 conflict.
+      await assert.rejects(
+        creator.createGame(turn1, { ...firstCall, fields: { prompt: 'Different brief', title: 'Other' } }),
+        status(409),
+      );
+      assert.equal(createProjectCalls, 1);
+
+      // Same turn, DIFFERENT requestId and DIFFERENT brief: returns first game with alreadyExists + note.
+      const secondDiffBrief = await creator.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-turn1-b',
+        fields: { prompt: 'Dodge asteroids in space', title: 'Space Dodge' },
+      });
+      assert.equal(secondDiffBrief.projectId, first.projectId);
+      assert.equal(secondDiffBrief.title, first.title);
+      assert.equal(secondDiffBrief.status, first.status);
+      assert.deepEqual(secondDiffBrief.mount, first.mount);
+      assert.equal(secondDiffBrief.alreadyExists, true);
+      assert.match(secondDiffBrief.note ?? '', new RegExp(first.projectId));
+      assert.match(secondDiffBrief.note ?? '', new RegExp(first.mount.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.equal(createProjectCalls, 1);
+
+      // Same turn, DIFFERENT requestId with IDENTICAL brief: still detected as alreadyExists!
+      const secondSameBrief = await creator.createGame(turn1, {
+        ...firstCall,
+        requestId: 'req-turn1-c',
+      });
+      assert.equal(secondSameBrief.projectId, first.projectId);
+      assert.equal(secondSameBrief.alreadyExists, true);
+      assert.match(secondSameBrief.note ?? '', new RegExp(first.projectId));
+      assert.equal(createProjectCalls, 1);
+
+      // Live metadata updates (title/status) are reflected when returning the existing game of this turn.
+      await creator.callGameTool(turn1, gameCall(first.projectId, 'openmotion_game_update_meta', { title: 'Balloon Pop Deluxe' }, 'r1'));
+      await creator.callGameTool(turn1, gameCall(first.projectId, 'openmotion_game_set_status', { status: 'ready' }, 'r1'));
+      const afterMeta = await creator.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-turn1-d',
+        fields: { prompt: 'Another game', title: 'Ignored' },
+      });
+      assert.equal(afterMeta.projectId, first.projectId);
+      assert.equal(afterMeta.title, 'Balloon Pop Deluxe');
+      assert.equal(afterMeta.status, 'ready');
+      assert.equal(afterMeta.alreadyExists, true);
+      assert.equal(createProjectCalls, 1);
+
+      // duplicate is NOT blocked by a turn's create and still creates a distinct copy without alreadyExists.
+      const copy = await creator.createGame(turn1, {
+        action: 'duplicate',
+        requestId: 'req-turn1-dup',
+        sourceGameId: first.projectId,
+      });
+      assert.notEqual(copy.projectId, first.projectId);
+      assert.equal(copy.alreadyExists, undefined);
+      assert.equal(copy.note, undefined);
+      assert.equal(createProjectCalls, 2);
+
+      // Next turn (different turnId) CAN create a brand-new game, even if it reuses the earlier requestId string.
+      const turn2 = claims({ chatId, turnId: 'og-turn:one-per-turn:2' });
+      const nextTurn = await creator.createGame(turn2, {
+        action: 'create',
+        requestId: firstCall.requestId,
+        fields: { prompt: 'Build a racing game', title: 'Turbo Drift' },
+      });
+      assert.notEqual(nextTurn.projectId, first.projectId);
+      assert.equal(nextTurn.title, 'Turbo Drift');
+      assert.equal(nextTurn.alreadyExists, undefined);
+      assert.equal(nextTurn.note, undefined);
+      assert.equal(createProjectCalls, 3);
+
+      // Second create in turn 2 returns turn 2's game (not turn 1's).
+      const turn2Second = await creator.createGame(turn2, {
+        action: 'create',
+        requestId: 'req-turn2-b',
+        fields: { prompt: 'Something else', title: 'Extra' },
+      });
+      assert.equal(turn2Second.projectId, nextTurn.projectId);
+      assert.equal(turn2Second.title, 'Turbo Drift');
+      assert.equal(turn2Second.alreadyExists, true);
+      assert.equal(createProjectCalls, 3);
+
+      // duplicate first in a fresh turn does NOT block a subsequent create in that turn.
+      const turn3 = claims({ chatId, turnId: 'og-turn:one-per-turn:3' });
+      const copyFirst = await creator.createGame(turn3, {
+        action: 'duplicate',
+        requestId: 'req-turn3-dup',
+        sourceGameId: first.projectId,
+      });
+      assert.equal(copyFirst.alreadyExists, undefined);
+      const createdAfterDup = await creator.createGame(turn3, {
+        action: 'create',
+        requestId: 'req-turn3-create',
+        fields: { prompt: 'Puzzle blocks', title: 'Block Match' },
+      });
+      assert.notEqual(createdAfterDup.projectId, copyFirst.projectId);
+      assert.equal(createdAfterDup.alreadyExists, undefined);
+      assert.equal(createProjectCalls, 5);
+    } finally {
+      games.setShelfClient(shelf.client, dataDir);
+    }
+  });
+
+  test('a failed first create before completion does not lock out the turn (OPEND-6677)', async () => {
+    const { ShelfError } = loadShelfSdk();
+    let failNext = true;
+    let createProjectCalls = 0;
+    const shelfByRequestId = new Map<string, { projectId: string; revision: string; title?: string; filePaths: string[] }>();
+    const shelfCalls: Array<{ requestId: string; title?: string; filePaths: string[] }> = [];
+    const flakyShelf = {
+      ...shelf.client,
+      async createProject(input: { requestId: string; title?: string; files?: Array<{ path: string; body: Uint8Array | string }> }) {
+        createProjectCalls += 1;
+        const filePaths = (input.files ?? []).map(file => file.path).sort();
+        shelfCalls.push({ requestId: input.requestId, title: input.title, filePaths });
+        if (failNext) {
+          failNext = false;
+          throw new ShelfError('unavailable', 'Shelf temporarily unavailable', { status: 503 });
+        }
+        const existing = shelfByRequestId.get(input.requestId);
+        if (existing) return { projectId: existing.projectId, revision: existing.revision };
+        const created = await shelf.client.createProject(input as never);
+        shelfByRequestId.set(input.requestId, { ...created, title: input.title, filePaths });
+        return created;
+      },
+    } as unknown as ShelfClient;
+    const store = await storeFor(OWNER);
+    const games = gameProjectsFor(store.directory);
+    games.setShelfClient(flakyShelf, dataDir);
+    try {
+      const creator = createCloudGameTools({
+        storeFor, shelf: flakyShelf, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
+        mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> =>
+          ({ name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true }),
+      });
+      const chatId = 'chat-failed-first-create';
+      const turn = claims({ chatId, turnId: 'og-turn:fail-recover:1' });
+
+      // Attempt 1 fails inside Shelf before any game is committed, but its pending turn intent is persisted.
+      await assert.rejects(
+        creator.createGame(turn, { action: 'create', requestId: 'req-fail-1', fields: { prompt: 'First try', title: 'First Try' } }),
+        status(503),
+      );
+      assert.equal((await projects.forOwner(OWNER).list(chatId)).length, 0);
+      assert.equal(createProjectCalls, 1);
+
+      // Reusing Attempt 1's requestId with a different brief is rejected before touching Shelf.
+      await assert.rejects(
+        creator.createGame(turn, { action: 'create', requestId: 'req-fail-1', fields: { prompt: 'Mutated brief', title: 'Mutated' } }),
+        status(409),
+      );
+      assert.equal(createProjectCalls, 1);
+
+      // Attempt 2 with a NEW requestId and NEW brief takes over without locking out the turn, preserving Attempt 1's brief.
+      const recovered = await creator.createGame(turn, {
+        action: 'create',
+        requestId: 'req-recover-2',
+        fields: { prompt: 'Second try works', title: 'Recovered Game' },
+      });
+      assert.equal(recovered.title, 'First Try');
+      assert.equal(recovered.alreadyExists, true);
+      assert.match(recovered.note ?? '', new RegExp(recovered.projectId));
+      assert.equal(createProjectCalls, 2);
+      assert.equal((await projects.forOwner(OWNER).list(chatId)).length, 1);
+
+      // Repeating Attempt 1's requestId + brief replays the original shape cleanly; Attempt 2 keeps alreadyExists: true.
+      const replayedFirst = await creator.createGame(turn, {
+        action: 'create',
+        requestId: 'req-fail-1',
+        fields: { prompt: 'First try', title: 'First Try' },
+      });
+      assert.equal(replayedFirst.projectId, recovered.projectId);
+      assert.equal(replayedFirst.title, 'First Try');
+      assert.equal(replayedFirst.alreadyExists, undefined);
+      assert.equal(replayedFirst.note, undefined);
+      const replayedSecond = await creator.createGame(turn, {
+        action: 'create',
+        requestId: 'req-recover-2',
+        fields: { prompt: 'Second try works', title: 'Recovered Game' },
+      });
+      assert.deepEqual(replayedSecond, recovered);
+      assert.equal(createProjectCalls, 2);
+
+      // Retrying a pre-Shelf 503 with the SAME requestId succeeds directly without alreadyExists.
+      const turnSameReq = claims({ chatId, turnId: 'og-turn:fail-recover:same-req' });
+      failNext = true;
+      await assert.rejects(
+        creator.createGame(turnSameReq, { action: 'create', requestId: 'req-same-1', fields: { prompt: 'Retry same', title: 'Retry Same' } }),
+        status(503),
+      );
+      const retriedSame = await creator.createGame(turnSameReq, {
+        action: 'create',
+        requestId: 'req-same-1',
+        fields: { prompt: 'Retry same', title: 'Retry Same' },
+      });
+      assert.equal(retriedSame.title, 'Retry Same');
+      assert.equal(retriedSame.alreadyExists, undefined);
+      assert.equal(retriedSame.note, undefined);
+
+      // Validation errors fail before installing a pending intent so the next call creates its own brief cleanly.
+      const turnInvalid = claims({ chatId, turnId: 'og-turn:fail-recover:invalid' });
+      await assert.rejects(
+        creator.createGame(turnInvalid, { action: 'create', requestId: 'req-bad-1', fields: { prompt: '   ' } }),
+        status(400),
+      );
+      const afterInvalid = await creator.createGame(turnInvalid, {
+        action: 'create',
+        requestId: 'req-valid-2',
+        fields: { prompt: 'Valid brief after validation error', title: 'Valid Game' },
+      });
+      assert.equal(afterInvalid.title, 'Valid Game');
+      assert.equal(afterInvalid.alreadyExists, undefined);
+    } finally {
+      games.setShelfClient(shelf.client, dataDir);
+    }
+  });
+
+  test('post-Shelf-create completion failure preserves the first attempt brief and Shelf files on takeover (OPEND-6677)', async () => {
+    const dedicatedDir = await mkdtemp(path.join(tmpdir(), 'cloud-game-shelf-takeover-'));
+    const ownerDir = cloudDataDir(dedicatedDir, OWNER);
+    await mkdir(ownerDir, { recursive: true });
+    const shelfByRequestId = new Map<string, { projectId: string; revision: string; title?: string; filePaths: string[] }>();
+    const shelfCalls: Array<{ requestId: string; title?: string; filePaths: string[] }> = [];
+    const idempotentShelf = {
+      ...shelf.client,
+      async createProject(input: { requestId: string; title?: string; files?: Array<{ path: string; body: Uint8Array | string }> }) {
+        const filePaths = (input.files ?? []).map(file => file.path).sort();
+        shelfCalls.push({ requestId: input.requestId, title: input.title, filePaths });
+        const existing = shelfByRequestId.get(input.requestId);
+        if (existing) return { projectId: existing.projectId, revision: existing.revision };
+        const created = await shelf.client.createProject(input as never);
+        shelfByRequestId.set(input.requestId, { ...created, title: input.title, filePaths });
+        return created;
+      },
+    } as unknown as ShelfClient;
+
+    const storedGames = new Map<string, StoredGameRecord>();
+    const storedReceipts = new Map<string, { intent: GameReceiptRecord; completion?: GameReceiptRecord }>();
+    let failCompleteOnce = true;
+    const backingStore: GameStore = {
+      read: async id => {
+        const found = storedGames.get(id);
+        return found ? structuredClone(found) : null;
+      },
+      ids: async () => [...storedGames.keys()].sort(),
+      save: async game => {
+        if (!storedGames.has(game.id)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        storedGames.set(game.id, structuredClone(game));
+      },
+      remove: async id => { storedGames.delete(id); },
+      readIntent: async key => {
+        const intent = storedReceipts.get(key)?.intent;
+        return intent ? structuredClone(intent) : undefined;
+      },
+      installIntent: async (key, intent) => {
+        const existing = storedReceipts.get(key)?.intent;
+        if (!existing) {
+          storedReceipts.set(key, { intent: structuredClone(intent) });
+          return structuredClone(intent);
+        }
+        if (existing.fingerprint !== intent.fingerprint) {
+          throw Object.assign(new Error('requestId was already used for a different game'), { code: GAME_RECEIPT_CONFLICT });
+        }
+        return structuredClone(existing);
+      },
+      readCompletion: async key => {
+        const completion = storedReceipts.get(key)?.completion;
+        return completion ? structuredClone(completion) : undefined;
+      },
+      complete: async (key, completion, game) => {
+        if (failCompleteOnce) {
+          failCompleteOnce = false;
+          throw new Error('Simulated DB commit failure after Shelf createProject');
+        }
+        const entry = storedReceipts.get(key);
+        if (!entry) throw new Error(`Missing receipt ${key}`);
+        if (entry.completion) return structuredClone(entry.completion);
+        entry.completion = structuredClone(completion);
+        if (!storedGames.has(game.id)) storedGames.set(game.id, structuredClone(game));
+        return structuredClone(completion);
+      },
+      settle: async (_key, completion) => {
+        const found = storedGames.get(completion.gameId);
+        return found ? structuredClone(found) : null;
+      },
+      place: async game => { storedGames.set(game.id, structuredClone(game)); },
+      withDeliveryLock: (_gameId, work) => work(),
+    };
+
+    const ws = new WorkspaceStore(ownerDir);
+    const games = gameProjectsFor(ws.directory);
+    games.setShelfClient(idempotentShelf, dedicatedDir);
+    games.setGameStore(backingStore);
+    try {
+      const localProjects = memoryChatProjects();
+      const creator = createCloudGameTools({
+        storeFor: async () => ws,
+        shelf: idempotentShelf,
+        projects: localProjects,
+        revisionWaitMs: WAIT_MS,
+        tmpDir: snapshotDir,
+        mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> =>
+          ({ name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true }),
+      });
+      const turn = claims({ chatId: 'chat-post-shelf-fail', turnId: 'og-turn:post-shelf-fail:1' });
+
+      // Attempt 1 (3D landscape brief -> includes vendor/ files) creates its Shelf project, then fails before games.complete commits.
+      await assert.rejects(
+        creator.createGame(turn, {
+          action: 'create',
+          requestId: 'req-3d-first',
+          fields: {
+            prompt: 'Build a 3D crystal arena defense game',
+            title: 'Crystal 3D Arena',
+            style: '3d',
+            orientation: 'landscape',
+          },
+        }),
+        /Simulated DB commit failure after Shelf createProject/,
+      );
+      assert.equal(shelfCalls.length, 1);
+      assert.equal(shelfByRequestId.size, 1);
+      const firstShelfCall = shelfCalls[0]!;
+      assert.ok(firstShelfCall.filePaths.some(file => file.startsWith('vendor/')), '3D brief includes vendor starter files');
+      assert.equal(storedGames.size, 0);
+
+      // Attempt 2 arrives with a different requestId and a different 2D portrait brief.
+      const takeover = await creator.createGame(turn, {
+        action: 'create',
+        requestId: 'req-2d-second',
+        fields: {
+          prompt: 'Build a 2D pixel endless runner',
+          title: 'Pixel 2D Runner',
+          style: 'pixel',
+          orientation: 'portrait',
+        },
+      });
+
+      // Only one Shelf project exists, and Attempt 2 sent the exact same requestId, title, and starter files as Attempt 1.
+      assert.equal(shelfByRequestId.size, 1);
+      assert.equal(shelfCalls.length, 2);
+      assert.deepEqual(shelfCalls[1], firstShelfCall);
+      assert.equal(takeover.title, 'Crystal 3D Arena');
+      assert.equal(takeover.alreadyExists, true);
+      assert.match(takeover.note ?? '', new RegExp(takeover.projectId));
+
+      // Stored game metadata agrees with the Shelf project's starter files (3D landscape Crystal 3D Arena).
+      const storedCard = await games.get(takeover.projectId);
+      assert.equal(storedCard.title, 'Crystal 3D Arena');
+      assert.equal(storedCard.description, 'Build a 3D crystal arena defense game');
+      assert.equal(storedCard.style, '3d');
+      assert.equal(storedCard.orientation, 'landscape');
+      assert.equal(storedCard.shelfProjectId, shelfByRequestId.get(firstShelfCall.requestId)!.projectId);
+
+      // Attempt 1's original requestId replays cleanly without alreadyExists; Attempt 1 with a different brief still gets 409.
+      const replayFirst = await creator.createGame(turn, {
+        action: 'create',
+        requestId: 'req-3d-first',
+        fields: {
+          prompt: 'Build a 3D crystal arena defense game',
+          title: 'Crystal 3D Arena',
+          style: '3d',
+          orientation: 'landscape',
+        },
+      });
+      assert.equal(replayFirst.projectId, takeover.projectId);
+      assert.equal(replayFirst.alreadyExists, undefined);
+      assert.equal(replayFirst.note, undefined);
+      await assert.rejects(
+        creator.createGame(turn, {
+          action: 'create',
+          requestId: 'req-3d-first',
+          fields: { prompt: 'Different brief', title: 'Different' },
+        }),
+        status(409),
+      );
+    } finally {
+      forgetGameProjects(ownerDir);
+      await rm(dedicatedDir, { recursive: true, force: true });
+    }
+  });
+
+  test('two independent replicas racing concurrently on the same turn create only one game and bound wait time (OPEND-6677)', async () => {
+    const sharedDir = await mkdtemp(path.join(tmpdir(), 'cloud-game-replicas-'));
+    const replicaADir = path.join(sharedDir, 'replica-a');
+    const replicaBDir = path.join(sharedDir, 'replica-b');
+    await Promise.all([mkdir(replicaADir, { recursive: true }), mkdir(replicaBDir, { recursive: true })]);
+    const ownerDirA = cloudDataDir(replicaADir, OWNER);
+    const ownerDirB = cloudDataDir(replicaBDir, OWNER);
+    const sharedProjects = memoryChatProjects();
+
+    // Shared backing store matching `createPgGameStores` (atomic receipts + advisory lock across independent replicas).
+    const storedGames = new Map<string, StoredGameRecord>();
+    const storedReceipts = new Map<string, { intent: GameReceiptRecord; completion?: GameReceiptRecord }>();
+    const makeSharedGameStore = (): GameStore => ({
+      read: async id => {
+        const found = storedGames.get(id);
+        return found ? structuredClone(found) : null;
+      },
+      ids: async () => [...storedGames.keys()].sort(),
+      save: async game => {
+        if (!storedGames.has(game.id)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        storedGames.set(game.id, structuredClone(game));
+      },
+      remove: async id => { storedGames.delete(id); },
+      readIntent: async key => {
+        const intent = storedReceipts.get(key)?.intent;
+        return intent ? structuredClone(intent) : undefined;
+      },
+      installIntent: async (key, intent) => {
+        const existing = storedReceipts.get(key)?.intent;
+        if (!existing) {
+          storedReceipts.set(key, { intent: structuredClone(intent) });
+          return structuredClone(intent);
+        }
+        if (existing.fingerprint !== intent.fingerprint) {
+          throw Object.assign(new Error('requestId was already used for a different game'), { code: GAME_RECEIPT_CONFLICT });
+        }
+        return structuredClone(existing);
+      },
+      readCompletion: async key => {
+        const completion = storedReceipts.get(key)?.completion;
+        return completion ? structuredClone(completion) : undefined;
+      },
+      complete: async (key, completion, game) => {
+        const entry = storedReceipts.get(key);
+        if (!entry) throw new Error(`Missing receipt ${key}`);
+        if (entry.completion) return structuredClone(entry.completion);
+        entry.completion = structuredClone(completion);
+        if (!storedGames.has(game.id)) storedGames.set(game.id, structuredClone(game));
+        return structuredClone(completion);
+      },
+      settle: async (_key, completion) => {
+        const found = storedGames.get(completion.gameId);
+        return found ? structuredClone(found) : null;
+      },
+      place: async game => { storedGames.set(game.id, structuredClone(game)); },
+      withDeliveryLock: (id, work) => withProcessLock(path.join(sharedDir, `.delivery-${id}.lock`), work),
+    });
+
+    let createProjectCalls = 0;
+    let enteredShelf!: () => void;
+    let releaseShelf!: () => void;
+    let gateActive = false;
+    const armGate = () => {
+      gateActive = true;
+      const entered = new Promise<void>(resolve => { enteredShelf = resolve; });
+      const released = new Promise<void>(resolve => { releaseShelf = resolve; });
+      return { entered, released };
+    };
+    let gate = armGate();
+    const gatedShelf = {
+      ...shelf.client,
+      async createProject(input: { requestId: string; files?: Array<{ path: string; body: Uint8Array | string }> }) {
+        createProjectCalls += 1;
+        if (gateActive) {
+          gateActive = false;
+          enteredShelf();
+          await gate.released;
+        }
+        return shelf.client.createProject(input as never);
+      },
+    } as unknown as ShelfClient;
+
+    const makeReplica = (rootDir: string, turnCreateWaitMs: number) => {
+      const cache = new Map<string, WorkspaceStore>();
+      return createCloudGameTools({
+        storeFor: async owner => {
+          const key = `${owner.workspaceId}/${owner.userId}`;
+          let store = cache.get(key);
+          if (!store) {
+            store = new WorkspaceStore(cloudDataDir(rootDir, owner));
+            await mkdir(store.directory, { recursive: true });
+            const games = gameProjectsFor(store.directory);
+            games.setShelfClient(gatedShelf, rootDir);
+            games.setGameStore(makeSharedGameStore());
+            cache.set(key, store);
+          }
+          return store;
+        },
+        shelf: gatedShelf,
+        projects: sharedProjects,
+        revisionWaitMs: WAIT_MS,
+        turnCreateWaitMs,
+        tmpDir: snapshotDir,
+        mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> =>
+          ({ name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true }),
+      });
+    };
+
+    try {
+      const replicaA = makeReplica(replicaADir, 5_000);
+      const replicaB = makeReplica(replicaBDir, 5_000);
+      const chatId = 'chat-two-replicas';
+      const turn1 = claims({ chatId, turnId: 'og-turn:replicas:1' });
+
+      // Start Replica A first and pause it inside Shelf, then race Replica B with a different requestId and brief.
+      const pendingA = replicaA.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-rep-a',
+        fields: { prompt: 'Replica A game', title: 'Replica A Game' },
+      });
+      await gate.entered;
+      const pendingB = replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-rep-b',
+        fields: { prompt: 'Replica B game', title: 'Replica B Game' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      releaseShelf();
+      const [resA, resB] = await Promise.all([pendingA, pendingB]);
+      assert.equal(createProjectCalls, 1, 'only one Shelf project is created across concurrent replicas');
+      assert.equal(resA.projectId, resB.projectId);
+      assert.equal(resA.title, 'Replica A Game');
+      assert.equal(resB.title, 'Replica A Game');
+      assert.equal(resA.alreadyExists, undefined);
+      assert.equal(resB.alreadyExists, true);
+      assert.match(resB.note ?? '', new RegExp(resA.projectId));
+
+      // Cross-replica check: Replica B distinguishes same requestId replay vs different requestId with identical brief.
+      const replayOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-rep-a',
+        fields: { prompt: 'Replica A game', title: 'Replica A Game' },
+      });
+      assert.deepEqual(replayOnB, resA);
+      const sameBriefDiffReqOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'req-rep-c',
+        fields: { prompt: 'Replica A game', title: 'Replica A Game' },
+      });
+      assert.equal(sameBriefDiffReqOnB.projectId, resA.projectId);
+      assert.equal(sameBriefDiffReqOnB.alreadyExists, true);
+      assert.equal(createProjectCalls, 1);
+
+      // Bounded wait timeout: Replica B times out with retryable 503 instead of hanging or creating a second game.
+      const shortWaitReplicaB = makeReplica(replicaBDir, 80);
+      gate = armGate();
+      const turn2 = claims({ chatId, turnId: 'og-turn:replicas:2' });
+      const slowA = replicaA.createGame(turn2, {
+        action: 'create',
+        requestId: 'req-slow-a',
+        fields: { prompt: 'Slow create', title: 'Slow Game' },
+      });
+      await gate.entered;
+      const started = Date.now();
+      await assert.rejects(
+        shortWaitReplicaB.createGame(turn2, {
+          action: 'create',
+          requestId: 'req-waiter-b',
+          fields: { prompt: 'Waiter create', title: 'Waiter Game' },
+        }),
+        status(503, 'game_creation_in_progress'),
+      );
+      assert.ok(Date.now() - started < 2_000, 'bounded wait returns promptly instead of waiting indefinitely');
+      assert.equal(createProjectCalls, 2, 'timed-out waiter never starts a second Shelf create');
+      releaseShelf();
+      const finishedA = await slowA;
+      assert.equal(finishedA.title, 'Slow Game');
+      // Let any background lock attempt from the timed-out waiter settle and verify it performs zero writes.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.equal(createProjectCalls, 2);
+      const retryAfterA = await shortWaitReplicaB.createGame(turn2, {
+        action: 'create',
+        requestId: 'req-waiter-b',
+        fields: { prompt: 'Waiter create', title: 'Waiter Game' },
+      });
+      assert.equal(retryAfterA.projectId, finishedA.projectId);
+      assert.equal(retryAfterA.alreadyExists, true);
+      assert.equal(createProjectCalls, 2);
+    } finally {
+      forgetGameProjects(ownerDirA);
+      forgetGameProjects(ownerDirB);
+      await rm(sharedDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  test('MCP opendesign_project_write(studio="game", action="create") returns existing turn game with alreadyExists + note (OPEND-6677)', async () => {
+    const store = await storeFor(OWNER);
+    const chat = await superAgentConversations(store).create({ title: 'MCP turn guard' });
+    const file = await superAgentConversations(store).file(chat.id);
+    const turnId = `og-turn:${chat.id}:1`;
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify({
+      ...saved,
+      state: 'running',
+      remote: {
+        session: { seq: 1, instructionsVersion: 1 },
+        activeInput: { requestId: turnId, sessionId: 'p-mcp', startedAt: Date.now() },
+      },
+    }));
+    const mcpTools = createCloudGameTools({
+      storeFor, shelf: shelf.client, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
+      mountProject: async (_owner, _turn, project): Promise<PilotProjectMount> =>
+        ({ name: project.projectId, shelfProjectId: project.shelfProjectId!, path: `/workspace/projects/${project.projectId}/`, access: 'rw', writable: true }),
+    });
+    const authStore = new InMemoryAuthStore();
+    authStore.seedWorkspace(OWNER);
+    const secret = 'm'.repeat(32);
+    const config = parseConfig({
+      NODE_ENV: 'test', WORKER_ROLE: 'api', APP_PUBLIC_ORIGIN: 'https://game.example.test',
+      AUTH_MODE: 'oidc', OIDC_ISSUER: 'https://idp.example.test', OIDC_CLIENT_ID: 'game',
+      SESSION_SECRET: secret, MODEL_GATEWAY_MODE: 'mock', DATABASE_URL: 'postgres://localhost/test',
+      REDIS_URL: 'redis://localhost',
+    });
+    const { accessToken } = await issuePilotTurnTokens(authStore, secret, claims({ chatId: chat.id, turnId }));
+    const app = createMcpHttpRoutes({
+      config,
+      dispatcher: new McpToolDispatcher(config, { pilotGames: mcpTools }),
+      sessionStore: new InMemoryMcpSessionStore(),
+      auth: { config, store: authStore, isPilotTurnActive: mcpTools.isPilotTurnActive },
+    });
+    const invokeCreate = async (args: Record<string, unknown>) => {
+      const response = await app.request('https://game.example.test/mcp', {
+        method: 'POST',
+        headers: {
+          Host: 'game.example.test', 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'opendesign_project_write', arguments: { studio: 'game', action: 'create', ...args } },
+        }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).result;
+    };
+
+    const firstRes = await invokeCreate({ requestId: 'mcp-req-1', prompt: 'Arcade shooter', title: 'Star Blaster' });
+    assert.notEqual(firstRes.isError, true, JSON.stringify(firstRes));
+    assert.equal(firstRes.structuredContent.alreadyExists, undefined);
+    assert.equal(firstRes.structuredContent.note, undefined);
+
+    const secondRes = await invokeCreate({ requestId: 'mcp-req-2', prompt: 'Different arcade game', title: 'Laser Run' });
+    assert.notEqual(secondRes.isError, true, JSON.stringify(secondRes));
+    assert.equal(secondRes.structuredContent.projectId, firstRes.structuredContent.projectId);
+    assert.equal(secondRes.structuredContent.title, 'Star Blaster');
+    assert.deepEqual(secondRes.structuredContent.mount, firstRes.structuredContent.mount);
+    assert.equal(secondRes.structuredContent.alreadyExists, true);
+    assert.match(String(secondRes.structuredContent.note ?? ''), new RegExp(firstRes.structuredContent.projectId));
+    assert.equal(JSON.parse(secondRes.content[0].text).alreadyExists, true);
+  });
+
   test('duplicate copies a game the conversation has mounted, even read-only, into a writable game', async () => {
     const creator = createCloudGameTools({
       storeFor, shelf: shelf.client, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
@@ -519,6 +1206,10 @@ describe('cloud game tools', () => {
         [['design', created.projectId, `shelf-${created.projectId}`, 'rw']]);
       assert.deepEqual(mounts.slice(-2).map(mount => mount.projectId), [created.projectId, created.projectId]);
 
+      // Another design create in the SAME turn with a different requestId is NOT capped by the game turn guard.
+      const secondInTurn = await creator.createDesign(claims({ chatId }), { requestId: 'req-deck-2', title: 'Second deck', templateId: 'dashboard' });
+      assert.notEqual(secondInTurn.projectId, created.projectId);
+
       // The same request ID in another conversation makes another project.
       const elsewhere = await creator.createDesign(claims({ chatId: 'another-chat' }), create);
       assert.notEqual(elsewhere.projectId, created.projectId);
@@ -557,10 +1248,14 @@ describe('cloud game tools', () => {
 
     const saved = shelf.commit(projectId, { 'index.html': playableHtml, 'main.js': playableMain, 'assets/cover.png': pngHeader(1280, 720) });
     const commits = shelf.commits();
+    const coverUrlBefore = (await games.get(gameId)).cover;
+    await new Promise(resolve => setTimeout(resolve, 5));
     const captured = await kernelCall('opendesign_studio_action', { action: 'capture_cover' }, saved);
     assert.equal(captured.cover, 'assets/cover.png');
     assert.equal(captured.revision, saved);
-    assert.equal(captured.game.cover, (await games.get(gameId)).playUrl.replace(/index\.html$/, '') + 'assets/cover.png');
+    const current = await games.get(gameId);
+    assert.equal(captured.game.cover, current.playUrl.replace(/index\.html$/, '') + `assets/cover.png?updatedAt=${encodeURIComponent(current.updatedAt)}`);
+    assert.notEqual(current.cover, coverUrlBefore, 'a captured cover gets a new URL so edge caches cannot serve the old image');
     assert.equal(await coverOf(), 'assets/cover.png');
     const served = await games.staticFile(gameId, 'assets/cover.png');
     assert.equal(served.mime, 'image/png');
@@ -760,4 +1455,376 @@ describe('cloud game tools', () => {
     assert.equal(await checkPilotDelivery({ gameId, games, shelf: casShelf, revision: 'cas-4' }), 'delivered');
     assert.equal((await games.get(gameId)).selfTestVerification?.outcome, 'unverified_missing');
   });
+
+  test('listGames, getGameVersions, getDesign, and indexGameAssets honor conversation mount isolation and real Shelf indexing', async () => {
+    const isolatedChatId = '00000000-0000-4000-8000-0000000000c9';
+    const isolatedClaims = () => ({ ...claims(), chatId: isolatedChatId });
+    const store = await storeFor(OWNER);
+    const games = gameProjectsFor(store.directory);
+    const { game } = await games.create({ prompt: 'Arcade Runner', multiplayer: false });
+    const shelfProjectId = (await games.getShelfBinding(game.id))!;
+    const heroPng = pngHeader(64, 64);
+    const rev = shelf.commit(shelfProjectId, {
+      'index.html': '<!doctype html><html><body></body></html>',
+      'assets/hero.png': heroPng,
+    });
+    await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'game', projectId: game.id, shelfProjectId, access: 'rw' });
+
+    const indexedPayloads: LibraryIndexInput[] = [];
+    setLibraryAccess(store.directory, {
+      index: async input => {
+        indexedPayloads.push(input);
+        return { queued: input.files.length };
+      },
+      versionFile: async () => null,
+    });
+    try {
+      const listed = await tools.listGames(isolatedClaims());
+      assert.equal(listed.studio, 'game');
+      assert.equal(listed.total, 1);
+      assert.equal((listed.games as Array<{ projectId: string }>)[0].projectId, game.id);
+
+      const versions = await tools.getGameVersions(isolatedClaims(), { gameId: game.id, revisions: { single: rev } });
+      assert.deepEqual(versions, {
+        studio: 'game',
+        projectId: game.id,
+        versioningSupported: false,
+        currentRevision: rev,
+        versions: [{ versionId: rev, revision: rev, current: true }],
+      });
+
+      const indexed = await tools.indexGameAssets(isolatedClaims(), {
+        gameId: game.id,
+        paths: ['assets/hero.png'],
+        revisions: { single: rev },
+      });
+      assert.deepEqual(indexed, {
+        studio: 'game',
+        projectId: game.id,
+        revision: rev,
+        indexedPaths: ['assets/hero.png'],
+        queued: 1,
+      });
+      assert.equal(indexedPayloads.length, 1);
+      assert.equal(indexedPayloads[0].projectId, shelfProjectId);
+      assert.equal(indexedPayloads[0].revision, rev);
+      assert.deepEqual(indexedPayloads[0].files.map(f => f.path), ['assets/hero.png']);
+
+      // Unmounted game and missing asset path fail cleanly
+      await assert.rejects(
+        tools.getGameVersions(isolatedClaims(), { gameId: 'unmounted-game', revisions: { single: rev } }),
+        (error: Error & { status?: number }) => error.status === 403,
+      );
+      await assert.rejects(
+        tools.indexGameAssets(isolatedClaims(), { gameId: game.id, paths: ['assets/missing.png'], revisions: { single: rev } }),
+        (error: Error & { status?: number }) => error.status === 404,
+      );
+
+      // Mounted design project lookup succeeds; unmounted design project returns 403
+      const design = await designProjectsFor(store.directory).create({
+        title: 'Slide Deck',
+        scenario: 'deck',
+        requestId: 'req-design-get-test',
+      });
+      const designShelfId = (await designProjectsFor(store.directory).shelfProject(design.id))!;
+      await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'design', projectId: design.id, shelfProjectId: designShelfId, access: 'rw' });
+      const readDesign = await tools.getDesign(isolatedClaims(), design.id);
+      assert.equal(readDesign.studio, 'design');
+      assert.equal(readDesign.projectId, design.id);
+      assert.equal(readDesign.title, 'Slide Deck');
+      await assert.rejects(
+        tools.getDesign(isolatedClaims(), 'unmounted-design'),
+        (error: Error & { status?: number }) => error.status === 403,
+      );
+    } finally {
+      setLibraryAccess(store.directory, undefined);
+    }
+  });
 });
+
+test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, failed first rolls back, receipt never expires (OPEND-6677)',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../src/db/client.ts');
+    const { runMigrations } = await import('../src/db/migrate.ts');
+    const { createPgChatProjectStores } = await import('../src/services/agent-chat-projects.ts');
+    const { createPgGameStores } = await import('../src/services/game-stores.ts');
+    const { ShelfError } = loadShelfSdk();
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handleA = createDbHandle({ connectionString });
+    const handleB = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    const chatId = `chat-pg-g1-${randomUUID()}`;
+    const rootDir = await mkdtemp(path.join(tmpdir(), 'pg-game-turn-guard-'));
+    const replicaADir = path.join(rootDir, 'replica-a');
+    const replicaBDir = path.join(rootDir, 'replica-b');
+    const ownerDirA = cloudDataDir(replicaADir, owner);
+    const ownerDirB = cloudDataDir(replicaBDir, owner);
+    await Promise.all([mkdir(ownerDirA, { recursive: true }), mkdir(ownerDirB, { recursive: true })]);
+    setGameShelfForTesting(null);
+
+    try {
+      await handleA.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handleA.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      await handleA.pool.query(
+        'INSERT INTO agent_chats(workspace_id,user_id,chat_id,version,data) VALUES($1,$2,$3,1,$4::jsonb)',
+        [owner.workspaceId, owner.userId, chatId, JSON.stringify({ id: chatId, title: 'G1 PG', state: 'running', artifacts: [], createdAt: 1, updatedAt: 1 })],
+      );
+
+      let shelfCreates = 0;
+      let failNextShelf = false;
+      let failCompleteOnReplicaA = false;
+      let gateActive = false;
+      let enteredShelf!: () => void;
+      let releaseShelf!: () => void;
+      const armGate = () => {
+        gateActive = true;
+        const entered = new Promise<void>(resolve => { enteredShelf = resolve; });
+        const released = new Promise<void>(resolve => { releaseShelf = resolve; });
+        return { entered, released };
+      };
+      let gate = armGate();
+      const shelfByRequestId = new Map<string, { projectId: string; revision: string; title?: string; filePaths: string[] }>();
+      const shelfCallLog: Array<{ requestId: string; title?: string; filePaths: string[] }> = [];
+      const shelf = {
+        async createProject(input: { requestId: string; title?: string; files?: Array<{ path: string; body: Uint8Array | string }> }) {
+          shelfCreates += 1;
+          const filePaths = (input.files ?? []).map(file => file.path).sort();
+          shelfCallLog.push({ requestId: input.requestId, title: input.title, filePaths });
+          if (failNextShelf) {
+            failNextShelf = false;
+            throw new ShelfError('unavailable', 'Shelf down', { status: 503 });
+          }
+          if (gateActive) {
+            gateActive = false;
+            enteredShelf();
+            await gate.released;
+          }
+          const existing = shelfByRequestId.get(input.requestId);
+          if (existing) return { projectId: existing.projectId, revision: existing.revision };
+          const created = { projectId: `shelf-${shelfByRequestId.size + 1}`, revision: 'r1' };
+          shelfByRequestId.set(input.requestId, { ...created, title: input.title, filePaths });
+          return created;
+        },
+      } as unknown as ShelfClient;
+
+      const makeReplica = (db: typeof handleA.db, dataDir: string, turnCreateWaitMs: number, isReplicaA = false) => {
+        const gameStores = createPgGameStores(db);
+        const chatProjects = createPgChatProjectStores(db);
+        let store: WorkspaceStore | undefined;
+        return createCloudGameTools({
+          storeFor: async () => {
+            if (!store) {
+              store = new WorkspaceStore(cloudDataDir(dataDir, owner));
+              const games = gameProjectsFor(store.directory);
+              games.setShelfClient(shelf, dataDir);
+              const pgStore = gameStores.forOwner(owner);
+              games.setGameStore(isReplicaA
+                ? {
+                    ...pgStore,
+                    async complete(key, completion, game, stage) {
+                      if (failCompleteOnReplicaA) {
+                        failCompleteOnReplicaA = false;
+                        throw new Error('Simulated PG commit failure after Shelf createProject');
+                      }
+                      return pgStore.complete(key, completion, game, stage);
+                    },
+                  }
+                : pgStore);
+            }
+            return store;
+          },
+          shelf,
+          projects: chatProjects,
+          turnCreateWaitMs,
+          mountProject: async (_owner, _claims, project) => ({
+            name: project.projectId,
+            shelfProjectId: project.shelfProjectId!,
+            path: `/workspace/projects/${project.projectId}/`,
+            access: 'rw',
+            writable: true,
+          }),
+        });
+      };
+
+      const replicaA = makeReplica(handleA.db, replicaADir, 5_000, true);
+      const replicaB = makeReplica(handleB.db, replicaBDir, 5_000);
+
+      const turn1 = { ...owner, chatId, turnId: `og-turn:${chatId}:1` };
+      const pendingA = replicaA.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-a',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      await gate.entered;
+      const pendingB = replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-b',
+        fields: { prompt: 'Second PG game', title: 'Second PG Game' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      releaseShelf();
+      const [resA, resB] = await Promise.all([pendingA, pendingB]);
+      assert.equal(shelfCreates, 1);
+      assert.equal(shelfByRequestId.size, 1);
+      assert.equal(resA.projectId, resB.projectId);
+      assert.equal(resA.title, 'First PG Game');
+      assert.equal(resB.title, 'First PG Game');
+      assert.equal(resA.alreadyExists, undefined);
+      assert.equal(resB.alreadyExists, true);
+      assert.match(resB.note ?? '', new RegExp(resA.projectId));
+
+      const gameRows = (await handleA.pool.query(
+        'SELECT game_id FROM games WHERE workspace_id = $1 AND user_id = $2',
+        [owner.workspaceId, owner.userId],
+      )).rows;
+      assert.equal(gameRows.length, 1);
+      const chatProjectRows = (await handleA.pool.query(
+        'SELECT project_id FROM agent_chat_projects WHERE workspace_id = $1 AND user_id = $2 AND chat_id = $3',
+        [owner.workspaceId, owner.userId, chatId],
+      )).rows;
+      assert.equal(chatProjectRows.length, 1);
+      const receiptRows = (await handleA.pool.query(
+        `SELECT state, expires_at = 'infinity'::timestamptz AS forever FROM idempotency_receipts WHERE workspace_id = $1 AND scope = $2`,
+        [owner.workspaceId, `og-game:${owner.userId}`],
+      )).rows;
+      assert.deepEqual(receiptRows, [{ state: 'completed', forever: true }]);
+
+      const replayOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-a',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      assert.deepEqual(replayOnB, resA);
+      const sameBriefDiffReqOnB = await replicaB.createGame(turn1, {
+        action: 'create',
+        requestId: 'pg-req-c',
+        fields: { prompt: 'First PG game', title: 'First PG Game' },
+      });
+      assert.equal(sameBriefDiffReqOnB.projectId, resA.projectId);
+      assert.equal(sameBriefDiffReqOnB.alreadyExists, true);
+      assert.equal(shelfCreates, 1);
+
+      // Turn 2: Attempt 1 fails on Shelf 503; durable pending intent survives, and Replica B takes over with Attempt 1's brief.
+      const turn2 = { ...owner, chatId, turnId: `og-turn:${chatId}:2` };
+      failNextShelf = true;
+      await assert.rejects(
+        replicaA.createGame(turn2, {
+          action: 'create',
+          requestId: 'pg-fail-1',
+          fields: { prompt: 'Failing first attempt', title: 'Failing Attempt' },
+        }),
+        status(503),
+      );
+      const afterFailStates = (await handleA.pool.query(
+        `SELECT state FROM idempotency_receipts WHERE workspace_id = $1 AND scope = $2 ORDER BY state`,
+        [owner.workspaceId, `og-game:${owner.userId}`],
+      )).rows.map(row => row.state);
+      assert.deepEqual(afterFailStates, ['completed', 'pending']);
+      const recovered = await replicaB.createGame(turn2, {
+        action: 'create',
+        requestId: 'pg-recover-2',
+        fields: { prompt: 'Recovered PG game', title: 'Recovered PG Game' },
+      });
+      assert.notEqual(recovered.projectId, resA.projectId);
+      assert.equal(recovered.title, 'Failing Attempt');
+      assert.equal(recovered.alreadyExists, true);
+      assert.equal(shelfCreates, 3);
+      assert.equal(shelfByRequestId.size, 2);
+
+      // Turn 3: Attempt 1 creates its 3D Shelf project, then fails before games.complete commits (PG rolls back transaction).
+      // Replica B takes over with a different requestId and 2D brief: Shelf gets the exact same payload and PG metadata matches.
+      const turn3 = { ...owner, chatId, turnId: `og-turn:${chatId}:3` };
+      const callsBeforeTurn3 = shelfCallLog.length;
+      failCompleteOnReplicaA = true;
+      await assert.rejects(
+        replicaA.createGame(turn3, {
+          action: 'create',
+          requestId: 'pg-post-shelf-1',
+          fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+        }),
+        /Simulated PG commit failure after Shelf createProject/,
+      );
+      assert.equal(shelfByRequestId.size, 3, 'Shelf project survived PG rollback');
+      const turn3FirstShelfCall = shelfCallLog[callsBeforeTurn3]!;
+      assert.ok(turn3FirstShelfCall.filePaths.some(file => file.startsWith('vendor/')));
+      const gamesBeforeTurn3Takeover = (await handleA.pool.query(
+        'SELECT game_id FROM games WHERE workspace_id = $1 AND user_id = $2',
+        [owner.workspaceId, owner.userId],
+      )).rows;
+      assert.equal(gamesBeforeTurn3Takeover.length, 2, 'rolled-back PG transaction wrote no games row');
+
+      const turn3Takeover = await replicaB.createGame(turn3, {
+        action: 'create',
+        requestId: 'pg-post-shelf-2',
+        fields: { prompt: 'Build a 2D pixel runner', title: 'PG 2D Runner', style: 'pixel', orientation: 'portrait' },
+      });
+      assert.equal(shelfByRequestId.size, 3, 'takeover reused the existing Shelf project instead of creating a second one');
+      assert.deepEqual(shelfCallLog[callsBeforeTurn3 + 1], turn3FirstShelfCall, 'takeover sent identical requestId, title, and files to Shelf');
+      assert.equal(turn3Takeover.title, 'PG 3D Arena');
+      assert.equal(turn3Takeover.alreadyExists, true);
+      assert.match(turn3Takeover.note ?? '', new RegExp(turn3Takeover.projectId));
+      const storedTurn3 = (await handleB.pool.query(
+        'SELECT data FROM games WHERE workspace_id = $1 AND user_id = $2 AND game_id = $3',
+        [owner.workspaceId, owner.userId, turn3Takeover.projectId],
+      )).rows[0]?.data as Record<string, unknown>;
+      assert.equal(storedTurn3.title, 'PG 3D Arena');
+      assert.equal(storedTurn3.description, 'Build a 3D crystal arena');
+      assert.equal(storedTurn3.style, '3d');
+      assert.equal(storedTurn3.orientation, 'landscape');
+      assert.equal(storedTurn3.shelfProjectId, shelfByRequestId.get(turn3FirstShelfCall.requestId)!.projectId);
+      const replayTurn3First = await replicaA.createGame(turn3, {
+        action: 'create',
+        requestId: 'pg-post-shelf-1',
+        fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+      });
+      assert.equal(replayTurn3First.projectId, turn3Takeover.projectId);
+      assert.equal(replayTurn3First.alreadyExists, undefined);
+      assert.equal(replayTurn3First.note, undefined);
+
+      // Turn 4: lock wait timeout returns retryable 503, then retry returns the completed game.
+      const shortWaitReplicaB = makeReplica(handleB.db, replicaBDir, 120);
+      gate = armGate();
+      const turn4 = { ...owner, chatId, turnId: `og-turn:${chatId}:4` };
+      const slowA = replicaA.createGame(turn4, {
+        action: 'create',
+        requestId: 'pg-slow-a',
+        fields: { prompt: 'Slow PG game', title: 'Slow PG Game' },
+      });
+      await gate.entered;
+      const callsBeforeTimeout = shelfCreates;
+      await assert.rejects(
+        shortWaitReplicaB.createGame(turn4, {
+          action: 'create',
+          requestId: 'pg-waiter-b',
+          fields: { prompt: 'Waiter PG game', title: 'Waiter PG Game' },
+        }),
+        status(503, 'game_creation_in_progress'),
+      );
+      assert.equal(shelfCreates, callsBeforeTimeout);
+      releaseShelf();
+      const slowResult = await slowA;
+      assert.equal(slowResult.title, 'Slow PG Game');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(shelfCreates, callsBeforeTimeout);
+      const afterRetry = await shortWaitReplicaB.createGame(turn4, {
+        action: 'create',
+        requestId: 'pg-waiter-b',
+        fields: { prompt: 'Waiter PG game', title: 'Waiter PG Game' },
+      });
+      assert.equal(afterRetry.projectId, slowResult.projectId);
+      assert.equal(afterRetry.alreadyExists, true);
+      assert.equal(shelfCreates, callsBeforeTimeout);
+    } finally {
+      setGameShelfForTesting(undefined);
+      forgetGameProjects(ownerDirA);
+      forgetGameProjects(ownerDirB);
+      try {
+        await handleA.pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);
+        await handleA.pool.query('DELETE FROM users WHERE id = $1', [owner.userId]);
+      } finally {
+        await Promise.all([handleA.close(), handleB.close()]);
+        await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
+  });

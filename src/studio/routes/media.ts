@@ -26,6 +26,7 @@ import {
 } from '../../infra/storage.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
 import {
+  assertNoActiveAgentTurn,
   extractWildcardPath,
   getAuthContext,
   type DisklessStudioDeps,
@@ -508,6 +509,7 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.post('/api/projects/:id/loudness/normalize', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as {
       sourcePath?: string;
       path?: string;

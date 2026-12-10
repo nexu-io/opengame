@@ -373,7 +373,7 @@
 @container asset-workspace (max-width: 799px) {
   .om-assets-view-switch { display: flex; }
   .om-assets-main, .om-creator-pane { min-width: 0; }
-  .om-assets-page[data-creating="true"][data-mobile-view="create"] .om-assets-main,
+  .om-assets-page[data-creating="true"][data-mobile-view="create"]:not([data-image-dock="true"]) .om-assets-main,
   .om-assets-page[data-mobile-view="library"] .om-creator-pane { display: none; }
   .om-creator-pane { width: 100% !important; max-width: none; flex: 1; }
   .om-creator-pane > .om-pane-resizer { display: none; }
@@ -3211,12 +3211,99 @@ video.om-step-output-art {
   overflow: visible;
   align-items: center;
 }
+:root[data-motion-ui][data-motion-studio] .om-image-dock-composer[data-collapsed="true"] {
+  width: auto;
+}
+[data-motion-studio] .om-image-dock-pill {
+  height: 44px;
+  min-height: 44px;
+  max-width: min(480px, calc(100vw - var(--motion-space-32)));
+  padding: 0 var(--motion-space-12) 0 var(--motion-space-14);
+  border-radius: var(--motion-radius-full);
+  background: var(--ea-canvas, var(--motion-bg));
+  border: 1px solid var(--ea-border-strong, var(--motion-border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-overlay-ink) 8%, transparent), var(--motion-shadow-lg);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  color: var(--motion-strong);
+  transition: border-color var(--motion-duration-fast) ease, background-color var(--motion-duration-fast) ease, transform var(--motion-duration-fast) ease;
+}
+[data-motion-studio] .om-image-dock-pill:hover {
+  border-color: var(--ea-accent-border, var(--motion-accent));
+  background: var(--ea-surface, var(--motion-panel));
+  transform: translateY(-1px);
+}
+.om-dock-pill-spark {
+  flex: none;
+  color: var(--motion-creation-home-accent);
+}
+.om-dock-pill-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-strong);
+}
+.om-dock-pill-refs {
+  flex: none;
+  padding: 1px var(--motion-space-6);
+  border-radius: var(--motion-radius-full);
+  background: var(--ea-accent-soft, var(--motion-raised));
+  border: 1px solid var(--ea-accent-border, var(--motion-border-subtle));
+  color: var(--motion-strong);
+  font-size: var(--motion-text-step-10);
+  font-weight: var(--motion-weight-semibold);
+}
+.om-dock-pill-model {
+  flex: none;
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px var(--motion-space-8);
+  border-radius: var(--motion-radius-full);
+  background: var(--ea-card, var(--motion-raised));
+  border: 1px solid var(--ea-border, var(--motion-border-subtle));
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+}
+.om-dock-pill-expand {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--motion-muted);
+}
+.om-dock-pill-expand svg {
+  transform: rotate(180deg);
+}
 
 /* Solid opaque segmented scene rail docked right above the Image console (Unified with Video Mode Tabs) */
 .om-image-dock-scenes {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: var(--motion-space-8);
   max-width: 100%;
+}
+[data-motion-studio] .om-dock-collapse-btn {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  flex: none;
+  border-radius: var(--motion-radius-step-14);
+  background: var(--ea-surface, var(--motion-panel));
+  border: 1px solid var(--ea-border, var(--motion-border-subtle));
+  color: var(--motion-muted);
+  box-shadow: var(--motion-shadow-md);
+}
+[data-motion-studio] .om-dock-collapse-btn:hover {
+  color: var(--motion-strong);
+  background: var(--ea-card-hover, var(--motion-hover));
+  border-color: var(--ea-border-strong, var(--motion-border));
 }
 .om-dock-scene-tabs {
   display: inline-flex;
@@ -3265,11 +3352,14 @@ video.om-step-output-art {
   width: 100%;
   display: grid;
   gap: var(--motion-space-8);
-  padding: var(--motion-space-10) var(--motion-space-12);
+  padding: var(--motion-space-8) var(--motion-space-12);
   border-radius: var(--motion-radius-step-14);
   background: var(--ea-card, var(--motion-raised));
   border: 1px solid var(--ea-border, var(--motion-border-subtle));
   box-shadow: var(--motion-shadow-md);
+}
+.om-dock-above-tray:empty {
+  display: none;
 }
 
 /* Inline compact capability bar inside Image dock (e.g. Relight lighting controls) */
@@ -3342,16 +3432,28 @@ video.om-step-output-art {
   border-bottom: 0;
   gap: var(--motion-space-6);
 }
+.om-dock-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--motion-space-8);
+}
 .om-dock-source .om-scene-source-files[data-layout="grid"] {
-  grid-template-columns: repeat(auto-fill, minmax(48px, 48px));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--motion-space-6);
 }
+.om-dock-source .om-scene-source-file[data-layout="grid"] {
+  width: 44px;
+  height: 44px;
+}
 .om-dock-source .om-source-actions {
-  padding: var(--motion-space-4) var(--motion-space-8);
-  border-radius: var(--motion-radius-md);
+  min-height: 44px;
+  padding: var(--motion-space-4) var(--motion-space-10);
+  border-radius: var(--motion-radius-lg);
   background: var(--ea-surface, var(--motion-panel));
   border: 1px dashed var(--ea-border, var(--motion-border-subtle));
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--motion-space-8);
@@ -3363,16 +3465,17 @@ video.om-step-output-art {
 }
 .om-dock-body {
   display: flex;
-  align-items: flex-end;
-  gap: var(--motion-space-12);
+  flex-direction: column;
+  gap: var(--motion-space-8);
   min-width: 0;
 }
-.om-dock-main {
-  flex: 1;
-  min-width: 0;
+.om-dock-bottom-bar {
   display: flex;
-  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--motion-space-10);
+  min-width: 0;
 }
 /* Open Borderless Prompt Area (Expands Upward Smoothly as User Types; Type @ Directly to Mention Refs) */
 .om-dock-prompt-row {
@@ -3411,8 +3514,9 @@ video.om-step-output-art {
   flex: 1;
   min-width: 0;
   min-height: 44px;
-  max-height: 188px;
-  overflow-y: hidden;
+  max-height: min(124px, 30dvh);
+  box-sizing: border-box;
+  overflow-y: auto;
   padding: var(--motion-space-2) 0;
   border: 0;
   outline: none;
@@ -3586,8 +3690,8 @@ video.om-step-output-art {
 .om-dock-actions {
   flex: none;
   display: flex;
-  align-items: flex-end;
-  align-self: flex-end;
+  align-items: center;
+  align-self: center;
   gap: var(--motion-space-8);
 }
 .om-dock-ref-tile {
@@ -3692,13 +3796,13 @@ video.om-step-output-art {
   opacity: 1;
 }
 [data-motion-studio] .om-dock-actions .om-emerald-cta {
-  width: 128px;
-  min-width: 128px;
-  height: 58px;
-  min-height: 58px;
+  width: auto;
+  min-width: 112px;
+  height: 36px;
+  min-height: 36px;
   flex: none;
-  padding-inline: var(--motion-space-12);
-  border-radius: var(--motion-radius-xl);
+  padding-inline: var(--motion-space-16);
+  border-radius: var(--motion-radius-lg);
   white-space: nowrap;
 }
 
@@ -3744,6 +3848,11 @@ video.om-step-output-art {
     flex-direction: column;
     align-items: stretch;
     min-height: 0;
+  }
+  .om-dock-bottom-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--motion-space-8);
   }
   .om-dock-controls-row,
   .om-dock-params {

@@ -5,9 +5,9 @@ import { mediaThumbnailRevisionOf } from "../player/store/thumbnailSlice";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { rememberSource, forgetSource } from "../utils/confirmedTextSources";
+import { rememberSource, forgetSource, confirmedSource } from "../utils/confirmedTextSources";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
-import { acceptFileEditReceipt } from "../utils/rebasedFileEdit";
+import { acceptFileEditReceipt, reconcileFileEdit } from "../utils/rebasedFileEdit";
 import { markStudioWriteToken, resetStudioWriteTokens, studioFileContentVersion } from "../utils/studioFileVersion";
 import { markSelfWrite, resetSelfWriteRegistry } from "./sdkSelfWriteRegistry";
 import { subscribeProjectActivity } from "../motion/workspaceRefresh";
@@ -1550,6 +1550,357 @@ describe("external file change coordinator", () => {
       );
       expect(getCompositionCacheRevision("project-a", "compositions/outro.html")).not.toBe(beforeCss);
       expect(getCompositionCacheRevision("project-a", "compositions/intro.html")).not.toBe('"patch:intro-2"|shared:aaaaaaaaaaaa:222222222222');
+    });
+  });
+
+  describe("retained direct conflicts from canvas edits", () => {
+    it("holds external events and reconcile triggers behind a reported canvas conflict, retries newer 409s, and reloads on resolution", async () => {
+      const conflictV2 = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<html>Cloud B</html>",
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      const conflictV3 = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v3",
+        currentContent: "<html>Cloud C</html>",
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      const overwriteConflict = vi
+        .fn()
+        .mockRejectedValueOnce(conflictV3)
+        .mockResolvedValueOnce(undefined);
+      const persistConflictSnapshot = vi.fn(async () => undefined);
+      const deleteConflictSnapshot = vi.fn(async () => undefined);
+      const presentPendingPeerChange = vi.fn();
+      const refreshFileViews = vi.fn(async () => true);
+      const { captured, options } = await mountCoordinator({
+        drainPendingChanges: vi.fn(async () => ({ status: "clean" as const })),
+        overwriteConflict,
+        persistConflictSnapshot,
+        deleteConflictSnapshot,
+        presentPendingPeerChange,
+        refreshFileViews,
+      });
+
+      let accepted = false;
+      await act(async () => {
+        accepted = captured.handle?.reportConflict?.(conflictV2) ?? false;
+      });
+      expect(accepted).toBe(true);
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict",
+        retained: true,
+        error: conflictV2,
+      });
+      expect(persistConflictSnapshot).toHaveBeenCalledWith("project-a", conflictV2);
+
+      // Incoming SSE for a newer peer edit must not clear the retained conflict or reload preview.
+      await act(async () => {
+        handler?.({
+          projectId: "project-a",
+          path: "index.html",
+          fileVersions: { "index.html": "v2b" },
+          version: "v2b",
+          fileTreeChanged: false,
+        });
+      });
+      expect(presentPendingPeerChange).not.toHaveBeenCalled();
+      expect(options.reloadPreview).not.toHaveBeenCalled();
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict",
+        retained: true,
+        error: { filePath: "index.html", currentVersion: "v2b", attemptedContent: "<html>Local A</html>" },
+      });
+
+      // If another concurrent save lands before "Keep my changes", stay in conflict with the fresh version.
+      await act(async () => captured.handle?.keepStudioFile());
+      expect(overwriteConflict).toHaveBeenCalledTimes(1);
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict",
+        retained: true,
+        error: { filePath: "index.html", currentVersion: "v3", attemptedContent: "<html>Local A</html>" },
+      });
+      expect(options.reloadPreview).not.toHaveBeenCalled();
+
+      // Confirming "Keep my changes" again overwrites v3 and forces a preview reload.
+      await act(async () => captured.handle?.keepStudioFile());
+      expect(overwriteConflict).toHaveBeenCalledTimes(2);
+      expect(overwriteConflict.mock.calls[1]?.[0]).toMatchObject({
+        currentVersion: "v3",
+        attemptedContent: "<html>Local A</html>",
+      });
+      expect(deleteConflictSnapshot).toHaveBeenCalledWith("project-a", "index.html");
+      expect(captured.handle?.blocked).toBeNull();
+      expect(options.reloadPreview).toHaveBeenCalledExactlyOnceWith("index.html");
+    });
+
+    it("forces a preview reload when Use updated version resolves a retained conflict even if SSE fileVersions merged", async () => {
+      const conflict = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: null,
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      const readProjectFile = vi.fn(async () => "<html>Cloud B</html>");
+      const onUseExternalFile = vi.fn();
+      const refreshFileViews = vi.fn(async () => true);
+      const { captured, options } = await mountCoordinator({
+        readProjectFile,
+        onUseExternalFile,
+        refreshFileViews,
+      });
+
+      await act(async () => {
+        captured.handle?.reportConflict?.(conflict);
+        handler?.({
+          projectId: "project-a",
+          path: "index.html",
+          fileVersions: { "index.html": "v2" },
+        });
+      });
+
+      await act(async () => captured.handle?.useExternalFile());
+      expect(readProjectFile).toHaveBeenCalledExactlyOnceWith("index.html");
+      expect(onUseExternalFile).toHaveBeenCalledExactlyOnceWith("index.html", "<html>Cloud B</html>");
+      expect(captured.handle?.blocked).toBeNull();
+      expect(options.reloadPreview).toHaveBeenCalledExactlyOnceWith("index.html");
+      expect(refreshFileViews).toHaveBeenCalledOnce();
+      expect(refreshFileViews.mock.calls[0]?.[0]).not.toHaveProperty("fileVersions");
+    });
+
+    it.each([".", "index.html"])("reads fresh cloud content after an unversioned retained-conflict event for %s", async path => {
+      const readProjectFile = vi.fn(async () => "<html>Latest peer</html>");
+      const onUseExternalFile = vi.fn();
+      const { captured } = await mountCoordinator({ readProjectFile, onUseExternalFile });
+      await act(async () => {
+        captured.handle?.reportConflict?.(new StudioFileConflictError({
+          filePath: "index.html", currentVersion: "v2", currentContent: "<html>Old peer</html>",
+          attemptedContent: "<html>Local draft</html>",
+        }));
+        handler?.({ projectId: "project-a", path });
+      });
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict", error: { currentContent: null, attemptedContent: "<html>Local draft</html>" },
+      });
+      await act(async () => captured.handle?.useExternalFile());
+      expect(readProjectFile).toHaveBeenCalledWith("index.html");
+      expect(onUseExternalFile).toHaveBeenCalledWith("index.html", "<html>Latest peer</html>");
+      expect(captured.handle?.blocked).toBeNull();
+    });
+
+    it("cancels an in-flight reconcileFileEdit drain when reportConflict arrives before the drain completes", async () => {
+      let finishDrain!: () => void;
+      const drainGate = new Promise<void>((resolve) => {
+        finishDrain = resolve;
+      });
+      const conflict = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<html>Cloud B</html>",
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      const { captured, options } = await mountCoordinator({
+        drainPendingChanges: vi.fn(async () => {
+          await drainGate;
+          return { status: "clean" as const };
+        }),
+      });
+
+      await act(async () => {
+        reconcileFileEdit("project-a", "index.html", "v2");
+        expect(captured.handle?.reportConflict?.(conflict)).toBe(true);
+        finishDrain();
+      });
+
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "conflict",
+        retained: true,
+        error: conflict,
+      });
+      expect(options.reloadPreview).not.toHaveBeenCalled();
+      expect(options.refreshFileViews).not.toHaveBeenCalled();
+    });
+
+    it("invalidates stale confirmedSource on retained-conflict SSE, preserves concurrent peer SSE during Keep my changes, and settles even when IndexedDB deletion fails", async () => {
+      rememberSource("project-a", "index.html", { content: "<html>Cloud B</html>", version: "v2" });
+      let finishOverwrite!: () => void;
+      const overwriteGate = new Promise<void>((resolve) => {
+        finishOverwrite = resolve;
+      });
+      const overwriteConflict = vi.fn(async () => {
+        await overwriteGate;
+      });
+      const persistConflictSnapshot = vi.fn(async () => undefined);
+      const deleteConflictSnapshot = vi.fn(async () => {
+        throw new Error("IndexedDB unavailable");
+      });
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const refreshFileViews = vi.fn();
+      const { captured, options } = await mountCoordinator({
+        overwriteConflict,
+        persistConflictSnapshot,
+        deleteConflictSnapshot,
+        refreshFileViews,
+      });
+
+      const conflict = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<html>Cloud B</html>",
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      await act(async () => {
+        expect(captured.handle?.reportConflict?.(conflict)).toBe(true);
+        // Rejects a second conflict for a different file so the first file's draft is never lost.
+        expect(
+          captured.handle?.reportConflict?.(
+            new StudioFileConflictError({
+              filePath: "other.html",
+              currentVersion: "v1",
+              currentContent: "<html>Other</html>",
+              attemptedContent: "<html>Other Local</html>",
+              syncLatest: true,
+            }),
+          ),
+        ).toBe(false);
+        // Rejects no-op conflicts where attemptedContent equals currentContent.
+        expect(
+          captured.handle?.reportConflict?.(
+            new StudioFileConflictError({
+              filePath: "index.html",
+              currentVersion: "v2",
+              currentContent: "<html>Cloud B</html>",
+              attemptedContent: "<html>Cloud B</html>",
+              syncLatest: true,
+            }),
+          ),
+        ).toBe(false);
+      });
+
+      // Incoming SSE invalidates confirmedSource so Keep my changes fetches fresh v3 instead of stale v2.
+      await act(async () => {
+        handler?.({
+          projectId: "project-a",
+          path: "index.html",
+          fileVersions: { "index.html": "v3" },
+          indexHeadHash: "stale-head",
+        });
+      });
+      expect(confirmedSource("project-a", "index.html")).toBeUndefined();
+
+      // Start Keep my changes; while overwriteConflict is in flight, a peer edits scenes/next.html.
+      let keepPromise!: Promise<void>;
+      act(() => {
+        keepPromise = captured.handle!.keepStudioFile();
+      });
+      await act(async () => {
+        handler?.({
+          projectId: "project-a",
+          path: "scenes/next.html",
+          fileVersions: { "scenes/next.html": "s2" },
+          affectedCompositions: ["scenes/next.html"],
+        });
+      });
+      await act(async () => {
+        finishOverwrite();
+        await keepPromise;
+      });
+
+      // Banner clears and delivers merged scope (including scenes/next.html) even though IndexedDB delete threw.
+      expect(captured.handle?.blocked).toBeNull();
+      expect(options.reloadPreview).toHaveBeenCalledOnce();
+      expect(refreshFileViews).toHaveBeenCalledOnce();
+      expect(refreshFileViews.mock.calls[0]?.[0]).toMatchObject({ path: "." });
+      expect(refreshFileViews.mock.calls[0]?.[0]).not.toHaveProperty("indexHeadHash");
+      expect(refreshFileViews.mock.calls[0]?.[0]).not.toHaveProperty("fileVersions");
+    });
+
+    it("keeps a retained canvas draft recoverable across a transient network error during Keep my changes and incoming SSE", async () => {
+      const conflict = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<html>Cloud B</html>",
+        attemptedContent: "<html>Local A</html>",
+        syncLatest: true,
+      });
+      const overwriteConflict = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("network unavailable"))
+        .mockResolvedValueOnce(undefined);
+      const { captured, options } = await mountCoordinator({
+        overwriteConflict,
+        readProjectFile: vi.fn(async () => "<html>Cloud C</html>"),
+      });
+
+      await act(async () => {
+        expect(captured.handle?.reportConflict?.(conflict)).toBe(true);
+      });
+      await act(async () => captured.handle?.keepStudioFile());
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "failed",
+        path: "index.html",
+        studioContent: "<html>Local A</html>",
+        recovered: true,
+        retained: true,
+      });
+
+      // An incoming peer SSE must not wipe the retained failed draft before the user retries Keep my changes.
+      await act(async () => {
+        handler?.({ projectId: "project-a", paths: ["index.html", "styles.css"], fileVersions: { "index.html": "v3", "styles.css": "css-v2" } });
+      });
+      expect(captured.handle?.blocked).toMatchObject({
+        status: "failed",
+        studioContent: "<html>Local A</html>",
+        recovered: true,
+        retained: true,
+      });
+      expect(options.reloadPreview).not.toHaveBeenCalled();
+
+      await act(async () => captured.handle?.keepStudioFile());
+      expect(overwriteConflict).toHaveBeenCalledTimes(2);
+      expect(overwriteConflict.mock.calls[1][0]).toMatchObject({ currentVersion: "v3" });
+      expect(captured.handle?.blocked).toBeNull();
+      expect(options.reloadPreview).toHaveBeenCalledExactlyOnceWith(["index.html", "styles.css"]);
+    });
+
+    it("rejects a conflict reported by a save that outlived the project it started in", async () => {
+      const conflict = new StudioFileConflictError({
+        filePath: "index.html",
+        currentVersion: "v2",
+        currentContent: "<html>Project A</html>",
+        attemptedContent: "<html>Project A draft</html>",
+        syncLatest: true,
+      });
+      const persistConflictSnapshot = vi.fn(async () => undefined);
+      const { captured, rerender } = await mountCoordinator({
+        projectId: "project-a",
+        persistConflictSnapshot,
+      });
+      // The save keeps this closure, so a 409 can arrive after the editor moved on.
+      const staleReport = captured.handle!.reportConflict!;
+      await rerender({ projectId: "project-b", persistConflictSnapshot });
+
+      let accepted = true;
+      await act(async () => {
+        accepted = staleReport(conflict);
+      });
+      expect(accepted).toBe(false);
+      expect(captured.handle?.blocked).toBeNull();
+      expect(persistConflictSnapshot).not.toHaveBeenCalled();
+
+      // The project now on screen still surfaces a conflict that belongs to it.
+      await act(async () => {
+        expect(captured.handle?.reportConflict?.(conflict)).toBe(true);
+      });
+      expect(captured.handle?.blocked).toMatchObject({ status: "conflict", retained: true });
+      expect(persistConflictSnapshot).toHaveBeenCalledExactlyOnceWith("project-b", conflict);
     });
   });
 });

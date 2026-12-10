@@ -13,7 +13,8 @@ import { readServerError } from "./serverError";
 import { ffmpegInstallMessage, useFfmpegStatus } from "./useFfmpegStatus";
 import { requestStudioFeedback, type FeedbackContext } from "../feedback/feedbackTrigger";
 import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
-import { blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, serverRenderJobs } from "./renderQueueState";
+import { blocksNewExport, blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, serverRenderJobs } from "./renderQueueState";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { useRenderProgress } from "./useRenderProgress";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { usePlayerStore } from "../../player/store/playerStore";
@@ -141,6 +142,10 @@ export function useRenderQueue(
   }, [projectId]);
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
+  // Cloud exports queue as independent server tasks, so an active one never stops another (OPEND-6731).
+  const parallelServerExports = useCloudDisklessMode();
+  const parallelServerExportsRef = useRef(parallelServerExports);
+  parallelServerExportsRef.current = parallelServerExports;
   const closeActiveEventSource = useRenderProgress(projectId, jobs, setJobs);
   const browserExportsRef = useRef(new Map<string, AbortController>());
   const blobUrlsRef = useRef(new Set<string>());
@@ -329,7 +334,8 @@ export function useRenderQueue(
         return;
       }
 
-      if (startingRef.current === projectId || jobsRef.current.some(blocksProjectWork)) {
+      const blocksExport = (job: RenderJob) => blocksNewExport(job, parallelServerExportsRef.current);
+      if (startingRef.current === projectId || jobsRef.current.some(blocksExport)) {
         requestResult("rejected", "REQUEST_REJECTED");
         setActionError("An export is already in progress. Check the original task.");
         return;
@@ -338,9 +344,10 @@ export function useRenderQueue(
       setStartingProject(projectId);
       setActionError(null);
       try {
-      // A separate export is a new explicit action, never a replay. Recheck
-      // the service before proceeding past an unresolved but inactive record.
-      if (jobsRef.current.some(job => job.status === "unknown")) {
+      // A separate export is a new explicit action, never a replay. A host that
+      // renders one export at a time is rechecked before proceeding past an
+      // unresolved but inactive record; cloud exports never wait on another.
+      if (!parallelServerExportsRef.current && jobsRef.current.some(job => job.status === "unknown")) {
         const confirmed = await loadRenders();
         if (currentProject.current !== projectId) return;
         if (!confirmed) {
@@ -348,7 +355,7 @@ export function useRenderQueue(
           setActionError("Couldn't check the original export. Check the connection before starting another export.");
           return;
         }
-        if (confirmed.some(blocksProjectWork)) {
+        if (confirmed.some(blocksExport)) {
           requestResult("rejected", "REQUEST_REJECTED");
           setActionError("An export is already in progress. Check the original task.");
           return;
@@ -773,10 +780,13 @@ export function useRenderQueue(
   }, [jobs, projectId]);
 
   const isRendering = Boolean(projectId && (startingProject === projectId || jobs.some(blocksProjectWork)));
+  const exportBusy = Boolean(projectId && (startingProject === projectId
+    || jobs.some(job => blocksNewExport(job, parallelServerExports))));
   return useMemo(
     () => ({
       jobs,
       isRendering,
+      exportBusy,
       checking,
       loadError,
       actionError,
@@ -798,6 +808,7 @@ export function useRenderQueue(
     [
       jobs,
       isRendering,
+      exportBusy,
       checking,
       loadError,
       actionError,

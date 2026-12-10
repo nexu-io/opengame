@@ -1,5 +1,6 @@
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { readTrackingRuntimeConfigFromDocument } from '../../../shared/tracking-runtime-config';
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/discovery.css';
 import { Button } from 'open-design-ui/button';
@@ -40,7 +41,7 @@ import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsM
 
 const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
-export function SettingsCenter({ section: requestedSection, onSection: onSectionRaw, onBack, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
+export function SettingsCenter({ section: requestedSection, onSection: onSectionRaw, onBack, onHome, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; onHome?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
@@ -71,9 +72,9 @@ export function SettingsCenter({ section: requestedSection, onSection: onSection
     <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>
       {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
-        : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} />
+        : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
         : section === 'models' && !localAgentsEnabled ? <CloudDefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} openAccount={() => onSection('subscription')} openSignIn={() => onSection('account')} />
-        : section === 'models' ? <DefaultModels openProviders={() => onSection('providers')} />
+        : section === 'models' ? <DefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} />
         : section === 'appearance' ? <AppearanceSettings />
         : section === 'privacy' ? <div className="om-settings-page"><h1 className="om-title">{t('Privacy & data')}</h1><PrivacySettings embedded onClose={() => {}} /></div>
         : section === 'general' ? <GeneralSettings openConnections={() => openConnections('settings_general')} />
@@ -164,9 +165,10 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
   );
 }
 
-function DefaultModels({ openProviders }: { openProviders: () => void }) {
+function DefaultModels({ openProviders }: { openProviders?: () => void }) {
   const { t, locale } = useI18n(), directory = useProviderDirectory();
-  return <div className="om-settings-page"><h1 className="om-title">{t('Default Agent & models')}</h1><p className="om-muted">{t('Choose a provider and model for each capability. Account models and BYOK work together.')}</p><DefaultAgentCard />
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  return <div className="om-settings-page"><h1 className="om-title">{t('Default Agent & models')}</h1><p className="om-muted">{t(modelProvidersEnabled ? 'Choose a provider and model for each capability. Account models and BYOK work together.' : 'Choose the workspace default model for each media capability on the OpenDesign Model Gateway.')}</p><DefaultAgentCard />
     {directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : <div className="om-card">{modelKinds.map(kind => {
       const model = directory.data?.models.find(model => model.id === directory.data?.defaults[kind]);
       const provider = directory.data?.providers.find(provider => provider.id === model?.provider);
@@ -223,24 +225,58 @@ function GeneralSettings({ openConnections }: { openConnections?: () => void }) 
     setFollowUpBehavior(value as SuperAgentFollowUpMode);
   }} options={[{ value: 'steer', label: t('Steer') }, { value: 'queue', label: t('Queue') }]} /></div></div></section><section className="om-card om-card-stack"><div className="om-preference-row"><div><h2 className="om-subtitle">{t('Auto-generate multimodal assets')}</h2><p className="om-muted">{t('Automatically generate AI images, video, and audio in tasks. Turn off to confirm before each generation.')}</p></div><Toggle label={t('Auto-generate multimodal assets')} checked={autoMultimodal.enabled} disabled={autoMultimodal.saving} onChange={enabled => void handleToggleAutoMultimodal(enabled)} /></div></section><section className="om-card om-card-stack"><h2 className="om-subtitle">{t('Keyboard shortcuts')}</h2><div className="om-preference-row"><span>{t('Open settings')}</span><kbd>⌘ / Ctrl + ,</kbd></div><div className="om-preference-row"><span>{t('Toggle project list')}</span><kbd>Alt + B</kbd></div><div className="om-preference-row"><span>{t('Close menu or dialog')}</span><kbd>Esc</kbd></div></section><StudioToastViewport {...toast} /></div>;
 }
+function readBootstrapAppVersion(): string | undefined {
+  const cfg = readTrackingRuntimeConfigFromDocument();
+  const base = cfg?.appVersion?.trim();
+  if (!base) return undefined;
+  const commit = cfg?.appCommit?.trim();
+  return commit && !/^0+$/.test(commit) ? `${base} (${commit})` : base;
+}
+
 function ResourceSettings({ about, openConnections }: { about: boolean; openConnections?: () => void }) {
   const { t, locale } = useI18n();
   const desktopApp = isDesktopApp();
+  const cloud = useCloudDisklessMode();
   const updater = useDesktopUpdateState();
   const communityLinks = [discord];
-  const [version, setVersion] = useState<string>();
+  const [version, setVersion] = useState<string | undefined>(() => readBootstrapAppVersion());
+  const [versionLoaded, setVersionLoaded] = useState<boolean>(() => Boolean(readBootstrapAppVersion()));
   useEffect(() => {
     let active = true;
+    const tasks: Promise<unknown>[] = [];
     if (desktopApp) {
-      void getDesktopBridge()?.getAppInfo()
-        .then(info => { if (active && info?.appVersion) setVersion(info.appVersion); })
-        .catch(() => {});
+      tasks.push(
+        Promise.resolve(getDesktopBridge()?.getAppInfo())
+          .then(info => { if (active && info?.appVersion) setVersion(info.appVersion); })
+          .catch(() => {}),
+      );
     }
-    void gatewayRequest<{ version: string }>('health')
-      .then(data => { if (active) setVersion(current => current || data.version); })
-      .catch(() => {});
+    tasks.push(
+      gatewayRequest<{ version?: string }>('health')
+        .then(data => {
+          if (active && data?.version) setVersion(current => current || data.version);
+        })
+        .catch(async () => {
+          // `/motion-api/health` checks external readiness (DB/Redis/S3) and can return 503 transiently.
+          // Fall back to the lightweight liveness probe in cloud mode before treating version as missing.
+          if (!cloud || !active) return;
+          try {
+            const res = await fetch('/api/health/live');
+            if (!res.ok) return;
+            const live = (await res.json()) as { version?: string };
+            if (active && typeof live?.version === 'string' && live.version.trim()) {
+              setVersion(current => current || live.version!.trim());
+            }
+          } catch {
+            // Keep bootstrap version if present; omit unavailable badge in cloud mode.
+          }
+        }),
+    );
+    void Promise.allSettled(tasks).finally(() => {
+      if (active) setVersionLoaded(true);
+    });
     return () => { active = false; };
-  }, [desktopApp]);
+  }, [desktopApp, cloud]);
   const links = [{ label: 'Documentation', href: `${GITHUB_REPOSITORY}/tree/main/docs`, icon: 'file-text-line' }, ...repositorySupportLinks, { label: 'View source code', href: GITHUB_REPOSITORY, icon: 'code-s-slash-line' }];
   const updateStatusLabel =
     updater.state?.status === 'available'
@@ -258,7 +294,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
                 : updater.state?.status === 'error'
                   ? updater.state.message || t('Update check failed')
                   : t('Desktop updates keep OpenMotion and local MCP tools current.');
-  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('An editable workspace for AI video and motion.')}</p><span className="om-badge">{version ? `${t('Version')} ${version}` : t('Version unavailable')}</span></section>}
+  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('An editable workspace for AI video and motion.')}</p>{version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}</section>}
     {about && desktopApp && (
       <section className="om-card om-card-stack">
         <div className="om-runtime-card-head">

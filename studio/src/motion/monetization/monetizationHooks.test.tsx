@@ -233,7 +233,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const dialog = document.querySelector('[data-testid="concurrency-gate-dialog"]');
     expect(dialog).not.toBeNull();
-    expect(dialog?.textContent).toContain('2/2');
+    expect(dialog?.textContent).toContain('2 / 2');
 
     const closeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')
       ?? dialog!.querySelector<HTMLButtonElement>('.om-mg-close')!;
@@ -469,11 +469,12 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
-    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
+    expect(dialog.textContent).toContain('Your current plan does not include image, video, or audio generation.');
     expect(dialog.textContent).not.toContain('Credits required to continue');
     expect(dialog.textContent).not.toContain('depleted');
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-    expect(cta.textContent).toContain('Upgrade plan');
+    expect(cta.textContent).toContain('Upgrade to Plus');
+    expect(new URL(cta.href).searchParams.get('plan')).toBe('plus');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
   });
 });

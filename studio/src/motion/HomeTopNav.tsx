@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { brand } from '../../../packages/design-system/index.js';
@@ -11,8 +12,7 @@ import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
-import { mapCreativePageToV2Page } from '../router/routeRegistry';
-import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { GitHubLink } from './GitHubLink';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
@@ -68,6 +68,7 @@ export function HomeTopNav({
   onOpenDesignProject,
   onOpenMotionProject,
   onOpenGame,
+  onOpenModelHub,
   onOpenBrandKit,
   onOpenMcp,
   onNotify,
@@ -77,6 +78,7 @@ export function HomeTopNav({
   const agentTasks = useOptionalAgentTasks();
   const pathname = useLocation().pathname.replace(/\/$/, '');
   const isOnCommunity = pathname === HOME_COMMUNITY_PATH;
+  const onNanoBanana = parseLocalizedModelHubPath(pathname)?.slug === 'nano-banana-3';
   const onMcp = currentPage === 'mcp' || pathname.startsWith('/mcp-setup');
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
@@ -114,7 +116,7 @@ export function HomeTopNav({
   const onAudio = Boolean(soundTab) || destination?.scene.modality === 'audio';
   const onImage = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && destination?.scene.modality === 'image';
   const onVideo = !onAudio && !anyPrimaryStudioActive && !settings && !assetsOpen && (destination?.scene.modality === 'video' || Boolean(cinemaActive));
-  const onExplore = currentPage === 'explore' && !isOnCommunity && !onMcp && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
+  const onExplore = currentPage === 'explore' && !onNanoBanana && !isOnCommunity && !onMcp && !onSkills && !onImage && !onVideo && !onAudio && !anyPrimaryStudioActive && !assetsOpen && !settings;
 
   // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
   const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
@@ -122,14 +124,15 @@ export function HomeTopNav({
     : mediaEditorDestination(scene));
   // Same events as the sidebar, tagged nav_layout=top so the two layouts can be compared.
   const click = (element: 'nav_explore' | 'nav_studio' | 'nav_media' | 'nav_mcp' | 'nav_more', navTarget: string, inOverflow = false, studioId?: string) => {
-    trackV2ElementClicked({
-      page: mapCreativePageToV2Page(trackingPage),
-      area: 'top_nav',
-      element: 'nav_item',
-      nav_target: sanitizeSnakeEnum(navTarget),
-      option_value: sanitizeSnakeEnum(studioId ?? navTarget),
-    });
     send('ui_click', { page_name: trackingPage, area: 'creative_nav', element, nav_layout: 'top', in_overflow: inOverflow, ...slugField('nav_target', navTarget), ...slugField('studio_id', studioId) });
+    const v2Page = currentPage === 'explore' ? 'explore' : currentPage === 'agent' ? 'chat' : currentPage === 'mcp' ? 'library' : 'studio';
+    trackV2ElementClicked({
+      page: v2Page,
+      area: 'header',
+      element: 'nav_item',
+      option_value: sanitizeSnakeEnum(navTarget) ?? 'other',
+      nav_target: sanitizeSnakeEnum(navTarget) ?? 'other',
+    }, { studio: normalizeStudio(studioId ?? activeStudioContext ?? 'none') });
   };
   const chooseStudio = (studio: CreativeStudio, inOverflow = false) => {
     click('nav_studio', studio.id, inOverflow, studio.id);
@@ -144,6 +147,12 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
           {t('Explore')}
         </Button>
+        {onOpenModelHub && (
+          <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onNanoBanana ? 'page' : undefined}
+            onClick={() => { click('nav_more', 'nano-banana-3'); onOpenModelHub('nano-banana-3'); }}>
+            Nano Banana 3
+          </Button>
+        )}
         <span className="om-home-topnav-divider" aria-hidden="true" />
         {primary.map(studio => (
           <Button

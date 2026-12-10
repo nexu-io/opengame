@@ -35,6 +35,8 @@ export interface EntitlementModalRequest {
   attribution?: EntitlementAttributionContext;
   /** Prefer in-place OIDC popup sign-in so active stages (e.g., a running game) do not reload. */
   preferPopup?: boolean;
+  /** True only when the caller actually saved the user's prompt draft to resume after sign-in. */
+  draftPreserved?: boolean;
   /**
    * Optional pending draft saved to `sessionStorage` ONLY if popup sign-in is blocked
    * and falls back to full-page OIDC redirect. Keeps `WorkspaceFrame` auto-resume from

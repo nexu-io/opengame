@@ -137,6 +137,7 @@ import {
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
+  type PilotMediaPolicy,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -185,7 +186,12 @@ import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
 import type { PilotAccess, PilotGrantLease } from './cloud/pilot/authorization.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
-import { createPilotClient, pilotClient } from './cloud/pilot/client.ts';
+import {
+  createPilotClient,
+  pilotClient,
+} from './cloud/pilot/client.ts';
+import { pilotGameAssetPlayUrl, type PilotMediaJobUpdate } from './cloud/pilot/events.ts';
+import { publishTurnAttachment, type PilotGame } from './cloud/pilot/input.ts';
 import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
@@ -212,16 +218,17 @@ import {
   pilotTurnTokenAccess,
   resumePilotTurn,
   runPilotTurn,
+  type PilotResumeOutcome,
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
-import { publishTurnAttachment } from './cloud/pilot/input.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
+import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
@@ -258,15 +265,15 @@ import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import {
   build3dBudgetCapResponse,
-  commit3dSpendSlot,
+  commit3dSpendSlotAsync,
   compute3dSpendWeight,
-  is3dSpendSlotCommitted,
+  is3dSpendSlotCommittedAsync,
   loadCapabilityCatalog,
-  reserve3dSpendSlot,
-  reset3dSpendLedger,
+  reserve3dSpendSlotAsync,
+  reset3dSpendLedgerAsync,
   resolve3dBudgetCapUnits,
   resolve3dBudgetScopeId,
-  rollback3dSpendSlot,
+  rollback3dSpendSlotAsync,
   subscribeCapabilityProgress,
 } from './capability-center.ts';
 import { resolveLocalAgent } from './local-agents.ts';
@@ -354,6 +361,10 @@ interface ActiveSuperAgentChat {
   deleted?: boolean;
   timer: NodeJS.Timeout;
   writes: Promise<unknown>;
+  /** Set while stop() saves how the turn ended; the turn's hold is still renewed. */
+  savingEnd?: boolean;
+  /** The hold renewals in flight, which stop() lets finish before letting go of the hold. */
+  renewal?: Promise<void>;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
   inFlightTools: Set<Promise<unknown>>;
@@ -805,11 +816,25 @@ function collectErrorFragments(value: unknown, out: string[], depth = 0): void {
   }
   if (typeof value === 'object') {
     const record = value as Record<string, unknown>;
-    for (const key of ['error', 'message', 'code', 'errorCode']) {
+    for (const key of ['error', 'message', 'code', 'errorCode', 'category', 'errorCategory']) {
       if (record[key] !== undefined) collectErrorFragments(record[key], out, depth + 1);
     }
     if (record.structuredContent !== undefined) collectErrorFragments(record.structuredContent, out, depth + 1);
-    if (record.job !== undefined) collectErrorFragments((record.job as Record<string, unknown>)?.error, out, depth + 1);
+    if (record.job && typeof record.job === 'object') {
+      const jobRec = record.job as Record<string, unknown>;
+      for (const key of ['error', 'errorCategory', 'errorCode', 'code']) {
+        if (jobRec[key] !== undefined) collectErrorFragments(jobRec[key], out, depth + 1);
+      }
+    }
+    if (Array.isArray(record.jobs)) {
+      for (const item of record.jobs.slice(0, 8)) {
+        if (!item || typeof item !== 'object') continue;
+        const jobRec = item as Record<string, unknown>;
+        for (const key of ['error', 'errorCategory', 'errorCode', 'code']) {
+          if (jobRec[key] !== undefined) collectErrorFragments(jobRec[key], out, depth + 1);
+        }
+      }
+    }
     if (Array.isArray(record.content)) collectErrorFragments(record.content, out, depth + 1);
   }
 }
@@ -963,20 +988,64 @@ export function extractTuningCardFromTool(
   };
 }
 
-function isOpenDesignAccountMediaCall(args: Record<string, unknown>, payload: Record<string, unknown> | null, errorText: string): boolean {
+function isPilotInsufficientQuotaPayload(payload: Record<string, unknown> | null): boolean {
+  if (!payload) return false;
+  if (payload.category === 'insufficient_quota' || payload.code === 'INSUFFICIENT_QUOTA') return true;
+  const job = payload.job && typeof payload.job === 'object' ? payload.job as Record<string, unknown> : null;
+  if (job && (job.errorCategory === 'insufficient_quota' || job.errorCode === 'INSUFFICIENT_QUOTA')) return true;
+  if (Array.isArray(payload.jobs)) {
+    return payload.jobs.some(item => {
+      if (!item || typeof item !== 'object') return false;
+      const rec = item as Record<string, unknown>;
+      return rec.errorCategory === 'insufficient_quota' || rec.errorCode === 'INSUFFICIENT_QUOTA';
+    });
+  }
+  return false;
+}
+
+function isPaidGenerationForbiddenPayload(payload: Record<string, unknown> | null, errorText: string): boolean {
+  if (payload?.code === 'PAID_GENERATION_FORBIDDEN' || payload?.errorCode === 'PAID_GENERATION_FORBIDDEN') return true;
+  const job = payload?.job && typeof payload.job === 'object' ? payload.job as Record<string, unknown> : null;
+  if (job && (job.errorCode === 'PAID_GENERATION_FORBIDDEN' || job.code === 'PAID_GENERATION_FORBIDDEN')) return true;
+  if (Array.isArray(payload?.jobs) && payload.jobs.some(item => {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as Record<string, unknown>;
+    return rec.errorCode === 'PAID_GENERATION_FORBIDDEN' || rec.code === 'PAID_GENERATION_FORBIDDEN';
+  })) {
+    return true;
+  }
+  return /\bPAID_GENERATION_FORBIDDEN\b/i.test(errorText);
+}
+
+function isOpenDesignAccountMediaCall(
+  args: Record<string, unknown>,
+  payload: Record<string, unknown> | null,
+  errorText: string,
+  context?: ActionCardAccountContext,
+): boolean {
+  if (context?.isCloudPilot) return true;
   if (args.provider === 'account') return true;
-  if (typeof args.model === 'string' && args.model.startsWith('account:')) return true;
+  if (typeof args.model === 'string' && (args.model.startsWith('account:') || args.model.startsWith('opendesign:'))) return true;
   const jobProvider = ((payload?.job as Record<string, unknown> | undefined)?.model as Record<string, unknown> | undefined)?.provider;
   if (jobProvider === 'account') return true;
   if (typeof args.provider === 'string' && args.provider !== 'account') return false;
-  if (typeof args.model === 'string' && args.model.includes(':') && !args.model.startsWith('account:')) return false;
+  if (
+    typeof args.model === 'string'
+    && args.model.includes(':')
+    && !args.model.startsWith('account:')
+    && !args.model.startsWith('opendesign:')
+  ) {
+    return false;
+  }
   if (typeof jobProvider === 'string' && jobProvider !== 'account') return false;
+  if (isPilotInsufficientQuotaPayload(payload)) return true;
   return /OpenDesign/i.test(errorText);
 }
 
 export type ActionCardAccountContext = {
   accountPlan?: string;
   accountMediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  isCloudPilot?: boolean;
 };
 
 export function isProviderSettingsWebArtifactUrl(rawUrl: string, origin: string): boolean {
@@ -1030,7 +1099,12 @@ export function extractActionCardFromTool(
       || (name === 'opendesign_present' && args.target === 'workspace_surface' && args.surface === 'providers')
     )
   ) {
-    const entry = resolveProviderSetupEntry(typeof args.entry === 'string' ? args.entry : undefined);
+    const rawEntry = typeof args.entry === 'string'
+      ? args.entry
+      : typeof payload?.entry === 'string'
+        ? payload.entry
+        : undefined;
+    const entry = resolveProviderSetupEntry(rawEntry);
     return actionCardForProviderSetupEntry(entry);
   }
 
@@ -1046,11 +1120,15 @@ export function extractActionCardFromTool(
     || ((name === 'openmotion_assets_use' || name === 'openmotion_assets') && args.action === 'web_publish')
     || (name === 'openmotion_design_project' && args.action === 'deploy');
   const isErrorResult = !ok || record?.isError === true;
-  // Pilot's native media tool calls AMR Link, not a local BYOK provider. Its documented
-  // error marker is authoritative even when the streamed call has no model arguments yet.
-  if (name === 'generate_media' && !ok
-    && typeof value === 'string' && /^\[media_error:insufficient_quota\]/.test(value.trim())) {
-    return actionCardForProviderSetupEntry('agent_media_balance_low');
+  // Pilot's native media tools call AMR Link, not a local BYOK provider. Legacy marker text
+  // and structured JSON errors are authoritative even when the streamed call has no model args yet.
+  if (name === 'generate_media' && !ok) {
+    if (typeof value === 'string' && /^\[media_error:insufficient_quota\]/.test(value.trim())) {
+      return actionCardForProviderSetupEntry('agent_media_balance_low');
+    }
+    if (isPilotInsufficientQuotaPayload(payload)) {
+      return actionCardForProviderSetupEntry('agent_media_balance_low');
+    }
   }
   if (isWebPublishTool) {
     const kernelSubAction = typeof args.action === 'string'
@@ -1101,18 +1179,22 @@ export function extractActionCardFromTool(
     name === 'opendesign_capability_run'
     || name === 'opendesign_job_read'
     || name === 'opendesign_job_write'
+    || name === 'generate_media'
     || name === 'openmotion_assets_use'
     || name === 'openmotion_assets'
     || name === 'openmotion_media_use'
     || name === 'openmotion_capability_run'
     || name === 'openmotion_job_manage';
-  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed';
+  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed'
+    || (Array.isArray(payload?.jobs) && payload.jobs.some(item => item && typeof item === 'object' && (item as { state?: unknown }).state === 'failed'));
   if (isMediaTool && (isErrorResult || jobFailed)) {
     const errorText = extractActionCardErrorText(value);
     if (!errorText) return undefined;
+    // Policy-forbidden paid generation is intentional and must never render a top-up or API-key prompt card.
+    if (isPaidGenerationForbiddenPayload(payload, errorText)) return undefined;
     if (
       BILLING_ATTENTION_ERROR_RE.test(errorText)
-      && isOpenDesignAccountMediaCall(args, payload, errorText)
+      && isOpenDesignAccountMediaCall(args, payload, errorText, context)
     ) {
       return {
         id: 'action:billing_attention:agent_media_balance_low',
@@ -1122,14 +1204,14 @@ export function extractActionCardFromTool(
       };
     }
     if (
-      LOW_BALANCE_ERROR_RE.test(errorText)
-      && isOpenDesignAccountMediaCall(args, payload, errorText)
+      (LOW_BALANCE_ERROR_RE.test(errorText) || isPilotInsufficientQuotaPayload(payload))
+      && isOpenDesignAccountMediaCall(args, payload, errorText, context)
     ) {
       return actionCardForProviderSetupEntry('agent_media_balance_low');
     }
     if (
       CONCURRENCY_LIMIT_ERROR_RE.test(errorText)
-      && isOpenDesignAccountMediaCall(args, payload, errorText)
+      && isOpenDesignAccountMediaCall(args, payload, errorText, context)
     ) {
       return {
         id: 'action:concurrency_limit:agent_media_balance_low',
@@ -1139,7 +1221,7 @@ export function extractActionCardFromTool(
         ...extractConcurrencyCounts(payload, errorText),
       };
     }
-    if (PLAN_ENTITLEMENT_ERROR_RE.test(errorText) && isOpenDesignAccountMediaCall(args, payload, errorText)) {
+    if (PLAN_ENTITLEMENT_ERROR_RE.test(errorText) && isOpenDesignAccountMediaCall(args, payload, errorText, context)) {
       if (context?.accountPlan === 'go') {
         return actionCardForProviderSetupEntry('agent_media_upgrade_go');
       }
@@ -1172,6 +1254,7 @@ const MEDIA_ACTION_CARD_TOOLS = new Set([
   'opendesign_capability_run',
   'opendesign_job_read',
   'opendesign_job_write',
+  'generate_media',
   'openmotion_assets_use',
   'openmotion_assets',
   'openmotion_media_use',
@@ -1181,6 +1264,7 @@ const MEDIA_ACTION_CARD_TOOLS = new Set([
 
 function isMediaExecutionOrStatusCall(toolName: string, args: Record<string, unknown>): boolean {
   const name = normalizeOpenMotionToolName(toolName);
+  if (name === 'generate_media') return true;
   if (name === 'opendesign_capability_run' || name === 'openmotion_capability_run') return args.dryRun !== true;
   if (name === 'opendesign_job_read') return args.action === 'status' || args.action === 'wait_all';
   if (name === 'opendesign_job_write') return args.action === 'resume';
@@ -1196,9 +1280,12 @@ function mayHavePlanEntitlementFailure(toolName: string, value: unknown, ok: boo
   const record = value && typeof value === 'object' ? value as Record<string, unknown> : null;
   const payload = unwrapToolPayload(value) ?? record;
   const isErrorResult = !ok || record?.isError === true;
-  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed';
+  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed'
+    || (Array.isArray(payload?.jobs) && payload.jobs.some(item => item && typeof item === 'object' && (item as { state?: unknown }).state === 'failed'));
   if (!isErrorResult && !jobFailed) return false;
-  return PLAN_ENTITLEMENT_ERROR_RE.test(extractActionCardErrorText(value));
+  const errorText = extractActionCardErrorText(value);
+  if (isPaidGenerationForbiddenPayload(payload, errorText)) return false;
+  return PLAN_ENTITLEMENT_ERROR_RE.test(errorText);
 }
 
 function mayHaveMediaSetupFailure(
@@ -1211,9 +1298,11 @@ function mayHaveMediaSetupFailure(
   const record = value && typeof value === 'object' ? value as Record<string, unknown> : null;
   const payload = unwrapToolPayload(value) ?? record;
   const isErrorResult = !ok || record?.isError === true;
-  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed';
+  const jobFailed = (payload?.job as Record<string, unknown> | undefined)?.state === 'failed'
+    || (Array.isArray(payload?.jobs) && payload.jobs.some(item => item && typeof item === 'object' && (item as { state?: unknown }).state === 'failed'));
   if (!isErrorResult && !jobFailed) return false;
   const errorText = extractActionCardErrorText(value);
+  if (isPaidGenerationForbiddenPayload(payload, errorText)) return false;
   return Boolean(errorText && (MEDIA_SETUP_ERROR_RE.test(errorText) || PLAN_ENTITLEMENT_ERROR_RE.test(errorText)));
 }
 
@@ -1364,6 +1453,9 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
+    throw new Error('Invalid activeArtifactId');
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1382,9 +1474,13 @@ function queuedItemToTurnInput(
     ...(item.model ? { model: item.model } : {}),
     ...(item.reasoning ? { reasoning: item.reasoning } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+    ...(item.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: item.paidGenerationPolicy } : {}),
+    ...(item.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: item.approvalTimeoutMs } : {}),
+    ...(item.failFastOnApproval !== undefined ? { failFastOnApproval: item.failFastOnApproval } : {}),
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -2512,6 +2608,18 @@ function normalizePreferences(record: Record<string, unknown> | null): SuperAgen
 const TURN_HELD_ELSEWHERE = 'This task is running in another window. Control it from that window or wait until it finishes.';
 /** How many times a change to a conversation is applied when other requests keep saving it first. */
 const CHAT_SAVE_ATTEMPTS = 5;
+/** How a queued save of a running turn ended. */
+type TurnSaveResult = 'saved' | 'released' | 'failed';
+/** Attempts at saving a running turn's conversation before the failure is reported, and the first retry's delay. */
+const TURN_SAVE_ATTEMPTS = 4;
+const TURN_SAVE_RETRY_MS = 250;
+const TURN_END_NOT_SAVED = 'The result of this turn could not be saved. Send the message again.';
+/** Ends a turn's work here once its saves were released; the turn is already being let go, so it is never shown. */
+const TURN_NO_LONGER_HERE = 'This task no longer runs here: another process took it over or its conversation was deleted.';
+
+function conversationSaveFailed(): CloudTurnError {
+  return new CloudTurnError(503, 'CONVERSATION_SAVE_FAILED', 'The conversation could not be saved. Try again in a moment.');
+}
 
 /** A conversation as the store had it at a version: what a running turn merges another process's changes against. */
 interface StoredChatBase {
@@ -2650,6 +2758,11 @@ function mergeStoredChat(chat: SuperAgentChat, base: StoredChatBase, stored: Sto
 const PILOT_TURN_HEARTBEAT_MS = 15_000;
 /** Safety reconcile poll interval for cross-replica SSE subscribers when Redis Pub/Sub is active. */
 const CLUSTER_EXTERNAL_RECONCILE_MS = 15_000;
+/**
+ * Extra headroom above `PILOT_STOP_CONFIRM_MS` for cross-replica `stop` control requests so the
+ * turn-holding replica can finish Pilot cancel confirmation, persist the final state, and send its ack.
+ */
+export const CLUSTER_STOP_CONTROL_TIMEOUT_BUFFER_MS = 3_000;
 
 interface RemoteStreamMirror {
   chat?: SuperAgentChat;
@@ -2715,6 +2828,13 @@ export class SuperAgentConversations {
   private forceFullClusterSnapshot = new Set<string>();
   /** Ref-counted remote SSE mirrors on non-holder replicas while local browsers subscribe to `/events`. */
   private remoteMirrors = new Map<string, RemoteStreamMirror>();
+  /**
+   * Per-subscriber hooks that start the database reconcile poll of a conversation another replica runs.
+   * A mirrored running/waiting packet calls them, so a browser that subscribed while the conversation was
+   * idle still learns the outcome when the holder's packets stop (Redis drop, holder crash).
+   */
+  private remoteReconcilers = new Map<string, Set<() => void>>();
+  private releaseStreamReconnect?: () => void;
   private emitTimers = new Map<string, NodeJS.Timeout>();
   private heartbeatTimer: NodeJS.Timeout;
   /** Preference updates run one at a time so each merges onto the previous write. */
@@ -2744,6 +2864,13 @@ export class SuperAgentConversations {
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
     pilotStopConfirmMs?: number;
+    /** The first delay before a failed conversation save of a running turn is retried; tests shorten it. */
+    turnSaveRetryMs?: number;
+    /**
+     * How long a subscriber of a conversation another replica runs waits without its packets before reading
+     * the stored conversation; defaults to `CLUSTER_EXTERNAL_RECONCILE_MS`, tests shorten it.
+     */
+    clusterReconcileMs?: number;
   };
 
   constructor(store: WorkspaceStore, options: SuperAgentConversations['options'] = {}) {
@@ -2752,6 +2879,7 @@ export class SuperAgentConversations {
     this.stores = conversationStoresFor(this.store, this.root);
     const resolvedDir = path.resolve(this.store.directory);
     this.cluster = boundClusters.get(resolvedDir);
+    this.releaseStreamReconnect = this.cluster?.onStreamReconnect(() => this.reconcileRemoteSubscribers());
     this.pilotAccessForSession = boundPilotAccessResolvers.get(resolvedDir);
     this.options = options;
     this.heartbeatTimer = setInterval(() => {
@@ -2790,11 +2918,18 @@ export class SuperAgentConversations {
     return err;
   }
 
+  private remoteStopControlTimeoutMs(): number {
+    return (this.options.pilotStopConfirmMs ?? PILOT_STOP_CONFIRM_MS) + CLUSTER_STOP_CONTROL_TIMEOUT_BUFFER_MS;
+  }
+
   private async requestRemoteChatControl(
     id: string,
     command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
   ): Promise<SuperAgentControlResult | null> {
     if (!this.cluster) return null;
+    if (command.kind === 'stop') {
+      return this.cluster.requestChatControl(id, command, this.remoteStopControlTimeoutMs());
+    }
     let ack = await this.cluster.requestChatControl(id, command);
     if (!ack && await this.turns.heldElsewhere(id)) {
       ack = await this.cluster.requestChatControl(id, command);
@@ -2897,7 +3032,13 @@ export class SuperAgentConversations {
   private async renewHolds(): Promise<void> {
     const renewals: Promise<unknown>[] = [];
     for (const [id, active] of this.active) {
-      if (!active.stopped && !active.deleted) renewals.push(this.renewHold(id, active));
+      if ((!active.stopped || active.savingEnd) && !active.deleted) {
+        const renewal = this.renewHold(id, active);
+        // A store slower than the heartbeat leaves earlier renewals in flight; stop() waits for all of them.
+        const earlier = active.renewal;
+        active.renewal = earlier ? Promise.allSettled([earlier, renewal]).then(() => {}) : renewal;
+        renewals.push(renewal);
+      }
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {
@@ -3138,9 +3279,11 @@ export class SuperAgentConversations {
   }
 
   private resolveEffectivePaidPolicy(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): PaidGenerationPolicy {
+    const workspacePolicy = resolvePaidGenerationPolicy(prefs, process.env);
+    if (workspacePolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') return 'forbid';
     if (isPaidGenerationPolicy(active?.paidGenerationPolicy)) return active.paidGenerationPolicy;
     if (isPaidGenerationPolicy(this.options.paidGenerationPolicy)) return this.options.paidGenerationPolicy;
-    return resolvePaidGenerationPolicy(prefs, process.env);
+    return workspacePolicy;
   }
 
   private resolveFailFastOnApproval(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): boolean {
@@ -3263,7 +3406,12 @@ export class SuperAgentConversations {
       }
       if (changed === false) return live ? structuredClone(live.chat) : chat;
       if (live) {
-        if (!(await this.persist(live, true)) && !live.deleted) return structuredClone(live.chat);
+        // A change the running turn could not save yet stays with the turn, whose next save stores it; the turn is
+        // not shown as finished before its end is stored.
+        const saved = await this.persist(live, true);
+        // An ending turn saves nothing more, so a change it could not save is lost.
+        if (saved === 'failed' && live.stopped) throw conversationSaveFailed();
+        if (saved !== 'released' && !live.deleted) return structuredClone(live.chat);
         fromStore = true;
         continue;
       }
@@ -3471,6 +3619,48 @@ export class SuperAgentConversations {
     return this.createChat(input, randomUUID(), evalSkillsVersion);
   }
 
+  /**
+   * Creates a conversation and starts its first turn in one request, so a first send that fails never leaves an
+   * empty conversation behind (OPEND-6641). Retrying with the same request IDs returns the conversation and turn
+   * the first attempt started. When the turn cannot start, the conversation is deleted if it still has no messages
+   * and no turn is running in it, and the turn's error is passed on.
+   */
+  async createAndStart(
+    input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
+    turn: SuperAgentTurnInput,
+    runtime: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    // A malformed message fails before a conversation is written.
+    validateTurnInput(turn);
+    const created = await this.create(input);
+    try {
+      return await this.start(created.id, turn, runtime);
+    } catch (error) {
+      await this.removeIfUnstarted(created.id, runtime.pilotAccess);
+      throw error;
+    }
+  }
+
+  private async removeIfUnstarted(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    // An earlier attempt of the same request may still be starting this conversation's turn.
+    if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
+    const chat = await this.readChat(id, false).catch(error => {
+      // Another attempt of the same request may already have removed it.
+      if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') {
+        console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      }
+      return null;
+    });
+    if (!chat || chat.messages.length || chat.queuedMessages?.length) return;
+    if (await this.turns.heldElsewhere(id).catch(() => true)) {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: another process may be starting it`);
+      return;
+    }
+    await this.remove(id, pilotAccess).catch(error => {
+      console.warn(`[super-agent] Could not remove conversation ${id} after its first turn failed:`, error);
+    });
+  }
+
   private async createChat(
     input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
     id: string,
@@ -3530,6 +3720,38 @@ export class SuperAgentConversations {
     this.syncProjectDir(chat);
     await this.saveChat(chat, { created: true });
     return chat;
+  }
+
+  /**
+   * Returns the live running/waiting Super Agent turn targeting a Motion project, if any
+   * (local desktop parity for OPEND-6424 soft lock).
+   */
+  findActiveMotionProjectTurn(projectId: string): { chatId: string; state: 'running' | 'waiting' } | null {
+    if (!projectId) return null;
+    for (const active of this.active.values()) {
+      if (active.stopped) continue;
+      const state = active.chat.state;
+      if (state !== 'running' && state !== 'waiting') continue;
+      const hasArtifact = active.chat.artifacts.some(
+        item => item.kind === 'motion-project' && item.projectId === projectId,
+      );
+      let hasLatestUserAttachment = false;
+      if (!hasArtifact) {
+        for (let i = active.chat.messages.length - 1; i >= 0; i -= 1) {
+          const msg = active.chat.messages[i];
+          if (msg.role === 'user') {
+            hasLatestUserAttachment = Boolean(
+              msg.attachments?.some(att => att.kind === 'motion-project' && att.id === projectId),
+            );
+            break;
+          }
+        }
+      }
+      if (hasArtifact || hasLatestUserAttachment) {
+        return { chatId: active.chat.id, state };
+      }
+    }
+    return null;
   }
 
   private async renameChatGame(chat: SuperAgentChat, title: string) {
@@ -3735,7 +3957,7 @@ export class SuperAgentConversations {
       clearTimeout(timer);
       this.emitTimers.delete(id);
     }
-    reset3dSpendLedger(this.store.directory, `conv:${id}`);
+    void reset3dSpendLedgerAsync(this.store.directory, `conv:${id}`).catch(() => {});
     await this.stores.chats.remove(id);
     if (existingBeforeDelete) {
       const handoffGameId = existingBeforeDelete.externalHandoff?.projectId;
@@ -4233,9 +4455,25 @@ export class SuperAgentConversations {
       },
       () => {
         if (this.remoteMirrors.get(id) === mirror) this.remoteMirrors.delete(id);
+        // Without the subscription nothing arrives from the holder; the reconcile poll reads the stored
+        // conversation and subscribes again.
+        this.ensureRemoteReconcile(id);
       },
     );
     return mirror;
+  }
+
+  /** Starts the reconcile poll of every local subscriber of a conversation this replica does not run. */
+  private ensureRemoteReconcile(id: string): void {
+    for (const ensureReconcile of this.remoteReconcilers.get(id) ?? []) ensureReconcile();
+  }
+
+  /** The stream subscriptions came back after a disconnect: whatever was published meanwhile is lost. */
+  private reconcileRemoteSubscribers(): void {
+    for (const id of this.remoteReconcilers.keys()) {
+      this.ensureRemoteReconcile(id);
+      void this.cluster?.requestStreamSync(id).catch(() => {});
+    }
   }
 
   private releaseRemoteMirrorIfUnused(id: string): void {
@@ -4270,6 +4508,8 @@ export class SuperAgentConversations {
         mirror.lastSyncReqAt = now;
         void this.cluster?.requestStreamSync(id).catch(() => {});
       }
+      // Another replica is publishing this conversation; if the requested snapshot is lost too, the poll catches up.
+      this.ensureRemoteReconcile(id);
       return;
     }
 
@@ -4282,10 +4522,14 @@ export class SuperAgentConversations {
     localSnapshot.intent = inferSuperAgentIntent(localSnapshot);
     this.syncProjectDir(localSnapshot);
     this.deliverLocalStream(id, localSnapshot);
+    if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') this.ensureRemoteReconcile(id);
   }
 
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
+    // The browser left while the conversation was read: its close event has already fired.
+    if (res.destroyed) return;
+    const reconcileMs = this.options.clusterReconcileMs ?? CLUSTER_EXTERNAL_RECONCILE_MS;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -4323,9 +4567,11 @@ export class SuperAgentConversations {
       externalPoll = setTimeout(() => {
         externalPoll = undefined;
         if (res.destroyed || this.active.has(id)) return;
+        // The stream subscription failed earlier; try again.
+        if (this.cluster && !this.remoteMirrors.has(id)) this.ensureRemoteMirror(id);
         const activeMirror = this.remoteMirrors.get(id);
-        if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < CLUSTER_EXTERNAL_RECONCILE_MS) {
-          scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+        if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < reconcileMs) {
+          scheduleExternalPoll(reconcileMs);
           return;
         }
         void this.readChat(id, false)
@@ -4334,7 +4580,7 @@ export class SuperAgentConversations {
             const activeExternally = latest.state === 'running' || latest.state === 'waiting';
             if (this.cluster) {
               const latestMirror = this.remoteMirrors.get(id);
-              if (!latestMirror || Date.now() - latestMirror.lastPacketAt >= CLUSTER_EXTERNAL_RECONCILE_MS) {
+              if (!latestMirror || Date.now() - latestMirror.lastPacketAt >= reconcileMs) {
                 if (latest.updatedAt > lastUpdatedAt || latest.state !== lastState) {
                   lastUpdatedAt = latest.updatedAt;
                   lastState = latest.state;
@@ -4342,7 +4588,7 @@ export class SuperAgentConversations {
                 }
                 if (activeExternally) void this.cluster.requestStreamSync(id).catch(() => {});
               }
-              if (activeExternally) scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+              if (activeExternally) scheduleExternalPoll(reconcileMs);
               return;
             }
             if (latest.updatedAt !== lastUpdatedAt || latest.state !== lastState) {
@@ -4356,12 +4602,25 @@ export class SuperAgentConversations {
           })
           .catch(() => {
             if (!res.destroyed && !this.active.has(id)) {
-              scheduleExternalPoll(this.cluster ? CLUSTER_EXTERNAL_RECONCILE_MS : 3000);
+              scheduleExternalPoll(this.cluster ? reconcileMs : 3000);
             }
           });
       }, delayMs);
       externalPoll.unref();
     };
+    // A conversation that starts running on another replica after this subscription opened reaches this
+    // replica only as mirrored packets; those packets start the same reconcile poll.
+    const ensureReconcile = () => {
+      if (!externalPoll) scheduleExternalPoll(reconcileMs);
+    };
+    if (this.cluster) {
+      let reconcilers = this.remoteReconcilers.get(id);
+      if (!reconcilers) {
+        reconcilers = new Set();
+        this.remoteReconcilers.set(id, reconcilers);
+      }
+      reconcilers.add(ensureReconcile);
+    }
     if (!this.active.has(id) && (snapshot.state === 'running' || snapshot.state === 'waiting')) {
       if (this.cluster) {
         if (!mirror?.lastEventId) {
@@ -4369,13 +4628,18 @@ export class SuperAgentConversations {
             ?.then(() => this.cluster?.requestStreamSync(id))
             .catch(() => {});
         }
-        scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+        scheduleExternalPoll(reconcileMs);
       } else {
         scheduleExternalPoll(1000);
       }
     }
     const detach = () => {
       stopExternalPoll();
+      const reconcilers = this.remoteReconcilers.get(id);
+      if (reconcilers) {
+        reconcilers.delete(ensureReconcile);
+        if (!reconcilers.size) this.remoteReconcilers.delete(id);
+      }
       const current = this.listeners.get(id);
       if (current) {
         current.delete(res);
@@ -4472,28 +4736,83 @@ export class SuperAgentConversations {
 
   /**
    * Saves the turn's conversation after the saves queued before; the conversation is copied when its save starts,
-   * so it has what earlier saves merged in. Resolves to true when the turn no longer saves here: another process
-   * took it over, or the conversation was deleted.
+   * so it has what earlier saves merged in. Resolves to 'released' when the turn no longer saves here (another
+   * process took it over, or the conversation was deleted) and to 'failed' when the store kept rejecting the save.
+   * It never rejects, so saves queued after it and saves nobody awaits keep working.
    */
-  private enqueuePersistWrite(active: ActiveSuperAgentChat): Promise<unknown> {
-    if (active.deleted) return active.writes;
+  private enqueuePersistWrite(active: ActiveSuperAgentChat): Promise<TurnSaveResult> {
+    if (active.deleted) return active.writes.then(() => 'released' as const, () => 'released' as const);
     const next = active.writes
       .catch(() => {})
-      .then(async () => {
-        if (active.deleted) return true;
-        trimChatArtifacts(active.chat);
-        return this.saveTurnChat(active, structuredClone(active.chat));
-      })
-      .catch(error => {
-        console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, error instanceof Error ? error.message : error);
-        return false;
-      });
+      .then(() => this.saveTurnWithRetry(active));
     active.writes = next;
     return next;
   }
 
-  private persist(active: ActiveSuperAgentChat, immediate = false) {
-    if (active.deleted) return active.writes;
+  /** Saves the turn's conversation, retrying with a growing delay when the store fails. */
+  private async saveTurnWithRetry(active: ActiveSuperAgentChat): Promise<TurnSaveResult> {
+    for (let attempt = 1; ; attempt += 1) {
+      if (active.deleted) return 'released';
+      trimChatArtifacts(active.chat);
+      try {
+        return (await this.saveTurnChat(active, structuredClone(active.chat))) ? 'released' : 'saved';
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Conflicts are retried by saveTurnChat; only a failing store is retried here.
+        if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
+          console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
+          return 'failed';
+        }
+        console.warn('[super-agent] Retrying a failed conversation save', { chatId: active.chat.id, attempt, error: message });
+        await delay((this.options.turnSaveRetryMs ?? TURN_SAVE_RETRY_MS) * 2 ** (attempt - 1));
+      }
+    }
+  }
+
+  /**
+   * Saves the turn's conversation now; throws unless it was stored, so what depends on it is not done. A save that
+   * was released (another process holds the turn, or the conversation was deleted) is not stored either: the turn is
+   * being let go, and Pilot must not be sent what this process no longer records.
+   */
+  private async persistOrThrow(active: ActiveSuperAgentChat): Promise<void> {
+    const saved = await this.persist(active, true);
+    if (saved === 'failed') throw conversationSaveFailed();
+    if (saved === 'released') throw new Error(TURN_NO_LONGER_HERE);
+  }
+
+  /**
+   * Saves how a turn ended, then shows it. When the end cannot be stored, the turn is shown as failed rather than
+   * finished, and the stored conversation still says it is running. A cloud turn whose input is recorded there is
+   * picked up by the next request for the conversation, which asks Pilot how the input ended and stores that result;
+   * any other turn is shown as interrupted when the conversation is read.
+   */
+  private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
+    const id = active.chat.id;
+    clearTimeout(this.emitTimers.get(id));
+    this.emitTimers.delete(id);
+    active.chat.updatedAt = Date.now();
+    // The hold is renewed while the end is saved, so a slow store does not let another process pick the turn up.
+    active.savingEnd = true;
+    let saved: TurnSaveResult;
+    try {
+      saved = await this.enqueuePersistWrite(active);
+    } finally {
+      active.savingEnd = false;
+    }
+    // Another process holds the turn now, or the conversation was deleted: what it shows is not this process's to say.
+    if (saved === 'released') return;
+    if (saved === 'failed') {
+      active.chat.state = 'failed';
+      active.chat.error = TURN_END_NOT_SAVED;
+      active.chat.errorCode = undefined;
+    }
+    this.scheduleNotify(active, true);
+  }
+
+  private persist(active: ActiveSuperAgentChat, immediate: true): Promise<TurnSaveResult>;
+  private persist(active: ActiveSuperAgentChat, immediate?: boolean): Promise<unknown>;
+  private persist(active: ActiveSuperAgentChat, immediate = false): Promise<unknown> {
+    if (active.deleted) return immediate ? this.enqueuePersistWrite(active) : active.writes;
     active.chat.updatedAt = Date.now();
     this.scheduleNotify(active, immediate);
     if (immediate) {
@@ -4733,6 +5052,7 @@ export class SuperAgentConversations {
     try {
       if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
       let acquiredHold = await this.turns.hold(id, holdToken);
+      let remoteStopAcked = false;
       if (!acquiredHold) {
         if (!this.cluster) throw new Error(TURN_HELD_ELSEWHERE);
         const current = await this.get(id);
@@ -4757,6 +5077,9 @@ export class SuperAgentConversations {
               userCancelled: true,
             });
             if (ack && !ack.ok) throw this.controlResultError(ack);
+            if (ack?.ok) {
+              remoteStopAcked = true;
+            }
             if (!ack) {
               if (await this.turns.heldElsewhere(id)) {
                 throw new CloudTurnError(
@@ -4785,11 +5108,33 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      // Mirror same-replica steer: if the remote holder processed our stop and Pilot did not
+      // confirm stopping within the confirm window, reject before appending the follow-up message.
+      if (remoteStopAcked && deploymentMode() === 'cloud' && chat.remote?.activeInput) {
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
+      // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
+      // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
+      // cancels the earlier input first and sends only once Pilot confirms.
+      if (pilotTurnResumable(chat) && input.followUpBehavior !== 'steer') {
+        if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
+      const hasExplicitProjectAttachment = Boolean(
+        input.attachments?.some(
+          item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+        ),
+      );
+      if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
+        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
       let pilotAttachmentList: PilotTurnDeps['attachments'];
+      let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
         const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
@@ -4828,7 +5173,12 @@ export class SuperAgentConversations {
           // Images are shown to the model only when it takes them; otherwise they stay files the Agent can use.
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
-          pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          pilotAttachmentList = {
+            hasFiles: preparedAttachments.hasFiles,
+            conversationProject: () => this.conversationAttachmentProject(id),
+            handOver: target => preparedAttachments.handOver({ ...(target ? { target } : {}), showImages }),
+          };
+          motionTitles = preparedAttachments.motionTitles;
         }
       } else {
         const rawRuntimeId = typeof input.runtimeId === 'string' && input.runtimeId.trim()
@@ -4928,7 +5278,10 @@ export class SuperAgentConversations {
         }
       }
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
-        chat.permissionMode = input.permissionMode;
+        // A pending message must not undo a more restrictive permission chosen while it was queued.
+        if (!internalOptions?.consumeQueuedId || chat.permissionMode !== 'on-request' || input.permissionMode !== 'auto') {
+          chat.permissionMode = input.permissionMode;
+        }
       }
       if (input.workingDir !== undefined) {
         const trimmedDir = clientDirectory(input.workingDir);
@@ -4956,17 +5309,29 @@ export class SuperAgentConversations {
         chat.intent = detectIntentFromPrompt(input.text, input.attachments);
       }
 
+      // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
+      // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.
+      let turnOptions = input;
+      if (internalOptions?.consumeQueuedId && input.paidGenerationPolicy !== undefined) {
+        const currentPolicy = this.resolveEffectivePaidPolicy(undefined, await this.getPreferences());
+        if (currentPolicy === 'forbid' || (currentPolicy === 'ask' && input.paidGenerationPolicy === 'auto')) {
+          turnOptions = { ...input, paidGenerationPolicy: currentPolicy };
+        }
+      }
+      startingPilot?.abort.signal.throwIfAborted();
+
+      // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
+      // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
+      if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
+      await this.claimUnboundUploads(id, unboundUploads);
+      // A Stop that arrived while waiting above has revoked the turn's grant: the turn must not start with it, and a
+      // queued message it would have sent stays queued (OPEND-6671).
       startingPilot?.abort.signal.throwIfAborted();
       if (internalOptions?.consumeQueuedId) {
         this.queuedPilot.delete(internalOptions.consumeQueuedId);
         const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
         chat.queuedMessages = remaining.length ? remaining : undefined;
       }
-
-      // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
-      // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
-      if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
-      await this.claimUnboundUploads(id, unboundUploads);
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
       const active = this.newActiveTurn(chat, {
@@ -4974,7 +5339,7 @@ export class SuperAgentConversations {
         releaseControl,
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
-        turnOptions: input,
+        turnOptions,
         startedAt,
         attachedDesignComments: (input.attachments ?? []).flatMap(attachment => {
           if (attachment?.kind !== 'browser-annotation' || attachment.annotation?.mode !== 'design-comment') return [];
@@ -5107,7 +5472,8 @@ export class SuperAgentConversations {
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
       const sanitizedSegments = sanitizePromptSegments(input.segments);
-      const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
+      // An attached Motion project is stored under its workspace title, which the turn context lists (OPEND-6673).
+      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(input.attachments), motionTitles);
       const runInput = sanitizedAttachments ? { ...input, attachments: sanitizedAttachments } : input;
       this.pushMessage(active, {
         id: userMessageId,
@@ -5222,9 +5588,13 @@ export class SuperAgentConversations {
           ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
           ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
+          ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+          ...(input.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),
+          ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+          ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
           createdAt: now,
           updatedAt: now,
         };
@@ -5327,6 +5697,9 @@ export class SuperAgentConversations {
       if (patch.permissionMode === 'on-request' || patch.permissionMode === 'auto') {
         item.permissionMode = patch.permissionMode;
       }
+      if (patch.paidGenerationPolicy !== undefined) item.paidGenerationPolicy = patch.paidGenerationPolicy;
+      if (patch.approvalTimeoutMs !== undefined) item.approvalTimeoutMs = patch.approvalTimeoutMs;
+      if (patch.failFastOnApproval !== undefined) item.failFastOnApproval = patch.failFastOnApproval;
       item.updatedAt = Date.now();
       if (unboundUploads.length) written = structuredClone(item);
     });
@@ -5788,6 +6161,230 @@ export class SuperAgentConversations {
     const list = allJobs.filter(item => retainedIds.has(item.id));
     this.updateActivity(active, { liveMediaJobs: list }, immediate);
     return nextJob;
+  }
+
+  private removeLiveMediaJob(
+    active: ActiveSuperAgentChat,
+    rawKeys: readonly (string | undefined)[],
+    immediate = false,
+  ): void {
+    if (active.stopped || active.deleted || !active.liveMediaJobs?.size) return;
+    const keysToDelete = new Set<string>();
+    for (const raw of rawKeys) {
+      if (!raw) continue;
+      keysToDelete.add(raw);
+      const aliased = active.mediaJobAliases?.get(raw);
+      if (aliased) keysToDelete.add(aliased);
+    }
+    let removed = false;
+    for (const key of keysToDelete) {
+      if (active.liveMediaJobs.delete(key)) removed = true;
+    }
+    if (active.mediaJobAliases) {
+      for (const [alias, target] of active.mediaJobAliases.entries()) {
+        if (keysToDelete.has(alias) || keysToDelete.has(target)) {
+          active.mediaJobAliases.delete(alias);
+        }
+      }
+    }
+    if (!removed) return;
+    const allJobs = [...active.liveMediaJobs.values()];
+    const activeJobs = allJobs.filter(item => item.state === 'running' || item.state === 'queued');
+    const settledBudget = Math.max(0, MAX_LIVE_MEDIA_JOBS - activeJobs.length);
+    const settledJobs = settledBudget > 0
+      ? allJobs.filter(item => item.state !== 'running' && item.state !== 'queued').slice(-settledBudget)
+      : [];
+    const retainedIds = new Set([...activeJobs, ...settledJobs].map(item => item.id));
+    const list = allJobs.filter(item => retainedIds.has(item.id));
+    this.updateActivity(active, { liveMediaJobs: list }, immediate);
+  }
+
+  private resolveActivePilotGameId(active: ActiveSuperAgentChat): string | undefined {
+    if (active.touchedGameIds?.size) {
+      const touched = [...active.touchedGameIds];
+      const latest = touched[touched.length - 1]?.trim();
+      if (latest) return latest;
+    }
+    const remoteGameId = active.chat.remote?.session?.gameId?.trim();
+    if (remoteGameId) return remoteGameId;
+    const latestGameArtifact = [...active.chat.artifacts]
+      .reverse()
+      .find(item => item.kind === 'game-project' && item.projectId);
+    if (latestGameArtifact?.projectId) return latestGameArtifact.projectId;
+    if (active.carriedDraftGameId) return active.carriedDraftGameId;
+    if (active.turnUserMessageId) {
+      const userMsg = active.chat.messages.find(msg => msg.id === active.turnUserMessageId);
+      const gameAtt = userMsg?.attachments?.find(att => att.kind === 'game-project' && att.id);
+      if (gameAtt?.id) return gameAtt.id;
+    }
+    return undefined;
+  }
+
+  private async ensurePilotBuildStage(
+    active: ActiveSuperAgentChat,
+    gameId: string,
+    gameCard?: PilotGame | null,
+  ): Promise<void> {
+    if (active.stopped || active.deleted || !gameId) return;
+    const publishSelection = publishTurnAttachment(active);
+    if (publishSelection?.publishTarget === 'taptap' || publishSelection?.publishAction === 'guide') return;
+    const loaded = gameCard && gameCard.source !== undefined
+      ? gameCard
+      : await gameProjectsFor(this.store.directory).get(gameId).catch(() => gameCard ?? null);
+    if (!loaded) return;
+    const isMultiplayer = Boolean((loaded as { multiplayer?: unknown }).multiplayer);
+    if (loaded.source !== 'mine' || loaded.remixOf || isMultiplayer) return;
+    if (loaded.status !== 'draft' && loaded.status !== 'building') return;
+
+    const existing = [...active.chat.artifacts]
+      .reverse()
+      .find(item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`));
+    if (existing && (existing.buildPhase === 'playable_preview' || existing.buildPhase === 'ready' || existing.presentedAt !== undefined)) {
+      return;
+    }
+
+    const now = Date.now();
+    const rawPlayUrl = typeof loaded.playUrl === 'string' && loaded.playUrl.startsWith('/')
+      ? loaded.playUrl
+      : `/api/games/${encodeURIComponent(gameId)}/play/index.html`;
+    const playUrl = rawPlayUrl.replace(/^\/api\//, '/motion-api/');
+    const previewUrl = resolveGameArtifactPreviewUrl(gameId, loaded.cover) ?? existing?.previewUrl;
+    const gameTitle = typeof loaded.title === 'string' && loaded.title.trim() ? loaded.title.trim() : 'Game Project';
+    const artifactTitle = existing?.title && existing.title !== 'Game Project' ? existing.title : gameTitle;
+    const artifactDraft: SuperAgentArtifact = {
+      id: `game:${gameId}`,
+      kind: 'game-project',
+      title: artifactTitle,
+      subtitle: `${loaded.genre || 'game'} · ${loaded.playableAd ? 'Playable ad' : 'Game Studio'}`,
+      playableAd: loaded.playableAd === true,
+      projectId: gameId,
+      scenario: loaded.orientation === 'portrait' ? 'portrait' : 'landscape',
+      revision: String(loaded.updatedAt || now),
+      buildPhase: 'building',
+      url: playUrl,
+      ...(previewUrl ? { previewUrl } : {}),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    active.chat.intent = 'game';
+    upsertChatArtifact(active.chat, artifactDraft, true);
+    this.syncProjectDir(active.chat);
+    await this.persist(active, true);
+  }
+
+  private async syncPilotMediaJobs(
+    active: ActiveSuperAgentChat,
+    updates: readonly PilotMediaJobUpdate[],
+    source: 'started' | 'progress' | 'finished',
+  ): Promise<void> {
+    if (active.stopped || active.deleted || !updates.length) return;
+    const gameId = this.resolveActivePilotGameId(active);
+    const keepGameFocus = active.chat.intent === 'game' || active.chat.artifacts.some(item => item.kind === 'game-project');
+    let artifactsChanged = false;
+    const now = Date.now();
+
+    for (const update of updates) {
+      const aliasList = [update.id, update.requestId, update.callId, update.remoteTaskId]
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+      const primaryKey = aliasList[0];
+      if (!primaryKey) continue;
+
+      if (update.errorCode === 'PAID_GENERATION_FORBIDDEN') {
+        this.removeLiveMediaJob(active, aliasList, true);
+        continue;
+      }
+
+      const existingKey = aliasList.map(k => active.mediaJobAliases?.get(k) ?? k).find(k => active.liveMediaJobs?.has(k));
+      const key = existingKey ?? primaryKey;
+
+      const state: SuperAgentLiveMediaState =
+        update.state === 'completed'
+          ? 'completed'
+          : update.state === 'failed' || update.state === 'cancelled'
+            ? 'failed'
+            : update.state === 'queued'
+              ? 'queued'
+              : 'running';
+      const stage = update.state === 'cancelled'
+        ? 'cancelled'
+        : state === 'completed'
+          ? 'completed'
+          : state === 'failed'
+            ? 'failed'
+            : (update.stage || (state === 'queued' ? 'queued' : 'generating'));
+
+      const normalizedPath = update.path?.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+      const resolvedPreviewUrl = update.previewUrl
+        ?? (gameId && normalizedPath ? pilotGameAssetPlayUrl(gameId, normalizedPath) : undefined);
+
+      let artifactId: string | undefined;
+      if (state === 'completed' && normalizedPath && resolvedPreviewUrl) {
+        const artifactKind: SuperAgentArtifact['kind'] = update.modality === 'video'
+          ? 'asset-video'
+          : update.modality === 'audio'
+            ? 'asset-audio'
+            : update.modality === '3d'
+              ? 'asset-3d'
+              : 'asset-image';
+        artifactId = `pilot-asset:${gameId ?? active.chat.id}:${normalizedPath}`;
+        const existingArtifact = active.chat.artifacts.find(item => item.id === artifactId);
+        const draft: SuperAgentArtifact = {
+          id: artifactId,
+          kind: artifactKind,
+          title: update.title || existingArtifact?.title || humanizeAssetTitle(normalizedPath) || 'Media asset',
+          ...(update.capabilityId ? { capabilityId: update.capabilityId } : {}),
+          ...(gameId ? { projectId: gameId } : {}),
+          filePath: normalizedPath,
+          url: resolvedPreviewUrl,
+          ...(update.modality !== '3d' ? { previewUrl: resolvedPreviewUrl } : {}),
+          ...(update.mimeType ? { mimeType: update.mimeType } : {}),
+          ...(update.bytes !== undefined ? { sizeBytes: update.bytes } : {}),
+          ...(update.prompt ? { prompt: update.prompt } : {}),
+          createdAt: existingArtifact?.createdAt ?? now,
+          updatedAt: now,
+        };
+        if (!keepGameFocus && update.modality !== '3d' && !existingArtifact?.presentedAt) {
+          this.presentChatArtifactSync(active, draft);
+        } else {
+          this.upsertTurnArtifact(active, draft, false);
+        }
+        artifactsChanged = true;
+        if (gameId) {
+          (active.touchedGameIds ??= new Set()).add(gameId);
+        }
+      }
+
+      const errorSummary = update.state === 'cancelled'
+        ? 'Cancelled'
+        : state === 'failed'
+          ? sanitizeMediaErrorSummary(update.error)
+          : undefined;
+
+      this.upsertLiveMediaJob(
+        active,
+        key,
+        {
+          modality: update.modality,
+          ...(update.title ? { title: update.title } : {}),
+          ...(update.capabilityId ? { capabilityId: update.capabilityId } : {}),
+          state,
+          stage,
+          ...(update.progress !== undefined ? { progress: update.progress } : {}),
+          ...(update.createdAt !== undefined ? { startedAt: update.createdAt } : {}),
+          ...(artifactId ? { artifactId } : {}),
+          ...(resolvedPreviewUrl && update.modality !== '3d' ? { previewUrl: resolvedPreviewUrl } : {}),
+          ...(update.mimeType ? { mimeType: update.mimeType } : {}),
+          ...(update.state === 'cancelled' ? { superseded: true } : {}),
+          ...(errorSummary ? { errorSummary } : {}),
+        },
+        true,
+        aliasList,
+      );
+    }
+
+    if (artifactsChanged) {
+      await this.persist(active, true);
+    }
   }
 
   private noteToolIntent(active: ActiveSuperAgentChat, ev: Pick<SuperAgentToolEvent, 'tool' | 'category' | 'domain'>) {
@@ -6574,13 +7171,45 @@ export class SuperAgentConversations {
     active.turnId = (await submitted).turn.id;
   }
 
+  /** Resolve the current paid-media permission using the same hard forbid as local turns. */
+  private async resolvePilotMediaPolicy(active: ActiveSuperAgentChat): Promise<PilotMediaPolicy> {
+    const prefs = await this.getPreferences();
+    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+    const mode = paidPolicy === 'forbid' ? 'forbid'
+      : active.chat.generationAutoApproved || (active.chat.permissionMode === 'auto' && paidPolicy === 'auto') ? 'auto'
+      : 'ask';
+    return { version: 1, mode };
+  }
+
   /**
    * Runs a cloud turn on Pilot (OPEND-5966). Pilot gets the user's message and the game's facts; the
    * prompt built for local Agents (local paths, hidden instructions, local tool names) is not sent.
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
-    await this.endPilotTurn(active, await runPilotTurn(active, input, this.pilotTurnDeps(active, runtime)));
+    await this.endPilotTurn(active, await runPilotTurn(active, {
+      ...input, mediaPolicy: await this.resolvePilotMediaPolicy(active),
+    }, {
+      ...this.pilotTurnDeps(active, runtime),
+      resolveMediaPolicy: () => this.resolvePilotMediaPolicy(active),
+      isStopRequested: () => !!active.pilotStop || active.stopped,
+      replaceInputRequestId: async (previous, next) => {
+        if (active.stopped || active.pilotStop) return false;
+        if (active.pilotGrant) {
+          const stored = await this.readGrantHere(active.chat.id);
+          if (!stored || stored.requestId !== previous || stored.grant.id !== active.pilotGrant.grant.id) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+          if (active.stopped || active.pilotStop) return false;
+          if (!(await this.turns.saveGrant(active.chat.id, { ...stored, requestId: next, savedAt: Date.now() }, active.holdToken))) {
+            throw new Error(TURN_HELD_ELSEWHERE);
+          }
+        }
+        if (active.stopped || active.pilotStop) return false;
+        active.pilotRequestId = next;
+        return true;
+      },
+    }));
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
@@ -6632,6 +7261,7 @@ export class SuperAgentConversations {
       ...(libraryAccessFor(this.store.directory)
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
+      ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -6647,6 +7277,13 @@ export class SuperAgentConversations {
         }
       },
     };
+  }
+
+  /** The Shelf project of a conversation's own attachments, for a cloud conversation without a game (OPEND-6562). */
+  private async conversationAttachmentProject(chatId: string): Promise<string> {
+    const shelf = this.shelfAttachmentStore();
+    if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
+    return shelf.conversationProject(chatId);
   }
 
   /**
@@ -6667,6 +7304,7 @@ export class SuperAgentConversations {
     const makeSessions = (grant?: PilotGrantLease) => createPilotSessions({
       workspaceDir: this.store.directory,
       persist: turn => this.persist(turn as ActiveSuperAgentChat, true),
+      record: turn => this.persistOrThrow(turn as ActiveSuperAgentChat),
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
@@ -6684,8 +7322,12 @@ export class SuperAgentConversations {
       sessions: this.pilotSessionsFor(active),
       readGame: gameId => gameProjectsFor(this.store.directory).get(gameId),
       persist: () => this.persist(active, true),
+      record: () => this.persistOrThrow(active),
       signal: active.abortController!.signal,
       onEvent: this.runEventHandler(active, runtime).handle,
+      onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
+      getGameId: () => this.resolveActivePilotGameId(active),
+      onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
       ...(turnToken ? { turnToken } : {}),
       stopConfirmMs: this.options.pilotStopConfirmMs,
@@ -6693,8 +7335,19 @@ export class SuperAgentConversations {
     };
   }
 
-  /** Ends a Pilot turn on what Pilot said about its input. */
-  private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
+  /**
+   * Ends a Pilot turn on what Pilot said about its input. Without an answer from Pilot nothing is concluded: the turn
+   * stays running with its input recorded and its grant kept, and is picked up again later (OPEND-6671).
+   */
+  private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotResumeOutcome) {
+    if (outcome.state === 'unreachable') {
+      this.pilotResumeRetryAt.set(active.chat.id, Date.now() + PILOT_RESUME_RETRY_MS);
+      if (active.pilotStop || active.stopped) return;
+      this.updateActivity(active, { phase: 'connecting' }, false);
+      await this.detachPilot(active, false);
+      return;
+    }
+    this.pilotResumeRetryAt.delete(active.chat.id);
     if (outcome.state === 'stopped' || active.stopped) return;
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
@@ -6905,7 +7558,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
-      active.v2TurnId = canonicalV2TurnId(record.requestId);
+      active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
       if (
@@ -6955,17 +7608,7 @@ export class SuperAgentConversations {
   private async followPickedUpPilotTurn(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext) {
     const id = active.chat.id;
     try {
-      const outcome = await resumePilotTurn(active, this.pilotTurnDeps(active, runtime));
-      if (outcome.state === 'unreachable') {
-        // Pilot gave no answer, so nothing is concluded: the turn stays running and is picked up again later.
-        this.pilotResumeRetryAt.set(id, Date.now() + PILOT_RESUME_RETRY_MS);
-        if (active.pilotStop || active.stopped) return;
-        this.updateActivity(active, { phase: 'connecting' }, false);
-        await this.detachPilot(active, false);
-        return;
-      }
-      this.pilotResumeRetryAt.delete(id);
-      await this.endPilotTurn(active, outcome);
+      await this.endPilotTurn(active, await resumePilotTurn(active, this.pilotTurnDeps(active, runtime)));
     } catch (error) {
       if (active.stopped || this.active.get(id) !== active) return;
       await this.stop(id, error instanceof Error ? error.message : 'Agent failed');
@@ -6989,14 +7632,26 @@ export class SuperAgentConversations {
       targets.push({ gameId, ...(revision ? { revision } : {}) });
     };
     if (game) add(game.gameId, game.shelfProjectId);
-    if (!revisions) return targets;
-    const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
-      console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
-      return [];
-    });
-    for (const project of projects) {
-      if (project.studio === 'game' && project.access === 'rw' && project.shelfProjectId && revisions[project.shelfProjectId]) {
-        add(project.projectId, project.shelfProjectId);
+    if (revisions) {
+      const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
+        console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
+        return [];
+      });
+      for (const project of projects) {
+        if (project.studio === 'game' && project.access === 'rw' && project.shelfProjectId && revisions[project.shelfProjectId]) {
+          add(project.projectId, project.shelfProjectId);
+        }
+      }
+    }
+    if (active.touchedGameIds?.size) {
+      const games = gameProjectsFor(this.store.directory);
+      for (const gameId of active.touchedGameIds) {
+        if (targets.some(target => target.gameId === gameId)) continue;
+        const shelf = await games.shelfProject(gameId).catch(() => undefined);
+        if (!shelf?.projectId) continue;
+        if (revisions?.[shelf.projectId] || active.mutatedGameIds?.has(gameId) || active.writtenGameCodeIds?.has(gameId)) {
+          add(gameId, shelf.projectId);
+        }
       }
     }
     return targets;
@@ -7301,6 +7956,9 @@ export class SuperAgentConversations {
         }
       } else if (ev.type === 'tool.started') {
         active.stage = 'turn';
+        const isCloudPilot = active.runtimeId === PILOT_RUNTIME_ID
+          || active.chat.runtimeId === PILOT_RUNTIME_ID
+          || Boolean(active.pilotGrant);
         const toolArgs = ev.args && typeof ev.args === 'object' ? ev.args : {};
         const classified = classifySuperAgentTool(ev.tool, toolArgs, { title: ev.title });
         const label = ev.title || classified.label;
@@ -7309,6 +7967,38 @@ export class SuperAgentConversations {
         const command = ev.command ?? classified.command;
         const category = ev.category ?? classified.category;
         this.noteToolIntent(active, { tool: ev.tool, category, domain: classified.domain });
+        if (isCloudPilot) {
+          const normalized = normalizeOpenMotionToolName(ev.tool);
+          const isPilotMediaRun = (normalized === 'opendesign_capability_run' && toolArgs.dryRun !== true)
+            || normalized === 'generate_media';
+          if (isPilotMediaRun) {
+            const reqKey = typeof toolArgs.requestId === 'string' && toolArgs.requestId.trim()
+              ? toolArgs.requestId.trim()
+              : ev.callId;
+            const resolvedKey = active.mediaJobAliases?.get(reqKey) ?? active.mediaJobAliases?.get(ev.callId) ?? reqKey;
+            if (!active.liveMediaJobs?.has(resolvedKey)) {
+              const inferredModality = inferLiveMediaModality(
+                {
+                  capabilityId: typeof toolArgs.capabilityId === 'string' ? toolArgs.capabilityId : undefined,
+                  modality: typeof toolArgs.modality === 'string' ? toolArgs.modality : (typeof toolArgs.kind === 'string' ? toolArgs.kind : undefined),
+                },
+              ) ?? 'image';
+              this.upsertLiveMediaJob(
+                active,
+                reqKey,
+                {
+                  modality: inferredModality,
+                  title: formatLiveMediaTitle(toolArgs, inferredModality),
+                  ...(typeof toolArgs.capabilityId === 'string' && toolArgs.capabilityId.trim() ? { capabilityId: toolArgs.capabilityId.trim() } : {}),
+                  state: 'queued',
+                  stage: inferredModality === '3d' ? 'submitting' : 'queued',
+                },
+                true,
+                [ev.callId, reqKey],
+              );
+            }
+          }
+        }
         this.updateActivity(active, { phase: 'tool', label, activeToolName: ev.tool }, true);
         this.pushMessage(active, {
           id: `tool:${ev.callId}`,
@@ -7332,6 +8022,9 @@ export class SuperAgentConversations {
         }, true);
       } else if (ev.type === 'tool.finished') {
         active.stage = 'turn';
+        const isCloudPilot = active.runtimeId === PILOT_RUNTIME_ID
+          || active.chat.runtimeId === PILOT_RUNTIME_ID
+          || Boolean(active.pilotGrant);
         const msgId = `tool:${ev.callId}`;
         const existingMsg = active.chat.messages.find(m => m.id === msgId);
         const toolArgs = ev.args && typeof ev.args === 'object' ? ev.args : {};
@@ -7339,7 +8032,13 @@ export class SuperAgentConversations {
           ? await this.extractArtifactFromTool(active, ev.tool, toolArgs, ev.output, runtime.origin).catch(() => undefined)
           : undefined;
         const prevEvent = existingMsg?.toolEvent;
-        const actionCard = await this.resolveActionCardFromTool(ev.tool, toolArgs, ev.output, ev.ok) ?? prevEvent?.actionCard;
+        const actionCard = await this.resolveActionCardFromTool(
+          ev.tool,
+          toolArgs,
+          ev.output,
+          ev.ok,
+          isCloudPilot ? { isCloudPilot: true } : undefined,
+        ) ?? prevEvent?.actionCard;
         const tuningCard = prevEvent?.tuningCard
           ?? extractTuningCardFromTool(ev.tool, toolArgs, ev.output, ev.ok, ev.callId);
         const classified = classifySuperAgentTool(ev.tool, toolArgs, { title: ev.title });
@@ -7369,7 +8068,7 @@ export class SuperAgentConversations {
             callId: ev.callId,
             tool: ev.tool,
             label,
-            status: ev.ok ? 'completed' : 'failed',
+            status: ev.ok ? 'completed' : ev.policyBlocked ? 'blocked' : 'failed',
             category,
             ...buildStructuredToolFields(classified, validated, toolArgs),
             ...(command ? { command } : {}),
@@ -8949,7 +9648,7 @@ export class SuperAgentConversations {
         const scopeId = resolve3dBudgetScopeId(args) ?? `conv:${active.chat.id}`;
         const requestId = String(args.requestId);
         const capUnits = resolve3dBudgetCapUnits(this.options.budget3dCapUnits);
-        const slot = reserve3dSpendSlot({
+        const slot = await reserve3dSpendSlotAsync({
           workspaceDir,
           scopeId,
           requestId,
@@ -9001,7 +9700,10 @@ export class SuperAgentConversations {
       );
       if (decision.accepted === false) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] approval-denied rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         if (decision.reason === 'budget_cap_fail_fast' && budget3dCapExceeded) {
           return build3dBudgetCapResponse({
@@ -9033,12 +9735,15 @@ export class SuperAgentConversations {
       }
       if (active.stopped) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] stopped rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         throw new Error('Conversation stopped');
       }
       if (budget3dCapExceeded) {
-        const approvedSlot = reserve3dSpendSlot({
+        const approvedSlot = await reserve3dSpendSlotAsync({
           workspaceDir: budget3dCapExceeded.workspaceDir,
           scopeId: budget3dCapExceeded.scopeId,
           requestId: budget3dCapExceeded.requestId,
@@ -9332,13 +10037,25 @@ export class SuperAgentConversations {
               },
             );
           }
-          if (reserved3dBudget) {
-            commit3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          const isBudgetCapResult = Boolean(
+            result && typeof result === 'object' && (result as { code?: unknown }).code === 'BUDGET_3D_CAP_REACHED',
+          );
+          if (reserved3dBudget && !isBudgetCapResult) {
+            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent commit failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
           }
         }
       } catch (error) {
-        if (reserved3dBudget?.owned && !is3dSpendSlotCommitted(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId)) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+        if (reserved3dBudget?.owned) {
+          const committed = await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(() => false);
+          if (!committed) {
+            await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent rollback failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
+          }
         }
         if (isKernelTool && error && typeof error === 'object' && 'settingsHandoff' in error) {
           const rewritten = rewriteKernelSettingsHandoff({ settingsHandoff: (error as { settingsHandoff?: unknown }).settingsHandoff }) as { settingsHandoff?: unknown };
@@ -9604,9 +10321,11 @@ export class SuperAgentConversations {
     args: Record<string, unknown>,
     value: unknown,
     ok: boolean,
+    extraContext?: ActionCardAccountContext,
   ): Promise<SuperAgentActionCard | undefined> {
-    const direct = extractActionCardFromTool(toolName, args, value, ok);
+    const direct = extractActionCardFromTool(toolName, args, value, ok, extraContext);
     if (direct) return direct;
+    if (extraContext?.isCloudPilot) return undefined;
     const planFailure = mayHavePlanEntitlementFailure(toolName, value, ok);
     const setupFailure = mayHaveMediaSetupFailure(toolName, args, value, ok);
     if (!planFailure && !setupFailure) return undefined;
@@ -9686,6 +10405,9 @@ export class SuperAgentConversations {
     const now = Date.now();
     const name = normalizeOpenMotionToolName(toolName);
 
+    const isCloudPilotTurn = active.runtimeId === PILOT_RUNTIME_ID
+      || active.chat.runtimeId === PILOT_RUNTIME_ID
+      || Boolean(active.pilotGrant);
     if (
       (
         name === 'openmotion_present_artifact'
@@ -9694,7 +10416,35 @@ export class SuperAgentConversations {
       )
       && value.artifact?.id
     ) {
-      return value.artifact as SuperAgentArtifact;
+      const candidate = value.artifact as SuperAgentArtifact;
+      const alreadyPresented = Boolean(
+        active.presentedArtifactIds?.has(candidate.id)
+        || active.chat.artifacts.some(item => item.id === candidate.id && item.presentedAt !== undefined),
+      );
+      if (alreadyPresented) {
+        return candidate;
+      }
+      if (!(candidate.kind === 'game-project' && isCloudPilotTurn && resolveCanonicalGameToolAction(name, args) === 'present')) {
+        const isAssetKind = candidate.kind === 'asset-image'
+          || candidate.kind === 'asset-video'
+          || candidate.kind === 'asset-audio'
+          || candidate.kind === 'asset-3d';
+        const normalized: SuperAgentArtifact = {
+          ...candidate,
+          createdAt: typeof candidate.createdAt === 'number' ? candidate.createdAt : now,
+          updatedAt: typeof candidate.updatedAt === 'number' ? candidate.updatedAt : now,
+          ...(isAssetKind ? { assetPresentationAt: now } : {}),
+        };
+        if (normalized.kind === 'design-project' && normalized.projectId) {
+          (active.touchedDesignIds ??= new Set()).add(normalized.projectId);
+        } else if (normalized.kind === 'motion-project' && normalized.projectId) {
+          (active.touchedMotionIds ??= new Set()).add(normalized.projectId);
+        } else if (normalized.kind === 'game-project' && normalized.projectId) {
+          (active.touchedGameIds ??= new Set()).add(normalized.projectId);
+          active.chat.intent = 'game';
+        }
+        return this.presentChatArtifact(active, normalized);
+      }
     }
 
     if (
@@ -10224,13 +10974,18 @@ export class SuperAgentConversations {
           active.chat.intent = 'game';
           const games = gameProjectsFor(this.store.directory);
           let gameValidationFailed = false;
-          const current = await games.get(gameId).catch(() => gameCard);
+          let promotedToReady = false;
+          let current = await games.get(gameId).catch(() => gameCard);
           if (current && current.source === 'mine' && current.status === 'building') {
             const validation = await games.validate(gameId).catch(() => null);
             const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
               || await games.isUntouchedDraft(gameId).catch(() => false);
             if (validation?.passed && !isUnmodifiedStarter) {
-              await games.status(gameId, 'ready').catch(() => {});
+              const promoted = await games.status(gameId, 'ready').catch(() => null);
+              if (promoted) {
+                current = promoted;
+                promotedToReady = true;
+              }
               (active.mutatedGameIds ??= new Set()).add(gameId);
             } else {
               gameValidationFailed = true;
@@ -10238,6 +10993,44 @@ export class SuperAgentConversations {
           }
           if (isPendingPilotDelivery) {
             (active.mutatedGameIds ??= new Set()).add(gameId);
+            const resolvedCurrent = current ?? gameCard;
+            const currentReady = promotedToReady || resolvedCurrent.status === 'ready' || resolvedCurrent.status === 'published';
+            if (!gameValidationFailed && currentReady) {
+              const rawUrl = typeof resolvedCurrent.playUrl === 'string' && resolvedCurrent.playUrl.startsWith('/')
+                ? resolvedCurrent.playUrl
+                : `/api/games/${encodeURIComponent(gameId)}/play/index.html`;
+              const baseUrl = rawUrl.replace(/^\/api\//, '/motion-api/');
+              const liveRev = cardShelfRevision || String(resolvedCurrent.updatedAt || now);
+              const existingUnversioned = active.chat.artifacts.find(item => item.id === `game:${gameId}`);
+              const liveDraft: SuperAgentArtifact = {
+                id: `game:${gameId}`,
+                kind: 'game-project',
+                title: existingUnversioned?.title && existingUnversioned.title !== 'Game Project'
+                  ? existingUnversioned.title
+                  : (typeof resolvedCurrent.title === 'string' && resolvedCurrent.title.trim() ? resolvedCurrent.title.trim() : 'Game Project'),
+                subtitle: `${resolvedCurrent.genre || 'game'} · ${resolvedCurrent.playableAd ? 'Playable ad' : resolvedCurrent.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
+                playableAd: resolvedCurrent.playableAd === true,
+                projectId: gameId,
+                scenario: resolvedCurrent.orientation === 'portrait' ? 'portrait' : 'landscape',
+                revision: String(resolvedCurrent.updatedAt || now),
+                buildPhase: 'playable_preview',
+                playableRevision: liveRev,
+                url: cardShelfRevision && !/[?&](?:revision|rev)=/.test(baseUrl)
+                  ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}revision=${encodeURIComponent(cardShelfRevision)}`
+                  : baseUrl,
+                ...(resolveGameArtifactPreviewUrl(gameId, resolvedCurrent.cover)
+                  ? { previewUrl: resolveGameArtifactPreviewUrl(gameId, resolvedCurrent.cover) }
+                  : existingUnversioned?.previewUrl
+                    ? { previewUrl: existingUnversioned.previewUrl }
+                    : {}),
+                createdAt: existingUnversioned?.createdAt ?? now,
+                updatedAt: now,
+              };
+              const stored = this.upsertTurnArtifact(active, liveDraft, true);
+              this.syncProjectDir(active.chat);
+              await this.persist(active, true);
+              return stored;
+            }
             return undefined;
           }
           const presented = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId }).catch(() => null);
@@ -10412,15 +11205,40 @@ export class SuperAgentConversations {
           return this.presentChatArtifact(active, artifactDraft);
         }
 
-        const shouldOpenBuildStage = gameAction === 'set_status'
-          && gameCard.source === 'mine' && gameCard.status === 'building'
+        const shouldOpenBuildStage = (
+          (gameAction === 'set_status' && gameCard.status === 'building')
+          || (isCloudPilotTurn && gameAction === 'create' && (gameCard.status === 'draft' || gameCard.status === 'building'))
+        )
+          && gameCard.source === 'mine'
           && !gameCard.remixOf && !gameCard.multiplayer && !alreadyInChat;
         if (shouldOpenBuildStage || (waitingForPlayable && titleUpdated)) {
           // Expose the waiting stage without recording the starter kit as a delivered game.
-          upsertChatArtifact(active.chat, artifactDraft, shouldOpenBuildStage);
+          upsertChatArtifact(active.chat, {
+            ...artifactDraft,
+            id: `game:${gameId}`,
+            buildPhase: 'building',
+          }, shouldOpenBuildStage);
           this.syncProjectDir(active.chat);
           await this.persist(active, true);
           return undefined;
+        }
+
+        if (
+          deferShelfPresentation
+          && isPendingPilotDelivery
+          && (earlyPlayableValidated || (gameAction === 'set_status' && isReady))
+          && (waitingForPlayable || !alreadyInChat)
+        ) {
+          const previewDraft: SuperAgentArtifact = {
+            ...artifactDraft,
+            id: `game:${gameId}`,
+            buildPhase: isReady ? 'ready' : 'playable_preview',
+            playableRevision: nextPlayableRevision ?? revision,
+          };
+          const stored = this.upsertTurnArtifact(active, previewDraft, true);
+          this.syncProjectDir(active.chat);
+          await this.persist(active, true);
+          return stored;
         }
 
         const shouldSilentUpsert = !deferShelfPresentation && (
@@ -10966,9 +11784,7 @@ export class SuperAgentConversations {
       && !options?.skipAutoDequeue;
     const runtimeCtx = active.runtime;
     try {
-      if (!active.deleted) {
-        await this.persist(active, true);
-      }
+      if (!active.deleted) await this.saveTurnEnd(active);
     } finally {
       await Promise.all([rpcClosePromise, revocation]);
       if (active.rpc && active.rpc !== initialRpc) {
@@ -10982,6 +11798,8 @@ export class SuperAgentConversations {
       // Saves queued after the last one, such as a change made as the turn ended, are kept before letting go.
       await active.writes.catch(() => {});
       if (releaseControl) await releaseControl().catch(() => {});
+      // A renewal still in flight would hold the turn again after it was let go.
+      await active.renewal?.catch(() => {});
       await this.turns.release(id, active.holdToken).catch(() => {});
       active.finish();
     }
@@ -11465,6 +12283,7 @@ export class SuperAgentConversations {
   async close(): Promise<void> {
     for (const { abort } of this.startingPilot.values()) abort.abort();
     clearInterval(this.heartbeatTimer);
+    this.releaseStreamReconnect?.();
     await Promise.all(
       [...this.active.entries()].map(([id, active]) => this.pilotInputRunning(active)
         // Pilot keeps running the input; the turn is picked up again after the restart (OPEND-6093).
