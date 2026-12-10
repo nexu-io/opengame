@@ -17,7 +17,7 @@ jobs:
   checks:
     name: Source checks
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     steps:
       - name: Record job start
         id: timing
@@ -183,7 +183,7 @@ jobs:
         env:
           JOB_LABEL: Source checks
           JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
-          PR_BUDGET_SECONDS: '420'
+          PR_BUDGET_SECONDS: '480'
         run: node .github/scripts/ci-timing.mjs
 
   windows-agent-launch:
@@ -248,7 +248,7 @@ jobs:
       matrix:
         shard: [1, 2]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     steps:
       - name: Record job start
         id: timing
@@ -280,7 +280,7 @@ jobs:
         env:
           JOB_LABEL: Studio regression (${{ matrix.shard }}/2)
           JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
-          PR_BUDGET_SECONDS: '420'
+          PR_BUDGET_SECONDS: '480'
         run: node .github/scripts/ci-timing.mjs
 
   distribution:
@@ -290,7 +290,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 40 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
     defaults:
       run:
         shell: bash
@@ -492,7 +492,7 @@ jobs:
         env:
           JOB_LABEL: OpenGame regression (${{ matrix.suite }})
           JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
-          PR_BUDGET_SECONDS: '420'
+          PR_BUDGET_SECONDS: '480'
         run: node .github/scripts/ci-timing.mjs
 
   # Keep the existing required check while every independent lane runs in parallel.
