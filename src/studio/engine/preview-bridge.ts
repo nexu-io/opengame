@@ -467,7 +467,7 @@ export function bridgeDocumentTags(origin: string, projectId: string, compositio
   const settings = htmlAttribute(JSON.stringify({ projectId, compositionPath, sourceVersions, studioOrigin, htmlSources, liveEdits, smallMountedSources, independentSceneFiles, ...(canRebindTiming && { canRebindTiming }) }));
   // A pod from before this route existed may still serve an asset request
   // during rollout. Reuse the player's bounded preview retry if loading fails.
-  const retry = htmlAttribute(previewBuildBusyScript(projectId, 1));
+  const retry = htmlAttribute(previewBuildBusyScript(projectId, 1, studioOrigin));
   return {
     preload: `<link rel="preload" as="script" href="${src.href}" integrity="${bridgeIntegrity}">`,
     script: `<script src="${src.href}" data-openmotion-preview="${settings}" integrity="${bridgeIntegrity}" onerror="${retry}"></script>\n`,

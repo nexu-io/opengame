@@ -80,3 +80,20 @@ it('asks the scoped parent to retry a failed bridge even when document.URL shado
     source: 'openmotion-preview-bridge', version: 1, type: 'preview-build-busy', projectId: 'project', token: 'grant', retryAfterMs: 1000,
   }, 'https://studio.example']]);
 });
+
+it('pins the bridge-load retry targetOrigin to studioOrigin when no-referrer leaves document.referrer empty', () => {
+  const { script } = bridgeDocumentTags('https://preview.example', 'project', 'index.html', {}, {
+    studioOrigin: 'https://studio.example',
+  });
+  const document = parseHTMLContent('<html><body>' + script + '</body></html>');
+  const handler = document.querySelector('script')!.getAttribute('onerror')!;
+  const messages: unknown[] = [];
+  runInNewContext(handler, {
+    URL: 'https://preview.example/document', globalThis: { URL },
+    location: { href: 'https://preview.example/doc?pt=grant' }, document: { referrer: '' },
+    window: { parent: { postMessage(message: Record<string, unknown>, origin: string) { messages.push([{ ...message }, origin]); } } },
+  });
+  assert.deepEqual(messages, [[{
+    source: 'openmotion-preview-bridge', version: 1, type: 'preview-build-busy', projectId: 'project', token: 'grant', retryAfterMs: 1000,
+  }, 'https://studio.example']]);
+});
