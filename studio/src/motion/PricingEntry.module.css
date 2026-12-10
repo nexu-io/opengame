@@ -7,15 +7,15 @@
   flex-shrink: 0;
   gap: var(--motion-space-6);
   box-sizing: border-box;
-  height: var(--motion-control-sm);
-  min-height: var(--motion-control-sm);
+  height: 28px;
+  min-height: 28px;
   padding: 0 var(--motion-space-10);
-  border-radius: var(--motion-radius-md);
-  border: 1px solid var(--motion-border-subtle);
-  background: color-mix(in srgb, var(--motion-panel) 92%, var(--motion-bg));
-  color: var(--motion-strong);
+  border-radius: var(--motion-radius-full);
+  border: 0;
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: color-mix(in srgb, var(--motion-text) 86%, transparent);
   font-family: var(--motion-font-sans);
-  font-size: var(--motion-text-sm);
+  font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-medium);
   letter-spacing: -0.01em;
   line-height: 1;
@@ -23,16 +23,24 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    border-color var(--motion-duration-fast) var(--motion-ease-out),
     background var(--motion-duration-fast) var(--motion-ease-out),
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .trigger:hover {
-  border-color: var(--motion-border);
-  background: var(--motion-chrome-hover);
+  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
   color: var(--motion-strong);
   text-decoration: none;
+}
+
+:global([data-theme="paper"]) .trigger {
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  color: var(--motion-dim);
+}
+
+:global([data-theme="paper"]) .trigger:hover {
+  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  color: var(--motion-strong);
 }
 
 .trigger[data-campaign="year-end"] {
