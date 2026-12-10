@@ -1411,7 +1411,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(container.querySelectorAll('.om-sa-audio-row')).toHaveLength(1);
     expect(container.querySelector('.om-sa-supporting-assets')?.textContent).toContain('配套素材（2）');
     expect(container.querySelector<HTMLButtonElement>('.om-sa-visual-card-trigger')?.title).toContain('GPT Image 2');
-    expect(container.querySelector<HTMLButtonElement>('.om-sa-audio-main')?.title).toContain('Eleven Music v2');
+    expect(container.querySelector<HTMLButtonElement>('.om-sa-audio-main')?.title).toContain('ElevenLabs Music v2');
     expect(container.textContent).not.toContain('account:');
 
     // Deliverables come BEFORE subtle FilesChangedCard on creative turns

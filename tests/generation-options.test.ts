@@ -674,6 +674,7 @@ test('OpenDesign account and Cloud image models without profiles reject incomple
 
 test('videoModelLabel and videoModelBadge cover Magi-2, Seedance 2.5, Seedance 2.5 Flash, Wan 2.7 and BYOK passthrough', () => {
   assert.equal(videoModelLabel({ modelId: 'magi-2', label: 'magi-2' }), 'Magi-2');
+  assert.equal(videoModelLabel({ modelId: 'magi-2', label: 'Magi 2 Pro' }), 'Magi 2 Pro');
   assert.equal(videoModelLabel({ modelId: 'doubao-seedance-2-5-260628', label: 'doubao-seedance-2-5-260628' }), 'Seedance 2.5');
   assert.equal(videoModelLabel({ modelId: 'doubao-seedance-2-5-flash-261115', label: 'doubao-seedance-2-5-flash-261115' }), 'Seedance 2.5 Flash');
   assert.equal(videoModelLabel({ modelId: 'wan-2.7', label: 'wan-2.7' }), 'Wan 2.7');

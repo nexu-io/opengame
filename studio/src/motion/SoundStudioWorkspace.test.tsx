@@ -58,7 +58,7 @@ const accountMusic: Model = withOptions({
   id: 'account:elevenlabs-music-v2',
   provider: 'account',
   modelId: 'elevenlabs-music-v2',
-  label: 'ElevenLabs Music',
+  label: 'ElevenLabs Music V2',
   modality: 'audio',
   mode: 'text-to-audio',
   source: 'live',
@@ -88,7 +88,7 @@ const elevenSpeech: Model = withOptions({
   id: 'account:elevenlabs-v3',
   provider: 'account',
   modelId: 'elevenlabs-v3',
-  label: 'ElevenLabs Voice',
+  label: 'ElevenLabs V3',
   modality: 'audio',
   mode: 'text-to-speech',
   source: 'live',
@@ -728,7 +728,7 @@ describe('SoundStudioWorkspace', () => {
     expect(generatedRow.querySelector('.om-sound-row-title')?.textContent).toBe('Today is a good day');
     // Voice chip resolves model default voice even for legacy empty-parameter records.
     expect(generatedRow.querySelector('.om-sound-voice-chip')?.textContent).toBe('Rachel');
-    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('Eleven v3');
+    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('ElevenLabs V3');
     // Raw byte counts belong in details, not cluttered into list rows; day group avoids repeating date.
     const generatedDesc = generatedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
     const uploadedDesc = uploadedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
@@ -787,7 +787,7 @@ describe('SoundStudioWorkspace', () => {
     expect(genRow.querySelector('.om-sound-row-spinner')).not.toBeNull();
     expect(genRow.querySelector('.om-sound-wave-generating')).not.toBeNull();
     expect(genRow.textContent).toContain('Rachel');
-    expect(genRow.textContent).toContain('Eleven v3');
+    expect(genRow.textContent).toContain('ElevenLabs V3');
     expect(host.querySelectorAll('.om-sound-day-group').length).toBeGreaterThanOrEqual(1);
 
     // Busy-requeued job shows reassuring status badge while keeping Cancel active.
