@@ -193,6 +193,19 @@ export function buildLibraryMoveJobId(workspaceId: string, versionId: string): s
   return `libmove__${workspaceId}__${versionId}`;
 }
 
+export function buildLibraryCopyJobId(workspaceId: string, sourceId: string): string {
+  return `libcopy__${workspaceId}__${sourceId}`;
+}
+
+/**
+ * Retries of a `library_copy` job (OPEND-6773): about an hour in all, so a Shelf restart or rollout does not keep a
+ * committed project upload out of the library. Nothing else queues the copy again once it fails.
+ */
+export const LIBRARY_COPY_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: 30_000 },
+} as const satisfies JobsOptions;
+
 export function buildVideoSpriteJobId(workspaceId: string, sha256: string): string {
   return `sprite__${workspaceId}__${sha256}`;
 }
@@ -241,6 +254,8 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
       return 5;
     case 'shelf_index':
       return 6;
+    case 'library_copy':
+      return 7;
     case 'library_move':
       return 8;
     case 'generate_preview_proxy':
@@ -328,6 +343,8 @@ export class QueueService {
                     })()
                 : name === 'library_move'
                   ? buildLibraryMoveJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_move']).versionId)
+                : name === 'library_copy'
+                  ? buildLibraryCopyJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_copy']).sourceId)
                 : 'jobId' in validated && typeof validated.jobId === 'string'
                   ? validated.jobId
                   : undefined;
@@ -347,6 +364,7 @@ export class QueueService {
     const defaultPriority = defaultMediaIngestPriority(name);
     return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
+      ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
       ...options,
       ...(jobId ? { jobId } : {}),
     });

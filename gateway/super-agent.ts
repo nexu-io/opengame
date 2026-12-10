@@ -131,10 +131,12 @@ import {
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
+  hasSuperAgentPrimaryProject,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
   isPaidGenerationPolicy,
   isSuperAgentId,
+  isSuperAgentProjectIntentGrounded,
   modeToSuperAgentIntent,
   normalizeSuperAgentIntent,
   normalizeSuperAgentMessagePhase,
@@ -144,6 +146,7 @@ import {
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
   resolveProjectMutationIntentFromTool,
+  resolveTurnChatIntent,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -2462,7 +2465,9 @@ function upsertChatArtifact(
     stored = artifact;
     chat.artifacts.push(stored);
   }
-  const artIntent = resolveArtifactChatIntent(chat.intent, stored);
+  const artIntent = resolveArtifactChatIntent(chat.intent, stored, {
+    allowDowngrade: !isSuperAgentProjectIntentGrounded(chat, chat.intent),
+  });
   if (artIntent && !(stored.kind === 'web' && chat.intent === 'coding')) {
     chat.intent = artIntent;
   }
@@ -4195,7 +4200,9 @@ export class SuperAgentConversations {
         presentedAt,
         updatedAt: presentedAt,
       }, true);
-      const artIntent = resolveArtifactChatIntent(chat.intent, stored);
+      const artIntent = resolveArtifactChatIntent(chat.intent, stored, {
+        allowDowngrade: !isSuperAgentProjectIntentGrounded(chat, chat.intent),
+      });
       if (artIntent) chat.intent = artIntent;
     }
     if (patch.removeArtifactId) {
@@ -5627,16 +5634,16 @@ export class SuperAgentConversations {
           }
         }
       }
-      const modeIntent = modeToSuperAgentIntent(input.mode);
-      if (modeIntent) {
-        const hasSpecificDesignIntent =
-          chat.intent === 'slides' || chat.intent === 'document' || chat.intent === 'poster' || chat.intent === 'website';
-        if (!(modeIntent === 'design' && hasSpecificDesignIntent)) {
-          chat.intent = modeIntent;
-        }
-      } else if (!chat.intent || chat.intent === 'chat') {
-        chat.intent = detectIntentFromPrompt(input.text, input.attachments);
-      }
+      chat.intent = resolveTurnChatIntent({
+        currentIntent: chat.intent,
+        mode: input.mode,
+        text: input.text,
+        attachments: input.attachments,
+        hasPrimaryProject: hasSuperAgentPrimaryProject(chat),
+        projectKind: chat.projectKind,
+        workingDir: chat.workingDir,
+        messages: chat.messages,
+      });
 
       // Preserve explicit turn policy, but apply any stricter current workspace policy before queued work starts.
       // Unspecified fields stay unspecified, so preferences are resolved normally rather than freezing defaults.

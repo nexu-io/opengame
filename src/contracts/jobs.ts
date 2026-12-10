@@ -203,6 +203,26 @@ export const libraryMovePayloadSchema = z.object({
   versionId: uuidSchema,
 });
 
+/**
+ * Copy media a project upload committed into the workspace library (OPEND-6773), so other projects can reuse it.
+ * `sourceId` is the upload job or instant-commit ticket that committed the project file; it keys the copy's IDs.
+ */
+export const LIBRARY_COPY_NAME_MAX = 200;
+
+/** A library copy's asset name: at most `LIBRARY_COPY_NAME_MAX` UTF-16 units, never ending in half a surrogate pair. */
+export function libraryCopyName(name: string): string {
+  let clipped = name.slice(0, LIBRARY_COPY_NAME_MAX);
+  if (/[\uD800-\uDBFF]$/.test(clipped)) clipped = clipped.slice(0, -1);
+  return clipped || 'media';
+}
+
+export const libraryCopyPayloadSchema = z.object({
+  workspaceId: uuidSchema,
+  sha256: sha256Schema,
+  sourceId: uuidSchema,
+  name: z.string().min(1).max(LIBRARY_COPY_NAME_MAX),
+});
+
 export const mediaIngestJobSchemas = {
   upload_commit: uploadCommitPayloadSchema,
   url_fetch: urlFetchPayloadSchema,
@@ -217,6 +237,7 @@ export const mediaIngestJobSchemas = {
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
   library_move: libraryMovePayloadSchema,
+  library_copy: libraryCopyPayloadSchema,
 } as const;
 
 export type MediaIngestJobName = keyof typeof mediaIngestJobSchemas;

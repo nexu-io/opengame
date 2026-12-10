@@ -24,7 +24,12 @@ import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import {
+  libraryCopyName,
+  type ExtractAssetReadJobResult,
+  type MediaIngestJobName,
+  type MediaIngestPayloadMap,
+} from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -258,11 +263,26 @@ async function enqueueDerivedMediaJobs(
     sizeBytes: number;
     probed: ProbedMediaInfo;
     projectId?: string;
+    /** A project upload whose media is also copied into the workspace library (OPEND-6773). */
+    libraryCopy?: { sourceId: string; name: string };
   },
 ): Promise<void> {
   if (!deps.queues) return;
   const queues = deps.queues;
   const tasks: Array<{ name: MediaIngestJobName; run: () => Promise<unknown> }> = [];
+  const libraryCopy = params.libraryCopy;
+  if (libraryCopy && isLibraryModality(params.probed.modality)) {
+    tasks.push({
+      name: 'library_copy',
+      run: () =>
+        queues.enqueueMediaIngest('library_copy', {
+          workspaceId: params.workspaceId,
+          sha256: params.sha256,
+          sourceId: libraryCopy.sourceId,
+          name: libraryCopy.name,
+        }),
+    });
+  }
   if (params.probed.modality === 'audio' || (params.probed.modality === 'video' && params.probed.hasAudio !== false)) {
     tasks.push({
       name: 'extract_waveform_peaks',
@@ -1009,6 +1029,89 @@ export async function detectFontBinary(filePath: string, targetPath?: string): P
   return null;
 }
 
+/** The library takes image, video and audio; fonts and other project files stay in their project. */
+function isLibraryModality(modality: AssetModality): boolean {
+  return modality === 'image' || modality === 'video' || modality === 'audio';
+}
+
+/** The library version of this content a user picks in another project: an asset's current one, not in the trash. */
+async function findLibraryCopy(
+  executor: Pick<Database, 'select'>,
+  workspaceId: string,
+  sha256: string,
+): Promise<{ assetId: string; versionId: string } | undefined> {
+  const [row] = await executor
+    .select({ assetId: assetVersions.assetId, versionId: assetVersions.id })
+    .from(assetVersions)
+    .innerJoin(assets, eq(assets.currentVersionId, assetVersions.id))
+    .where(and(eq(assetVersions.workspaceId, workspaceId), eq(assetVersions.sha256, sha256), eq(assets.trashed, false)))
+    .limit(1);
+  return row;
+}
+
+/** Records a library file as an upload version, creating its asset when it is new, and makes it current. */
+async function insertLibraryVersion(
+  tx: DbExecutor,
+  input: {
+    workspaceId: string;
+    assetId: string;
+    versionId: string;
+    createAsset: boolean;
+    name: string;
+    probed: ProbedMediaInfo;
+    location: LibraryFileLocation;
+    sha256: string;
+    sizeBytes: number;
+    parentVersionId: string | null;
+    jobId: string | null;
+    requestId: string | null;
+    requestHash: string | null;
+    now: Date;
+  },
+): Promise<void> {
+  if (input.createAsset) {
+    await tx.insert(assets).values(
+      asInsert(assets, {
+        id: input.assetId,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        modality: input.probed.modality,
+        trashed: false,
+        trashedAt: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      }),
+    );
+  }
+  await tx.insert(assetVersions).values(
+    asInsert(assetVersions, {
+      id: input.versionId,
+      workspaceId: input.workspaceId,
+      assetId: input.assetId,
+      source: 'upload',
+      filename: `media.${input.probed.extension}`,
+      ...locationColumns(input.location),
+      displayName: input.name,
+      sha256: input.sha256,
+      sizeBytes: input.sizeBytes,
+      mimeType: input.probed.mimeType,
+      width: input.probed.width ?? null,
+      height: input.probed.height ?? null,
+      durationSec: input.probed.durationSec ?? null,
+      references: [],
+      parentVersionId: input.parentVersionId,
+      jobId: input.jobId,
+      requestId: input.requestId,
+      requestHash: input.requestHash,
+      createdAt: input.now,
+    }),
+  );
+  await tx
+    .update(assets)
+    .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
+    .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+}
+
 async function promoteFileToLibraryOrProject(
   deps: MediaIngestDeps,
   params: {
@@ -1492,6 +1595,7 @@ async function promoteFileToLibraryOrProject(
         committedProjectRevision = nextRevision;
         committedProjectVersionId = projectVersionId;
         committedProjectVersionNumber = nextVersionNumber;
+
       } else {
         // Library asset creation or new version append; the file is already in Shelf, so no CAS reference.
         if (!probed || !libraryLocation || !libraryAssetId || !libraryVersionId) {
@@ -1534,55 +1638,27 @@ async function promoteFileToLibraryOrProject(
               });
             }
           }
-        } else {
-          assetId = libraryAssetId;
-          await tx.insert(assets).values(
-            asInsert(assets, {
-              id: assetId,
-              workspaceId: params.workspaceId,
-              name: params.name,
-              modality: probed.modality,
-              trashed: false,
-              trashedAt: null,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
         }
 
-        const versionId = libraryVersionId;
-        const filename = `media.${probed.extension}`;
-        await tx.insert(assetVersions).values(
-          asInsert(assetVersions, {
-            id: versionId,
-            workspaceId: params.workspaceId,
-            assetId,
-            source: 'upload',
-            filename,
-            ...locationColumns(libraryLocation),
-            displayName: params.name,
-            sha256,
-            sizeBytes,
-            mimeType: probed.mimeType,
-            width: probed.width ?? null,
-            height: probed.height ?? null,
-            durationSec: probed.durationSec ?? null,
-            references: [],
-            parentVersionId: params.parentVersionId ?? null,
-            jobId: params.jobId,
-            requestId: params.requestId ?? null,
-            requestHash,
-            createdAt: now,
-          }),
-        );
+        await insertLibraryVersion(tx, {
+          workspaceId: params.workspaceId,
+          assetId: assetId ?? libraryAssetId,
+          versionId: libraryVersionId,
+          createAsset: !assetId,
+          name: params.name,
+          probed,
+          location: libraryLocation,
+          sha256,
+          sizeBytes,
+          parentVersionId: params.parentVersionId ?? null,
+          jobId: params.jobId,
+          requestId: params.requestId ?? null,
+          requestHash,
+          now,
+        });
 
-        await tx
-          .update(assets)
-          .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
-          .where(and(eq(assets.id, assetId), eq(assets.workspaceId, params.workspaceId)));
-
-        createdAssetId = assetId;
-        createdVersionId = versionId;
+        createdAssetId = assetId ?? libraryAssetId;
+        createdVersionId = libraryVersionId;
       }
 
       const resultPayload = {
@@ -1706,6 +1782,14 @@ async function promoteFileToLibraryOrProject(
       sizeBytes,
       probed,
       projectId: params.targetProjectId,
+      ...(params.purpose === 'project_asset' && committed.projectPath
+        ? {
+            libraryCopy: {
+              sourceId: params.jobId,
+              name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
+            },
+          }
+        : {}),
     });
   }
 
@@ -3663,6 +3747,104 @@ export async function handleLibraryMoveJob(
   return { status: result.status };
 }
 
+export type LibraryCopyResult =
+  | { status: 'copied' | 'reused'; assetId: string; versionId: string }
+  | { status: 'skipped'; reason: 'no_library' | 'not_media' };
+
+/**
+ * `library_copy` (OPEND-6773): copy media a project upload committed into the workspace library, so other projects
+ * can reuse it. Queued after the project commit, so the upload never waits for or fails on Shelf; the queue retries a
+ * failed copy. Content the library already has is reused, and uploads of the same content add one asset between them.
+ */
+export async function handleLibraryCopyJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['library_copy'],
+): Promise<LibraryCopyResult> {
+  const library = deps.library;
+  if (!library) {
+    deps.logger.warn('Project upload not copied to the library: Shelf is not configured for this worker', {
+      workspaceId: payload.workspaceId,
+      sourceId: payload.sourceId,
+    });
+    return { status: 'skipped', reason: 'no_library' };
+  }
+  const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256);
+  if (existing) return { status: 'reused', ...existing };
+
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
+  const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
+  const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
+  try {
+    await mkdir(workDir, { recursive: true, mode: 0o700 });
+    const localFile = path.join(workDir, 'source.bin');
+    const streamed = await streamS3ObjectToFile(
+      deps.storage,
+      workspaceBlobKey(payload.workspaceId, payload.sha256),
+      localFile,
+      MAX_ASSET_BYTES,
+    );
+    if (streamed.sha256 !== payload.sha256) {
+      throw new CloudError('STORAGE_ERROR', 'The S3 blob of this project file does not match its SHA-256', { status: 500 });
+    }
+    let probed: ProbedMediaInfo;
+    try {
+      probed = await probe(localFile);
+    } catch {
+      return { status: 'skipped', reason: 'not_media' };
+    }
+    if (!isLibraryModality(probed.modality)) return { status: 'skipped', reason: 'not_media' };
+
+    const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
+    const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
+    // Like a library upload, Shelf takes the whole file in one request.
+    const location = await library.put({
+      workspaceId: payload.workspaceId,
+      assetId,
+      versionId,
+      filename: `media.${probed.extension}`,
+      body: await readFile(localFile),
+      contentType: probed.mimeType,
+    });
+    // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
+    // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
+    const outcome = await deps.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
+      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
+      if (same) return { status: 'reused' as const, ...same };
+      await insertLibraryVersion(tx, {
+        workspaceId: payload.workspaceId,
+        assetId,
+        versionId,
+        createAsset: true,
+        name: payload.name,
+        probed,
+        location,
+        sha256: payload.sha256,
+        sizeBytes: streamed.bytes,
+        parentVersionId: null,
+        jobId: null,
+        requestId: null,
+        requestHash: null,
+        now: new Date(),
+      });
+      return { status: 'copied' as const, assetId, versionId };
+    });
+    // Another upload of the same content recorded its copy first; a retry of this job finds its own.
+    if (outcome.versionId !== versionId) {
+      await library.remove(payload.workspaceId, location, versionId).catch((error: unknown) => {
+        deps.logger.warn('Unrecorded library copy left in Shelf', {
+          workspaceId: payload.workspaceId,
+          versionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    return outcome;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function processMediaIngestJob<K extends MediaIngestJobName>(
   deps: MediaIngestDeps,
   name: K,
@@ -3681,6 +3863,8 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleShelfIndexJob(deps, payload as MediaIngestPayloadMap['shelf_index']);
     case 'library_move':
       return handleLibraryMoveJob(deps, payload as MediaIngestPayloadMap['library_move']);
+    case 'library_copy':
+      return handleLibraryCopyJob(deps, payload as MediaIngestPayloadMap['library_copy']);
     case 'generate_video_sprite':
       return handleGenerateVideoSpriteJob(deps, payload as MediaIngestPayloadMap['generate_video_sprite']);
     case 'extract_waveform_peaks':

@@ -514,6 +514,7 @@ export function ConversationStream({
   draftSeed?: {
     id: number;
     text: string;
+    requestId?: string;
     gameBriefRequestId?: string;
     remix?: boolean;
     hiddenInstructions?: string;
@@ -830,6 +831,7 @@ export function ConversationStream({
   }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
+  const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
@@ -869,6 +871,7 @@ export function ConversationStream({
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
     invalidatePendingUploads();
+    pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
     seededThisCommitRef.current = true;
     setText(draftSeed.text);
@@ -907,6 +910,7 @@ export function ConversationStream({
     setScaffoldingGame(false);
     submittingRef.current = false;
     if (!seededThisCommitRef.current) {
+      pendingDraftRequestIdRef.current = null;
       setText('');
       setSegments([]);
       setInlineMentions([]);
@@ -1355,7 +1359,10 @@ export function ConversationStream({
       // A new visit resets in-component mode/template state to match the requested route mode.
       invalidatePendingUploads();
       firstSendRef.current = null;
-      if (!seededThisCommitRef.current) pendingGameBrief.current = null;
+      if (!seededThisCommitRef.current) {
+        pendingDraftRequestIdRef.current = null;
+        pendingGameBrief.current = null;
+      }
       setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
       enterMode(requestedMode, requestedDesignModule);
     } else if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
@@ -1830,6 +1837,8 @@ export function ConversationStream({
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
+    const submittedDraftRequest = pendingDraftRequestIdRef.current;
+    pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;
     pendingGameBrief.current = null;
     try {
@@ -2413,6 +2422,10 @@ export function ConversationStream({
         });
         followRef.current = true;
       }
+      const matchedDraftRequestId = submittedDraftRequest && submittedDraftRequest.text.trim() === snapText.trim()
+        ? submittedDraftRequest.requestId
+        : undefined;
+      const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(rawBody, {
@@ -2426,9 +2439,12 @@ export function ConversationStream({
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
-          ...(cloudGameFirstSendId ? { requestId: cloudGameFirstSendId } : {}),
+          ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
         });
         if (!ok) {
+          if (matchedDraftRequestId && effectiveScopeKeyRef.current === scopeAtStart) {
+            pendingDraftRequestIdRef.current = submittedDraftRequest;
+          }
           restoreComposerDraft(draftSnapshot);
         } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
           firstSendRef.current = null;

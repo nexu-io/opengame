@@ -8265,3 +8265,127 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
     await service.close();
   }
 }));
+
+test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and 3D assets neutral while preserving domain-owned resources', () => {
+  const genericSkillHandoff = buildSuperAgentHandoff({ kind: 'skill', id: 'custom-helper', title: 'Helper' });
+  assert.equal(genericSkillHandoff.mode, undefined);
+  const nonMotionCategorySkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-ad-script',
+    title: 'Ad Script',
+    tags: ['Product ads'],
+  });
+  assert.equal(nonMotionCategorySkillHandoff.mode, undefined);
+  const motionSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'motionmaxxing',
+    title: 'Motion Polish',
+    tags: ['Motion techniques'],
+  });
+  assert.equal(motionSkillHandoff.mode, 'motion');
+  const neutralDesignNameSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-design-styles',
+    title: 'Design Styles',
+    tags: ['Brand & covers'],
+  });
+  assert.equal(neutralDesignNameSkillHandoff.mode, undefined);
+  assert.ok(neutralDesignNameSkillHandoff.hiddenInstructions?.includes('studio="motion"'));
+  const motionLibraryDesignSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-design-styles',
+    title: 'Design Styles',
+    tags: ['Brand & covers'],
+    studio: 'motion',
+  });
+  assert.equal(motionLibraryDesignSkillHandoff.mode, 'motion');
+  assert.ok(
+    motionLibraryDesignSkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="motion", id="openmotion-design-styles")',
+    ),
+  );
+  const gameLibrarySkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-game-polish',
+    title: 'Game Polish',
+  });
+  assert.equal(gameLibrarySkillHandoff.mode, 'game');
+  assert.ok(
+    gameLibrarySkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="game", id="openmotion-game-polish")',
+    ),
+  );
+
+  const multiWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'black-friday', title: 'Black Friday', category: 'campaign' });
+  assert.equal(multiWorkflowHandoff.mode, undefined);
+  const motionWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'motion-full-chain', title: 'Idea to Motion Film' });
+  assert.equal(motionWorkflowHandoff.mode, 'motion');
+  const designWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'design-full-chain', title: 'Design Full Chain' });
+  assert.equal(designWorkflowHandoff.mode, 'design');
+
+  const asset3dHandoff = buildSuperAgentHandoff({
+    kind: 'asset',
+    id: 'asset-glb-1',
+    versionId: 'v1',
+    title: 'Hero Mech',
+    modality: '3d',
+  });
+  assert.equal(asset3dHandoff.mode, undefined);
+});
+
+test('SuperAgentConversations honors text-first precedence for studio priors and downgrades project-less game sessions on standalone media', () => fixture(async store => {
+  const phase1 = new Phase1Service(store);
+  const service = new SuperAgentConversations(store, {
+    resolve: async engine => `/usr/local/bin/${engine}`,
+    runClaude: async opts => {
+      await opts.onEvent({ type: 'system', session_id: 'claude-intent-test' });
+      await opts.onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } });
+      await opts.onEvent({ type: 'result', is_error: false });
+    },
+  });
+  try {
+    // 1) Greeting sent with mode="game" resolves to "chat" rather than locking to game.
+    const greetingChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      greetingChat.id,
+      { requestId: 'req-greeting-1', mode: 'game', text: '你好' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneGreeting = await service.waitForChat(greetingChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneGreeting.intent, 'chat');
+
+    // 2) Explicit image prompt sent from Game Studio resolves to "image".
+    const imageChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      imageChat.id,
+      { requestId: 'req-image-1', mode: 'game', text: '帮我生成一张猫的图片' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneImage = await service.waitForChat(imageChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneImage.intent, 'image');
+
+    // 3) Ambiguous brief in Game Studio keeps "game" prior, then downgrades to "image" if only a standalone image artifact lands.
+    const ambiguousChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      ambiguousChat.id,
+      { requestId: 'req-ambiguous-1', mode: 'game', text: '猫狗大战' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const afterBrief = await service.waitForChat(ambiguousChat.id, AbortSignal.timeout(10_000));
+    assert.equal(afterBrief.intent, 'game');
+
+    const afterStandaloneImage = await service.update(ambiguousChat.id, {
+      addArtifact: {
+        id: 'asset:cat-dog:v1',
+        kind: 'asset-image',
+        title: 'Cat vs Dog',
+        assetId: 'cat-dog',
+        versionId: 'v1',
+        previewUrl: '/motion-api/assets/cat-dog/versions/v1/file',
+      },
+    });
+    assert.equal(afterStandaloneImage.intent, 'image');
+  } finally {
+    await service.close();
+  }
+}));

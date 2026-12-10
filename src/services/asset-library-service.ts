@@ -36,6 +36,7 @@ import {
   projectVersionFiles,
 } from '../db/schema/project-files.ts';
 import { projects } from '../db/schema/projects.ts';
+import { libraryCopyName } from '../contracts/jobs.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
@@ -875,6 +876,18 @@ export class AssetLibraryService {
               ts,
             };
             await this.eventBus.publish(projectChannel(ctx.workspaceId, targetProjectId), historyEvt).catch(() => {});
+          }
+          // An instant upload skips the media worker, so queue its library copy here (OPEND-6773). The project file
+          // is committed either way; the copy job probes the bytes and skips anything that is not media.
+          if (/^(image|video|audio)\//.test(blob.mimeType || mimeType)) {
+            await this.queues
+              .enqueueMediaIngest('library_copy', {
+                workspaceId: ctx.workspaceId,
+                sha256: blob.sha256,
+                sourceId: uploadId,
+                name: libraryCopyName(filename),
+              })
+              .catch(() => {});
           }
 
           return {

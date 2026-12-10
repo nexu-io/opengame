@@ -1037,19 +1037,24 @@ export function superAgentChatPresentation(chat: SuperAgentChat): Pick<SuperAgen
     if (!(primaryArtifact?.kind === 'design-project' && (intent === 'research' || intent === 'visualization'))) {
       intent = primaryArtifactIntent;
     }
+  } else if (chat.projectKind === 'game') {
+    intent = 'game';
+  } else if (chat.projectKind === 'motion') {
+    intent = 'video';
+  } else if (chat.projectKind === 'design' && (!intent || intent === 'chat' || intent === 'image' || intent === 'audio')) {
+    intent = 'design';
   } else if (!intent || intent === 'audio' || intent === 'image') {
-    if (chat.projectKind === 'game') {
-      intent = 'game';
-    } else if (chat.projectKind === 'motion') {
-      intent = 'video';
-    } else if (chat.projectKind === 'design') {
-      intent = 'design';
-    } else if (prompt) {
+    if (prompt) {
       const promptIntent = detectIntentFromPrompt(prompt.text, prompt.attachments);
       if (PRIMARY_PROJECT_INTENTS.has(promptIntent) || promptIntent === 'video') {
         intent = promptIntent;
       }
     }
+  } else if (
+    (PRIMARY_PROJECT_INTENTS.has(intent) || intent === 'video')
+    && !isSuperAgentProjectIntentGrounded(chat, intent)
+  ) {
+    intent = inferSuperAgentIntent(chat);
   }
 
   if (intent === 'video') {
@@ -2353,6 +2358,20 @@ const CODING_TOOL_CATEGORIES = new Set<SuperAgentToolCategory>([
   'search',
 ]);
 
+const GREETING_OR_SMALL_TALK_RE = /^(?:hi|hello|hey|yo|sup|hola|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|thx|test|testing|ping|who\s+are\s+you|what\s+can\s+you\s+do|help|你好|您好|你好呀|你好啊|嗨|嗨呀|哈喽|哈罗|喂|在吗|在不在|请问在吗|早上好|早安|上午好|中午好|下午好|晚上好|晚安|谢谢|感谢|测试|试试|你是谁|你能做什么|你可以做什么|介绍一下你自己)$/i;
+
+/** Returns true when a prompt is a standalone greeting or small-talk turn with no creative task brief. */
+export function isGreetingOrSmallTalkPrompt(text: string): boolean {
+  const normalized = (text || '')
+    .trim()
+    .replace(/^[!！?？.。,，~～…\s]+|[!！?？.。,，~～…\s]+$/g, '');
+  if (!normalized || normalized.length > 40) return false;
+  return GREETING_OR_SMALL_TALK_RE.test(normalized);
+}
+
+const EXPLICIT_IMAGE_CREATION_RE = /(?:\b(?:generate|create|make|design|draw|paint|sketch|render|illustrate|edit|remove background|relight)\b(?:(?!\b(?:website|landing page|web app|mobile app|dashboard|slides?|deck|presentation|motion video|video reel)\b).){0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail|cover(?!\s+letter\b))\b|^(?:a|an|the)?\s*(?:[\w-]+\s+){0,3}\b(?:poster|illustration|artwork|thumbnail|cover\s+(?:image|art|artwork)|(?:game|book|album|magazine|podcast|article)\s+cover)\b|(?:生成|制作|做|设计).*?(?:图片|海报|插画|封面)|生图|画一张|画一只|画一个|画一幅|做一张.*?(?:图|海报)|修图|海报)/i;
+const EXPLICIT_GAME_CREATION_RE = /(?:\b(?:make|build|create|code|develop|design)\b(?:(?!\b(?:for|of|about|from|with)\b)[^,.;:!?]){0,32}\bgame\b(?!\s+(?:cover|poster|image|illustration|artwork|photo|thumbnail|icon|sprite|banner|logo|art|asset|assets|ui|hud|mockup)\b)|(?:做|写|开发|制作|打造|来)(?:(?!海报|封面|配图|插画|图片|图|图标|立绘|壁纸|张|幅)[^，。！？,.!?]){0,16}(?:小游戏|游戏)(?!\s*(?:封面|海报|配图|插画|图片|图|图标|头像|立绘|壁纸)))/i;
+
 export function detectIntentFromPrompt(
   text: string,
   attachments?: SuperAgentResourceAttachment[],
@@ -2395,6 +2414,12 @@ export function detectIntentFromPrompt(
     return 'coding';
   }
 
+  // Explicit image requests mentioning a game as visual subject (e.g. "Generate a cover image for a farming game")
+  // must resolve to image rather than game unless the user explicitly asks to build a game.
+  if (EXPLICIT_IMAGE_CREATION_RE.test(source) && !EXPLICIT_GAME_CREATION_RE.test(source)) {
+    return 'image';
+  }
+
   // Creative deliverables
   if (/(?:\b(?:arcade|shooter|puzzle|webgl|playable)\s+)?\bgame\b|小游戏|写个游戏|做个游戏|游戏|射击游戏|闯关|联机游戏/i.test(source)) {
     return 'game';
@@ -2405,10 +2430,10 @@ export function detectIntentFromPrompt(
   if (/(?:pitch deck|\bslides?\b|presentation|\bpptx\b|幻灯片|演示文稿|\bppt\b|商业计划书)/i.test(source)) {
     return 'slides';
   }
-  if (/(?:\b(?:motion video|hyperframes|seedance|cinema)\b|\bmp4\b|video reel|视频|短片|动效|宣传片|剪辑|动画)/i.test(source)) {
+  if (/(?:\b(?:motion video|hyperframes|seedance|cinema)\b|\bmp4\b|video reel|\bvideos?\b|视频|短片|动效|宣传片|剪辑|动画)/i.test(source)) {
     return 'video';
   }
-  if (/(?:\b(?:generate|create|edit|remove background|relight)\b.{0,24}\b(?:image|poster|illustration|artwork|photo|thumbnail)\b|生成.*?(?:图|海报|插画)|生图|画一张|修图|海报)/i.test(source)) {
+  if (EXPLICIT_IMAGE_CREATION_RE.test(source)) {
     return 'image';
   }
   if (/(?:\b(?:soundtrack|music|audio|voiceover|sfx|tts|narration|podcast)\b|音乐|配乐|音效|配音|旁白|音频|播客)/i.test(source)) {
@@ -2457,6 +2482,177 @@ const PRIMARY_PROJECT_INTENTS = new Set<SuperAgentIntent>([
   'visualization',
   'brand',
 ]);
+
+const STUDIO_PRIOR_MODES = new Set<SuperAgentModeId>([
+  'game',
+  'motion',
+  'design',
+  'website',
+  'deck',
+  'document',
+  'image',
+  'media',
+  'audio',
+]);
+
+function isCompatiblePromptIntent(
+  chatIntent: SuperAgentIntent,
+  promptIntent: SuperAgentIntent,
+): boolean {
+  if (promptIntent === chatIntent) return true;
+  if (chatIntent === 'design' && (promptIntent === 'website' || promptIntent === 'slides' || promptIntent === 'document' || promptIntent === 'poster')) return true;
+  if ((chatIntent === 'website' || chatIntent === 'slides' || chatIntent === 'document' || chatIntent === 'poster') && promptIntent === 'design') return true;
+  return false;
+}
+
+export function hasSuperAgentPrimaryProject(
+  chat: Pick<SuperAgentChat, 'artifacts' | 'projectKind'>,
+): boolean {
+  if (chat.projectKind === 'game' || chat.projectKind === 'motion' || chat.projectKind === 'design') {
+    return true;
+  }
+  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+}
+
+const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([
+  'game',
+  'design',
+  'website',
+  'slides',
+  'document',
+  'poster',
+  'video',
+]);
+
+/**
+ * Determines whether a studio project intent (`game`, `design`, `website`, `slides`, `video`) is
+ * backed by an actual project binding or a matching user prompt.
+ * Project-less conversations stamped with a studio entry mode whose user sent a greeting or
+ * standalone media request (or only produced a standalone media artifact) are ungrounded and may
+ * downgrade cleanly. Non-studio modes (`coding`, `research`, `visualization`, `brand`) have no
+ * mandatory managed project artifact and stay grounded.
+ */
+export function isSuperAgentProjectIntentGrounded(
+  chat: Pick<SuperAgentChat, 'artifacts' | 'messages'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
+  intent: SuperAgentIntent | undefined,
+): boolean {
+  if (!intent) return false;
+  if (!DOWNGRADABLE_STUDIO_PROJECT_INTENTS.has(intent)) return true;
+  if (hasSuperAgentPrimaryProject(chat)) return true;
+
+  const messages = chat.messages ?? [];
+  const userMessages = messages.filter(m => m.role === 'user');
+  const artifacts = chat.artifacts ?? [];
+
+  // An empty chat before its first message keeps its initial intent.
+  if (userMessages.length === 0) return true;
+
+  // Supporting media inside a conversation whose user explicitly asked for this project domain
+  // (e.g. a game brief that also requests BGM/cover art) must keep the project intent locked.
+  for (const msg of userMessages) {
+    const promptIntent = detectIntentFromPrompt(msg.text, msg.attachments);
+    if (isCompatiblePromptIntent(intent, promptIntent)) return true;
+  }
+
+  // If no standalone deliverable artifact exists yet and the user wrote a non-greeting ambiguous brief
+  // (e.g. "Race gliders through a canyon" started in Game Studio), retain the entry prior.
+  const hasNonWebArtifact = artifacts.some(a => a.kind !== 'web');
+  if (!hasNonWebArtifact) {
+    const firstUser = userMessages[0];
+    const firstIntent = detectIntentFromPrompt(firstUser.text, firstUser.attachments);
+    const hasAttachments = Boolean(firstUser.attachments?.length);
+    if (firstIntent === 'chat' && (hasAttachments || !isGreetingOrSmallTalkPrompt(firstUser.text))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Resolves the conversation intent when starting a user turn.
+ * - Established bound-project conversations keep their project intent unless explicitly switched.
+ * - For project-less conversations, explicit text/attachment intent and pure greetings take
+ *   precedence over creative studio entry priors, while ambiguous creative briefs inherit the prior.
+ */
+export function resolveTurnChatIntent(input: {
+  currentIntent?: SuperAgentIntent;
+  mode?: SuperAgentModeId;
+  text: string;
+  attachments?: SuperAgentResourceAttachment[];
+  hasPrimaryProject?: boolean;
+  projectKind?: SuperAgentChat['projectKind'];
+  workingDir?: string;
+  messages?: SuperAgentChat['messages'];
+}): SuperAgentIntent {
+  const hasBoundProject = Boolean(
+    input.hasPrimaryProject
+    || input.projectKind === 'game'
+    || input.projectKind === 'motion'
+    || input.projectKind === 'design',
+  );
+  const modeIntent = modeToSuperAgentIntent(input.mode);
+  const promptIntent = detectIntentFromPrompt(input.text, input.attachments);
+  const hasAttachments = Boolean(input.attachments?.length);
+  const pureGreeting = !hasAttachments && isGreetingOrSmallTalkPrompt(input.text);
+
+  if (hasBoundProject) {
+    if (modeIntent && (!input.mode || !STUDIO_PRIOR_MODES.has(input.mode))) {
+      return modeIntent;
+    }
+    if (input.currentIntent && input.currentIntent !== 'chat') {
+      return input.currentIntent;
+    }
+    return modeIntent ?? (pureGreeting ? 'chat' : promptIntent);
+  }
+
+  if (modeIntent) {
+    // Explicit non-studio modes (coding, research, visualization) always honor the user's mode pick.
+    if (!input.mode || !STUDIO_PRIOR_MODES.has(input.mode)) {
+      return modeIntent;
+    }
+    if (pureGreeting) {
+      return 'chat';
+    }
+    if (promptIntent !== 'chat') {
+      return promptIntent;
+    }
+    const hasSpecificDesignIntent =
+      input.currentIntent === 'slides' || input.currentIntent === 'document' || input.currentIntent === 'poster' || input.currentIntent === 'website';
+    if (modeIntent === 'design' && hasSpecificDesignIntent) {
+      return input.currentIntent!;
+    }
+    return modeIntent;
+  }
+
+  // No mode passed on this turn.
+  if (!input.currentIntent || input.currentIntent === 'chat') {
+    return pureGreeting ? 'chat' : promptIntent;
+  }
+  // Standalone media intents (image/audio) yield to explicit creative/project text on follow-up turns.
+  if (input.currentIntent === 'image' || input.currentIntent === 'audio') {
+    if (promptIntent !== 'chat') {
+      return promptIntent;
+    }
+    return input.currentIntent;
+  }
+  // If a project-less chat already has a grounded intent from an earlier explicit prompt (e.g. an
+  // in-progress game chat asking for supporting BGM on turn 2), keep that intent intact.
+  const priorGrounded = isSuperAgentProjectIntentGrounded(
+    { artifacts: [], messages: input.messages ?? [], projectKind: input.projectKind, workingDir: input.workingDir },
+    input.currentIntent,
+  );
+  if (priorGrounded) {
+    return input.currentIntent;
+  }
+  if (pureGreeting) {
+    return 'chat';
+  }
+  if (promptIntent !== 'chat') {
+    return promptIntent;
+  }
+  return input.currentIntent;
+}
 
 function latestPrimaryProjectArtifact(
   artifacts: readonly SuperAgentArtifact[],
@@ -2595,6 +2791,7 @@ export function resolveProjectMutationIntentFromTool(
 export function resolveArtifactChatIntent(
   currentIntent: SuperAgentIntent | undefined,
   artifact: Pick<SuperAgentArtifact, 'kind' | 'scenario' | 'title'>,
+  options?: { allowDowngrade?: boolean },
 ): SuperAgentIntent | undefined {
   const artIntent = artifactToSuperAgentIntent(artifact);
   if (!artIntent) return undefined;
@@ -2604,14 +2801,18 @@ export function resolveArtifactChatIntent(
     }
     return artIntent;
   }
-  if (currentIntent && (PRIMARY_PROJECT_INTENTS.has(currentIntent) || (currentIntent === 'video' && artifact.kind !== 'asset-video'))) {
+  if (
+    !options?.allowDowngrade
+    && currentIntent
+    && (PRIMARY_PROJECT_INTENTS.has(currentIntent) || (currentIntent === 'video' && artifact.kind !== 'asset-video'))
+  ) {
     return undefined;
   }
   return artIntent;
 }
 
 export function inferSuperAgentIntent(
-  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>,
+  chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'> & Partial<Pick<SuperAgentChat, 'projectKind' | 'workingDir'>>,
 ): SuperAgentIntent {
   const normalizedChatIntent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   const artifacts = chat.artifacts ?? [];
@@ -2627,7 +2828,11 @@ export function inferSuperAgentIntent(
     if (fromPrimary) return fromPrimary;
   }
 
-  if (normalizedChatIntent && (PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) || normalizedChatIntent === 'video')) {
+  if (
+    normalizedChatIntent
+    && (PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) || normalizedChatIntent === 'video')
+    && isSuperAgentProjectIntentGrounded(chat, normalizedChatIntent)
+  ) {
     return normalizedChatIntent;
   }
 
@@ -2637,7 +2842,7 @@ export function inferSuperAgentIntent(
     if (fromArtifact) return fromArtifact;
   }
 
-  if (normalizedChatIntent && normalizedChatIntent !== 'chat') {
+  if (normalizedChatIntent && normalizedChatIntent !== 'chat' && !PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) && normalizedChatIntent !== 'video') {
     return normalizedChatIntent;
   }
 
@@ -2665,6 +2870,9 @@ export function inferSuperAgentIntent(
 
   const firstUser = messages.find(m => m.role === 'user');
   if (firstUser) {
+    if (!firstUser.attachments?.length && isGreetingOrSmallTalkPrompt(firstUser.text)) {
+      return 'chat';
+    }
     return detectIntentFromPrompt(firstUser.text, firstUser.attachments);
   }
   return normalizedChatIntent ?? 'chat';

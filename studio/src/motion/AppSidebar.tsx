@@ -982,10 +982,7 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const onStudioHome = workspaceOnly && !activeChatId && !activeGameId && !settings && !assetsOpen && (
-    specialty?.id === 'game' || Boolean(motionActive) || Boolean(designActive)
-  );
-  const isNewTaskActive = (currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive) || onStudioHome;
+  const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive && !motionActive && specialty?.id !== 'game';
   const workspaceTitle = (() => {
     if (activeStudioContext === 'game') return t('Game Studio');
     if (activeStudioContext === 'motion') return t('Motion Studio');
@@ -1001,13 +998,8 @@ export function AppSidebar({
     return t('Workspace');
   })();
   const openContextNewTask = () => {
-    if (workspaceOnly && activeStudioContext) {
-      const targetStudio = creativeStudios.find(entry => entry.id === activeStudioContext);
-      if (targetStudio) {
-        onChooseStudio(targetStudio);
-        return;
-      }
-    }
+    // Left-rail "New task" always opens neutral general Super Agent so users are never trapped
+    // inside a vertical studio (e.g. Game Studio) after opening a studio-intent conversation.
     onNewTask();
   };
 

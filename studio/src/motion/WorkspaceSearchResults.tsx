@@ -1260,6 +1260,7 @@ export default function WorkspaceSearchResults({
         id: item.skill.id,
         title: t(item.skill.title),
         subtitle: t(item.skill.category),
+        tags: [item.skill.category],
       };
     } else if (item.kind === 'design-skill' && item.resource) {
       ref = {

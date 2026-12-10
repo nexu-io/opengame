@@ -14,6 +14,7 @@ import {
   currentReturnToPath,
   hadAuthenticatedSession,
   hasPreservedUnsavedDraft,
+  isHomeBriefDraftAction,
   matchesAuthReturnPath,
   readAuthPendingDraft,
   restoreHomeDraftIfMissing,
@@ -200,7 +201,7 @@ export function AuthRecoveryNotice({
   }
 
   const canManuallyResume = Boolean(
-    pendingDraft && pendingDraft.action !== 'create_game' && matchesAuthReturnPath(pendingDraft.returnTo) &&
+    pendingDraft && !isHomeBriefDraftAction(pendingDraft.action) && matchesAuthReturnPath(pendingDraft.returnTo) &&
       (pendingDraft.templateId ||
         pendingDraft.instruction ||
         pendingDraft.action === 'create_project' ||

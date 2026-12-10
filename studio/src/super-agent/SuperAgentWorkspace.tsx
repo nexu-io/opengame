@@ -795,6 +795,7 @@ export function SuperAgentWorkspace({
   const [draftSeed, setDraftSeed] = useState<{
     id: number;
     text: string;
+    requestId?: string;
     gameBriefRequestId?: string;
     remix?: boolean;
     hiddenInstructions?: string;
@@ -1777,6 +1778,7 @@ export function SuperAgentWorkspace({
     setDraftSeed({
       id: seq,
       text: payload.prompt,
+      ...(payload.requestId ? { requestId: payload.requestId } : {}),
       gameBriefRequestId: payload.gameBriefRequestId,
       ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
       ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
@@ -1848,9 +1850,10 @@ export function SuperAgentWorkspace({
     setLoadingChat(false);
     setLoadFailed(false);
     setAttachments([]);
-    setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
-    if (chatId !== null || requestedMode !== 'game') {
-      onChatIdChange(null, false, 'game');
+    const resetMode: SuperAgentCreationModeId | null = isGameStudioRoute ? 'game' : null;
+    setDraftSeed({ id: ++handoffSeqRef.current, text: '', ...(resetMode ? { mode: resetMode } : {}) });
+    if (chatId !== null || requestedMode !== resetMode) {
+      onChatIdChange(null, false, resetMode);
     }
     if (sidebarAsDrawer) setSidebarOpen(false);
   };
@@ -1898,8 +1901,9 @@ export function SuperAgentWorkspace({
       unbindGamePublishChatIfActive(id);
       setConversations(prev => prev.filter(item => item.id !== id));
       if (chatId === id) {
-        setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
-        onChatIdChange(null, true, 'game');
+        const resetMode: SuperAgentCreationModeId | null = isGameStudioRoute ? 'game' : null;
+        setDraftSeed({ id: ++handoffSeqRef.current, text: '', ...(resetMode ? { mode: resetMode } : {}) });
+        onChatIdChange(null, true, resetMode);
       }
       showToast(t('Conversation deleted'), 'info', 'feedback');
     } catch (error) {
@@ -3582,7 +3586,7 @@ export function SuperAgentWorkspace({
     const existingChatId = payload.existingChatId;
     const publishArtifactId = payload.attachments?.some(item => item.kind === 'game-project' && item.publishTarget && item.id === payload.initialArtifact?.projectId)
       ? payload.initialArtifact?.id : undefined;
-    const needsCloudRuntime = publishArtifactId && getCachedCloudDisklessMode() && !runtimesDir && !runtimesError;
+    const needsCloudRuntime = !existingChatId && getCachedCloudDisklessMode() && !runtimesDir && !runtimesError;
     if (!existingChatId && ((!agentsLoaded && !runtimesError) || needsCloudRuntime)) return;
     // The default-Agent and runtime effects may have just queued a new engine in this same commit
     // (including the fallback for a Bridge or hosted runtime that cannot run the pick); send once it lands.
@@ -3625,6 +3629,7 @@ export function SuperAgentWorkspace({
       setDraftSeed({
         id: pendingAutoSend.id,
         text: payload.prompt,
+        ...(payload.requestId ? { requestId: payload.requestId } : {}),
         ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
         mode: payload.mode,
         ...(payload.designModule ? { designModule: payload.designModule } : {}),
@@ -3660,9 +3665,9 @@ export function SuperAgentWorkspace({
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
           ? activeChat
           : null;
-        const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
-          : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,
@@ -3701,6 +3706,7 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+            ...(payload.requestId ? { requestId } : {}),
             turn,
           });
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
@@ -3716,6 +3722,7 @@ export function SuperAgentWorkspace({
         setDraftSeed({
           id: ++handoffSeqRef.current,
           text: payload.prompt,
+          ...(payload.requestId ? { requestId: payload.requestId } : {}),
           ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
           ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
           mode: payload.mode,

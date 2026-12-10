@@ -195,7 +195,7 @@ describe('Cloud Phase 1 feature gates', () => {
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create a game"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');

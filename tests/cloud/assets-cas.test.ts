@@ -1826,11 +1826,17 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
         return table === workspaceBlobs ? [{ sha256: SHA_A }] : [];
       },
     });
+    const instantQueued: Array<{ name: string; payload: unknown }> = [];
     const instantSvc = new AssetLibraryService({
       db: instantDb,
       storage,
       eventBus,
-      queues: { enqueueMediaIngest: async () => ({}) as never },
+      queues: {
+        enqueueMediaIngest: async (name: string, payload: unknown) => {
+          instantQueued.push({ name, payload });
+          return {} as never;
+        },
+      } as never,
     });
     const instantTicket = await instantSvc.createUploadTicket(authFor(), {
       purpose: 'project_asset',
@@ -1848,6 +1854,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(insertedVersionNumber, 4);
     assert.equal(insertedHistorySeq, 4);
     assert.equal(storage.presignedPuts.length, 0);
+    // The instant upload never reaches the media worker, so it queues the library copy itself (OPEND-6773).
+    assert.deepEqual(instantQueued, [
+      { name: 'library_copy', payload: { workspaceId: WID_A, sha256: SHA_A, sourceId: instantTicket.uploadId, name: 'dup.mp4' } },
+    ]);
     assert.ok(
       eventBus.published.some(
         (e) =>

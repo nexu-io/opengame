@@ -338,7 +338,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
                 }
               : undefined;
             chrome.openInSuperAgent!(buildSuperAgentHandoff(
-              { kind: 'skill', id: selected.id, title, subtitle: t(selected.tagline) },
+              { kind: 'skill', id: selected.id, title, subtitle: t(selected.tagline), tags: [selected.category], ...(studio?.id === 'game' ? { studio: 'game' as const } : (studio || !externalAgentSetup) ? { studio: 'motion' as const } : {}) },
               {
                 prompt: parameters.subject.trim() || undefined,
                 hiddenInstructions: externalAgentSetup
