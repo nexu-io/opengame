@@ -2471,7 +2471,6 @@ const STUDIO_PRIOR_MODES = new Set<SuperAgentModeId>([
   'website',
   'deck',
   'document',
-  'poster',
   'image',
   'media',
   'audio',
