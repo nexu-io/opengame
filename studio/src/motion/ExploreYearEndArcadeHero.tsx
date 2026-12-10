@@ -16,7 +16,6 @@ import { currentProductId, type ProductId } from '../../../shared/product-identi
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import styles from './ExploreYearEndArcadeHero.module.css';
-import modernArcadeShellPlate from './scene-art/yearend-arcade-pov-violet.webp';
 import arcadeCleanPlate from './scene-art/yearend-arcade-clean-plate.webp';
 import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.webp';
 import arcadeRightHand from './scene-art/yearend-arcade-right-hand.webp';
@@ -44,6 +43,7 @@ import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, r
 import { homeBriefHandoff } from './superAgentHandoff';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import {
+  reportYearEndChannelSelect,
   reportYearEndFloatingPromptDismiss,
   reportYearEndPromptSubmit,
   reportYearEndStarterIdea,
@@ -72,6 +72,41 @@ const WIPE_DELAY_MS = 1420;
 const UI_REVEAL_DELAY_MS = 1540;
 const PARALLAX_READY_DELAY_MS = 1980;
 const WIPE_BEAM_DURATION_MS = 440;
+const HAND_CONTACT_DELAY_MS = 155;
+
+type ArcadeButtonTone = 'red' | 'purple';
+
+type ArcadeButtonSpec = {
+  id: string;
+  tone: ArcadeButtonTone;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  handTx: number;
+  handTy: number;
+  handRot: number;
+};
+
+/** Pixel-measured cap ellipses on the 1376x768 control deck paired with subtle, grounded wrist-press arcs (cqi). */
+const ARCADE_DECK_BUTTONS: readonly ArcadeButtonSpec[] = [
+  { id: 'top-left-red', tone: 'red', cx: 59.16, cy: 83.25, w: 4.9, h: 2.35, handTx: -0.95, handTy: 1.05, handRot: -2.8 },
+  { id: 'top-mid-purple', tone: 'purple', cx: 69.25, cy: 83.25, w: 4.95, h: 2.35, handTx: -0.25, handTy: 0.78, handRot: -1.85 },
+  { id: 'top-right-red', tone: 'red', cx: 79.05, cy: 83.3, w: 5.05, h: 2.4, handTx: 0.75, handTy: 0.72, handRot: -1.4 },
+  { id: 'bot-left-purple', tone: 'purple', cx: 66.06, cy: 86.25, w: 5.75, h: 2.75, handTx: -0.35, handTy: 1.38, handRot: -2.55 },
+  { id: 'bot-mid-red', tone: 'red', cx: 76.15, cy: 86.28, w: 5.8, h: 2.8, handTx: 0.45, handTy: 1.18, handRot: -1.95 },
+  { id: 'bot-right-purple', tone: 'purple', cx: 84.25, cy: 86.28, w: 5.8, h: 2.8, handTx: 1.05, handTy: 1.15, handRot: -1.35 },
+] as const;
+
+/** Only the 3 ergonomic buttons directly under the resting index/middle/ring fingers are used for automatic presses. */
+const CHANNEL_TRIGGER_BUTTONS: readonly number[] = [4, 3, 1, 4];
+
+type RightHandMotionState = {
+  /** 'idle' -> resting hover; 'press' -> smooth wrist travel downward; 'contact' -> switch illuminated & held */
+  phase: 'idle' | 'press' | 'contact';
+  buttonIdx: number | null;
+  seq: number;
+};
 
 const COSMOS_STARS: readonly { x: number; y: number; r: number; o: number; c: string; layer: 0 | 1 }[] = [
   // Left deep-space flank (organic astrophotography distribution: faint dust pinpoints + sparse crisp stars)
@@ -443,6 +478,12 @@ export function ExploreYearEndArcadeHero({
   const [dockIdeasOpen, setDockIdeasOpen] = useState(false);
   const [dockEmptyNudge, setDockEmptyNudge] = useState(false);
   const [dockPortalHost, setDockPortalHost] = useState<HTMLElement | null>(null);
+  const [rightHandMotion, setRightHandMotion] = useState<RightHandMotionState>({
+    phase: 'idle',
+    buttonIdx: null,
+    seq: 0,
+  });
+  const [hoveredButtonIdx, setHoveredButtonIdx] = useState<number | null>(null);
 
   const heroRef = useRef<HTMLElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -467,6 +508,51 @@ export function ExploreYearEndArcadeHero({
   const introTimersRef = useRef<number[]>([]);
   const sweepTimerRef = useRef<number | null>(null);
   const wipeRafRef = useRef<number>(0);
+  const rightHandTimersRef = useRef<number[]>([]);
+  const idleLoopTimerRef = useRef<number | null>(null);
+  const idleButtonCursorRef = useRef<number>(0);
+  const pulseSeqRef = useRef<number>(0);
+
+  const clearRightHandTimers = useCallback(() => {
+    for (const id of rightHandTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    rightHandTimersRef.current = [];
+  }, []);
+
+  /** One calm, deliberate wrist press: smooth travel down -> neon contact bloom & hold -> unhurried lift back. */
+  const triggerCalmButtonPress = useCallback((buttonIdx: number, options: { delayMs?: number; holdMs?: number } = {}) => {
+    clearRightHandTimers();
+    const delayMs = Math.max(0, options.delayMs ?? 0);
+    const holdMs = options.holdMs ?? 240;
+
+    const tPress = window.setTimeout(() => {
+      setRightHandMotion(prev => ({
+        phase: 'press',
+        buttonIdx,
+        seq: prev.seq,
+      }));
+    }, delayMs);
+
+    const tContact = window.setTimeout(() => {
+      const pulseId = ++pulseSeqRef.current;
+      setRightHandMotion({
+        phase: 'contact',
+        buttonIdx,
+        seq: pulseId,
+      });
+    }, delayMs + HAND_CONTACT_DELAY_MS);
+
+    const tRelease = window.setTimeout(() => {
+      setRightHandMotion(prev => ({
+        phase: 'idle',
+        buttonIdx: null,
+        seq: prev.seq,
+      }));
+    }, delayMs + HAND_CONTACT_DELAY_MS + holdMs);
+
+    rightHandTimersRef.current = [tPress, tContact, tRelease];
+  }, [clearRightHandTimers]);
 
   const clearIntroTimers = useCallback(() => {
     for (const id of introTimersRef.current) {
@@ -498,7 +584,9 @@ export function ExploreYearEndArcadeHero({
   useEffect(() => () => {
     if (wipeRafRef.current) window.cancelAnimationFrame(wipeRafRef.current);
     if (sweepTimerRef.current !== null) window.clearTimeout(sweepTimerRef.current);
-  }, []);
+    clearRightHandTimers();
+    if (idleLoopTimerRef.current !== null) window.clearTimeout(idleLoopTimerRef.current);
+  }, [clearRightHandTimers]);
 
   // Sync with the MAGI-2 launch modal: immediately settle into revealed state and pause motion while open.
   useEffect(() => {
@@ -506,6 +594,8 @@ export function ExploreYearEndArcadeHero({
       setMagi2ModalOpen(open);
       if (open) {
         clearIntroTimers();
+        clearRightHandTimers();
+        setRightHandMotion(prev => ({ phase: 'idle', buttonIdx: null, seq: prev.seq }));
         setCollapsed(true);
         setWiped(true);
         setUiVisible(true);
@@ -520,7 +610,7 @@ export function ExploreYearEndArcadeHero({
     };
     window.addEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
     return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
-  }, [clearIntroTimers]);
+  }, [clearIntroTimers, clearRightHandTimers]);
 
   useEffect(() => {
     if (!active || introActivatedRef.current) return;
@@ -528,7 +618,7 @@ export function ExploreYearEndArcadeHero({
     setIntroActivated(true);
   }, [active]);
 
-  // Mode A one-breath entrance choreography: pull-back -> 1280ms CRT wipe -> 1420ms UI reveal -> 2000ms parallax ready
+  // Mode A one-breath entrance choreography: pull-back -> cyber hand trigger combo -> 1420ms CRT wipe -> UI reveal
   useEffect(() => {
     if (!introActivated || startedInstant || magi2ModalOpen) return;
     clearIntroTimers();
@@ -536,6 +626,9 @@ export function ExploreYearEndArcadeHero({
     if (sceneRef.current) {
       sceneRef.current.style.transform = 'translate3d(0,0,0) rotateX(0deg) rotateY(0deg)';
     }
+
+    // One deliberate, cinematic red-button press as the camera settles, landing cleanly into the 1420ms CRT wipe
+    triggerCalmButtonPress(4, { delayMs: 980, holdMs: 360 });
 
     const tWipe = window.setTimeout(() => {
       setWipeSweeping(true);
@@ -557,12 +650,13 @@ export function ExploreYearEndArcadeHero({
     introTimersRef.current = [tWipe, tUi, tParallax];
     return () => {
       clearIntroTimers();
+      clearRightHandTimers();
       if (sweepTimerRef.current !== null) {
         window.clearTimeout(sweepTimerRef.current);
         sweepTimerRef.current = null;
       }
     };
-  }, [clearIntroTimers, introActivated, magi2ModalOpen, startedInstant]);
+  }, [clearIntroTimers, clearRightHandTimers, introActivated, magi2ModalOpen, startedInstant, triggerCalmButtonPress]);
 
   const [visible, setVisible] = useState(() => !document.hidden);
   useEffect(() => {
@@ -598,17 +692,27 @@ export function ExploreYearEndArcadeHero({
     triggerWipeBeam();
   }, [clearIntroTimers, triggerWipeBeam, wiped]);
 
-  const handleCrtActivate = useCallback(() => {
+  const handleCrtActivate = useCallback((method: 'pointer' | 'keyboard' = 'pointer', skipHandTrigger = false) => {
+    // While Neon Chomp owns the screen, Enter / Space restart the game; they must not switch the hidden channel.
+    if (easterEggActiveRef.current) return;
     if (!wiped) {
       clearIntroTimers();
+      if (!skipHandTrigger) {
+        triggerCalmButtonPress(4, { holdMs: 220 });
+      }
       triggerWipeBeam();
       setWiped(true);
       setUiVisible(true);
       parallaxReadyRef.current = true;
     } else {
-      selectChannel(channelIdx + 1);
+      const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
+      if (!skipHandTrigger) {
+        triggerCalmButtonPress(CHANNEL_TRIGGER_BUTTONS[nextIdx] ?? 4, { holdMs: 220 });
+      }
+      selectChannel(nextIdx);
+      reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx + 1, entryId, method);
     }
-  }, [channelIdx, clearIntroTimers, selectChannel, triggerWipeBeam, wiped]);
+  }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerCalmButtonPress, triggerWipeBeam, wiped]);
 
   const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -618,9 +722,11 @@ export function ExploreYearEndArcadeHero({
   }, [handleCrtActivate]);
 
   const [easterEggActive, setEasterEggActive] = useState(false);
+  const easterEggActiveRef = useRef(false);
+  easterEggActiveRef.current = easterEggActive;
 
   // Auto-rotate Year-End perk channels inside the CRT + lower benefit headline once revealed.
-  // Pauses cleanly during Neon Chomp easter egg, CRT hover, prompt typing, open idea picker, or reduced-motion.
+  // Each channel transition is paced with one calm, deliberate right-hand press so screen and hardware feel linked.
   useEffect(() => {
     if (!playing || !wiped || easterEggActive || crtHovered || promptFocused || ideasOpen) return;
     const prefersReduced =
@@ -630,12 +736,60 @@ export function ExploreYearEndArcadeHero({
     if (prefersReduced) return;
 
     const timer = window.setInterval(() => {
-      setChannelIdx(prev => (prev + 1) % ARCADE_CHANNELS.length);
+      const nextIdx = (channelIdx + 1) % ARCADE_CHANNELS.length;
+      const triggerButton = CHANNEL_TRIGGER_BUTTONS[nextIdx] ?? 4;
+      triggerCalmButtonPress(triggerButton, { holdMs: 240 });
+      setChannelIdx(nextIdx);
       setHasSwitchedChannel(true);
       triggerWipeBeam();
     }, 4200);
     return () => window.clearInterval(timer);
-  }, [channelIdx, crtHovered, easterEggActive, ideasOpen, playing, promptFocused, triggerWipeBeam, wiped]);
+  }, [channelIdx, crtHovered, easterEggActive, ideasOpen, playing, promptFocused, triggerCalmButtonPress, triggerWipeBeam, wiped]);
+
+  // When auto-rotate is paused (e.g. hovering the CRT or focusing the prompt), keep an unhurried occasional tap every ~6.5s.
+  useEffect(() => {
+    const autoRotateRunning = playing && wiped && !easterEggActive && !crtHovered && !promptFocused && !ideasOpen;
+    if (!playing || !wiped || easterEggActive || magi2ModalOpen || autoRotateRunning) {
+      if (idleLoopTimerRef.current !== null) {
+        window.clearTimeout(idleLoopTimerRef.current);
+        idleLoopTimerRef.current = null;
+      }
+      return;
+    }
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    let cancelled = false;
+    const scheduleNextTap = (delayMs: number) => {
+      if (cancelled) return;
+      idleLoopTimerRef.current = window.setTimeout(() => {
+        if (cancelled) return;
+        const idx = idleButtonCursorRef.current % CHANNEL_TRIGGER_BUTTONS.length;
+        idleButtonCursorRef.current = idx + 1;
+        triggerCalmButtonPress(CHANNEL_TRIGGER_BUTTONS[idx] ?? 3, { holdMs: 240 });
+        scheduleNextTap(6200 + Math.floor(Math.random() * 2200));
+      }, delayMs);
+    };
+
+    scheduleNextTap(5400);
+    return () => {
+      cancelled = true;
+      if (idleLoopTimerRef.current !== null) {
+        window.clearTimeout(idleLoopTimerRef.current);
+        idleLoopTimerRef.current = null;
+      }
+    };
+  }, [crtHovered, easterEggActive, ideasOpen, magi2ModalOpen, playing, promptFocused, triggerCalmButtonPress, wiped]);
+
+  const handleArcadeButtonPress = useCallback((buttonIdx: number) => {
+    triggerCalmButtonPress(buttonIdx, { holdMs: 230 });
+    if (!easterEggActiveRef.current) {
+      handleCrtActivate('pointer', true);
+    }
+  }, [handleCrtActivate, triggerCalmButtonPress]);
 
   // Gentle 3D parallax on pointer move after entrance completes (paused while playing CRT easter egg)
   const handlePointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
@@ -1493,6 +1647,13 @@ export function ExploreYearEndArcadeHero({
     </>
   );
 
+  const activeButtonSpec = rightHandMotion.buttonIdx !== null
+    ? ARCADE_DECK_BUTTONS[rightHandMotion.buttonIdx] ?? null
+    : null;
+  const rightHandTransform = !activeButtonSpec || rightHandMotion.phase === 'idle'
+    ? 'translate3d(0, 0, 0) rotate(0deg)'
+    : `translate3d(${activeButtonSpec.handTx.toFixed(2)}cqi, ${activeButtonSpec.handTy.toFixed(2)}cqi, 0) rotate(${activeButtonSpec.handRot.toFixed(2)}deg)`;
+
   return (
     <>
     <section
@@ -1592,7 +1753,7 @@ export function ExploreYearEndArcadeHero({
           <div ref={sceneRef} className={styles.arcadeScene}>
             <img
               className={styles.arcadePlate}
-              src={easterEggActive || joystickHoverHint ? arcadeCleanPlate : modernArcadeShellPlate}
+              src={arcadeCleanPlate}
               alt=""
               draggable={false}
               loading="eager"
@@ -1693,53 +1854,105 @@ export function ExploreYearEndArcadeHero({
               />
             </div>
 
-            {/* Foreground hands & crimson joystick rendered ABOVE the CRT screen.
-                During Neon Chomp (or subtle hover invite), left hand + crimson joystick articulates in real time. */}
-            {easterEggActive || joystickHoverHint ? (
-              <>
-                <img
-                  className={styles.arcadeLeftRigLayer}
-                  data-dragging={joystickState.dragging ? 'true' : undefined}
-                  src={arcadeLeftRig}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  decoding="async"
-                  style={{
-                    transform: (() => {
-                      if (!easterEggActive && joystickNudge) {
-                        return 'translate3d(2px, 0px, 0) rotate(2.8deg)';
-                      }
-                      const nx = Math.max(-1, Math.min(1, joystickState.vx / 20));
-                      const ny = Math.max(-1, Math.min(1, joystickState.vy / 20));
-                      const rot = (nx * 10.5).toFixed(2);
-                      const tx = (nx * 6).toFixed(1);
-                      const ty = (ny * 8.5).toFixed(1);
-                      const sx = (1 + ny * 0.024).toFixed(4);
-                      const sy = (1 + ny * 0.056).toFixed(4);
-                      return `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${sx}, ${sy})`;
-                    })(),
-                  }}
-                />
-                <img
-                  className={styles.arcadeRightHandLayer}
-                  src={arcadeRightHand}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  decoding="async"
-                />
-              </>
-            ) : (
+            {/* Volumetric backlit hardware lighting over the 6 physical arcade buttons (below foreground hands) */}
+            <div className={styles.arcadeButtonsFxLayer} aria-hidden="true">
+              {ARCADE_DECK_BUTTONS.map((btn, idx) => {
+                const isPressed = rightHandMotion.phase === 'contact' && rightHandMotion.buttonIdx === idx;
+                return (
+                  <div
+                    key={btn.id}
+                    className={styles.arcadeButtonFxNode}
+                    data-tone={btn.tone}
+                    data-pressed={isPressed ? 'true' : 'false'}
+                    data-hovered={hoveredButtonIdx === idx ? 'true' : 'false'}
+                    style={{
+                      left: `${btn.cx}%`,
+                      top: `${btn.cy}%`,
+                      width: `${btn.w}%`,
+                      height: `${btn.h}%`,
+                    }}
+                  >
+                    <span className={styles.arcadeButtonDeckSpill} />
+                    <span className={styles.arcadeButtonSeamLeak} />
+                    <span className={styles.arcadeButtonCapBacklight} />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Foreground hands & crimson joystick rendered ABOVE the CRT screen and button FX.
+                Left hand + crimson joystick articulates on hover/play; right hand performs calm cyberpunk button presses. */}
+            <img
+              className={styles.arcadeLeftRigLayer}
+              data-dragging={joystickState.dragging ? 'true' : undefined}
+              src={arcadeLeftRig}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              decoding="async"
+              style={{
+                transform: (() => {
+                  if (!easterEggActive && joystickNudge) {
+                    return 'translate3d(2px, 0px, 0) rotate(2.8deg)';
+                  }
+                  const nx = Math.max(-1, Math.min(1, joystickState.vx / 20));
+                  const ny = Math.max(-1, Math.min(1, joystickState.vy / 20));
+                  const rot = (nx * 10.5).toFixed(2);
+                  const tx = (nx * 6).toFixed(1);
+                  const ty = (ny * 8.5).toFixed(1);
+                  const sx = (1 + ny * 0.024).toFixed(4);
+                  const sy = (1 + ny * 0.056).toFixed(4);
+                  return `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${sx}, ${sy})`;
+                })(),
+              }}
+            />
+            <div
+              className={styles.arcadeRightHandWrap}
+              data-idle-float={playing && !instantMode ? 'true' : 'false'}
+              data-active-strike={rightHandMotion.phase !== 'idle' ? 'true' : 'false'}
+              aria-hidden="true"
+            >
               <img
-                className={styles.arcadeHandsFront}
-                src={modernArcadeShellPlate}
+                className={styles.arcadeRightHandLayer}
+                data-phase={rightHandMotion.phase}
+                data-pressing={rightHandMotion.phase === 'contact' ? 'true' : 'false'}
+                data-strike-tone={activeButtonSpec?.tone}
+                src={arcadeRightHand}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
                 decoding="async"
+                style={{ transform: rightHandTransform }}
               />
-            )}
+            </div>
+
+            {/* Interactive transparent hotspots over the 6 right-side arcade buttons */}
+            <div className={styles.arcadeButtonsHotspots}>
+              {ARCADE_DECK_BUTTONS.map((btn, idx) => (
+                <Button
+                  key={btn.id}
+                  variant="plain"
+                  type="button"
+                  tabIndex={-1}
+                  className={styles.arcadeButtonHotspot}
+                  data-arcade-hero-control="true"
+                  data-arcade-deck-button={btn.id}
+                  aria-label={copy.switchChannelAria}
+                  style={{
+                    left: `${btn.cx}%`,
+                    top: `${btn.cy}%`,
+                    width: `${btn.w + 1.4}%`,
+                    height: `${btn.h + 2.2}%`,
+                  }}
+                  onPointerEnter={() => setHoveredButtonIdx(idx)}
+                  onPointerLeave={() => setHoveredButtonIdx(prev => (prev === idx ? null : prev))}
+                  onClick={event => {
+                    event.stopPropagation();
+                    handleArcadeButtonPress(idx);
+                  }}
+                />
+              ))}
+            </div>
 
             {/* Pure transparent joystick hotspot directly over the crimson joystick (joystick-only control) */}
             <Button
