@@ -32,7 +32,7 @@ export function PricingEntry({
   // Signed in (any plan) the entry reads Upgrade; signed out, or while the account loads, it reads Pricing.
   const { account } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
-  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev' && account?.upgradeHandoffEnabled !== false;
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
   const label = t(account?.state === 'signed-in' ? 'Upgrade' : 'Pricing');

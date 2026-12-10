@@ -8,6 +8,8 @@ import { BackToExploreButton } from './BackToExploreButton';
 import { BlackFridaySkillCarousel } from './BlackFridaySkillCarousel';
 import { motionSkills } from './skillCatalog';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import styles from './BlackFridayCollection.module.css';
 
 export type BlackFridayFilter = BlackFridayStageId | null;
@@ -34,9 +36,21 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
   const [minimumHeight, setMinimumHeight] = useState<number>();
   const showFeaturedSkills = onOpenSkill !== undefined && featuredSkills.length > 0;
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    trackV2ElementViewed(
+      { page: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'campaign_cta' },
+      { viewKey: 'black_friday_collection', studio: 'motion' },
+    );
+  }, []);
 
   const chooseFilter = (filter: BlackFridayFilter) => {
     if (filter === selectedFilter) return;
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'campaign_banner',
+      element: 'filter',
+      option_value: sanitizeSnakeEnum(filter) ?? 'all',
+    }, { studio: 'motion' });
     const content = collection.current;
     const scroller = content?.closest('dialog');
     if (content && scroller) {
@@ -53,13 +67,19 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
         <div className={styles.bannerArtwork}>BLACK</div>
       </div>
       <div className={styles.bannerNav}>
-        <BackToExploreButton onClick={onBack} />
+        <BackToExploreButton onClick={() => {
+          trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'nav_item', option_value: 'back_to_explore' }, { studio: 'motion' });
+          onBack();
+        }} />
       </div>
       <div className={styles.bannerCopy}>
         <h1 id={prefix + 'title'} ref={title} tabIndex={-1}>{t('Black Friday')}</h1>
         <p>{t('Find a reference from the first teaser to the last call.')}</p>
         {onStartScenario && (
-          <Button variant="ghost" type="button" className="om-button h-auto" data-primary="media" onClick={onStartScenario}>
+          <Button variant="ghost" type="button" className="om-button h-auto" data-primary="media" onClick={() => {
+            trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'cta_primary', hook_id: 'campaign_cta' }, { studio: 'motion' });
+            onStartScenario();
+          }}>
             {t('Start Black Friday workflow')}<RemixIcon name="arrow-right-line" size={16} />
           </Button>
         )}

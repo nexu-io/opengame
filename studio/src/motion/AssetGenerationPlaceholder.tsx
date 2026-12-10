@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
-import { assetMediaUrl } from '../../../shared/asset-library';
+import { assetThumbnailUrl } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -77,9 +77,9 @@ export function AssetGenerationPlaceholder({
   const result = job.libraryAssets?.[0];
   const backdropUrl = !backdropFailed
     ? (done && result && job.modality === 'image'
-      ? assetMediaUrl(result.assetId, result.versionId)
+      ? assetThumbnailUrl(result.assetId, result.versionId, 'w320')
       : reference
-        ? assetMediaUrl(reference.assetId, reference.versionId)
+        ? assetThumbnailUrl(reference.assetId, reference.versionId, 'w320')
         : undefined)
     : undefined;
 

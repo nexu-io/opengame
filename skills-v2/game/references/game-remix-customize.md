@@ -12,12 +12,13 @@ Follow this workflow whenever the user asks to generate or redraw an AI theme sk
 
 ## 2. Generate theme or hero artwork into `assets/remix/`
 
-1. Use the session's live image generation capability to write PNG, JPEG, or WebP files of **at most 4 MiB** (decoded bytes) inside the mounted game directory under `assets/remix/`:
-   - **Full theme**: choose a fresh `<themeId>` that **must start with `ai-` followed by 1–76 `[a-zA-Z0-9_-]` characters** (`/^ai-[a-zA-Z0-9_-]{1,76}$/`, for example `ai-candy-volcano`; IDs without the `ai-` prefix fail validation with `Invalid drawn theme`), and write one image per `remix.themeAi.parts` entry under `assets/remix/<themeId>/`, unified in one cohesive visual style derived from the user's request.
-   - **Hero only**: write one cutout image under `assets/remix/` matching `remix.heroAi`.
-2. Match each part's `describe`, `role`, and `width × height`:
+1. Discover live image capabilities first (respecting `paidGenerationPolicy` and dry-run quotes when needed), then submit PNG, JPEG, or WebP generations of **at most 4 MiB** (decoded bytes) inside the mounted game directory under `assets/remix/` with a fresh unique request ID per distinct part:
+   - **Full theme**: choose a fresh `<themeId>` that **must start with `ai-` followed by 1–76 `[a-zA-Z0-9_-]` characters** (`/^ai-[a-zA-Z0-9_-]{1,76}$/`, for example `ai-candy-volcano`; IDs without the `ai-` prefix fail validation with `Invalid drawn theme`), and **concurrently submit** one image per `remix.themeAi.parts` entry under `assets/remix/<themeId>/`, unified in one cohesive visual style derived from the user's request.
+   - **Hero only**: submit one cutout image under `assets/remix/` matching `remix.heroAi`.
+2. **Await all submitted parts together in batch (`wait_all`)** and verify every returned file exists on disk (recover/retry-save without re-billing if interrupted; never treat a queued job as written).
+3. Match each part's `describe`, `role`, and `width × height`:
    - `scene` and `sky` parts must fill the entire frame edge-to-edge.
-   - `hero` and `prop` parts must depict a single isolated subject on a transparent background. If the active image model cannot output native alpha transparency, remove the plain background cleanly in the workspace before saving.
+   - `hero` and `prop` parts must depict a single isolated subject on a transparent background. If the active image model cannot output native alpha transparency, use the background-removal capability or remove the plain background cleanly in the workspace before saving.
 
 ## 3. Re-read fresh `shelfRevision` before saving (mandatory two-get rule)
 

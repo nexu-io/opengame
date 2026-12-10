@@ -11,17 +11,32 @@ const InterchangePreview = lazy(() => import('./InterchangePreview'));
 
 export function GameAssetPreview({ active = true, ...props }: GameAssetPreviewProps) {
   const host = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const kind = props.previewKind ?? detectGameAssetPreview(props.path, props.content);
+  // Only heavy WebGL/canvas previews (3D models, tilemaps) need off-screen teardown; lightweight
+  // image/atlas/media previews stay mounted while active so transient layout measurements cannot blank them.
+  const deferWhenHidden = kind !== 'image' && kind !== 'atlas' && kind !== 'video' && kind !== 'audio';
+  const [visible, setVisible] = useState(!deferWhenHidden);
   useEffect(() => {
+    if (!deferWhenHidden) {
+      setVisible(true);
+      return;
+    }
     if (!host.current) return;
     let intersecting = typeof IntersectionObserver === 'undefined';
     const update = () => setVisible(intersecting && !document.hidden);
-    const observer = intersecting ? undefined : new IntersectionObserver(([entry]) => { intersecting = entry.isIntersecting; update(); });
+    const observer = intersecting
+      ? undefined
+      : new IntersectionObserver(entries => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          intersecting = entry.isIntersecting;
+          update();
+        });
     observer?.observe(host.current);
     document.addEventListener('visibilitychange', update);
     update();
     return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', update); };
-  }, []);
+  }, [deferWhenHidden]);
   return <div ref={host} className="om-game-asset-preview">{active && visible && <Preview key={`${props.path}:${props.url}`} {...props} />}</div>;
 }
 

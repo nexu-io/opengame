@@ -7,10 +7,58 @@
  * - `PILOT_TICKET_FILE` or `PILOT_TICKET`: the ticket sent to Pilot. This is a development stand-in; the
  *   fallback for deployments that do not configure AMR Pilot authorization.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import type { PilotClient, ClientOptions } from '@powerformer-internal/pilot-sdk';
+import type { PilotClient, ClientOptions, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { PilotMediaPolicy } from '../../../shared/super-agent.ts';
+
+export type PilotSendInputOptions = SendInputOptions & {
+  mediaPolicy?: PilotMediaPolicy;
+  /** Gateway-only guard, run by the SDK ticket supplier before each HTTP attempt, never serialized. */
+  beforeSendAttempt?: () => Promise<boolean>;
+};
+
+/**
+ * Compatibility for the locked SDK 0.6.0, whose sendInput whitelist drops mediaPolicy.
+ * Reuse its command builder (including authentication, receipts, retries and failover)
+ * rather than duplicating its HTTP transport. Remove this shim when adopting a SDK
+ * release that serializes mediaPolicy itself. Never fall back to an unprotected send.
+ */
+function withMediaPolicy(client: PilotClient, beforeSend: AsyncLocalStorage<() => Promise<void>>): PilotClient {
+  const original = client.sendInput.bind(client);
+  const wire = client as unknown as {
+    command(path: string, fields: object, receiptKey: 'commandId', requestId?: string): ReturnType<PilotClient['sendInput']>;
+  };
+  client.sendInput = (id: string, text: string, requestId?: string, options?: PilotSendInputOptions) => {
+    if (!options?.mediaPolicy) return original(id, text, requestId, options);
+    const { beforeSendAttempt, ...fields } = options;
+    const command = wire.command(`/v1/sessions/${encodeURIComponent(id)}/inputs`, {
+      ...fields,
+      text,
+    }, 'commandId', requestId);
+    if (!beforeSendAttempt) return command;
+    return {
+      ...command,
+      execute(signal?: AbortSignal) {
+        const controller = new AbortController();
+        // The SDK calls its ticket supplier immediately before each HTTP attempt, including
+        // transport retries and authentication refreshes. Fence this command, not concurrent requests.
+        return beforeSend.run(async () => {
+          try {
+            if (!await beforeSendAttempt()) controller.abort();
+          } catch (error) {
+            controller.abort();
+            throw error;
+          }
+          controller.signal.throwIfAborted();
+        }, () => command.execute(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal));
+      },
+    };
+  };
+  return client;
+}
 
 const require = createRequire(import.meta.url);
 
@@ -38,7 +86,16 @@ export function createPilotClient(
 ): PilotClient | null {
   if (!addresses.length) return null;
   const { PilotClient } = require(fileURLToPath(import.meta.resolve('@powerformer-internal/pilot-sdk'))) as typeof import('@powerformer-internal/pilot-sdk');
-  return new PilotClient({ getTicket: ticketSource(env), ...options, addresses });
+  const beforeSend = new AsyncLocalStorage<() => Promise<void>>();
+  const getTicket = options.getTicket ?? ticketSource(env);
+  return withMediaPolicy(new PilotClient({
+    ...options, addresses,
+    getTicket: async context => {
+      const ticket = await getTicket(context);
+      await beforeSend.getStore()?.();
+      return ticket;
+    },
+  }), beforeSend);
 }
 
 let shared: PilotClient | null | undefined;

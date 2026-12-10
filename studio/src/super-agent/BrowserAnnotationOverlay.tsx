@@ -16,7 +16,6 @@ import {
   sanitizeGamePreviewText,
 } from '../motion/game/gameCatalog';
 import {
-  compressAnnotationPngDataUrl,
   loadImageElement,
   renderBoundedAnnotationPng,
 } from './annotationImageCompression';
@@ -45,7 +44,7 @@ export type BrowserAnnotationSubmitPayload = {
   viewport?: { width: number; height: number };
   strokeCount?: number;
   strokeBounds?: BrowserRect;
-  compositedDataUrl?: string | null;
+  captureScreenshot: (signal: AbortSignal) => Promise<string | null>;
   pageUrl: string;
   pageTitle?: string;
   artifactId?: string;
@@ -67,7 +66,7 @@ export async function compositeAnnotationScreenshot(
   try {
     const img = await loadImageElement(baseDataUrl);
     if (!img) {
-      return compressAnnotationPngDataUrl(baseDataUrl);
+      return baseDataUrl;
     }
     const sourceWidth = img.naturalWidth || Math.max(1, Math.round(vpWidth));
     const sourceHeight = img.naturalHeight || Math.max(1, Math.round(vpHeight));
@@ -132,9 +131,9 @@ export async function compositeAnnotationScreenshot(
 
       ctx.restore();
     });
-    return composited ?? compressAnnotationPngDataUrl(baseDataUrl);
+    return composited ?? baseDataUrl;
   } catch {
-    return compressAnnotationPngDataUrl(baseDataUrl);
+    return baseDataUrl;
   }
 }
 
@@ -169,7 +168,7 @@ export function BrowserAnnotationOverlay({
   externalPickedElement?: BrowserPickedElement | null;
   onToolChange?: (tool: AnnotationOverlayTool) => void;
   getContentBounds: () => AnnotationContentBounds | null;
-  captureBaseScreenshot: () => Promise<string | null>;
+  captureBaseScreenshot: (signal?: AbortSignal) => Promise<string | null>;
   screenshotAction?: ReactNode;
   showCloseButton?: boolean;
   onSubmitAnnotation: (payload: BrowserAnnotationSubmitPayload, sendImmediately: boolean) => Promise<void>;
@@ -187,7 +186,8 @@ export function BrowserAnnotationOverlay({
   const [strokes, setStrokes] = useState<StrokeItem[]>([]);
   const [activeStroke, setActiveStroke] = useState<StrokeItem | null>(null);
   const [comment, setComment] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [submission, setSubmission] = useState<'attach' | 'send' | null>(null);
+  const submitting = submission !== null;
   const [layoutTick, setLayoutTick] = useState(0);
   const [frozenFrameUrl, setFrozenFrameUrl] = useState<string | null>(null);
 
@@ -299,6 +299,7 @@ export function BrowserAnnotationOverlay({
       }
       if (event.key !== 'Escape') return;
       event.preventDefault();
+      if (submitting) return;
       if (hasDraft) clearDraft();
       else onClose();
     };
@@ -308,19 +309,18 @@ export function BrowserAnnotationOverlay({
 
   const handleSubmit = async (sendImmediately: boolean) => {
     if (submitting || !hasDraft) return;
-    setSubmitting(true);
+    setSubmission(sendImmediately ? 'send' : 'attach');
     try {
       const bounds = getContentBounds();
       const vpWidth = pinnedElement?.viewport.width || bounds?.vpWidth || 1280;
       const vpHeight = pinnedElement?.viewport.height || bounds?.vpHeight || 800;
-      const baseShot = preFocusBaseShotRef.current
-        ?? await captureBaseScreenshot().catch(() => null);
-      let compositedDataUrl: string | null = baseShot;
-      if (baseShot && layerRef.current) {
+      const captureScreenshot = async (signal: AbortSignal) => {
+        const baseShot = preFocusBaseShotRef.current ?? await captureBaseScreenshot(signal);
+        if (!baseShot || !layerRef.current || signal.aborted) return baseShot;
         const computed = getComputedStyle(layerRef.current);
         const computedAccent = computed.getPropertyValue('--motion-accent').trim() || computed.color || 'currentColor';
         const computedOnAction = computed.getPropertyValue('--motion-on-action').trim() || computed.backgroundColor || 'CanvasText';
-        compositedDataUrl = await compositeAnnotationScreenshot(
+        return compositeAnnotationScreenshot(
           baseShot,
           vpWidth,
           vpHeight,
@@ -330,9 +330,7 @@ export function BrowserAnnotationOverlay({
           computedAccent,
           computedOnAction,
         );
-      } else if (baseShot) {
-        compositedDataUrl = await compressAnnotationPngDataUrl(baseShot);
-      }
+      };
       const annotationMode: 'select' | 'region' | 'draw' = pinnedElement
         ? 'select'
         : pinnedRegion
@@ -369,7 +367,7 @@ export function BrowserAnnotationOverlay({
           viewport: { width: vpWidth, height: vpHeight },
           ...(strokes.length > 0 ? { strokeCount: strokes.length } : {}),
           ...(strokeBounds ? { strokeBounds } : {}),
-          compositedDataUrl,
+          captureScreenshot,
           pageUrl: sanitizeGamePreviewPageUrl(pinnedElement?.pageUrl || pageUrl),
           pageTitle: sanitizedPageTitle,
           artifactId,
@@ -381,7 +379,7 @@ export function BrowserAnnotationOverlay({
       );
       clearDraft();
     } finally {
-      setSubmitting(false);
+      setSubmission(null);
     }
   };
 
@@ -748,6 +746,7 @@ export function BrowserAnnotationOverlay({
             type="button"
             aria-label={t('Clear')}
             className="om-sa-annot-tool-btn"
+            disabled={submitting}
             onClick={clearDraft}
           >
             <span>{t('Clear')}</span>
@@ -796,10 +795,11 @@ export function BrowserAnnotationOverlay({
               variant="primary"
               type="button"
               className="om-sa-annot-attach-btn"
-              disabled={submitting}
+              loading={submitting}
+              aria-busy={submitting}
               onClick={() => void handleSubmit(false)}
             >
-              {t('Attach')}
+              {submission === 'send' ? t('Sending…') : t('Attach')}
             </Button>
           </Tooltip>
         </div>

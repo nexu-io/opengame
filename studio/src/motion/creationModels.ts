@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
@@ -24,13 +25,21 @@ export function selectModelForHub(
       .filter(item => item.available && item.mediaEntitlement !== 'not-included')
       .map(item => item.id),
   );
+  const freeHosted = hubId === 'nano-banana-3' && (
+    !providers.length || providers.some(provider => provider.id === 'opendesign'
+      && provider.credentialSource === 'environment' && (provider.plan === 'free' || provider.plan === 'go' || (provider.mediaEntitlement === 'unknown' && !provider.signupGrantState)))
+  );
   const matches = models.filter(model =>
     (!scene || supportsScene(model, scene))
-    && matchesModelHubText(hubId, [model.id, model.modelId, model.label]),
+    && matchesModelHubText(hubId, [model.id, model.modelId, model.label])
+    && (!freeHosted || model.modelId === NB3_LITE_MODEL),
   );
   if (!matches.length) return undefined;
   return [...matches].sort((a, b) =>
-    Number(prefersModelHubText(hubId, [b.id, b.modelId, b.label])) - Number(prefersModelHubText(hubId, [a.id, a.modelId, a.label]))
+    (hubId === 'nano-banana-3'
+      ? Number(isModelRunnableOnProvider(b, providers)) - Number(isModelRunnableOnProvider(a, providers))
+      : 0)
+    || Number(prefersModelHubText(hubId, [b.id, b.modelId, b.label])) - Number(prefersModelHubText(hubId, [a.id, a.modelId, a.label]))
     || Number(availableProviders.has(b.provider)) - Number(availableProviders.has(a.provider))
     || Number(isOpenDesignProvider(b.provider)) - Number(isOpenDesignProvider(a.provider))
     || providerRank(a.provider) - providerRank(b.provider)
@@ -39,7 +48,7 @@ export function selectModelForHub(
   )[0];
 }
 
-function findPreferredTemplateModel(
+export function findPreferredTemplateModel(
   models: readonly Model[],
   templateModelSpec?: string,
   scene?: StudioScene,
@@ -49,8 +58,16 @@ function findPreferredTemplateModel(
   if (templateModelSpec.startsWith('hub:')) {
     return selectModelForHub(templateModelSpec.slice(4), models, scene, providers);
   }
-  const exact = models.find(model => model.id === templateModelSpec || model.modelId === templateModelSpec);
+  const exact = models.find(model => model.id === templateModelSpec);
   if (exact) return exact;
+  const matches = models.filter(model => model.modelId === templateModelSpec);
+  if (matches.length) {
+    return matches.sort((a, b) =>
+      Number(isModelRunnableOnProvider(b, providers)) - Number(isModelRunnableOnProvider(a, providers))
+      || providerRank(a.provider) - providerRank(b.provider)
+      || a.id.localeCompare(b.id),
+    )[0];
+  }
   const hubId: ModelHubId | undefined = hubIdForModelSpec(templateModelSpec);
   return hubId ? selectModelForHub(hubId, models, scene, providers) : undefined;
 }
@@ -91,7 +108,9 @@ export function creationModels(
       || (scene ? studioModelRank(a) - studioModelRank(b) || modelFamilyLabel(a).localeCompare(modelFamilyLabel(b)) : 0));
   // When nothing takes every reference, keep the list so the page can explain the limit instead of offering setup.
   const fitting = referenceCount >= 2 && modality === 'image' ? listed.filter(model => modelReferenceLimit(model) >= referenceCount) : listed;
-  const compatible = fitting.length ? fitting : listed;
+  // Keep the chosen hub model visible when attached references exceed its limits; the composer
+  // validates the references rather than switching a restored draft to another model.
+  const compatible = fitting.length && templateModelId !== 'hub:nano-banana-3' ? fitting : listed;
   const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
   const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
@@ -104,7 +123,9 @@ export function creationModels(
   const templateMatch = (models: Model[]) => templateModelId
     ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
     : undefined;
+  const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const preferred = pinned ?? (modelId && !featureScene ? undefined
+    : nb3Hub ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]

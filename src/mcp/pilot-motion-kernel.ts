@@ -7,6 +7,9 @@ import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
 import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
+import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
+import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -621,6 +624,74 @@ export async function dispatchCloudCatalog(
         templates: gamePage.items,
         nextCursor: gamePage.nextCursor,
       },
+    };
+  }
+
+  if (isGameAssetCatalogKind(kind)) {
+    if (studio && studio !== 'game') {
+      throw new ToolInputError(`kind="${kind}" belongs to studio="game" (got "${studio}").`, 'studio', 'invalid_combination');
+    }
+    if (action === 'get') {
+      throw new ToolInputError(
+        `kind="${kind}" supports action="list" or action="search"; use opendesign_asset_write(action="acquire_catalog", catalogId=...) to import a catalog item.`,
+        'action',
+        'invalid_enum',
+      );
+    }
+    const items: Args[] = [];
+    const seen = new Set<string>();
+    if (kind === 'models_3d') {
+      const { matchBuiltInKits } = await import('../../gateway/game-prop-catalog.ts');
+      const kits = await matchBuiltInKits(query?.trim() || 'opengame-kits');
+      for (const kit of kits) {
+        if (seen.has(kit.id)) continue;
+        seen.add(kit.id);
+        items.push(kit as unknown as Args);
+      }
+    }
+    // Merge curated Prism game asset catalog items when Prism is configured (graceful offline fallback).
+    const prismConfigured = Boolean(runtimeEnv.raw('prismAssetsEnv') || runtimeEnv.raw('prismEnv'));
+    if (prismConfigured && (kind !== 'models_3d' || query?.trim().toLowerCase() !== 'opengame-kits')) {
+      try {
+        const catalog = await loadPrismGameAssets({ locale: 'en' });
+        const matchesKind = (asset: PrismGameAssetItem): boolean => {
+          if (kind === 'textures') return asset.assetType === 'texture';
+          if (kind === 'audio') return asset.assetType === 'audio';
+          if (kind === 'models_2d') return asset.assetType === '2d' || asset.assetType === 'ui';
+          return asset.assetType === '3d';
+        };
+        const matched = (catalog?.assets ?? []).filter(asset =>
+          matchesKind(asset)
+          && matchesQuery([asset.id, asset.name, asset.summary, asset.provider, ...(asset.tags ?? [])], query),
+        );
+        for (const asset of matched) {
+          const catalogId = `cms:${asset.id}`;
+          if (seen.has(catalogId)) continue;
+          seen.add(catalogId);
+          items.push({
+            id: catalogId,
+            title: asset.name,
+            provider: asset.provider,
+            author: asset.author,
+            license: asset.license,
+            sourceUrl: asset.sourceUrl,
+            ...(asset.previewUrl ? { thumbnailUrl: asset.previewUrl } : {}),
+            downloadable: asset.downloadable,
+            kind: asset.assetType,
+          });
+        }
+      } catch {
+        // Keep built-in kits and offline catalog queries resilient when Prism is unreachable.
+      }
+    }
+    const page = sliceCatalogItems(items, limit, cursor);
+    return {
+      kind,
+      studio: 'game',
+      total: page.total,
+      models: page.items,
+      items: page.items,
+      nextCursor: page.nextCursor,
     };
   }
 

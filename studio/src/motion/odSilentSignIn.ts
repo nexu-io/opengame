@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
-import { isCloudWebMode } from './entitlementModalBus';
+import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 
@@ -117,7 +118,7 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (inflight) return inflight;
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
-  if (!isEligibleEnvironment() || isOdSilentSignInOptedOut()) return null;
+  if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).finally(() => {
     inflight = null;
     notify();

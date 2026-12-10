@@ -149,7 +149,10 @@ it('shows honest unavailable status and subscription upgrade guidance when the w
   const upgradeLink = card?.querySelector<HTMLAnchorElement>('a');
   expect(upgradeLink?.textContent).toContain('Upgrade to Plus');
   const upgradeUrl = new URL(upgradeLink!.href);
-  expect(upgradeUrl.origin + upgradeUrl.pathname).toBe('https://console.example.test/dashboard');
+  expect(upgradeUrl.origin).toBe(window.location.origin);
+  expect(upgradeUrl.pathname).toBe('/auth/upgrade-handoff');
+  expect(upgradeUrl.searchParams.get('targetPath')).toBe('/dashboard');
+  expect(upgradeUrl.searchParams.get('requireAuth')).toBe('1');
   expect(upgradeUrl.searchParams.get('billing')).toBe('plan');
   expect(upgradeUrl.searchParams.get('od_entry_source')).toBe('openmotion_manage_subscription');
   await act(async () => click('Check account & plan'));

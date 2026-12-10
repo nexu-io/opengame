@@ -63,7 +63,7 @@ export interface AmrOneTapExchangeRequest {
   readonly challengeId: string;
   readonly idToken: string;
   readonly expectedOrigin: string;
-  readonly surface: 'cloud_web' | 'motion_web';
+  readonly surface: 'motion_web';
   readonly browserBindingHash: string;
   readonly attribution?: AmrOneTapAttribution;
   readonly referralCode?: string;
@@ -203,6 +203,7 @@ export function amrIdentityClientFromAppConfig(
   >,
   cache?: AuthKeyValueCache,
   logger?: Pick<Logger, 'warn'>,
+  fetcher?: typeof fetch,
 ): AmrIdentityClient | undefined {
   const token = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
   if (!token) return undefined;
@@ -213,6 +214,7 @@ export function amrIdentityClientFromAppConfig(
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
     cache,
     logger,
+    ...(fetcher ? { fetcher } : {}),
     cacheTtlSec: config.AMR_IDENTITY_CACHE_TTL_SEC,
   });
 }

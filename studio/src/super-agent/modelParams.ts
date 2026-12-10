@@ -1,4 +1,5 @@
 import { isModelRunnableOnProvider, modelReferenceLimit, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import { findPreferredTemplateModel } from '../motion/creationModels';
 import { providerRank } from '../motion/imageMenuModels';
 import {
   classifyParameterTier,
@@ -124,7 +125,7 @@ export function resolveEffectiveMediaModel(
   const candidates = models.filter(item => item.modality === modality);
   if (!candidates.length) return undefined;
   if (selectedId && selectedId !== 'auto') {
-    const explicit = candidates.find(item => item.id === selectedId);
+    const explicit = findPreferredTemplateModel(candidates, selectedId, undefined, providers);
     if (explicit) return explicit;
   }
   const readyCandidates = providers?.length
@@ -534,9 +535,8 @@ export function buildMediaHiddenDirective({
   sceneNote?: string;
   styleNotes?: string[];
 }): string {
-  const modelId = selectedModelId !== 'auto'
-    ? selectedModelId
-    : effectiveModel?.id;
+  const modelId = effectiveModel?.id
+    ?? (selectedModelId === 'auto' || selectedModelId.startsWith('hub:') ? undefined : selectedModelId);
   const isPromptDelivery = effectiveModel?.generationOptions?.delivery === 'prompt'
     || effectiveModel?.provider === 'codex';
   const refLimit = effectiveModel ? modelReferenceLimit(effectiveModel) : (modality === 'video' ? 1 : undefined);

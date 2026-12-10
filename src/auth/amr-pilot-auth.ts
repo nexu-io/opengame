@@ -167,12 +167,14 @@ export class AmrPilotAuthClient {
   }
 }
 
-export function amrPilotAuthFromConfig(config: Pick<AppConfig,
-  'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
->): AmrPilotAuthClient | undefined {
+export function amrPilotAuthFromConfig(
+  config: Pick<AppConfig, 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'>,
+  fetchFn?: typeof fetch,
+): AmrPilotAuthClient | undefined {
   if (!config.OPENGAME_INTERNAL_API_TOKEN) return undefined;
   return new AmrPilotAuthClient({
     baseUrl: config.AMR_API_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
     serviceToken: config.OPENGAME_INTERNAL_API_TOKEN,
+    ...(fetchFn ? { fetch: fetchFn } : {}),
   });
 }

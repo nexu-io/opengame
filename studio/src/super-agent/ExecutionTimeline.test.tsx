@@ -62,6 +62,28 @@ function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
   };
 }
 
+it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
+  const chat = chatWithCards([]);
+  chat.intent = 'game';
+  const summary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  chat.messages.splice(1, 0, {
+    id: 'tool:blocked-media', role: 'tool', text: 'generate_media', createdAt: chat.createdAt + 1,
+    toolEvent: { callId: 'blocked-media', tool: 'generate_media', label: 'Generate media', status: 'blocked',
+      summary, startedAt: chat.createdAt + 1, finishedAt: chat.createdAt + 2 },
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ExecutionTimeline chat={chat} busy={false} sending={false}
+        onOpenArtifactId={vi.fn()} onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
+    </I18nProvider>,
+  ));
+  expect([...container.querySelectorAll('[role="status"]')].some(el => el.textContent === summary)).toBe(true);
+  expect(container.querySelector('.om-sa-tool-status[data-status="failed"]')).toBeNull();
+});
+
 describe('ExecutionTimeline inline action cards', () => {
   it('renders deduplicated onboarding/top-up action cards and fires callback on click', async () => {
     const onTriggerActionCard = vi.fn();
@@ -2743,5 +2765,430 @@ describe('failed turn recovery cards', () => {
     );
     expect(container!.textContent).toContain('Conversation paused');
     expect(container!.querySelector('[data-recovery]')).toBeNull();
+  });
+
+  it('translates Kernel v2 tool labels and dynamic sandbox file labels cleanly in zh-CN without mixed English', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-zh-kernel',
+      title: '像素地牢',
+      intent: 'coding',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now - 20_000,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: '帮我做一个像素地牢游戏', createdAt: now - 19_000 },
+        {
+          id: 't-cap',
+          role: 'tool',
+          text: 'opendesign_capability_run',
+          createdAt: now - 18_000,
+          toolEvent: {
+            callId: 'c-cap',
+            tool: 'opendesign_capability_run',
+            label: 'Ran multimodal capability',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 1200,
+            startedAt: now - 18_000,
+            finishedAt: now - 16_800,
+          },
+        },
+        {
+          id: 't-wait',
+          role: 'tool',
+          text: 'opendesign_job_read',
+          createdAt: now - 16_000,
+          toolEvent: {
+            callId: 'c-wait',
+            tool: 'opendesign_job_read',
+            label: 'Waited for background jobs',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 2500,
+            startedAt: now - 16_000,
+            finishedAt: now - 13_500,
+          },
+        },
+        {
+          id: 't-write',
+          role: 'tool',
+          text: 'write',
+          createdAt: now - 12_000,
+          toolEvent: {
+            callId: 'c-write',
+            tool: 'write',
+            label: 'Created config.js',
+            status: 'completed',
+            category: 'file_write',
+            fileOp: { action: 'create', path: 'config.js' },
+            durationMs: 120,
+            startedAt: now - 12_000,
+            finishedAt: now - 11_880,
+          },
+        },
+        {
+          id: 't-playtest',
+          role: 'tool',
+          text: 'opendesign_verify',
+          createdAt: now - 10_000,
+          toolEvent: {
+            callId: 'c-playtest',
+            tool: 'opendesign_verify',
+            label: 'Playtested game in headless browser',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 3100,
+            startedAt: now - 10_000,
+            finishedAt: now - 6_900,
+          },
+        },
+        {
+          id: 't-present',
+          role: 'tool',
+          text: 'opendesign_present',
+          createdAt: now - 6_000,
+          toolEvent: {
+            callId: 'c-present',
+            tool: 'opendesign_present',
+            label: 'Prepared live preview',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 90,
+            startedAt: now - 6_000,
+            finishedAt: now - 5_910,
+          },
+        },
+        { id: 'a1', role: 'assistant', text: '游戏已经做好了。', createdAt: now - 1_000, status: 'completed' },
+      ],
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ExecutionTimeline
+            chat={chat}
+            busy={false}
+            sending={false}
+            engineLabel="Pilot"
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const summaryBtn = container.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn');
+    expect(summaryBtn).toBeTruthy();
+    await act(async () => {
+      summaryBtn!.click();
+    });
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('已调用多模态生成');
+    expect(text).toContain('已等待后台任务完成');
+    expect(text).toContain('已创建 config.js');
+    expect(text).toContain('已在无头浏览器试玩测试游戏');
+    expect(text).toContain('已准备实时预览');
+    expect(text).not.toContain('Ran multimodal capability');
+    expect(text).not.toContain('Waited for background jobs');
+    expect(text).not.toContain('Playtested game in headless browser');
+    expect(text).not.toContain('Prepared live preview');
+    expect(text).not.toContain('Created config.js');
+  });
+
+  it('collapses consecutive sandbox file edits and commands into expandable groups and folds Pilot skill reads into prep', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-sandbox-groups',
+      title: 'Space Runner',
+      intent: 'coding',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now - 25_000,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Build space runner', createdAt: now - 24_000 },
+        {
+          id: 't-skills',
+          role: 'tool',
+          text: 'list_skills',
+          createdAt: now - 23_000,
+          toolEvent: {
+            callId: 'c-skills',
+            tool: 'list_skills',
+            label: 'Browsed skills',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 40,
+            startedAt: now - 23_000,
+            finishedAt: now - 22_960,
+          },
+        },
+        {
+          id: 't-read-skill',
+          role: 'tool',
+          text: 'read_skill',
+          createdAt: now - 22_000,
+          toolEvent: {
+            callId: 'c-read-skill',
+            tool: 'read_skill',
+            label: 'Read workflow guide',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 60,
+            startedAt: now - 22_000,
+            finishedAt: now - 21_940,
+          },
+        },
+        {
+          id: 't-f1',
+          role: 'tool',
+          text: 'write',
+          createdAt: now - 20_000,
+          toolEvent: {
+            callId: 'c-f1',
+            tool: 'write',
+            label: 'Created config.js',
+            status: 'completed',
+            category: 'file_write',
+            fileOp: { action: 'create', path: 'config.js' },
+            durationMs: 80,
+            startedAt: now - 20_000,
+            finishedAt: now - 19_920,
+          },
+        },
+        {
+          id: 't-f2',
+          role: 'tool',
+          text: 'edit',
+          createdAt: now - 19_000,
+          toolEvent: {
+            callId: 'c-f2',
+            tool: 'edit',
+            label: 'Edited main.js',
+            status: 'completed',
+            category: 'file_edit',
+            fileOp: { action: 'edit', path: 'main.js' },
+            durationMs: 90,
+            startedAt: now - 19_000,
+            finishedAt: now - 18_910,
+          },
+        },
+        {
+          id: 't-f3',
+          role: 'tool',
+          text: 'edit',
+          createdAt: now - 18_000,
+          toolEvent: {
+            callId: 'c-f3',
+            tool: 'edit',
+            label: 'Edited style.css',
+            status: 'completed',
+            category: 'file_edit',
+            fileOp: { action: 'edit', path: 'style.css' },
+            durationMs: 70,
+            startedAt: now - 18_000,
+            finishedAt: now - 17_930,
+          },
+        },
+        {
+          id: 't-cmd1',
+          role: 'tool',
+          text: 'bash',
+          createdAt: now - 16_000,
+          toolEvent: {
+            callId: 'c-cmd1',
+            tool: 'bash',
+            label: 'Executed command',
+            status: 'completed',
+            category: 'command',
+            command: 'node --check main.js',
+            exitCode: 0,
+            durationMs: 110,
+            startedAt: now - 16_000,
+            finishedAt: now - 15_890,
+          },
+        },
+        {
+          id: 't-cmd2',
+          role: 'tool',
+          text: 'bash',
+          createdAt: now - 15_000,
+          toolEvent: {
+            callId: 'c-cmd2',
+            tool: 'bash',
+            label: 'Executed command',
+            status: 'completed',
+            category: 'command',
+            command: 'npm test',
+            exitCode: 0,
+            durationMs: 240,
+            startedAt: now - 15_000,
+            finishedAt: now - 14_760,
+          },
+        },
+        { id: 'a1', role: 'assistant', text: 'Done.', createdAt: now - 1_000, status: 'completed' },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        engineLabel="Pilot"
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
+    });
+
+    const prepGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="prep"]');
+    const fileGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="file_edits"]');
+    const cmdGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="commands"]');
+    expect(prepGroup?.textContent).toContain('Reviewed workflow guides & project context');
+    expect(prepGroup?.textContent).toContain('2 checks');
+    expect(fileGroup?.textContent).toContain('Updated project files');
+    expect(fileGroup?.textContent).toContain('3 files');
+    expect(cmdGroup?.textContent).toContain('Ran workspace commands');
+    expect(cmdGroup?.textContent).toContain('2 commands');
+
+    // Individual sandbox file rows stay collapsed until clicked.
+    expect(fileGroup?.textContent).not.toContain('Created config.js');
+    await act(async () => {
+      fileGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
+    });
+    expect(fileGroup?.textContent).toContain('Created config.js');
+    expect(fileGroup?.textContent).toContain('Edited main.js');
+    expect(fileGroup?.textContent).toContain('Edited style.css');
+
+    // Individual commands stay collapsed until clicked.
+    expect(cmdGroup?.textContent).not.toContain('Executed command');
+    await act(async () => {
+      cmdGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
+    });
+    expect(cmdGroup?.textContent).toContain('Executed command');
+  });
+
+  it('collapses duplicate versioned game-project cards within one turn while keeping per-turn snapshots', async () => {
+    const t1 = 1_796_824_070_000;
+    const t2 = t1 + 60_000;
+    const chat: SuperAgentChat = {
+      id: 'chat-dedupe-revisions',
+      title: 'Fruit Stack',
+      intent: 'game',
+      engine: 'pilot',
+      model: 'default',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: t1,
+      updatedAt: t2 + 20_000,
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a tile stack game', createdAt: t1 },
+        { id: 'a1', role: 'assistant', text: 'First build ready.', createdAt: t1 + 10_000, status: 'completed' },
+        { id: 'u2', role: 'user', text: 'Make level 2 harder', createdAt: t2 },
+        { id: 'a2', role: 'assistant', text: 'Updated level 2.', createdAt: t2 + 10_000, status: 'completed' },
+      ],
+      artifacts: [
+        {
+          id: 'game:old-proj@1',
+          kind: 'game-project',
+          projectId: 'old-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/old-proj/play/index.html?revision=1',
+          buildPhase: 'building',
+          playableRevision: '1',
+          createdAt: t1 + 5_000,
+          updatedAt: t1 + 5_000,
+        },
+        {
+          id: 'game:old-proj@4',
+          kind: 'game-project',
+          projectId: 'old-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/old-proj/play/index.html?revision=4',
+          buildPhase: 'ready',
+          playableRevision: '4',
+          createdAt: t1 + 12_000,
+          updatedAt: t1 + 12_000,
+          presentedAt: t1 + 12_000,
+        },
+        {
+          id: 'game:new-proj@7',
+          kind: 'game-project',
+          projectId: 'new-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/new-proj/play/index.html?revision=7',
+          buildPhase: 'ready',
+          playableRevision: '7',
+          createdAt: t1 + 12_500,
+          updatedAt: t1 + 12_500,
+          presentedAt: t1 + 12_500,
+        },
+        {
+          id: 'game:new-proj@9',
+          kind: 'game-project',
+          projectId: 'new-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/new-proj/play/index.html?revision=9',
+          buildPhase: 'ready',
+          playableRevision: '9',
+          createdAt: t2 + 12_000,
+          updatedAt: t2 + 12_000,
+          presentedAt: t2 + 12_000,
+        },
+      ],
+      approvals: [],
+    };
+
+    const onOpenArtifactId = vi.fn();
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onOpenArtifactId={onOpenArtifactId}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const turns = container!.querySelectorAll('.om-sa-turn');
+    expect(turns).toHaveLength(2);
+    // Turn 1 collapses old-proj@1 + old-proj@4 into one card alongside new-proj@7 -> 2 cards, not 3.
+    const turn1Cards = turns[0]!.querySelectorAll('.om-sa-deliverable-card');
+    expect(turn1Cards).toHaveLength(2);
+    // Turn 2 preserves its own new-proj@9 snapshot card.
+    const turn2Cards = turns[1]!.querySelectorAll('.om-sa-deliverable-card');
+    expect(turn2Cards).toHaveLength(1);
+
+    await act(async () => {
+      (turn1Cards[0]!.querySelector('button') as HTMLButtonElement).click();
+    });
+    expect(onOpenArtifactId).toHaveBeenCalledWith('game:old-proj@4');
   });
 });

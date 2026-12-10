@@ -1,4 +1,4 @@
-import { trackSourceReadStream } from "../utils/confirmedTextSources";
+import { forgetProjectSources, forgetSource, trackSourceReadStream } from "../utils/confirmedTextSources";
 import { hasEditorOpeningPreload, leaveEditorOpening, noteOpeningConnection, noteOpeningFileChange, watchOpeningDeadline } from "../utils/editorOpeningValidation";
 import { extractIndexHeadMarkup } from '../../../shared/preview-impact';
 import { orderedFileChange, projectOrderedFile } from './orderedFileChanges';
@@ -44,6 +44,8 @@ export type ExternalFileChangeBlockedState =
       generation: number;
       error: StudioFileConflictError;
       payload: unknown;
+      /** True when the unsaved draft lives only in this conflict state (e.g. canvas edit). */
+      retained?: boolean;
     }
   | {
       status: "failed";
@@ -53,6 +55,7 @@ export type ExternalFileChangeBlockedState =
       payload: unknown;
       studioContent: string | null;
       recovered: boolean;
+      retained?: boolean;
     };
 
 interface ExternalFileChangeCoordinatorOptions {
@@ -111,6 +114,7 @@ export interface ExternalFileChangeCoordinatorHandle {
   retry: () => Promise<void>;
   useExternalFile: () => Promise<void>;
   keepStudioFile: () => Promise<void>;
+  reportConflict?: (error: StudioFileConflictError, conflictProjectId?: string) => boolean;
 }
 
 interface HotTestAdapter {
@@ -268,6 +272,64 @@ function eventIdentity(path: string, payload: unknown): string | null {
   return content == null ? null : `${path}\0${content.length}\0${content}`;
 }
 
+function withoutFileVersions(payload: unknown): unknown {
+  if (!payload || typeof payload !== "object" || !("fileVersions" in payload)) return payload;
+  const { fileVersions: _ignored, ...rest } = payload as Record<string, unknown>;
+  return rest;
+}
+
+function stripSettledFileMetadata(payload: unknown, filePath: string): unknown {
+  if (!payload || typeof payload !== "object") return payload;
+  const record = payload as Record<string, unknown>;
+  const hasVersions = "fileVersions" in record && record.fileVersions && typeof record.fileVersions === "object";
+  const stripHead = filePath === "index.html" && "indexHeadHash" in record;
+  if (!hasVersions && !stripHead) return payload;
+  const next: Record<string, unknown> = { ...record };
+  if (stripHead) delete next.indexHeadHash;
+  if (hasVersions) {
+    const remaining = { ...(record.fileVersions as Record<string, unknown>) };
+    delete remaining[filePath];
+    if (Object.keys(remaining).length > 0) next.fileVersions = remaining;
+    else delete next.fileVersions;
+  }
+  return next;
+}
+
+function mergeRetainedConflict(
+  held: Extract<ExternalFileChangeBlockedState, { status: "conflict" }>,
+  payload: unknown,
+): { nextBlocked: Extract<ExternalFileChangeBlockedState, { status: "conflict" }>; errorChanged: boolean } {
+  const mergedPayload = mergeFileChangePayloads(held.payload, payload);
+  const incomingPath = readStudioFileChangePath(payload);
+  const incomingVersion =
+    changedFileVersion(payload, held.error.filePath) ??
+    (incomingPath === held.error.filePath ? readFileChangeVersion(payload) : null);
+  const incomingContent =
+    incomingPath === held.error.filePath ? readFileChangeContent(payload) : null;
+  const paths = changedFilePaths(payload);
+  const affectsConflict = !paths || paths.includes(held.error.filePath);
+  // A reconnect or unversioned file event may have superseded the cached cloud bytes.
+  const contentUncertain = affectsConflict && !incomingVersion && held.error.currentContent != null;
+  const errorChanged = Boolean(incomingVersion && incomingVersion !== held.error.currentVersion) || contentUncertain;
+  const nextError = errorChanged
+    ? new StudioFileConflictError({
+        filePath: held.error.filePath,
+        currentVersion: incomingVersion ?? held.error.currentVersion,
+        currentContent: incomingContent,
+        attemptedContent: held.error.attemptedContent,
+        syncLatest: held.error.syncLatest,
+      })
+    : held.error;
+  return {
+    nextBlocked: {
+      ...held,
+      error: nextError,
+      payload: mergedPayload,
+    },
+    errorChanged,
+  };
+}
+
 export function useExternalFileChangeCoordinator({
   projectId,
   activeCompPath,
@@ -301,6 +363,18 @@ export function useExternalFileChangeCoordinator({
   const mountedRef = useRef(true);
   const lastEventIdentityRef = useRef<string | null>(null);
   const blockedRef = useRef<ExternalFileChangeBlockedState | null>(null);
+  // A save started under the previous project keeps calling this instance until it settles.
+  // Every accept/report path compares against this ref, not the render that created it.
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const belongsToCurrentProject = useCallback(
+    (payload: unknown) => {
+      if (!projectId || projectIdRef.current !== projectId) return false;
+      const delivered = readFileChangeField(payload, "projectId");
+      return !delivered || delivered === projectId;
+    },
+    [projectId],
+  );
   const snapshotWriteTailRef = useRef<Promise<void>>(Promise.resolve());
   const drainingRef = useRef(false);
   const pendingPayloadRef = useRef<{ payload: unknown } | null>(null);
@@ -365,7 +439,7 @@ export function useExternalFileChangeCoordinator({
             currentContent: snapshot.externalContent,
             attemptedContent: snapshot.studioContent,
           });
-          setBlocked({ status: "conflict", generation, error, payload });
+          setBlocked({ status: "conflict", generation, error, payload, retained: true });
         }
       })
       .catch(() => {
@@ -406,21 +480,27 @@ export function useExternalFileChangeCoordinator({
 
   // What a settled change owes: thumbnails (unless its own write's echo brings them), then reloads.
   const deliverOwed = useCallback(
-    (owed: unknown, accept = true) => {
+    // fallow-ignore-next-line complexity
+    (owed: unknown, accept = true, forceReload = false) => {
       const path = readStudioFileChangePath(owed) ?? ".";
       const changedPaths = readFileChangeAffectsPreview(owed) ? changedFilePaths(owed) ?? undefined : undefined;
       if (projectId) updateThumbnails(projectId, owed);
-      const inPlace = refreshFileViews(owed, unaffectedPreview => {
-        const compositions = readFileChangeAffectedCompositions(owed);
+      const effectiveOwed = forceReload ? withoutFileVersions(owed) : owed;
+      const inPlace = refreshFileViews(effectiveOwed, unaffectedPreview => {
+        const compositions = readFileChangeAffectedCompositions(effectiveOwed);
         if (accept) onAcceptedPersistedFileChange(path, unaffectedPreview && compositions
           ? compositions.filter(item => item !== unaffectedPreview) : compositions);
       });
-      const affectsPreview = readFileChangeAffectsPreview(owed) && inPlace !== "unaffected";
+      if (forceReload && inPlace && typeof inPlace !== "string") {
+        void inPlace.catch(() => {});
+      }
+      const affectsPreview = readFileChangeAffectsPreview(effectiveOwed) && (forceReload || inPlace !== "unaffected");
       logReload(affectsPreview ? "reload" : "file-tree only", {
         path,
         by: "external-change coordinator",
       });
-      if (affectsPreview) previewUpdates.track(changedPaths, inPlace, reloadPreview);
+      const trackInPlace = forceReload || inPlace === "unaffected" ? undefined : inPlace;
+      if (affectsPreview) previewUpdates.track(changedPaths, trackInPlace, reloadPreview);
       // Fire-and-forget: a failed refresh leaves the tree as stale as it was,
       // which is the status quo this exists to improve on, not a new failure
       // mode to surface. The `absent`-triggered fallback in useSdkSession
@@ -630,6 +710,29 @@ export function useExternalFileChangeCoordinator({
         return;
       }
 
+      const held = blockedRef.current;
+      if (held?.retained) {
+        const incomingPaths = changedFilePaths(payload);
+        if (!incomingPaths) forgetProjectSources(projectId);
+        else for (const changed of incomingPaths) forgetSource(projectId, changed);
+        if (held.status === "conflict") {
+          const { nextBlocked, errorChanged } = mergeRetainedConflict(held, payload);
+          blockedRef.current = nextBlocked;
+          setBlockedState(nextBlocked);
+          if (errorChanged) {
+            void persistSnapshotInOrder(() => persistConflictSnapshot(projectId, nextBlocked.error)).catch(() => undefined);
+          }
+        } else {
+          const nextBlocked: ExternalFileChangeBlockedState = {
+            ...held,
+            payload: mergeFileChangePayloads(held.payload, payload),
+          };
+          blockedRef.current = nextBlocked;
+          setBlockedState(nextBlocked);
+        }
+        return;
+      }
+
       presentPendingPeerChange?.(payload);
       const waiting = pendingPayloadRef.current?.payload;
       pendingPayloadRef.current = {
@@ -637,7 +740,7 @@ export function useExternalFileChangeCoordinator({
       };
       void startDrainLoop();
     },
-    [projectId, pendingTimelineEditPathRef, startDrainLoop, onAcceptedPersistedFileChange, onFileVersionNotice, presentPendingPeerChange, updateThumbnails],
+    [projectId, pendingTimelineEditPathRef, startDrainLoop, onAcceptedPersistedFileChange, onFileVersionNotice, presentPendingPeerChange, updateThumbnails, persistConflictSnapshot, persistSnapshotInOrder],
   );
 
   const processChangeRef = useRef(processChange);
@@ -689,6 +792,52 @@ export function useExternalFileChangeCoordinator({
     return sseFileChangeChannel(handler, catchUp, historyHandler, drainingRef.current);
   }, [projectId, useHotChannel]);
 
+  const reportConflict = useCallback(
+    (error: StudioFileConflictError, conflictProjectId?: string): boolean => {
+      if (
+        !mountedRef.current ||
+        !projectId ||
+        projectIdRef.current !== projectId ||
+        (conflictProjectId !== undefined && conflictProjectId !== projectIdRef.current) ||
+        !error.attemptedContent ||
+        (error.currentContent != null && error.attemptedContent === error.currentContent)
+      ) {
+        return false;
+      }
+      const existing = blockedRef.current;
+      if (
+        existing &&
+        (existing.status !== "conflict" || !existing.retained || existing.error.filePath !== error.filePath)
+      ) {
+        return false;
+      }
+      const generation = ++generationRef.current;
+      const pending = pendingPayloadRef.current?.payload;
+      pendingPayloadRef.current = null;
+      const basePayload = {
+        projectId,
+        path: error.filePath,
+        affectsPreview: true,
+        fileTreeChanged: false,
+      };
+      const payload = pending ? mergeFileChangePayloads(pending, basePayload) : basePayload;
+      setBlocked({
+        status: "conflict",
+        generation,
+        error,
+        payload,
+        retained: true,
+      });
+      void persistSnapshotInOrder(() => persistConflictSnapshot(projectId, error)).catch(
+        (snapshotError) => {
+          console.warn("Studio could not persist conflict recovery snapshot.", snapshotError);
+        },
+      );
+      return true;
+    },
+    [projectId, persistConflictSnapshot, persistSnapshotInOrder, setBlocked],
+  );
+
   const retry = useCallback(async () => {
     const current = blockedRef.current;
     if (!current || current.status === "conflict" || current.recovered) return;
@@ -702,24 +851,41 @@ export function useExternalFileChangeCoordinator({
     async () => {
       const current = blockedRef.current;
       if (!current || !projectId || current.generation !== generationRef.current) return;
+      // A retained conflict belongs to the project that raised it. Never write its
+      // draft, or deliver its scope, into the project the user switched to.
+      if (!belongsToCurrentProject(current.payload)) return;
       const path = current.status === "conflict" ? current.error.filePath : current.path;
       const external =
         current.status === "conflict" && current.error.currentContent != null
           ? current.error.currentContent
           : await readProjectFile(path);
       if (current.generation !== generationRef.current) return;
+      const latestPayload = blockedRef.current?.payload ?? current.payload;
+      const forceReload = Boolean(current.retained);
+      generationRef.current += 1;
       discardPendingChanges();
       resetSaveQueues?.();
       onUseExternalFile?.(path, external);
-      await deleteConflictSnapshot?.(projectId, path);
+      // Clear blocked and deliver owed updates synchronously before awaiting snapshot deletion so
+      // a concurrent peer SSE cannot merge into this resolved conflict, enqueue a zombie snapshot,
+      // or invalidate deliverOwed by bumping generationRef.
       setBlocked(null);
-      deliverOwed(current.payload);
+      deliverOwed(latestPayload, true, forceReload);
+      if (deleteConflictSnapshot) {
+        try {
+          await persistSnapshotInOrder(() => deleteConflictSnapshot(projectId, path));
+        } catch (snapshotError) {
+          console.warn("Studio could not remove conflict recovery snapshot.", snapshotError);
+        }
+      }
     },
     [
+      belongsToCurrentProject,
       deleteConflictSnapshot,
       setBlocked,
       discardPendingChanges,
       onUseExternalFile,
+      persistSnapshotInOrder,
       projectId,
       readProjectFile,
       deliverOwed,
@@ -727,66 +893,111 @@ export function useExternalFileChangeCoordinator({
     ],
   );
 
-  // fallow-ignore-next-line complexity
-  const keepStudioFile = useCallback(async () => {
-    const current = blockedRef.current;
-    if (!current || !projectId) return;
-    if (current.generation !== generationRef.current) return;
-    let conflict: StudioFileConflictError;
-    if (current.status === "conflict") {
-      conflict = current.error;
-    } else {
-      if (!current.recovered || current.studioContent == null) return;
+  const keepStudioFile = useCallback(
+    // fallow-ignore-next-line complexity
+    async () => {
+      const current = blockedRef.current;
+      if (!current || !projectId) return;
+      if (current.generation !== generationRef.current) return;
+      // Keep my changes must never overwrite a file in a project it was not authored in.
+      if (!belongsToCurrentProject(current.payload)) return;
+      let conflict: StudioFileConflictError;
+      if (current.status === "conflict") {
+        conflict = current.error;
+      } else {
+        if (!current.recovered || current.studioContent == null) return;
+        try {
+          const currentContent =
+            readFileChangeContent(current.payload) ?? (await readProjectFile(current.path));
+          conflict = new StudioFileConflictError({
+            filePath: current.path,
+            currentVersion: changedFileVersion(current.payload, current.path) ?? readFileChangeVersion(current.payload),
+            currentContent,
+            attemptedContent: current.studioContent,
+          });
+        } catch (error) {
+          if (current.generation === generationRef.current) setBlocked({ ...current, error });
+          return;
+        }
+      }
       try {
-        const currentContent =
-          readFileChangeContent(current.payload) ?? (await readProjectFile(current.path));
-        conflict = new StudioFileConflictError({
-          filePath: current.path,
-          currentVersion: readFileChangeVersion(current.payload),
-          currentContent,
-          attemptedContent: current.studioContent,
-        });
+        await overwriteConflict(conflict);
       } catch (error) {
-        if (current.generation === generationRef.current) setBlocked({ ...current, error });
+        if (current.generation === generationRef.current) {
+          const latestPayload = blockedRef.current?.payload ?? current.payload;
+          if (error instanceof StudioFileConflictError) {
+            const nextGeneration = ++generationRef.current;
+            const refreshedConflict = new StudioFileConflictError({
+              filePath: conflict.filePath,
+              currentVersion: error.currentVersion,
+              currentContent: error.currentContent,
+              attemptedContent: conflict.attemptedContent,
+              syncLatest: error.syncLatest,
+            });
+            setBlocked({
+              status: "conflict",
+              generation: nextGeneration,
+              error: refreshedConflict,
+              payload: latestPayload,
+              ...(current.retained ? { retained: true } : {}),
+            });
+            void persistSnapshotInOrder(() =>
+              persistConflictSnapshot(projectId, refreshedConflict),
+            ).catch(() => undefined);
+            return;
+          }
+          setBlocked({
+            status: "failed",
+            generation: current.generation,
+            path: conflict.filePath,
+            error,
+            payload: latestPayload,
+            studioContent: conflict.attemptedContent,
+            recovered: Boolean(current.retained) || (current.status === "failed" && current.recovered),
+            ...(current.retained ? { retained: true } : {}),
+          });
+        }
         return;
       }
-    }
-    try {
-      await overwriteConflict(conflict);
-    } catch (error) {
-      if (current.generation === generationRef.current) {
-        setBlocked({
-          status: "failed",
-          generation: current.generation,
-          path: conflict.filePath,
-          error,
-          payload: current.payload,
-          studioContent: conflict.attemptedContent,
-          recovered: current.status === "failed" && current.recovered,
-        });
+      if (current.generation !== generationRef.current) return;
+      const latestPayload = blockedRef.current?.payload ?? current.payload;
+      const forceReload = Boolean(current.retained);
+      generationRef.current += 1;
+      discardPendingChanges();
+      resetSaveQueues?.();
+      setBlocked(null);
+      const owedPayload = stripSettledFileMetadata(
+        mergeFileChangePayloads(latestPayload, { path: conflict.filePath, affectsPreview: true }),
+        conflict.filePath,
+      );
+      deliverOwed(
+        owedPayload,
+        readStudioFileChangePath(latestPayload) !== conflict.filePath,
+        forceReload,
+      );
+      if (deleteConflictSnapshot) {
+        try {
+          await persistSnapshotInOrder(() => deleteConflictSnapshot(projectId, conflict.filePath));
+        } catch (snapshotError) {
+          console.warn("Studio could not remove conflict recovery snapshot.", snapshotError);
+        }
       }
-      return;
-    }
-    if (current.generation !== generationRef.current) return;
-    discardPendingChanges();
-    resetSaveQueues?.();
-    await deleteConflictSnapshot?.(projectId, conflict.filePath);
-    setBlocked(null);
-    deliverOwed(
-      mergeFileChangePayloads(current.payload, { path: conflict.filePath, affectsPreview: true }),
-      readStudioFileChangePath(current.payload) !== conflict.filePath,
-    );
-  }, [
-    deleteConflictSnapshot,
-    setBlocked,
-    discardPendingChanges,
-    overwriteConflict,
-    projectId,
-    readProjectFile,
-    deliverOwed,
-    resetSaveQueues,
-  ]);
+    },
+    [
+      belongsToCurrentProject,
+      deleteConflictSnapshot,
+      setBlocked,
+      discardPendingChanges,
+      overwriteConflict,
+      persistConflictSnapshot,
+      persistSnapshotInOrder,
+      projectId,
+      readProjectFile,
+      deliverOwed,
+      resetSaveQueues,
+    ],
+  );
 
-  return { blocked, retry, useExternalFile, keepStudioFile };
+  return { blocked, retry, useExternalFile, keepStudioFile, reportConflict };
 }
 import { studioProjectUrl } from '../utils/studioApiFetch';

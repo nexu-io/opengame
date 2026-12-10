@@ -10,6 +10,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { isDeferredP2Error } from '../motion/p2Deferred';
+import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { peekCachedScenarioList, scenarioClient } from './scenarioClient';
 import { RUN_HISTORY_KEEP_LATEST } from './ScenarioRunHistoryDialog';
 import { makeScenarioRequestId } from './useScenarioRun';
@@ -677,6 +678,8 @@ export function ScenarioHub({
   hasProject = false,
 }: ScenarioHubProps) {
   const { t, locale } = useI18n();
+  const accountEpoch = usePrivateCacheEpoch();
+  const cloudGuest = useIsKnownCloudGuest();
   const isZh = locale.toLowerCase().startsWith('zh');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
@@ -2227,7 +2230,7 @@ export function ScenarioHub({
             </div>
           </section>
         </div>
-        {!isMarketingRoute && <RecentWorkflowDrafts active={active} onOpenScenario={onOpenScenario} />}
+        {!isMarketingRoute && !cloudGuest && <RecentWorkflowDrafts key={accountEpoch} active={active} onOpenScenario={onOpenScenario} />}
       </main>
 
       {heroRecreateTarget && (

@@ -28,7 +28,12 @@ import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity, subscribePrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateCacheEpoch, getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../motion/swrCache';
+import {
+  ANNOTATION_PNG_MAX_BYTES,
+  compressAnnotationPngDataUrl,
+  estimateDataUrlDecodedBytes,
+} from './annotationImageCompression';
 
 const MAX_CACHED_CHATS = 24;
 const CHAT_CACHE_TTL_MS = 30_000;
@@ -41,11 +46,11 @@ let resourcesCacheGeneration = 0;
 let cacheOwner: string | undefined;
 
 export function superAgentCacheOwner(): string {
-  return getCachedCloudDisklessMode() ? `cloud:${getPrivateSwrIdentity() ?? ''}` : 'local';
+  return getCachedCloudDisklessMode() ? `cloud:${getPrivateSwrIdentity() ?? ''}|${getPrivateCacheEpoch()}` : 'local';
 }
 
 export function subscribeSuperAgentCacheOwner(listener: () => void): () => void {
-  const unsubscribeIdentity = subscribePrivateSwrIdentity(listener);
+  const unsubscribeIdentity = subscribePrivateCacheInvalidation(listener);
   const unsubscribeMode = subscribeCloudDisklessMode(listener);
   return () => {
     unsubscribeIdentity();
@@ -115,7 +120,8 @@ export function clearSuperAgentCache(): void {
 export function peekCachedSuperAgentChat(id: string): SuperAgentChat | undefined {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return undefined;
-  return chatCache.get(id)?.value;
+  const cached = chatCache.get(id);
+  return cached && cached.expiresAt > Date.now() ? cached.value : undefined;
 }
 
 /**
@@ -163,18 +169,20 @@ export function prefetchSuperAgentChat(id: string): void {
 export function peekCachedSuperAgentChatList(): SuperAgentChatSummary[] | undefined {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return undefined;
-  return chatListCache?.value;
+  return chatListCache && chatListCache.expiresAt > Date.now() ? chatListCache.value : undefined;
 }
 
 export function peekCachedSuperAgentExternalTasks(): SuperAgentExternalTaskSummary[] | undefined {
+  synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return undefined;
-  return chatListCache?.externalTasks;
+  return chatListCache && chatListCache.expiresAt > Date.now() ? chatListCache.externalTasks : undefined;
 }
 
 export function peekCachedWorkspaceResources(params: WorkspaceResourceQuery = {}): SuperAgentResourceCatalog | undefined {
   synchronizeCacheOwner();
   if (!isClientCacheEnabled()) return undefined;
-  return resourcesCache.get(resourcesCacheKey(params))?.value;
+  const cached = resourcesCache.get(resourcesCacheKey(params));
+  return cached && cached.expiresAt > Date.now() ? cached.value : undefined;
 }
 
 export function prefetchSuperAgentWorkspace(): void {
@@ -556,11 +564,19 @@ export function subscribeSuperAgentChat(
   let closed = false;
   let reopenTimer: ReturnType<typeof setTimeout> | null = null;
   let reopenAttempt = 0;
+  let unsubscribeOwner = () => {};
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (reopenTimer !== null) clearTimeout(reopenTimer);
+    reopenTimer = null;
+    source.close();
+    unsubscribeOwner();
+  };
   const isCurrent = () => {
     if (closed) return false;
     if (owner === superAgentCacheOwner()) return true;
-    closed = true;
-    source.close();
+    close();
     return false;
   };
   const show = (next: SuperAgentChat) => {
@@ -633,12 +649,8 @@ export function subscribeSuperAgentChat(
     }, delay);
   };
   open();
-  return () => {
-    closed = true;
-    if (reopenTimer !== null) clearTimeout(reopenTimer);
-    reopenTimer = null;
-    source.close();
-  };
+  unsubscribeOwner = subscribeSuperAgentCacheOwner(() => { isCurrent(); });
+  return close;
 }
 
 export function superAgentBrowserEndpoint(
@@ -669,6 +681,7 @@ export async function uploadSuperAgentAnnotationImage(
   chatId: string | null,
   dataUrl: string,
   previewSessionId = 'preview',
+  signal?: AbortSignal,
 ): Promise<{ id: string; screenshotUrl: string; screenshotPath: string }> {
   const endpoint = chatId
     ? `${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/annotations`
@@ -677,10 +690,43 @@ export async function uploadSuperAgentAnnotationImage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dataUrl }),
+    signal,
   });
   const value = await response.json();
   if (!response.ok) throw new Error(value?.error || `HTTP ${response.status}`);
   return value as { id: string; screenshotUrl: string; screenshotPath: string };
+}
+
+/** Spend at most nine seconds on the optional image before submitting annotation metadata. */
+export async function tryUploadSuperAgentAnnotationScreenshot(
+  chatId: string | null,
+  capture: (signal: AbortSignal) => Promise<string | null>,
+  previewSessionId?: string,
+) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, 9_000);
+  });
+
+  const upload = async () => {
+    const dataUrl = await capture(controller.signal);
+    if (!dataUrl || controller.signal.aborted) return null;
+    const compressed = await compressAnnotationPngDataUrl(dataUrl);
+    if (estimateDataUrlDecodedBytes(compressed) >= ANNOTATION_PNG_MAX_BYTES) return null;
+    controller.signal.throwIfAborted();
+    return uploadSuperAgentAnnotationImage(chatId, compressed, previewSessionId, controller.signal);
+  };
+  try {
+    return await Promise.race([upload(), deadline]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Captures a server-rendered PNG snapshot of a same-origin Design or Game HTML preview. */
@@ -689,10 +735,12 @@ export async function captureSuperAgentPreviewSnapshot(
   previewPath: string,
   width?: number,
   height?: number,
+  signal?: AbortSignal,
 ): Promise<BrowserScreenshotResult> {
   const response = await fetch(`${SUPER_AGENT_API}/chats/${encodeURIComponent(chatId)}/preview-snapshot`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       path: previewPath,
       ...(typeof width === 'number' ? { width } : {}),
@@ -1019,3 +1067,6 @@ export async function submitSuperAgentFeedback(input: {
   }
   return result;
 }
+
+// Retire private snapshots even when no task view is mounted.
+subscribePrivateCacheInvalidation(clearSuperAgentCache);

@@ -55,6 +55,12 @@ export function jobChannel(jobId: string): string {
   return `om:job:${jobId}`;
 }
 
+/** Where worker-render announces that a game trailer run's recording ended (OPEND-6533). */
+export function gameTrailerRecordChannel(runId: string): string {
+  assertUuid(runId, 'runId');
+  return `om:trailer-record:${runId}`;
+}
+
 export function cancelChannel(jobId: string): string {
   assertUuid(jobId, 'jobId');
   return `om:cancel:${jobId}`;

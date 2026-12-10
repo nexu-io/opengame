@@ -366,9 +366,16 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       }
     }
     const pilot: AuthContext = { ...auth, authMethod: 'pilot_turn', pilotTurn: { chatId: 'chat', turnId: 'turn' } };
-    const pilotNames = (await rpc('tools/list', {}, pilot)).tools.map((tool: { name: string }) => tool.name);
+    const pilotTools = (await rpc('tools/list', {}, pilot)).tools as Array<{ name: string; inputSchema: { properties?: Record<string, { enum?: string[] }> } }>;
+    const pilotNames = pilotTools.map(tool => tool.name);
     assert.ok(pilotNames.includes('opendesign_verify'));
-    assert.ok(!pilotNames.includes(present));
+    assert.ok(pilotNames.includes(present));
+    assert.deepEqual(
+      pilotTools.find(tool => tool.name === present)?.inputSchema.properties?.target?.enum,
+      ['artifact', 'workspace_surface'],
+    );
+    assert.ok(!pilotNames.includes('openmotion_media_use'));
+    assert.ok(!pilotNames.includes('opendesign_capability_run'));
     for (const [name, args] of [[projects, list], [create, createArgs], [files, read], [write, edit], [present, publish]] as const) {
       assert.equal((await invoke(name, args, pilot)).isError, true);
     }
@@ -1280,3 +1287,24 @@ describe('3-Way Cloud openmotion_import_assets & Streamable HTTP Config Contract
 
 // Keep McpStreamableHttpHandler directly exercised to ensure clean export surface.
 void McpStreamableHttpHandler;
+
+it('reports the scoped NB3 Lite signup gift in MCP inspect without exposing the gift balance', async () => {
+  const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+  const gateway = new MockModelGateway();
+  const lite = { ...buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!, source: 'live' as const };
+  gateway.listMediaModels = async () => [lite];
+  gateway.getBillingSummary = async () => ({
+    plan: 'free', mediaEntitlement: 'not-included', balanceUsd: '4.25', hasBalance: true,
+    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Date.now() + 3600_000).toISOString(), allowedModels: [lite.modelId] },
+  });
+  const dispatcher = new McpToolDispatcher(makeMcpConfig(), { gateway });
+  const auth: AuthContext = { userId: randomUUID(), workspaceId: randomUUID(), role: 'owner', scopes: [...PAT_SCOPES], authMode: 'oidc', authMethod: 'pat' };
+  const response = await dispatcher.dispatch('openmotion_media_use', { action: 'inspect' }, { auth, supportsMcpAppsUi: false });
+  const status = response.structuredContent as unknown as import('../../shared/gateway.ts').GatewayStatus;
+  assert.equal(status.providers[0]?.mediaEntitlement, 'not-included');
+  assert.equal(status.providers[0]?.signupGrantState, 'active');
+  assert.equal(status.providers[0]?.signupGrantCoversLite, true);
+  assert.deepEqual(status.providers[0]?.entitledModelIds, [lite.id]);
+  assert.ok(!JSON.stringify(response).includes('0.0937'));
+  assert.ok(!JSON.stringify(response).includes('4.25'));
+});

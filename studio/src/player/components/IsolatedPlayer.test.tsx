@@ -24,8 +24,10 @@ function mountPlayer({ suppressLoadingOverlay = false, trackAssets = false, defe
   const origin = "https://preview.test";
   let grant = 0;
   let open!: () => void;
+  let accountChanged!: () => void;
   const retry = vi.fn<() => Promise<void>>();
-  vi.mocked(bindPreviewLease).mockImplementation((source, _, navigate) => {
+  vi.mocked(bindPreviewLease).mockImplementation((source, _, navigate, _failed, _prepared, onAccountChanged) => {
+    accountChanged = onAccountChanged!;
     open = () => navigate(new URL(source.pathname + "?pt=grant-" + ++grant, origin));
     if (!deferGrant) open();
     retry.mockImplementation(async () => open());
@@ -54,7 +56,7 @@ function mountPlayer({ suppressLoadingOverlay = false, trackAssets = false, defe
   const status = () => host.querySelector('[role="status"]');
   const backdrop = () => host.querySelector('[data-testid="composition-loading-backdrop"]');
   return { retry, ready, error, painted, readyToShow, compositionLoading, notify, host, frame, render,
-    status, backdrop, grant: () => act(open), unmount: () => act(() => root.unmount()) };
+    status, backdrop, accountChanged: () => act(accountChanged), grant: () => act(open), unmount: () => act(() => root.unmount()) };
 }
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
@@ -443,5 +445,19 @@ it("unlocks immediately on an explicit Skip without reporting a painted frame", 
     expect(player.backdrop()).toBeNull();
     expect(player.painted).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().previewBooted).toBe(true);
+  } finally { player.unmount(); }
+});
+
+
+it("retires the old iframe and binds a fresh authorization on retry after an account change", () => {
+  const player = mountPlayer();
+  try {
+    const previousBinds = vi.mocked(bindPreviewLease).mock.calls.length;
+    player.accountChanged();
+    expect(player.frame.src).toBe("about:blank");
+    const retryButton = Array.from(player.host.querySelectorAll("button")).find(button => button.textContent === "Retry preview")!;
+    act(() => retryButton.click());
+    expect(vi.mocked(bindPreviewLease)).toHaveBeenCalledTimes(previousBinds + 1);
+    expect(player.frame.src).toContain("grant-2");
   } finally { player.unmount(); }
 });

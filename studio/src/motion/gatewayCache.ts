@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../utils/cloudRuntime';
 
 export const GATEWAY_CACHE_TTL_MS = 30_000;
@@ -9,7 +10,7 @@ const GATEWAY_SESSION_STORAGE_KEY = 'om_gateway_cache_v1';
 
 export type LoadedGateway = { status: GatewayStatus; models: Model[]; catalogRefreshing?: boolean; mode?: 'opendesign' | 'mock'; capabilities?: CapabilityDefinition[] };
 
-type SessionAuthScope = 'guest' | 'signed-in';
+type SessionAuthScope = 'local' | 'guest' | `workspace:${string}`;
 
 type StoredGatewayEntry = {
   value: LoadedGateway;
@@ -22,8 +23,12 @@ type StoredGatewayEntry = {
 let cacheGeneration = 0;
 let cachedGateway: StoredGatewayEntry | null = null;
 
-function currentAuthScope(): SessionAuthScope {
-  return getCloudAuthHint() === 'guest' ? 'guest' : 'signed-in';
+export function getGatewayAuthScope(): SessionAuthScope | null {
+  if (!getCachedCloudDisklessMode()) return 'local';
+  const hint = getCloudAuthHint();
+  if (hint === 'guest') return 'guest';
+  const identity = hint === 'authenticated' ? getPrivateSwrIdentity() : null;
+  return identity ? `workspace:${identity}` : null;
 }
 
 function readSessionEntry(): StoredGatewayEntry | null {
@@ -41,14 +46,14 @@ function readSessionEntry(): StoredGatewayEntry | null {
       !Array.isArray(parsed.value.models) ||
       typeof parsed.prefillUntil !== 'number' ||
       typeof parsed.cloud !== 'boolean' ||
-      (parsed.authScope !== 'guest' && parsed.authScope !== 'signed-in')
+      typeof parsed.authScope !== 'string'
     ) {
       window.sessionStorage.removeItem(GATEWAY_SESSION_STORAGE_KEY);
       return null;
     }
     const cloud = getCachedCloudDisklessMode();
-    const authScope = currentAuthScope();
-    if (parsed.cloud !== cloud || parsed.authScope !== authScope || parsed.prefillUntil <= Date.now()) {
+    const authScope = getGatewayAuthScope();
+    if (!authScope || parsed.cloud !== cloud || parsed.authScope !== authScope || parsed.prefillUntil <= Date.now()) {
       window.sessionStorage.removeItem(GATEWAY_SESSION_STORAGE_KEY);
       return null;
     }
@@ -93,8 +98,8 @@ function activeEntry(): StoredGatewayEntry | null {
   if (!isClientCacheEnabled()) return null;
   if (cachedGateway) {
     const cloud = getCachedCloudDisklessMode();
-    const authScope = currentAuthScope();
-    if (cachedGateway.cloud !== cloud || cachedGateway.authScope !== authScope) {
+    const authScope = getGatewayAuthScope();
+    if (!authScope || cachedGateway.cloud !== cloud || cachedGateway.authScope !== authScope) {
       cachedGateway = null;
       clearSessionEntry();
       return null;
@@ -120,7 +125,7 @@ export function peekCachedMediaGateway(): LoadedGateway | undefined {
   const entry = activeEntry();
   // Do not paint an upgrade gate from a previous signed-in cloud billing read.
   // The user's subscription may have changed in the AMR console since that read.
-  if (entry?.cloud && entry.authScope === 'signed-in' &&
+  if (entry?.cloud && entry.authScope.startsWith('workspace:') &&
       entry.value.status.providers.some(provider => provider.mediaEntitlement === 'not-included')) {
     return undefined;
   }
@@ -132,22 +137,23 @@ export function getFreshCachedGateway(options?: { prefetch?: boolean }): LoadedG
   if (!entry || entry.expiresAt <= Date.now()) return undefined;
   // The cached catalog is useful for visual prefill, not current entitlement.
   // Revalidate authenticated cloud reads (including return-to-tab) with AMR.
-  if (entry.cloud && entry.authScope === 'signed-in' && !options?.prefetch) return undefined;
+  if (entry.cloud && entry.authScope.startsWith('workspace:') && !options?.prefetch) return undefined;
   return entry.value;
 }
 
 export function saveCachedGateway(
   value: LoadedGateway,
   generation: number,
+  scope = getGatewayAuthScope(),
 ): void {
-  if (!isClientCacheEnabled() || generation !== cacheGeneration) return;
+  if (!isClientCacheEnabled() || generation !== cacheGeneration || !scope || scope !== getGatewayAuthScope()) return;
   const now = Date.now();
   const entry: StoredGatewayEntry = {
     value,
     expiresAt: now + GATEWAY_CACHE_TTL_MS,
     prefillUntil: now + GATEWAY_SESSION_PREFILL_TTL_MS,
     cloud: getCachedCloudDisklessMode(),
-    authScope: currentAuthScope(),
+    authScope: scope,
   };
   cachedGateway = entry;
   writeSessionEntry(entry);
@@ -158,3 +164,5 @@ export function clearGatewayCacheState(): void {
   cachedGateway = null;
   clearSessionEntry();
 }
+
+subscribePrivateCacheInvalidation(clearGatewayCacheState);

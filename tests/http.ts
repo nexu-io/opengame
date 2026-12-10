@@ -22,6 +22,7 @@ export function transport(store: WorkspaceStore, context?: Service, handle = han
     const res = new Capture(); const complete = finished(res);
     await handle(req as unknown as IncomingMessage, res as unknown as ServerResponse, store, context);
     await complete;
-    return new Response(Buffer.concat(res.chunks), { status: res.statusCode, headers: res.headers });
+    const body = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304 ? null : Buffer.concat(res.chunks);
+    return new Response(body, { status: res.statusCode, headers: res.headers });
   };
 }

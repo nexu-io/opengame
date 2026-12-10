@@ -20,6 +20,7 @@ import {
 import type { ImportedFontAsset } from "../components/editor/fontAssets";
 import type { PersistDomEditOperations } from "./domEditCommitTypes";
 import { reportDomEditPersistFailure } from "./domEditPersistFailure";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 import {
   bumpDomEditCommitMapVersion,
   domEditCommitDeclined,
@@ -94,6 +95,7 @@ export async function commitDomStyles(
   const frame = previewIframeRef.current;
   const bridge = target && frame && !doc ? createPreviewAdapter({ iframe: frame }) : null;
   const editId = bridge && crypto.randomUUID();
+  let conflictReported = false;
 
   return runReportedDomEditCommit({
     capture: () => {
@@ -132,7 +134,7 @@ export async function commitDomStyles(
       }
       return result;
     },
-    shouldRevert: ownsAny,
+    shouldRevert: (error) => ownsAny() && !isStudioConflictReported(error),
     revert: () => {
       // ponytail: background-image fit styles are not reverted here.
       for (const [el, previousInline] of editedElements) {
@@ -144,8 +146,11 @@ export async function commitDomStyles(
         }
       }
     },
-    onError: (error) => reportDomEditPersistFailure(selection, operations, error, showToast),
-    onSettled: (saved) => bridge?.send("inspector-styles", { phase: "settle", editId, saved }),
+    onError: (error) => {
+      conflictReported = isStudioConflictReported(error);
+      reportDomEditPersistFailure(selection, operations, error, showToast);
+    },
+    onSettled: (saved) => bridge?.send("inspector-styles", { phase: "settle", editId, saved: saved || conflictReported }),
     shouldResync: ownsAny,
     resync: () => context.resync?.(selection),
     onFinally: () => owned.forEach(({ isLatest }) => isLatest.release()),

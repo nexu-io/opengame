@@ -10,6 +10,7 @@ import {
 } from "../components/editor/rotationDraft";
 import type { PatchOperation } from "../utils/sourcePatcher";
 import type { ElementOffsetStagerDeps } from "./elementOffsetStager";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 
 let plainRotateCounter = 0;
 
@@ -39,7 +40,7 @@ export function savePlainRotation(
     coalesceKey: `rotate:${++plainRotateCounter}`,
     coalesceMs: Number.POSITIVE_INFINITY,
   }).catch((error) => {
-    if (element.style.getPropertyValue(turn.property) === turn.value) {
+    if (!isStudioConflictReported(error) && element.style.getPropertyValue(turn.property) === turn.value) {
       restorePlainRotation(element, before);
     }
     throw error;

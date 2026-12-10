@@ -1,3 +1,4 @@
+import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
@@ -87,6 +88,7 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  readonly signupGrant?: SignupGrant | null;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
 }
@@ -143,6 +145,7 @@ export interface PlatformModelGateway {
 export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   unauthorized:
     'OpenDesign platform credentials were rejected. Contact your workspace administrator.',
+  unauthenticated: 'Your OpenDesign session has expired. Sign in again and retry.',
   forbidden_api_key:
     'The OpenDesign platform API key is suspended or forbidden. Contact support@open-design.ai.',
   tier_model_not_entitled:
@@ -153,6 +156,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   insufficient_balance:
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
+  signup_grant_exhausted: 'No active signup gift remains.',
+  signup_grant_expired: 'Your signup gift has expired.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   rate_limited:
@@ -201,12 +206,22 @@ export class GatewayError extends Error {
   }
 }
 
+export function normalizeGatewayErrorCode(code: string): string {
+  const normalized = code.toLowerCase();
+  if (normalized === 'insufficient_credits' || normalized === 'balance_low') return 'insufficient_balance';
+  if (normalized === 'plan_not_entitled') return 'tier_model_not_entitled';
+  return normalized;
+}
+
 export function normalizeGatewayErrorMessage(code?: string, status?: number): string {
+  if (code) code = normalizeGatewayErrorCode(code);
   if (code && Object.hasOwn(GATEWAY_ERROR_MESSAGES, code)) {
     return GATEWAY_ERROR_MESSAGES[code];
   }
   if (status === 401) return GATEWAY_ERROR_MESSAGES.unauthorized;
-  if (status === 403) return GATEWAY_ERROR_MESSAGES.forbidden_api_key;
+  if (status === 403) return code ? 'This workspace or model is not authorized for the request. Sync models or contact support.' : GATEWAY_ERROR_MESSAGES.forbidden_api_key;
+  if (status === 402) return GATEWAY_ERROR_MESSAGES.insufficient_balance;
+  if (status === 400 || status === 422) return GATEWAY_ERROR_MESSAGES.invalid_request;
   if (status === 429) return GATEWAY_ERROR_MESSAGES.rate_limited;
   return GATEWAY_ERROR_MESSAGES.provider_error;
 }
@@ -281,6 +296,16 @@ export function buildGatewayStatus(
     if (cap.selectedModelId) routes[cap.modality] = cap.selectedModelId;
   }
 
+  const grantState = signupGrantState(billing?.signupGrant);
+  const signupGrantCoversLite = billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
+  const nonIncluded = billing?.mediaEntitlement === 'not-included';
+  const liteEntitled = billing?.plan === 'go'
+    || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
+  // Preserve Go's previously authorized Lite route, without unlocking the flagship.
+  // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
+  const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
+    && ((nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
+      || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))).map(model => model.id);
   const reason =
     models.length > 0
       ? 'Unified OpenDesign platform gateway'
@@ -304,6 +329,12 @@ export function buildGatewayStatus(
               mediaEntitlement: billing.mediaEntitlement,
               ...(!billing.unavailable && billing.plan ? { plan: billing.plan } : {}),
               ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+              ...(nonIncluded ? {
+                signupGrantState: grantState,
+                ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),
+                ...(billing.signupGrant ? { signupGrantExpiresAt: billing.signupGrant.expiresAt } : {}),
+                entitledModelIds,
+              } : billing.mediaEntitlement === 'unknown' ? { signupGrantState: 'unknown' as const, entitledModelIds } : {}),
             }
           : { mediaEntitlement: 'unknown' as const }),
       },

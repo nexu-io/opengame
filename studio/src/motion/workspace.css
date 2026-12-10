@@ -9,6 +9,27 @@
 .motion-workspace-content { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; background: var(--motion-panel); overflow: clip; }
 .motion-workspace-content:has(.om-gf-container[data-fallback-fullscreen="true"]) { container-type: normal; overflow: visible; }
 .motion-workspace-content > .h-full { flex: 1; min-height: 0; height: auto; }
+.motion-agent-lock-notice {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin: var(--motion-space-8) var(--motion-space-12) 0;
+  padding: var(--motion-space-4) var(--motion-space-8) var(--motion-space-4) var(--motion-space-12);
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+  font-size: var(--motion-text-md);
+}
+.motion-agent-lock-status {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--motion-space-8);
+}
+.motion-agent-lock-notice :is(svg, button) { flex-shrink: 0; }
+.motion-agent-lock-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .motion-project-surface { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .motion-project-editor { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .motion-editor-loading { position: absolute; inset: 0; }

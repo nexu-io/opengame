@@ -643,12 +643,13 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
-    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
+    expect(dialog.textContent).toContain('Your current plan does not include image, video, or audio generation. Upgrade to Plus or above to unlock.');
     expect(dialog.textContent).not.toContain('depleted');
     expect(dialog.textContent).not.toContain('Credits required to continue');
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-    expect(cta.textContent).toContain('Upgrade plan');
+    expect(cta.textContent).toContain('Upgrade to Plus');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
+    expect(new URL(cta.href).searchParams.get('plan')).toBe('plus');
 
     // When the local service is offline, Share notifies instead of copying a localhost URL.
     await act(async () => {

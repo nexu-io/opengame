@@ -1,7 +1,8 @@
+import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -498,7 +499,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
-  const { account: hostedAccount } = useAccountSummary({ eager: false });
+  const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
+  useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
   useEffect(() => {
     if (!guestMode || typeof window === 'undefined') return;
@@ -737,10 +739,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const reconnecting = Boolean(workspace.connectionError && isConnectionFailure(workspace.connectionError));
   const workspaceNotice = workspace.errorSource === 'connection' && reconnecting ? '' : workspace.error;
   const notice = workspaceNotice || message || editorState?.message || "";
+  const agentLockNotice = notice === 'Super Agent is updating this project. Editing is locked until the run finishes.'
+    || notice === 'Super Agent is updating this project. Wait for the run to finish before renaming.';
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const noticeKey = `${workspaceNotice ? workspace.errorSource : 'editor'}:${notice || ''}`;
   // Hiding a notice never clears an editor's write guard. New errors reset the dismissal.
   const visibleNotice = notice && dismissedNotice !== noticeKey;
+  const dismissNotice = () => {
+    setDismissedNotice(noticeKey);
+    if (workspaceNotice) workspace.clearError();
+  };
   if (!notice && dismissedNotice !== null) setDismissedNotice(null);
   const openLibraryImplRef = useRef<WorkspaceChrome['openLibrary']>(() => {});
   openLibraryImplRef.current = (trigger, template, collection, industry) => {
@@ -1228,6 +1236,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     },
     onOpenBrandKit: brandKitEnabled ? kitId => navigatePage({ settings: 'brand-kit', brandKit: kitId ?? null, assets: false, skills: false, templates: false }) : undefined,
     onOpenMcp: () => openMcp(undefined, undefined, false),
+    onOpenModelHub: openModelHub,
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
@@ -1243,6 +1252,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1332,8 +1342,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
       <div className="motion-workspace-content" hidden={!desktopEditorVisible} aria-hidden={!desktopEditorVisible} inert={!desktopEditorVisible}>
-        {visibleNotice && <ErrorNotice key={noticeKey} message={notice}
-          onDismiss={() => { setDismissedNotice(noticeKey); if (workspaceNotice) workspace.clearError(); }} />}
+        {visibleNotice && (agentLockNotice ? (
+          <div key={noticeKey} className="motion-agent-lock-notice">
+            <div className="motion-agent-lock-status" role="status">
+              <RemixIcon name="information-line" size={16} />
+              <span title={t(notice)}>{t(notice)}</span>
+            </div>
+            <IconButton type="button" variant="ghost" size="sm" aria-label={t('Dismiss notice')}
+              onClick={dismissNotice} icon={<RemixIcon name="close-line" size={14} />} />
+          </div>
+        ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
         <ArtifactViewActive.Provider value={desktopEditorVisible}>
           {children}
         </ArtifactViewActive.Provider>
@@ -1420,12 +1438,14 @@ export function WorkspaceGoogleOneTap({
   showToast,
   dismissToast,
   navigateToLogin,
+  stayOnPage,
 }: {
   bfBannerVisible: boolean;
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
   navigateToLogin?: (url: string) => void;
+  stayOnPage?: boolean | (() => boolean);
 }) {
   const { locale, t } = useI18n();
   const { account, error, refresh } = useAccountSummary();
@@ -1478,6 +1498,7 @@ export function WorkspaceGoogleOneTap({
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      stayOnPage={stayOnPage}
       refreshAccount={async () => { await refresh(false); }}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}

@@ -6,6 +6,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import './creationHome.css';
 
 const EXTRA_STARTERS: {
@@ -146,6 +148,29 @@ export function CreationHome({ active, onEnterMode }: {
   const [moreStartersOpen, setMoreStartersOpen] = useState(false);
   useEffect(() => { if (!active) setMoreStartersOpen(false); }, [active]);
   useEffect(() => {
+    if (!active) return;
+    trackV2ElementViewed(
+      { page: 'home', area: 'hero', element: 'start_entry' },
+      { viewKey: 'creation_home_starters', studio: 'super_agent' },
+    );
+  }, [active]);
+  const enterMode = (
+    option: string,
+    mode: SuperAgentCreationModeId,
+    designModule?: SuperAgentDesignModuleId,
+    patch?: Partial<ModeComposerOptions>,
+    position?: number,
+  ) => {
+    trackV2ElementClicked({
+      page: 'home',
+      area: 'hero',
+      element: 'start_entry',
+      option_value: sanitizeSnakeEnum(option) ?? 'other',
+      ...(position !== undefined ? { position } : {}),
+    }, { studio: mode === 'game' ? 'game' : mode === 'motion' ? 'motion' : mode === 'design' ? 'design' : 'super_agent' });
+    onEnterMode(mode, designModule, patch);
+  };
+  useEffect(() => {
     if (!active || !starterGridRef.current) return;
     const motion = window.matchMedia('(any-hover: hover) and (prefers-reduced-motion: no-preference)');
     const cards = starterGridRef.current.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card');
@@ -159,7 +184,7 @@ export function CreationHome({ active, onEnterMode }: {
         <p>{t('Start with an idea and bring it to life.')}</p>
       </div>
       <div className="om-sa-starter-grid" ref={starterGridRef}>
-        <Button type="button" variant="plain" className="om-sa-starter-card om-sa-game-feature" aria-label={t('Build a game')} onClick={() => onEnterMode('game')}>
+        <Button type="button" variant="plain" className="om-sa-starter-card om-sa-game-feature" aria-label={t('Build a game')} onClick={() => enterMode('game', 'game', undefined, undefined, 1)}>
           <CardSurface>
             <span className="om-sa-game-label"><RemixIcon name="gamepad-line" size={20} />{t('Build a game')} <span className="om-badge" data-nav-badge="New" lang="en">New</span></span>
             <span className="om-sa-game-copy">
@@ -169,18 +194,23 @@ export function CreationHome({ active, onEnterMode }: {
             </span>
           </CardSurface>
         </Button>
-        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="image" onClick={() => onEnterMode('design')}>
+        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="image" onClick={() => enterMode('design', 'design', undefined, undefined, 2)}>
           <TileContent icon="palette-line" title={t('Design Studio')} description={t('Design interfaces and assets')} />
         </Button>
-        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="video" onClick={() => onEnterMode('motion', undefined, { motionEngine: 'video-model' })}>
+        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="video" onClick={() => enterMode('video', 'motion', undefined, { motionEngine: 'video-model' }, 3)}>
           <TileContent icon="clapperboard-line" title={t('Make a video')} description={t('Turn ideas into films')} />
         </Button>
-        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="slides" onClick={() => onEnterMode('design', 'deck')}>
+        <Button type="button" variant="plain" className="om-sa-starter-card" data-tone="slides" onClick={() => enterMode('slides', 'design', 'deck', undefined, 4)}>
           <TileContent icon="slideshow-line" title={t('Create slides')} description={t('Present your ideas clearly')} />
         </Button>
         <Popover
           open={moreStartersOpen}
-          onOpenChange={setMoreStartersOpen}
+          onOpenChange={nextOpen => {
+            if (nextOpen && !moreStartersOpen) {
+              trackV2ElementClicked({ page: 'home', area: 'hero', element: 'start_entry', option_value: 'explore_more', position: 5 }, { studio: 'super_agent' });
+            }
+            setMoreStartersOpen(nextOpen);
+          }}
           side="bottom"
           align="end"
           initialFocus={false}
@@ -206,7 +236,7 @@ export function CreationHome({ active, onEnterMode }: {
                 className="om-sa-more-item"
                 onClick={() => {
                   setMoreStartersOpen(false);
-                  onEnterMode(card.id, card.designModule, card.optionsPatch);
+                  enterMode(card.key, card.id, card.designModule, card.optionsPatch);
                 }}
               >
                 <span className="om-sa-starter-icon" data-tone={card.tone} aria-hidden="true">

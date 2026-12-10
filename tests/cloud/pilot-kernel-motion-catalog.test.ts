@@ -6,7 +6,7 @@ import type { AuthContext } from '../../src/contracts/auth.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
-import { PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { PILOT_RESERVED_MEDIA_TOOL_NAMES, PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
 import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
@@ -65,10 +65,11 @@ function makePatAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () => {
   it('exposes strictly opendesign_* Kernel v2 tools on Pilot turns and passes all byte/description budgets', () => {
     const tools = pilotTurnTools();
-    assert.equal(tools.length, 8);
+    assert.equal(tools.length, 11);
     for (const tool of tools) {
       assert.match(tool.name, /^opendesign_/);
       assert.equal(PILOT_TURN_TOOL_NAMES.has(tool.name), true);
+      assert.equal(PILOT_RESERVED_MEDIA_TOOL_NAMES.has(tool.name), false, `${tool.name} collides with Pilot built-in media tools`);
       const bytes = Buffer.byteLength(JSON.stringify(tool), 'utf8');
       assert.ok(
         bytes <= KERNEL_GATE_LIMITS.maxSingleToolBytes,
@@ -76,18 +77,20 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       );
     }
 
-    // Zero overlapping Pilot media/job/sandbox-file or host-present tools leak into Pilot turns.
+    // Zero overlapping Pilot built-in media/job tools or local-only automation leak into Pilot turns.
     for (const forbidden of [
       'opendesign_discover',
       'opendesign_capability_run',
       'opendesign_job_read',
       'opendesign_job_write',
-      'opendesign_asset_read',
-      'opendesign_asset_write',
-      'opendesign_present',
       'opendesign_automation',
     ]) {
       assert.equal(PILOT_TURN_TOOL_NAMES.has(forbidden), false, `${forbidden} must not be exposed on Pilot turns`);
+    }
+
+    // Newly completed cloud-safe workspace Kernel v2 tools are exposed cleanly.
+    for (const required of ['opendesign_present', 'opendesign_asset_read', 'opendesign_asset_write']) {
+      assert.equal(PILOT_TURN_TOOL_NAMES.has(required), true, `${required} must be exposed on Pilot turns`);
     }
 
     // opendesign_file_read and opendesign_file_write are cropped strictly to server-DB Motion projects.
@@ -196,6 +199,15 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.ok(craftList.craft.length > 0);
     const craftDoc = await callCatalog({ kind: 'craft', action: 'get', id: craftList.craft[0].id });
     assert.ok(typeof craftDoc.content === 'string' && craftDoc.content.length > 20);
+
+    // 5. Built-in 3D prop catalog search via opendesign_catalog(kind="models_3d") works statelessly offline
+    const props3d = await callCatalog({ studio: 'game', kind: 'models_3d', action: 'search', query: 'drift', limit: 10 });
+    assert.equal(props3d.studio, 'game');
+    assert.equal(props3d.kind, 'models_3d');
+    assert.ok(
+      Array.isArray(props3d.models) && props3d.models.some((item: any) => item.id === 'opengame-kits:vehicles/drift_coupe'),
+      `Expected built-in opengame-kits drift_coupe in models_3d search: ${JSON.stringify(props3d)}`,
+    );
   });
 
   it('serves real read-only Design Catalog entries to external MCP callers via legacy openmotion_design_catalog', async () => {

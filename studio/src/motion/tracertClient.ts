@@ -6,6 +6,15 @@ import type {
   Properties,
   TracertConfig,
 } from '@powerformer/tracert';
+import { createWebLens, type WebLensClient } from '@powerformer/lens/web';
+import type { TracertClientLike as LensTracertClientLike } from '@powerformer/lens/plugins/tracert';
+import {
+  PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN,
+  addObservabilityBreadcrumb,
+  captureBrowserException,
+  registerObservabilityIdentityProvider,
+  setObservabilityContext,
+} from '../../../packages/observability/browser.ts';
 import {
   readTrackingRuntimeConfigFromDocument,
   type BrowserTracertConfig,
@@ -13,6 +22,7 @@ import {
 import { currentProductId } from '../../../shared/product-identity.ts';
 import { deviceContext } from '../../../tracking/core.ts';
 import {
+  isDeviceIdRotationDisabled,
   rotateBrowserTrackingDeviceId,
   syncBrowserTrackingDeviceId,
 } from './trackingDeviceId.ts';
@@ -61,6 +71,7 @@ const MAX_TAG_LENGTH = 128;
 
 let activeConfig: BrowserTracertConfig | null = null;
 let activeClient: TracertClientLike | null = null;
+let activeLens: WebLensClient | null = null;
 let identityResetListener: (() => void) | null = null;
 let loadPromise: Promise<boolean> | null = null;
 let customLoader: TracertSdkLoader | null = null;
@@ -196,7 +207,11 @@ function applyIdentityToClient(client: TracertClientLike, identity: TrackingUser
     if (identity.signedIn) {
       const canonicalUserId = safeTrim(identity.userId, MAX_IDENTITY_LENGTH);
       if (canonicalUserId && canonicalUserId !== lastIdentifiedUserId) {
-        client.identify(canonicalUserId);
+        if (activeLens) {
+          activeLens.identify(canonicalUserId);
+        } else {
+          client.identify(canonicalUserId);
+        }
         lastIdentifiedUserId = canonicalUserId;
       }
       const userContext = buildUserContext(identity);
@@ -222,8 +237,14 @@ function applyIdentityToClient(client: TracertClientLike, identity: TrackingUser
       if (hadAuthenticatedIdentity) {
         identityResetListener?.();
         client.clearContext('user');
-        client.reset();
-        rotateBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+        if (activeLens) {
+          activeLens.reset();
+        } else {
+          client.reset();
+        }
+        if (!isDeviceIdRotationDisabled()) {
+          rotateBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+        }
       }
     }
   } catch {
@@ -256,11 +277,19 @@ function applyResetToClient(client: TracertClientLike): void {
     lastUserContextKey = '';
     client.clearContext('user');
     if (enabled && !browserDntEnabled()) {
-      client.reset();
+      if (activeLens) {
+        activeLens.reset();
+      } else {
+        client.reset();
+      }
     }
-    rotateBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+    if (!isDeviceIdRotationDisabled()) {
+      rotateBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+    }
   } catch {
-    rotateBrowserTrackingDeviceId();
+    if (!isDeviceIdRotationDisabled()) {
+      rotateBrowserTrackingDeviceId();
+    }
   }
 }
 
@@ -296,28 +325,103 @@ function initializeClientInstance(
   config: BrowserTracertConfig,
 ): boolean {
   try {
-    const client = new sdkModule.Tracert();
-    const initConfig: TracertConfig = {
-      spmA: config.spmA,
-      ...(config.endpoint ? { endpoint: config.endpoint } : {}),
+    let capturedClient: TracertClientLike | null = null;
+    const appName = `${currentProductId()}-cloud-web`;
+
+    const lens = createWebLens({
+      app: appName,
       environment: config.environment,
-      ...(config.appVersion ? { appVersion: config.appVersion } : {}),
-      enabled: true,
-      consent: { initial: 'granted' },
-      // Explicit closed-schema events only; avoid duplicate page_view/surface_view plugins.
-      plugins: [],
-    };
-    client.init(initConfig);
-    // Explicitly force-sync consent after init() so stale localStorage consent state
-    // cannot override the authoritative runtime/preference decision.
-    client.setConsent('granted');
+      ...(config.appVersion ? { release: config.appVersion } : {}),
+      ...(config.scopeId ? { scopeId: config.scopeId } : {}),
+      consent: 'granted',
+      fallbackSession: false,
+      autoPageHideFlush: false,
+      tracker: {
+        spmA: config.spmA,
+        ...(config.endpoint ? { endpoint: config.endpoint } : {}),
+        tracertModule: sdkModule as unknown as Record<string, unknown>,
+        createClient: (tracertCfg) => {
+          const client = new sdkModule.Tracert();
+          client.init({
+            ...(tracertCfg as unknown as TracertConfig),
+            environment: config.environment,
+            enabled: true,
+          });
+          capturedClient = client;
+          return client as unknown as LensTracertClientLike;
+        },
+        features: {
+          // Explicit `page_view` / `page_viewed` is owned by `pageTracking.ts` / `trackingV2.ts`;
+          // enable 4-segment SPM auto-instrumentation, webPerformance, and same-origin API header
+          // propagation while excluding `/t/events` and presigned-storage redirect routes (CORS).
+          pageViews: false,
+          webPerformance: true,
+          httpPropagation: {
+            targets: ['/api/', '/motion-api/', '/cloud-api/', '/auth/', '/mcp'],
+            exclude: ['/t/events', PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
+          },
+          autoClick: true,
+          autoExpo: true,
+          autoSubmit: true,
+          autoChange: true,
+          autoDeadClick: true,
+          spmPre: true,
+        },
+      },
+      // Preserve OpenGame's existing `@openmotion/observability/browser` Sentry instance without double-init,
+      // while syncing Lens live `session_id`, `scope_id`, breadcrumbs, and `captureError` into Sentry.
+      monitor: {
+        name: 'opengame-sentry-bridge',
+        init(host) {
+          registerObservabilityIdentityProvider(() => host.getIdentity());
+          const sid = host.getIdentity().sessionId;
+          setObservabilityContext({
+            ...(host.scopeId ? { scopeId: host.scopeId } : {}),
+            ...(sid ? { tracertSessionId: sid } : {}),
+          });
+        },
+        captureError(error, ctx) {
+          const stringTags: Record<string, string> = {};
+          if (ctx?.tags) {
+            for (const [k, v] of Object.entries(ctx.tags)) {
+              stringTags[k] = String(v);
+            }
+          }
+          captureBrowserException(error, {
+            ...(ctx?.area ? { area: ctx.area } : {}),
+            ...(Object.keys(stringTags).length > 0 ? { tags: stringTags } : {}),
+            ...(ctx?.extra ? { extra: ctx.extra } : {}),
+          });
+        },
+        addPrivateBreadcrumb(crumb) {
+          addObservabilityBreadcrumb(crumb);
+        },
+      },
+    });
+
+    if (!capturedClient) {
+      throw new Error('Lens failed to initialize Tracert client');
+    }
+    const client: TracertClientLike = capturedClient;
     client.setContext('runtime', buildRuntimeContext(config));
-    syncBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+    if (!isDeviceIdRotationDisabled()) {
+      syncBrowserTrackingDeviceId(readPersistedSdkDeviceId(client));
+    }
     activeClient = client;
+    activeLens = lens;
+    const liveSessionId = lens.getContext().sessionId;
+    if (liveSessionId || config.scopeId) {
+      setObservabilityContext({
+        ...(liveSessionId ? { tracertSessionId: liveSessionId } : {}),
+        ...(config.scopeId ? { scopeId: config.scopeId } : {}),
+      });
+    }
     replayBootQueue(client);
     return true;
   } catch {
+    registerObservabilityIdentityProvider(null);
     activeClient = null;
+    activeLens = null;
     queuedOps = [];
     return false;
   }
@@ -360,6 +464,32 @@ function ensureClientLoading(): void {
     });
 }
 
+function teardownActiveClient(): void {
+  if (activeLens) {
+    try {
+      activeLens.setConsent('denied');
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+  if (activeClient) {
+    try {
+      if (!activeLens) {
+        activeClient.setConsent('denied');
+      }
+      activeClient.destroy();
+    } catch {
+      // Ignore destroy errors.
+    }
+  }
+  activeClient = null;
+  activeLens = null;
+  lastIdentifiedUserId = null;
+  lastUserContextKey = '';
+  registerObservabilityIdentityProvider(null);
+  setObservabilityContext({ tracertSessionId: null, scopeId: null });
+}
+
 function disableActiveClient(): void {
   bootEpoch += 1;
   queuedOps = [];
@@ -367,7 +497,14 @@ function disableActiveClient(): void {
   lastIdentifiedUserId = null;
   lastUserContextKey = '';
   loadPromise = null;
-  if (activeClient) {
+  if (activeLens) {
+    try {
+      // Route consent denial through `activeLens` so both Lens state and Tracert outbox are cleared.
+      activeLens.setConsent('denied');
+    } catch {
+      // Ignore cleanup errors.
+    }
+  } else if (activeClient) {
     try {
       // `setConsent('denied')` clears both the in-memory queue and cross-page sessionStorage outbox.
       activeClient.setConsent('denied');
@@ -390,6 +527,7 @@ export function configureTracert(
   const configChanged =
     Boolean(prevConfig) !== Boolean(config) ||
     prevConfig?.spmA !== config?.spmA ||
+    prevConfig?.scopeId !== config?.scopeId ||
     prevConfig?.endpoint !== config?.endpoint ||
     prevConfig?.environment !== config?.environment ||
     prevConfig?.appVersion !== config?.appVersion;
@@ -397,16 +535,8 @@ export function configureTracert(
   if (configChanged) {
     bootEpoch += 1;
     loadPromise = null;
-    if (activeClient) {
-      try {
-        activeClient.setConsent('denied');
-        activeClient.destroy();
-      } catch {
-        // Ignore destroy errors.
-      }
-      activeClient = null;
-      lastIdentifiedUserId = null;
-      lastUserContextKey = '';
+    if (activeClient || activeLens) {
+      teardownActiveClient();
     }
     activeConfig = config;
   }
@@ -425,7 +555,11 @@ export function setTracertEnabled(nextEnabled: boolean): void {
 
   if (activeClient && activeConfig) {
     try {
-      activeClient.setConsent('granted');
+      if (activeLens) {
+        activeLens.setConsent('granted');
+      } else {
+        activeClient.setConsent('granted');
+      }
       activeClient.setContext('runtime', buildRuntimeContext(activeConfig));
       replayBootQueue(activeClient);
     } catch {
@@ -491,7 +625,9 @@ export function resetTracertIdentity(): void {
   }
   lastIdentifiedUserId = null;
   lastUserContextKey = '';
-  rotateBrowserTrackingDeviceId();
+  if (!isDeviceIdRotationDisabled()) {
+    rotateBrowserTrackingDeviceId();
+  }
   if (enabled && activeConfig) {
     enqueueBootOp({ kind: 'reset' });
   }
@@ -537,6 +673,10 @@ export function getTracertStatus() {
   };
 }
 
+export function getActiveCloudLens(): WebLensClient | null {
+  return activeLens;
+}
+
 /** Test-only hook to inject a deterministic fake or instrumented Tracert SDK module. */
 export function setTracertSdkLoaderForTests(loader: TracertSdkLoader | null): void {
   customLoader = loader;
@@ -547,18 +687,8 @@ export function resetTracertForTests(): void {
   enabled = false;
   queuedOps = [];
   pendingIdentity = null;
-  lastIdentifiedUserId = null;
-  lastUserContextKey = '';
   loadPromise = null;
-  if (activeClient) {
-    try {
-      activeClient.setConsent('denied');
-      activeClient.destroy();
-    } catch {
-      // Ignore test teardown errors.
-    }
-    activeClient = null;
-  }
+  teardownActiveClient();
   activeConfig = null;
   customLoader = null;
 }
