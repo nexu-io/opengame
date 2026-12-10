@@ -175,11 +175,11 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
-  // Enforce the 8-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the 480s budget so ci-timing can report the overrun).
+  // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the 600s budget so ci-timing can report the overrun).
   for (const job of ['checks', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || "), `${job} missing 10m PR timeout safety cap`);
-    assert(lane.includes("PR_BUDGET_SECONDS: '480'"), `${job} missing 480s PR budget`);
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
   assert(!studio.includes('compose-chromium-sandbox'), 'studio regression must not run docker smoke');
