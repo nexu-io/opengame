@@ -123,6 +123,9 @@
   cursor: default;
   user-select: none;
 }
+[data-motion-studio] .om-nav-item:is(.om-home-topnav-brand, .om-app-brand):hover {
+  background: transparent;
+}
 [data-motion-studio] .om-nav-item .om-beta-badge {
   cursor: inherit;
 }

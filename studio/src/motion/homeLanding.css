@@ -48,7 +48,7 @@
   color: var(--motion-strong);
   background: color-mix(in srgb, var(--motion-text) 8%, transparent);
 }
-/* Logo plus its Beta pill inside one hover surface; matches the 32px nav pill height and keeps clear of the first nav link. */
+/* Logo plus its Beta pill; matches the 32px nav height, keeps clear of the first nav link, and stays visually quiet on hover. */
 [data-motion-studio] .om-nav-item.om-home-topnav-brand {
   flex: none;
   gap: var(--motion-space-6);
