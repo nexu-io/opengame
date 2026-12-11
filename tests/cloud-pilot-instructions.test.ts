@@ -178,6 +178,11 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
 
     assert.doesNotMatch(l2, /APK|official localized title|0 hits/i);
 
+    assert.match(l2, /firsthand only for actions you actually performed in this turn/i);
+    assert.match(gameSkillV2, /sourceNotes/);
+    assert.match(gameSkillV2, /remixBrief/);
+    assert.match(gameSkillV2, /unverified.*unknown/i);
+
     assert.match(gameSkillV2, /game template catalog first/i);
     assert.match(gameSkillV2, /APK/i);
     assert.match(gameSkillV2, /0 hits/i);

@@ -15,7 +15,7 @@ import { isShortFormTemplate, matchesTemplateCategory } from './shared/catalog.t
 import { rankSearchResults } from './shared/fuzzy-search.ts';
 import { GameError, gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
 import type { GameCard } from './shared/game-contract.ts';
-import { hasCommunityShowcaseBrief, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
+import { gameTemplateEvidenceView, hasCommunityShowcaseBrief, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
 import { searchGameTemplateCards } from './shared/game-template-search.ts';
 import type { CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { assetManage } from './gateway/capability-center.ts';
@@ -442,7 +442,7 @@ export async function dispatchCatalogQuery(
     }
     if (studio === 'game') {
       const game = await getGameTemplateDetail(store, id);
-      return { studio: 'game', template: game };
+      return { studio: 'game', template: game && gameTemplateEvidenceView(game, referencePath) };
     }
     if (studio === 'motion') {
       return templateCatalogFor(store.directory).detail(id);
@@ -454,7 +454,7 @@ export async function dispatchCatalogQuery(
       return { studio: 'design', template: designDetail, entryContent };
     }
     const gameDetail = await getGameTemplateDetail(store, id, { templatesOnly: true });
-    if (gameDetail) return { studio: 'game', template: gameDetail };
+    if (gameDetail) return { studio: 'game', template: gameTemplateEvidenceView(gameDetail, referencePath) };
     return templateCatalogFor(store.directory).detail(id);
   }
 

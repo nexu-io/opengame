@@ -119,7 +119,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
     description:
-      'Search by kind and studio. List/search game assets (2D/3D, textures, audio). Read workflows at opendesign://workflow/*. For community entries, cite sourceUrl, treat earnings as claims, and keep art original.',
+      'Search by kind and studio. For original-game facts, get templates with referencePath="original". List/search game assets (2D/3D, textures, audio). Read workflows at opendesign://workflow/*. For community entries, cite sourceUrl, treat earnings as claims, and keep art original.',
     inputSchema: obj(
       {
         kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community'] },

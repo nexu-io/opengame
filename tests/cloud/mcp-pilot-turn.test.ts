@@ -546,6 +546,23 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       const card = detail.result.structuredContent.template as { source: string; remixBrief?: unknown };
       assert.equal(card.source, 'community');
       assert.ok(card.remixBrief);
+
+      const original = await callTool(app, token, 'opendesign_catalog', {
+        ...scope, kind: 'templates', action: 'get', id: page.templates[0].id, referencePath: ' Original ',
+      }, null);
+      assert.equal(original.result.isError, undefined);
+      const evidence = original.result.structuredContent.template as Record<string, unknown>;
+      assert.equal(evidence.id, page.templates[0].id);
+      assert.doesNotMatch(JSON.stringify(evidence), /remixBrief|M open the star map|one small kindness/);
+      assert.match(JSON.stringify(evidence.historicalSourceNotes), /gameplay not reached/i);
+
+      for (const invalidPath of ['orignal', ' ']) {
+        const invalid = await callTool(app, token, 'opendesign_catalog', {
+          ...scope, kind: 'templates', action: 'get', id: page.templates[0].id, referencePath: invalidPath,
+        }, null);
+        assert.equal(invalid.result.isError, true);
+        assert.doesNotMatch(JSON.stringify(invalid.result), /M open the star map/);
+      }
     }
   });
 
