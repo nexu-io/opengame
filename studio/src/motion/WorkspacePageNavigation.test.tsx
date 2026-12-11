@@ -2206,7 +2206,7 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 it.each([
   ['2027-01-01T12:00:00+08:00', false],
   ['2026-12-10T18:00:00+08:00', true],
-] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
+] as const)('shows the campaign banner at the very top across all tabs including Explore and Super Agent and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));
   localStorage.clear();
@@ -2220,40 +2220,52 @@ it.each([
     await mount();
     const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Year-End campaign banner"]');
     const hero = () => Boolean(container.querySelector('.om-explore-host:not([hidden]) [data-bf-hero]'));
-    // Explore home carries its own hero, so the top banner stays off there.
-    expect(banner()).toBeNull();
-    expect(hero()).toBe(heroVisible);
-
-    // Workspaces with an expanded desktop sidebar already render SidebarUpgradeCard, so the top banner stays off.
-    await click('Motion Studio');
-    expect(banner()).toBeNull();
-
-    // Return to Explore, then open a full-width creation page without an expanded desktop sidebar to see the top banner above HomeTopNav.
-    await click('Explore');
-    await click('Image');
+    // Explore home shows the campaign banner at the very top of the app shell above HomeTopNav.
     expect(banner()).not.toBeNull();
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-    // Under unified top nav, the campaign banner sits full-width right beneath the top bar above the shell body.
     const host = banner()!.parentElement!;
     expect(host.classList.contains('om-app-shell')).toBe(true);
     expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe(`${banner()!.offsetHeight}px`);
-    expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
-    const before = banner()!.previousElementSibling;
-    expect(before === null || before.classList.contains('om-home-topnav')).toBe(true);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
+    expect(hero()).toBe(heroVisible);
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
+
+    // Workspaces with an expanded desktop sidebar keep the banner at the very top above HomeTopNav.
+    await click('Motion Studio');
+    expect(banner()).not.toBeNull();
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
+
+    // Entering an active Super Agent conversation keeps the banner at the very top above HomeTopNav.
+    await act(async () => {
+      history.pushState(null, '', '/agent/review-chat');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      await Promise.resolve();
+    });
+    expect(banner()).not.toBeNull();
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
+
+    // Full-width creation tabs keep the banner at the very top and report impression once per page load.
+    await click('Explore');
+    await click('Image');
+    expect(banner()).not.toBeNull();
+    expect(banner()!.parentElement).toBe(host);
+    expect(banner()!.previousElementSibling).toBeNull();
+    expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(trackMotion.mock.calls.filter(([event, properties]) => event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'bf_banner'))
       .toEqual([['surface_view', expect.objectContaining({ area: 'campaign_banner', element: 'banner' })]]);
 
-    await click('Explore');
-    expect(banner()).toBeNull();
-    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe('');
-    expect(hero()).toBe(heroVisible);
-
-    await click('Image');
     await act(async () => banner()!.querySelector<HTMLButtonElement>('button[aria-label="Close campaign banner"]')!.click());
     expect(banner()).toBeNull();
+    expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe('');
     expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'campaign_banner', element: 'close_banner' }));
 
     await click('Explore');
+    expect(banner()).toBeNull();
+    expect(hero()).toBe(heroVisible);
     await click('Image');
     expect(banner()).toBeNull();
   } finally {
