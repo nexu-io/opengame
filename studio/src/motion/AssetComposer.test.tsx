@@ -1166,7 +1166,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   await click(picker('Generation model'));
   expect(optionNames()).toContain('GPT Image 2.6 Flare');
   expect([...document.querySelectorAll('[role="option"]')].every(el =>
-    el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
+    el.querySelector('.om-picker-lock-badge') !== null && el.querySelector('.om-picker-free-badge') === null,
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
   expect(container.querySelector('[data-generation-offer]')).toBeNull();
@@ -2136,7 +2136,9 @@ it('unlocks live AMR-entitled account models like Magi-2 on Go in Cinema Studio 
       destination: mediaEditorDestination('text-to-image'),
     }}
   />));
-  expect(container.querySelector('button[aria-label="Generation model"]')!.textContent).toContain('Free');
+  const imageTrigger = container.querySelector('button[aria-label="Generation model"]')!;
+  expect(imageTrigger.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
+  expect(imageTrigger.querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
   expect(container.querySelector('.om-creation-submit-button')!.hasAttribute('disabled')).toBe(true);
 });
 

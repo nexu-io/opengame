@@ -77,4 +77,137 @@ describe('CreationModelPicker locked account model gating', () => {
     expect(onLockedModelClick).toHaveBeenCalledWith(lockedVideoModel);
     expect(onChoose).not.toHaveBeenCalled();
   });
+
+  it.each(['free', 'go'] as const)(
+    'does not show a Free badge for %s accounts when Flare / Seedream 5.0 Flash are not server-entitled',
+    async plan => {
+      const onChoose = vi.fn();
+      const flare: Model = {
+        id: 'account:gpt-image-2.6-flare',
+        provider: 'account',
+        modelId: 'gpt-image-2.6-flare',
+        label: 'GPT Image 2.6 Flare',
+        modality: 'image',
+        mode: 'text-to-image',
+        source: 'builtin',
+      };
+      const seedreamFlash: Model = {
+        id: 'account:seedream-5.0-flash',
+        provider: 'account',
+        modelId: 'seedream-5.0-flash',
+        label: 'Seedream 5.0 Flash',
+        modality: 'image',
+        mode: 'text-to-image',
+        source: 'builtin',
+      };
+      const providers: ProviderState[] = [
+        {
+          id: 'account',
+          label: 'OpenDesign',
+          available: true,
+          configured: true,
+          credentialSource: 'account',
+          mediaEntitlement: 'not-included',
+          plan,
+          entitledModelIds: [],
+        },
+      ];
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <CreationModelPicker
+              models={[flare, seedreamFlash]}
+              providers={providers}
+              selected={flare}
+              account={{ state: 'signed-in', plan, balance: '10', billingUnavailable: false }}
+              modelHeading={<span>Model</span>}
+              disabled={false}
+              accountPrompt="upgrade"
+              onChoose={onChoose}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+      expect(trigger.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
+      expect(trigger.querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
+
+      await act(async () => { trigger.click(); });
+      const options = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
+      expect(options).toHaveLength(2);
+      for (const option of options) {
+        expect(option.getAttribute('data-locked')).toBe('true');
+        expect(option.querySelector('[data-testid="picker-option-free-badge"]')).toBeNull();
+        expect(option.querySelector('[data-testid="picker-option-lock-plus"]')?.textContent).toBe('Plus');
+      }
+    },
+  );
+
+  it('shows the Free badge and keeps Flare selectable when the account provider explicitly entitles it', async () => {
+    const onChoose = vi.fn();
+    const flare: Model = {
+      id: 'account:gpt-image-2.6-flare',
+      provider: 'account',
+      modelId: 'gpt-image-2.6-flare',
+      label: 'GPT Image 2.6 Flare',
+      modality: 'image',
+      mode: 'text-to-image',
+      source: 'live',
+    };
+    const sunburst: Model = {
+      id: 'account:gpt-image-2.6-sunburst',
+      provider: 'account',
+      modelId: 'gpt-image-2.6-sunburst',
+      label: 'GPT Image 2.6 Sunburst',
+      modality: 'image',
+      mode: 'text-to-image',
+      source: 'builtin',
+    };
+    const providers: ProviderState[] = [
+      {
+        id: 'account',
+        label: 'OpenDesign',
+        available: true,
+        configured: true,
+        credentialSource: 'account',
+        mediaEntitlement: 'not-included',
+        plan: 'go',
+        entitledModelIds: [flare.id],
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <CreationModelPicker
+            models={[flare, sunburst]}
+            providers={providers}
+            selected={sunburst}
+            account={{ state: 'signed-in', plan: 'go', balance: '10', billingUnavailable: false }}
+            modelHeading={<span>Model</span>}
+            disabled={false}
+            accountPrompt="upgrade"
+            onChoose={onChoose}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+    expect(trigger.querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
+
+    await act(async () => { trigger.click(); });
+    const options = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
+    const flareOption = options.find(el => el.textContent?.includes('GPT Image 2.6 Flare'))!;
+    const sunburstOption = options.find(el => el.textContent?.includes('GPT Image 2.6 Sunburst'))!;
+    expect(flareOption.getAttribute('data-locked')).toBeNull();
+    expect(flareOption.querySelector('[data-testid="picker-option-free-badge"]')?.textContent).toBe('Free');
+    expect(sunburstOption.getAttribute('data-locked')).toBe('true');
+    expect(sunburstOption.querySelector('[data-testid="picker-option-lock-plus"]')?.textContent).toBe('Plus');
+
+    await act(async () => { flareOption.click(); });
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(flare.id);
+  });
 });
