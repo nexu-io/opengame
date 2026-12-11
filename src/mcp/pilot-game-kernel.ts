@@ -1,5 +1,6 @@
 import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/design-project.ts';
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
+import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
   getKernelTool,
@@ -81,7 +82,7 @@ const gameScopedTools = [
   buildScopedKernelTool(
     'opendesign_project_write',
     'Create a game, duplicate a mounted game, or update a game metadata or status.',
-    ['status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'params', 'prompt', 'requestId'],
+    ['status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'runtimeKits', 'params', 'prompt', 'requestId'],
     { action: ['create', 'duplicate', 'update_meta', 'set_status'] },
     { studios: ['game'], projectIdRequired: false },
   ),
@@ -164,7 +165,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create (blank index.html by default; pass optional runtimeKits to copy built-in kits server-side), duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project and mounts it. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -178,6 +179,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'setting',
       'orientation',
       'playableAd',
+      'runtimeKits',
       'projectType',
       'requirements',
       'namingLanguage',
@@ -205,7 +207,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a workspace library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId) without local host paths; action=acquire_catalog imports built-in opengame-kits 3D props (catalogId + params.projectId, optional params.palette) or downloadable CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId); action=acquire_catalog installs game runtime kits (catalogId="game-kit:<id>" + params.projectId), opengame-kits 3D props (catalogId + params.projectId, optional params.palette), or CC0 catalog items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },
@@ -299,7 +301,16 @@ export type PilotGameCreation = {
   action: 'create' | 'duplicate';
   requestId: string;
   sourceGameId?: string;
-  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string; playableAd?: boolean };
+  fields?: {
+    prompt?: string;
+    title?: string;
+    genre?: string;
+    style?: string;
+    setting?: string;
+    orientation?: string;
+    playableAd?: boolean;
+    runtimeKits?: GameRuntimeKitId[];
+  };
 };
 
 /** The create or duplicate request of a `studio="game"` `opendesign_project_write` call, or undefined for any other call. */

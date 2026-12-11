@@ -172,6 +172,7 @@ export type CloudBridge = {
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<void>;
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): ReturnType<import('../game-projects.ts').GameProjects['importBuiltInProp']>;
+  installGameRuntimeKits(owner: CloudDataOwner, gameId: string, kits: unknown): ReturnType<import('../game-projects.ts').GameProjects['installRuntimeKits']>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
   /**
@@ -553,6 +554,10 @@ export async function createCloudBridge(
     async importGameProp(owner, gameId, catalogId, palette) {
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).importBuiltInProp(gameId, catalogId, palette);
+    },
+    async installGameRuntimeKits(owner, gameId, kits) {
+      const store = await storeFor(owner);
+      return games.gameProjectsFor(store.directory).installRuntimeKits(gameId, kits);
     },
     async customizeGame(owner, args) {
       if (!isCloudDataOwner(owner)) throw new games.GameError('Invalid workspace', 400);

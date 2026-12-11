@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { WorkspaceStore } from './workspace.ts';
 import type { OmTracking } from './shared/tracking.ts';
 import { gameAssetCatalogDimensions, isGameAssetCatalogKind, type CatalogKind } from './shared/registries/types.ts';
-import { readGameRuntimeKit } from './shared/game-runtime-kit.ts';
+import { describeGameRuntimeKitReference, listGameRuntimeKits } from './shared/game-runtime-kit.ts';
 import { ToolInputError } from './shared/tool-input-error.ts';
 import { templateCatalogFor } from './prism-templates.ts';
 import { designCatalog } from './shared/design-catalog.ts';
@@ -388,8 +388,18 @@ export async function dispatchCatalogQuery(
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for skills get', 'id', 'missing');
+      if (studio === 'game' && id === 'game' && (referencePath === 'kits' || referencePath === 'kits/')) {
+        return {
+          studio,
+          id,
+          referencePath,
+          runtimeKits: listGameRuntimeKits(),
+          installHint: 'Install runtime kits server-side via create(runtimeKits=[...]) or opendesign_asset_write(action="acquire_catalog", catalogId="game-kit:<id>", params={ projectId }). Raw source code is not returned through catalog.',
+        };
+      }
       if (studio === 'game' && id === 'game' && referencePath?.startsWith('kits/')) {
-        return { studio, id, referencePath, content: await readGameRuntimeKit(referencePath) };
+        const runtimeKit = describeGameRuntimeKitReference(referencePath);
+        return { studio, id, referencePath, runtimeKit, installHint: runtimeKit.installHint };
       }
       if (studio !== 'motion' && studio !== 'game') {
         const catalog = designCatalog();

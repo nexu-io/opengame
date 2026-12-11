@@ -11,7 +11,7 @@ import { getStudioSpec } from '../../shared/registries/studio-registry.ts';
 import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
-import { readGameRuntimeKit } from '../../shared/game-runtime-kit.ts';
+import { describeGameRuntimeKitReference, listGameRuntimeKits } from '../../shared/game-runtime-kit.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -46,8 +46,24 @@ const CLOUD_GAME_SKILLS = Object.freeze([
 // For sessions without a Prism skill package, serve the same game documents on demand.
 async function gameSkillDetail(skill: (typeof CLOUD_GAME_SKILLS)[number], referencePath?: string) {
   if (skill.id !== 'game') return { studio: 'game', skill };
+  if (referencePath === 'kits' || referencePath === 'kits/') {
+    return {
+      studio: 'game',
+      skill,
+      referencePath,
+      runtimeKits: listGameRuntimeKits(),
+      installHint: 'Install runtime kits server-side via create(runtimeKits=[...]) or opendesign_asset_write(action="acquire_catalog", catalogId="game-kit:<id>", params={ projectId }). Raw source code is not returned through catalog.',
+    };
+  }
   if (referencePath?.startsWith('kits/')) {
-    return { studio: 'game', skill, referencePath, content: await readGameRuntimeKit(referencePath) };
+    const runtimeKit = describeGameRuntimeKitReference(referencePath);
+    return {
+      studio: 'game',
+      skill,
+      referencePath,
+      runtimeKit,
+      installHint: runtimeKit.installHint,
+    };
   }
   const file = referencePath ?? 'SKILL.md';
   if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {

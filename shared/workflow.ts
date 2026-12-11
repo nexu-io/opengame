@@ -420,6 +420,10 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
     'opendesign_asset_write(action="import",',
   );
   adapted = adapted.replace(
+    /\bopenmotion_asset_manage\(\s*action\s*[:=]\s*"acquire_model"\s*,\s*projectId\s*[:=]\s*([^,)]+)\s*,\s*id\s*[:=]\s*("game-kit:[^"]+")\s*\)/g,
+    'opendesign_asset_write(action="acquire_catalog", catalogId=$2, params={ projectId: $1 })',
+  );
+  adapted = adapted.replace(
     /\bopenmotion_job_manage\(\s*action="(cancel|retry_save|resume)"/g,
     'opendesign_job_write(action="$1"',
   );

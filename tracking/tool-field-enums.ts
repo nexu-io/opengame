@@ -316,7 +316,7 @@ export const invalidFields = [
   'scenario.poolItemIds[]', 'scenario.projectId', 'scenario.stepIds', 'scenario.stepIds[]',
   'scenario.activeOnly', 'scenario.includeStandaloneHtml', 'scenario.includeMotionSource',
   // Game tool input fields (kept in sync with shared/game-tools.ts via unit test)
-  'multiplayer', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'subAction', 'shelfRevision',
+  'multiplayer', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'runtimeKits', 'runtimeKits[]', 'subAction', 'shelfRevision',
   'deletePaths', 'deletePaths[]', 'replaceAll',
   'description', 'controls', 'cover', 'gameplayScreenshots', 'gameplayScreenshots[]', 'i18n', 'room', 'delayMs', 'waitForReadyMs',
   'selfTestReport', 'selfTestReport.outcome', 'selfTestReport.checks', 'selfTestReport.checks[]',

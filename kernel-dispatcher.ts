@@ -43,6 +43,7 @@ import { explorePreview, providerSettingsPreview, templateLibraryPreview } from 
 import { describeStudio, getStudioSpec, summarizeStudioSpecs } from './shared/registries/studio-registry.ts';
 import { dispatchCatalogQuery } from './catalog-service.ts';
 import { getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
+import { resolveAcquireGameKitRequest } from './shared/game-runtime-kit.ts';
 import { normalizePlaytestScripts } from './shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
 import { ToolInputError, parseDryRunFlag } from './shared/tool-input-error.ts';
@@ -113,7 +114,7 @@ function requireExplicitStudio(studio: unknown, toolName: string): StudioId {
 }
 
 const FLAT_CREATE_FIELDS_BY_STUDIO: Readonly<Record<StudioId, readonly string[]>> = {
-  game: ['prompt', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'multiplayer'],
+  game: ['prompt', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'multiplayer', 'runtimeKits'],
   design: ['scenario', 'title', 'templateId', 'designSystemId'],
   motion: ['projectType', 'title', 'requirements', 'namingLanguage', 'sessionId', 'templateId', 'referenceVideoId', 'referenceUrl'],
 };
@@ -1022,6 +1023,25 @@ export async function dispatchKernelTool(
       if (args.action === 'acquire_catalog') {
         const safeParams = rejectControlParams(params, 'opendesign_asset_write(action=acquire_catalog)');
         const catalogId = args.catalogId ?? params.catalogId ?? safeParams.id;
+        const gameKitRequest = resolveAcquireGameKitRequest(catalogId, safeParams);
+        if (gameKitRequest) {
+          const gameId =
+            typeof safeParams.projectId === 'string' && safeParams.projectId.trim()
+              ? safeParams.projectId.trim()
+              : typeof safeParams.gameId === 'string' && safeParams.gameId.trim()
+                ? safeParams.gameId.trim()
+                : undefined;
+          if (!gameId) {
+            throw new ToolInputError(
+              'Pass the target game project as params.projectId to install a built-in game-kit runtime kit.',
+              'params',
+              'missing',
+            );
+          }
+          return phase1.runSerialized(() =>
+            gameProjectsFor(store.directory, phase1.runtimeRoot).installRuntimeKits(gameId, gameKitRequest.kitIds),
+          );
+        }
         return phase1.runSerialized(() => assetManage(
           store,
           {

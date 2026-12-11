@@ -229,9 +229,18 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       const referencePath = `kits/${name}.js`;
       const result = await catalog({ action: 'get', id: 'game', referencePath });
       assert.notEqual(result.isError, true);
-      assert.equal(result.structuredContent?.content,
-        readFileSync(new URL(`../../templates/game-kits/arcade-2d/${referencePath}`, import.meta.url), 'utf8'));
+      const body = result.structuredContent as Record<string, any>;
+      assert.equal(body.content, undefined, `Catalog must not dump raw JS source for ${referencePath}`);
+      assert.equal(body.runtimeKit?.files?.[0], referencePath);
+      assert.match(String(body.installHint ?? ''), /acquire_catalog/);
+      assert.ok(JSON.stringify(body).length < 1500, `Expected compact kit metadata for ${referencePath}`);
     }
+    const kitList = await catalog({ action: 'get', id: 'game', referencePath: 'kits' });
+    assert.notEqual(kitList.isError, true);
+    assert.deepEqual(
+      ((kitList.structuredContent as any)?.runtimeKits ?? []).map((k: any) => k.id),
+      ['one-hand-input', 'safe-audio', 'playable-shell', 'three-3d', 'characters-cc0'],
+    );
     for (const referencePath of ['../media/SKILL.md', 'references/missing.md', 'kits/unknown.js']) {
       const result = await catalog({ action: 'get', id: 'game', referencePath });
       assert.equal(result.isError, true);

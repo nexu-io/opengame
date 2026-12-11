@@ -4,6 +4,7 @@
  */
 import { designExportFormats, designScenarios } from '../design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from '../game-contract.ts';
+import { GAME_RUNTIME_KIT_IDS } from '../game-runtime-kit.ts';
 import { gameCustomizeFields } from '../game-tools.ts';
 import { canvasPresets } from '../composition-canvas.ts';
 import type { StudioApprovalPolicy, StudioOperationSpec, StudioSpec } from './types.ts';
@@ -76,6 +77,7 @@ const gameStudioSpec: StudioSpec = {
       orientation: { enum: ['landscape', 'portrait'] },
       playableAd: { type: 'boolean' },
       multiplayer: { type: 'boolean' },
+      runtimeKits: { type: 'array', maxItems: 10, items: { enum: [...GAME_RUNTIME_KIT_IDS] } },
     },
     ['prompt'],
   ),

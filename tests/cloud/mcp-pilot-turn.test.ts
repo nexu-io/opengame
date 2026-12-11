@@ -1158,6 +1158,47 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_import_game_prop');
     assert.equal(bridgeCalls.at(-1)?.call.write, true);
 
+    // Built-in game runtime kit install (single + batch) routes directly to server-side install_runtime_kit
+    const kitSingle = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'game-kit:one-hand-input',
+      params: { projectId: GAME_ID },
+    });
+    assert.notEqual(kitSingle.result.isError, true, JSON.stringify(kitSingle));
+    assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_install_runtime_kit');
+    assert.deepEqual(bridgeCalls.at(-1)?.call.args, { id: GAME_ID, kitIds: ['one-hand-input'] });
+    assert.equal(bridgeCalls.at(-1)?.call.write, true);
+    assert.equal((kitSingle.result.structuredContent as Record<string, any>).catalogId, 'game-kit:one-hand-input');
+    assert.equal((kitSingle.result.structuredContent as Record<string, any>).projectId, GAME_ID);
+
+    const kitBatch = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      params: { projectId: GAME_ID, catalogIds: ['game-kit:one-hand-input', 'game-kit:safe-audio'], expectedRevision: 'rev-2' },
+    });
+    assert.notEqual(kitBatch.result.isError, true, JSON.stringify(kitBatch));
+    assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_install_runtime_kit');
+    assert.deepEqual(bridgeCalls.at(-1)?.call.args, {
+      id: GAME_ID,
+      kitIds: ['one-hand-input', 'safe-audio'],
+      expectedRevision: 'rev-2',
+    });
+
+    // Unknown game-kit ID and missing params.projectId reject cleanly with 400
+    const badKit = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'game-kit:nonexistent',
+      params: { projectId: GAME_ID },
+    });
+    assert.equal(badKit.result.isError, true);
+    assert.equal(badKit.result.structuredContent.error?.status, 400);
+
+    const missingProject = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'game-kit:three-3d',
+    });
+    assert.equal(missingProject.result.isError, true);
+    assert.equal(missingProject.result.structuredContent.error?.status, 400);
+
     // Reject local host filesystem paths with LOCAL_PATH_UNSUPPORTED_IN_CLOUD and reject traversal paths
     for (const bad of [
       { action: 'import', sourcePath: '/etc/passwd' },
@@ -1238,5 +1279,19 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const wechat = await callTool(app, token, 'opendesign_publish', { ...project, target: 'wechat_minigame', action: 'status' }, null);
     assert.equal(wechat.result.isError, true);
     assert.equal(wechat.result.structuredContent.error?.status, 400);
+  });
+
+  it('forwards explicit runtimeKits (normalizing optional game-kit: prefixes) on game create', async () => {
+    const { app, token, creations } = setup();
+    const created = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'game',
+      action: 'create',
+      requestId: 'req-kits-1',
+      prompt: 'Build a 3D boss arena',
+      style: '3d',
+      runtimeKits: ['three-3d', 'game-kit:safe-audio'],
+    }, null);
+    assert.notEqual(created.result.isError, true, JSON.stringify(created));
+    assert.deepEqual((creations.at(-1)?.call as any)?.fields?.runtimeKits, ['three-3d', 'safe-audio']);
   });
 });

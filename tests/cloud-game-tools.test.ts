@@ -107,6 +107,19 @@ function fakeShelf() {
       const body = files.get(input.path);
       return body ? { path: input.path, size: body.length, etag: `${revision}:${input.path}` } : null;
     },
+    async commit(input: { projectId: string; requestId: string; baseRevision: string; puts?: Array<{ path: string; body: Uint8Array | string }>; deletes?: string[] }) {
+      const revisions = revisionsOf(input.projectId);
+      const latest = `r${revisions.length}`;
+      if (input.baseRevision !== latest) {
+        throw new ShelfError('conflict', `baseRevision ${input.baseRevision} !== ${latest}`, { status: 409 });
+      }
+      const next = new Map(revisions[revisions.length - 1]);
+      for (const del of input.deletes ?? []) next.delete(del);
+      for (const put of input.puts ?? []) next.set(put.path, Buffer.from(put.body));
+      revisions.push(next);
+      commits += 1;
+      return { revision: `r${revisions.length}` };
+    },
   } as unknown as ShelfClient;
   /** What the Agent's sandbox does through Pilot: a new revision with these files. */
   const commit = (projectId: string, files: Record<string, string | Buffer>) => {
@@ -496,7 +509,7 @@ describe('cloud game tools', () => {
     assert.equal(ready.status, 'ready');
   });
 
-  test('Pilot mounts a blank first Shelf revision for solo games, including 3D racing', async () => {
+  test('Pilot mounts a blank first Shelf revision for solo games unless runtimeKits opts in, and installs runtime kits directly onto Shelf', async () => {
     const mounted: string[] = [];
     const creator = createCloudGameTools({
       storeFor, shelf: shelf.client, projects, revisionWaitMs: WAIT_MS, tmpDir: snapshotDir,
@@ -512,10 +525,109 @@ describe('cloud game tools', () => {
       const created = await creator.createGame(claims({ chatId: `blank-${genre}` }), { action: 'create', requestId: genre, fields });
       const { files } = shelf.snapshot(mounted.at(-1)!, 'r1');
       assert.equal(created.mount.writable, true);
-      assert.deepEqual([...files.keys()].filter(name => !name.startsWith('vendor/')), ['index.html']);
-      assert.equal(files.has('vendor/three.module.min.js'), genre === 'racing');
+      assert.deepEqual([...files.keys()], ['index.html']);
       assert.doesNotMatch(files.get('index.html')!.toString(), /<script|<canvas/i);
     }
+
+    // Explicit create-time runtimeKits copies vendor/* directly into Shelf rev 1.
+    const created3d = await creator.createGame(claims({ chatId: 'opt-in-3d' }), {
+      action: 'create',
+      requestId: 'opt-in-3d',
+      fields: { prompt: 'Build a 3D racing game', genre: 'racing', style: '3d', runtimeKits: ['three-3d'] },
+    });
+    const shelf3dId = mounted.at(-1)!;
+    const rev1Files = shelf.snapshot(shelf3dId, 'r1').files;
+    assert.equal(rev1Files.has('vendor/three.module.min.js'), true);
+    assert.equal(rev1Files.has('vendor/HumanoidRigController.js'), true);
+
+    // Post-create server-side install commits runtime kits to Shelf without echoing raw source bytes.
+    const installRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input', 'safe-audio'] },
+      write: true,
+      revisions: { single: 'r1' },
+    }) as Record<string, any>;
+    assert.equal(installRes.projectId, created3d.projectId);
+    assert.equal(installRes.catalogId, 'game-kit:one-hand-input');
+    assert.deepEqual(installRes.kitIds, ['one-hand-input', 'safe-audio']);
+    assert.deepEqual(installRes.installed, ['kits/OneHandInput.js', 'kits/SafeAudioKit.js']);
+    assert.equal(installRes.revision, 'r2');
+    assert.doesNotMatch(JSON.stringify(installRes), /OneHandInput\s*\{|SafeAudioKit\s*\{|createDynamicsCompressor/);
+    const rev2Files = shelf.snapshot(shelf3dId, 'r2').files;
+    assert.match(rev2Files.get('kits/OneHandInput.js')!.toString(), /export class OneHandInput/);
+    assert.match(rev2Files.get('kits/SafeAudioKit.js')!.toString(), /export class SafeAudioKit/);
+    // Delivery metadata advances to r2 while preserving the immutable creation pin r1.
+    const games = gameProjectsFor((await storeFor(OWNER)).directory);
+    const gameAfterRev2 = await games.get(created3d.projectId);
+    assert.equal(gameAfterRev2.deliveredShelfRevision, 'r2');
+    assert.equal(gameAfterRev2.shelfRevision, 'r1');
+
+    // A second install pinned to the stale r1 revision fails fast with 409 revision_conflict instead of losing r2 kits.
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['playable-shell'] },
+        write: true,
+        revisions: { single: 'r1' },
+      }),
+      (err: any) => err?.status === 409 && err?.code === 'revision_conflict',
+    );
+
+    // Chaining a second install with expectedRevision='r2' (even before header updates) commits r3 preserving all kits.
+    const chainedRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['playable-shell'], expectedRevision: 'r2' },
+      write: true,
+      revisions: { single: 'r1' },
+    }) as Record<string, any>;
+    assert.deepEqual(chainedRes.installed, ['kits/PlayableShell.js']);
+    assert.equal(chainedRes.revision, 'r3');
+    const rev3Files = shelf.snapshot(shelf3dId, 'r3').files;
+    assert.equal(rev3Files.has('kits/OneHandInput.js'), true);
+    assert.equal(rev3Files.has('kits/SafeAudioKit.js'), true);
+    assert.equal(rev3Files.has('kits/PlayableShell.js'), true);
+    assert.equal((await games.get(created3d.projectId)).deliveredShelfRevision, 'r3');
+
+    // Re-installing at the new revision is idempotent (no new Shelf commit).
+    const repeatRes = await creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+      gameId: created3d.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input'] },
+      write: true,
+      revisions: { single: 'r3' },
+    }) as Record<string, any>;
+    assert.deepEqual(repeatRes.installed, []);
+    assert.deepEqual(repeatRes.skipped, ['kits/OneHandInput.js']);
+    assert.equal(repeatRes.revision, 'r3');
+
+    // Locally modified kit file fails with 409 instead of clobbering author edits.
+    const r4 = shelf.commit(shelf3dId, { 'index.html': rev3Files.get('index.html')!, 'kits/OneHandInput.js': '// customized by author' });
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'opt-in-3d' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['one-hand-input'] },
+        write: true,
+        revisions: { single: r4 },
+      }),
+      (err: any) => err?.status === 409 && err?.code === 'RUNTIME_KIT_CONFLICT',
+    );
+
+    // Read-only mounted conversation cannot install runtime kits onto the game.
+    await projects.forOwner(OWNER).add('chat-ro-kit', { studio: 'game', projectId: created3d.projectId, shelfProjectId: shelf3dId, access: 'ro' });
+    await assert.rejects(
+      creator.callGameTool(claims({ chatId: 'chat-ro-kit' }), {
+        gameId: created3d.projectId,
+        name: 'openmotion_game_install_runtime_kit',
+        args: { kitIds: ['playable-shell'] },
+        write: true,
+        revisions: { single: r4 },
+      }),
+      (err: any) => err?.status === 403 && err?.code === 'project_read_only',
+    );
   });
 
   test('create allows at most one new game per turn across different requestIds, preserves same-requestId replay, and allows next turn / duplicate / design (OPEND-6677)', async () => {
@@ -863,7 +975,7 @@ describe('cloud game tools', () => {
       });
       const turn = claims({ chatId: 'chat-post-shelf-fail', turnId: 'og-turn:post-shelf-fail:1' });
 
-      // Attempt 1 (3D landscape brief -> includes vendor/ files) creates its Shelf project, then fails before games.complete commits.
+      // Attempt 1 (3D landscape brief with explicit runtimeKits -> includes vendor/ files) creates its Shelf project, then fails before games.complete commits.
       await assert.rejects(
         creator.createGame(turn, {
           action: 'create',
@@ -873,6 +985,7 @@ describe('cloud game tools', () => {
             title: 'Crystal 3D Arena',
             style: '3d',
             orientation: 'landscape',
+            runtimeKits: ['three-3d'],
           },
         }),
         /Simulated DB commit failure after Shelf createProject/,
@@ -920,6 +1033,7 @@ describe('cloud game tools', () => {
           title: 'Crystal 3D Arena',
           style: '3d',
           orientation: 'landscape',
+          runtimeKits: ['three-3d'],
         },
       });
       assert.equal(replayFirst.projectId, takeover.projectId);
@@ -1910,7 +2024,7 @@ test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, 
         replicaA.createGame(turn3, {
           action: 'create',
           requestId: 'pg-post-shelf-1',
-          fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+          fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape', runtimeKits: ['three-3d'] },
         }),
         /Simulated PG commit failure after Shelf createProject/,
       );
@@ -1945,7 +2059,7 @@ test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, 
       const replayTurn3First = await replicaA.createGame(turn3, {
         action: 'create',
         requestId: 'pg-post-shelf-1',
-        fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape' },
+        fields: { prompt: 'Build a 3D crystal arena', title: 'PG 3D Arena', style: '3d', orientation: 'landscape', runtimeKits: ['three-3d'] },
       });
       assert.equal(replayTurn3First.projectId, turn3Takeover.projectId);
       assert.equal(replayTurn3First.alreadyExists, undefined);

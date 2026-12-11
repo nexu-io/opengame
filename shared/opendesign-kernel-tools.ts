@@ -6,6 +6,7 @@ import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios, normalizeDesignScenario } from './design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from './game-contract.ts';
+import { GAME_RUNTIME_KIT_IDS, stripGameRuntimeKitPrefix } from './game-runtime-kit.ts';
 import {
   communityFeedFilterProperties,
   GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH,
@@ -272,7 +273,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Project mutations requiring explicit studio: create (pass flat hot fields directly—Game: prompt, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta, set_status (game), duplicate, archive (reversible trash), restore, and restore_version (which can replace current source files). Hard delete is prohibited.',
+      'Project mutations (requires studio): create (Game: prompt, style, orientation, runtimeKits; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta, set_status (game), duplicate, archive, restore, restore_version (may overwrite files). No hard delete.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
@@ -292,6 +293,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         orientation: { enum: ['landscape', 'portrait'] },
         playableAd: { type: 'boolean' },
         multiplayer: { type: 'boolean' },
+        runtimeKits: { type: 'array', maxItems: 10, items: { enum: [...GAME_RUNTIME_KIT_IDS] } },
         scenario: { enum: designScenarios.map(s => s.id) },
         templateId: { type: 'string', minLength: 1, maxLength: 100 },
         designSystemId: { type: 'string', minLength: 1, maxLength: 100 },
@@ -313,7 +315,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_file_write',
     title: 'OpenDesign · File Write',
     description:
-      'Write UTF-8 source files or import pinned/local assets into a project (requires explicit studio and projectId). Respects StudioSpec.filePolicy locks: Game needs no lock (templates are read-only), Design requires expectedRevision, Motion requires expectedRevision + expectedVersionId. deletes and entry are supported for studio="design" only. Missing lock errors declare requiredLockFields.',
+      'Write UTF-8 files or import_asset (requires studio, projectId). Locks: Game none (templates read-only), Design expectedRevision, Motion expectedRevision + expectedVersionId (missing lock returns requiredLockFields). deletes/entry are design-only.',
     inputSchema: obj(
       {
         action: { enum: ['write', 'import_asset'] },
@@ -342,7 +344,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_write',
     title: 'OpenDesign · Asset Write',
     description:
-      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D or CC0 textures (outside Studio chat, pass params.conversationId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
+      'Import/update assets or brand_kit_write (operation, kitId). Use acquire_catalog for 2D/3D/CC0 assets (pass params.conversationId outside Studio chat) or game kits (catalogId="game-kit:<id>", params.projectId); sourceUrl for audio packs. Reuse requestId on retry.',
     inputSchema: obj(
       {
         action: { enum: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
@@ -718,7 +720,9 @@ export function normalizeGameKernelArgs(name: string, rawArgs: unknown): unknown
     const hoistKeys = GAME_STUDIO_ACTION_HOIST_KEYS[action];
     if (hoistKeys) hoistTopLevelIntoParams(out, hoistKeys);
   } else if (name === 'opendesign_project_write' && isGameStudio) {
-    if (action === 'update_meta') {
+    if (action === 'create' && Array.isArray(out.runtimeKits)) {
+      out.runtimeKits = out.runtimeKits.map(item => (typeof item === 'string' ? stripGameRuntimeKitPrefix(item) : item));
+    } else if (action === 'update_meta') {
       hoistTopLevelIntoParams(out, GAME_UPDATE_META_HOIST_KEYS);
     } else if (action === 'set_status' && isPlainRecord(out.params) && out.params.status !== undefined) {
       if (out.status === undefined) {
