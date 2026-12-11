@@ -33,6 +33,8 @@ export type TurnContextClarification = 'forbid' | 'no_card';
 export type TurnClarificationGuardInput = {
   /** Hard-forbid conditions where asking any clarifying question is disallowed. */
   isEval?: boolean;
+  failFastOnApproval?: boolean;
+  isDirectTrack?: boolean;
   isCoding?: boolean;
   isPublishTurn?: boolean;
   hasActiveOrReferencedProjects?: boolean;
@@ -45,13 +47,15 @@ export type TurnClarificationGuardInput = {
 
 /**
  * Resolves the optional L4 `<clarification>` guard shared across Cloud and Local turns:
- * - `forbid` for any hard-locked direct condition (evals, coding, publish, existing projects, attachments, follow-ups);
+ * - `forbid` for any hard-locked direct condition (evals, failFast, direct track, coding, publish, existing projects, attachments, follow-ups);
  * - `no_card` when the client cannot render Choice Cards;
  * - `undefined` (omitted from L4) on normal card-capable Turn 1 so the Agent decides freely per L1.
  */
 export function resolveTurnClarificationGuard(input: TurnClarificationGuardInput): TurnContextClarification | undefined {
   if (
     input.isEval
+    || input.failFastOnApproval
+    || input.isDirectTrack
     || input.isCoding
     || input.isPublishTurn
     || input.hasActiveOrReferencedProjects

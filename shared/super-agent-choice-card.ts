@@ -64,71 +64,8 @@ export const DEFAULT_CONCEPT_ART_LABEL = 'Generate 1 concept art anchor first';
 
 const REFERENCE_URL_RE = /\bhttps?:\/\/[^\s<>()]+/i;
 
-/**
- * Recognizes iconic classic arcade/board/puzzle games with unambiguous fixed rulesets
- * so they always execute directly without blocking on a Turn 1 Choice Card.
- */
-const CLASSIC_GENRE_EN_RE = new RegExp(
-  [
-    '\\btetris\\b',
-    '\\bsnake\\b',
-    '\\b2048\\b',
-    '\\b(?:ping[- ]?)?pong\\b',
-    '\\bbreakout\\b',
-    '\\barkanoid\\b',
-    '\\bbrick\\s*breaker\\b',
-    '\\bflappy\\s*bird\\b',
-    '\\bpac[- ]?man\\b',
-    '\\bminesweeper\\b',
-    '(?<!auto[- ]?)\\bchess\\b',
-    '\\bcheckers\\b',
-    '\\btic[- ]?tac[- ]?toe\\b',
-    '\\bsudoku\\b',
-    '\\bsolitaire\\b',
-    '\\bklondike\\b',
-    '\\bfreecell\\b',
-    '\\bmahjong\\b',
-    '\\bwordle\\b',
-    '\\bsokoban\\b',
-    '\\bspace\\s*invaders\\b',
-    '\\basteroids\\b',
-    '\\bfrogger\\b',
-    '\\bwhack[- ]?a[- ]?mole\\b',
-    '\\bconnect\\s*(?:4|four)\\b',
-    '\\bbattleship\\b',
-    '\\bhangman\\b',
-    '\\breversi\\b',
-    '\\bothello\\b',
-    '\\bgomoku\\b',
-    '\\bxiangqi\\b',
-    '\\bchinese\\s*chess\\b',
-    '\\bweiqi\\b',
-    '\\bbaduk\\b',
-    '\\bshogi\\b',
-    '\\bbubble\\s*shooter\\b',
-    '\\bfruit\\s*ninja\\b',
-    '\\bdoodle\\s*jump\\b',
-    '\\b(?:dino|t[- ]?rex)\\s*runner\\b',
-    '\\bgold\\s*miner\\b',
-    '\\bpinball\\b',
-    '\\bbilliards\\b',
-    '\\b8[- ]?ball\\s*pool\\b',
-    '\\bpool\\s*game\\b',
-  ].join('|'),
-  'i',
-);
-
-const CLASSIC_GENRE_ZH_RE = /(?:俄罗斯方块|贪吃蛇|扫雷|五子棋|中国象棋|国际象棋|象棋|围棋|黑白棋|翻转棋|数独|推箱子|井字棋|打砖块|吃豆人|打地鼠|连连看|泡泡龙|黄金矿工|切水果|合成大西瓜|华容道|纸牌接龙|空当接龙|蜘蛛纸牌|跳一跳|飞机大战|弹珠台)/;
-
 export function hasReferenceUrl(text: string): boolean {
   return typeof text === 'string' && REFERENCE_URL_RE.test(text);
-}
-
-export function isClearClassicGenrePrompt(text: string): boolean {
-  if (typeof text !== 'string') return false;
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  return CLASSIC_GENRE_EN_RE.test(trimmed) || CLASSIC_GENRE_ZH_RE.test(trimmed);
 }
 
 const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document', 'motion']);
@@ -161,7 +98,8 @@ export type ResolvedTurnTrack = {
  * Authoritatively resolves the session/turn interaction track.
  * Locks to `direct` + `supportsChoiceCard: false` for eval/failFast runs, non-interactive
  * clients, follow-up turns, external MCP handoffs, templates/remixes, attachments/URLs,
- * coding/media modes, and clear classic genres so zero blocking questions can occur there.
+ * and coding/ineligible modes so zero blocking questions can occur there.
+ * Classic-game direct execution is decided by the Agent per L1 rather than static title regexes.
  */
 export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): ResolvedTurnTrack {
   if (input.failFastOnApproval === true) {
@@ -208,9 +146,6 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   ) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_intent' };
   }
-  if (isClearClassicGenrePrompt(input.promptText)) {
-    return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'classic_genre' };
-  }
   if (input.requestedSupportsChoiceCard !== true) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'client_no_choice_card' };
   }
@@ -221,7 +156,7 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
  * Maps a resolved turn track into the minimal L4 `<clarification>` guard:
  * - omitted (`undefined`) on normal card-capable Turn 1 so the Agent decides freely per L1;
  * - `no_card` when the client cannot render Choice Cards;
- * - `forbid` for all hard-locked direct turns (evals, follow-ups, templates/remixes, attachments, classic genres).
+ * - `forbid` for all hard-locked direct turns (evals, failFast, explicit direct, follow-ups, templates/remixes, attachments, coding/ineligible modes).
  */
 export function resolveTurnContextClarification(resolved: ResolvedTurnTrack): TurnContextClarification | undefined {
   if (resolved.interactionTrack === 'creative-align' && resolved.supportsChoiceCard) return undefined;

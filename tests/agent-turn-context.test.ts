@@ -202,12 +202,14 @@ test('optional <clarification> guard renders only when set and survives over-bud
   assert.match(overBudget, /<entry_mode>game<\/entry_mode>\n  <clarification>forbid<\/clarification>/);
 });
 
-test('resolveTurnClarificationGuard locks eval, coding, publish, project, attachment, compaction, and follow-up turns to forbid', () => {
+test('resolveTurnClarificationGuard locks eval, failFast, direct track, coding, publish, project, attachment, compaction, and follow-up turns to forbid', () => {
   assert.equal(resolveTurnClarificationGuard({ supportsChoiceCard: true }), undefined);
   assert.equal(resolveTurnClarificationGuard({ supportsChoiceCard: false }), 'no_card');
   assert.equal(resolveTurnClarificationGuard({}), 'no_card');
   for (const guard of [
     { isEval: true },
+    { failFastOnApproval: true },
+    { isDirectTrack: true },
     { isCoding: true },
     { isPublishTurn: true },
     { hasActiveOrReferencedProjects: true },
@@ -216,5 +218,6 @@ test('resolveTurnClarificationGuard locks eval, coding, publish, project, attach
     { hasCompactedHistory: true },
   ]) {
     assert.equal(resolveTurnClarificationGuard({ ...guard, supportsChoiceCard: true }), 'forbid');
+    assert.equal(resolveTurnClarificationGuard({ ...guard, supportsChoiceCard: false }), 'forbid');
   }
 });

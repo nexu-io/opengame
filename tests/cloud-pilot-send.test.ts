@@ -6,6 +6,7 @@ import {
   conversationEntryMode,
   formatTurnContext,
   pilotPublishInstructions,
+  resolveCloudTurnClarification,
   resolveDesignProjectCategory,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
@@ -28,7 +29,14 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import type { PilotMediaPolicy, SuperAgentChat } from '../shared/super-agent.ts';
+import {
+  inferSuperAgentIntent,
+  resolveSuperAgentTurnTrack,
+  resolveTurnChatIntent,
+  resolveTurnContextClarification,
+  type PilotMediaPolicy,
+  type SuperAgentChat,
+} from '../shared/super-agent.ts';
 
 class FakeSdkError extends Error {
   readonly code: string;
@@ -642,6 +650,139 @@ test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-u
   assert.match(
     evalTurn.pilot.sends[0].text,
     /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+});
+
+test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode super-agent and direct/failFast emit forbid (OPEND-6880)', async () => {
+  // 1) Cross-modality, bugfix, and classic-title non-game prompts in neutral super-agent never pollute <entry_mode> or lock to coding/classic forbid.
+  const crossModalityPrompts = [
+    '帮我做一个游戏宣传片',
+    '做一份游戏商业计划书 PPT',
+    '帮我做一个独立游戏官网',
+    '给游戏配 BGM',
+    '修复小游戏里的报错',
+    '改 game.js bug',
+    '围棋文化介绍 PPT',
+  ];
+  for (const [idx, prompt] of crossModalityPrompts.entries()) {
+    const run = setup({ session: { game: undefined } });
+    run.turn.chat.intent = resolveTurnChatIntent({
+      currentIntent: run.turn.chat.intent,
+      text: prompt,
+      messages: run.turn.chat.messages,
+    });
+    const track = resolveSuperAgentTurnTrack({
+      requestedSupportsChoiceCard: true,
+      isFollowUpTurn: false,
+      hasExternalHandoff: false,
+      isTemplateOrRemix: false,
+      hasAttachments: false,
+      hasExistingArtifacts: false,
+      isCoding: run.turn.chat.intent === 'coding',
+      resolvedIntent: run.turn.chat.intent,
+      promptText: prompt,
+    });
+    const turnClarification = resolveTurnContextClarification(track);
+    const msgId = `u-neutral-${idx}`;
+    run.turn.chat.messages.push({
+      id: msgId,
+      role: 'user',
+      text: prompt,
+      createdAt: idx + 1,
+      interactionTrack: track.interactionTrack,
+      supportsChoiceCard: track.supportsChoiceCard,
+      ...(turnClarification ? { clarification: turnClarification } : {}),
+    });
+    (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
+    await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
+    assert.equal(
+      run.pilot.sends[0].text,
+      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+
+    // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
+    run.turn.chat.intent = inferSuperAgentIntent(run.turn.chat);
+    assert.equal(run.turn.chat.intent, 'chat', `inferSuperAgentIntent must stay chat after Turn 1: ${prompt}`);
+    assert.equal(conversationEntryMode(run.turn.chat), 'super-agent', `Turn 2 entry_mode must stay super-agent: ${prompt}`);
+  }
+
+  // 2) Explicit direct track emits <clarification>forbid</clarification> rather than degrading to no_card.
+  const directRun = setup({ session: { game: undefined } });
+  directRun.turn.chat.interactionTrack = 'direct';
+  directRun.turn.chat.messages.push({
+    id: 'u-direct-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
+  });
+  (directRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-direct-1';
+  await runPilotTurn(directRun.turn, { requestId: 'req-direct-1', text: 'Make a cozy game' }, directRun.deps);
+  assert.match(
+    directRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 3) failFastOnApproval without evalSkillsVersion emits <clarification>forbid</clarification> even when supportsChoiceCard is true.
+  const failFastRun = setup({ session: { game: undefined } });
+  failFastRun.turn.chat.messages.push({
+    id: 'u-ff-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (failFastRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-ff-1';
+  await runPilotTurn(
+    failFastRun.turn,
+    { requestId: 'req-ff-1', text: 'Make a cozy game', failFastOnApproval: true },
+    failFastRun.deps,
+  );
+  assert.match(
+    failFastRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 4) Non-card client resolved via resolveTurnContextClarification ('no_card') still emits no_card (not forbid).
+  const noCardTrack = resolveSuperAgentTurnTrack({
+    requestedSupportsChoiceCard: false,
+    isFollowUpTurn: false,
+    hasExternalHandoff: false,
+    isTemplateOrRemix: false,
+    hasAttachments: false,
+    hasExistingArtifacts: false,
+    isCoding: false,
+    resolvedIntent: 'chat',
+    promptText: 'something about cats',
+  });
+  const noCardRun = setup({ session: { game: undefined } });
+  noCardRun.turn.chat.interactionTrack = noCardTrack.interactionTrack;
+  noCardRun.turn.chat.messages.push({
+    id: 'u-nocard-1',
+    role: 'user',
+    text: 'something about cats',
+    createdAt: 1,
+    interactionTrack: noCardTrack.interactionTrack,
+    supportsChoiceCard: noCardTrack.supportsChoiceCard,
+    clarification: resolveTurnContextClarification(noCardTrack),
+  });
+  (noCardRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-nocard-1';
+  assert.equal(
+    resolveCloudTurnClarification(noCardRun.turn, {
+      hasActiveOrReferencedProjects: false,
+      hasAttachments: false,
+      hasPublishSelection: false,
+      supportsChoiceCard: false,
+    }),
+    'no_card',
+  );
+  await runPilotTurn(noCardRun.turn, { requestId: 'req-nocard-1', text: 'something about cats' }, noCardRun.deps);
+  assert.match(
+    noCardRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>no_card<\/clarification><\/opendesign_turn_context>/,
   );
 });
 

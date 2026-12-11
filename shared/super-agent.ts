@@ -6,6 +6,7 @@ import { designScenarios, findDesignScenario, isDesignScenario, type DesignScena
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
+import type { TurnContextClarification } from './agent-turn-context.ts';
 import {
   DEFAULT_CHOICE_CARD_ACTION_LABEL,
   DEFAULT_CONCEPT_ART_LABEL,
@@ -15,7 +16,6 @@ import {
   findChoiceCardOriginTurn,
   hasReferenceUrl,
   hasStreamingChoiceCardFence,
-  isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
@@ -62,7 +62,6 @@ export {
   findChoiceCardOriginTurn,
   hasReferenceUrl,
   hasStreamingChoiceCardFence,
-  isClearClassicGenrePrompt,
   isSuperAgentInteractionTrack,
   resolveChoiceCardDefaultSelections,
   resolveSuperAgentTurnTrack,
@@ -711,6 +710,8 @@ export type SuperAgentMessage = {
   interactionTrack?: SuperAgentInteractionTrack;
   /** User turns only: whether this client/turn supports rendering an interactive Choice Card. */
   supportsChoiceCard?: boolean;
+  /** User turns only: optional L4 clarification guard derived from the resolved interaction track. */
+  clarification?: TurnContextClarification;
   /** Assistant turns only: optional structured Choice Card for Turn 1 creative alignment. */
   choiceCard?: SuperAgentChoiceCard;
   /** Ephemeral live-snapshot flag: true while an assistant message is actively streaming a Choice Card fence. */
@@ -1123,13 +1124,10 @@ export function superAgentChatPresentation(chat: SuperAgentChat): Pick<SuperAgen
     intent = 'video';
   } else if (chat.projectKind === 'design' && (!intent || intent === 'chat' || intent === 'image' || intent === 'audio')) {
     intent = 'design';
-  } else if (!intent || intent === 'audio' || intent === 'image') {
-    if (prompt) {
-      const promptIntent = detectIntentFromPrompt(prompt.text, prompt.attachments);
-      if (PRIMARY_PROJECT_INTENTS.has(promptIntent) || promptIntent === 'video') {
-        intent = promptIntent;
-      }
-    }
+  } else if (!intent) {
+    const explicitScenarioIntent = mode?.designScenario ? designScenarioToSuperAgentIntent(mode.designScenario) : undefined;
+    const explicitModeIntent = prompt?.mode ? modeToSuperAgentIntent(prompt.mode) : undefined;
+    intent = explicitScenarioIntent ?? explicitModeIntent ?? 'chat';
   } else if (
     (PRIMARY_PROJECT_INTENTS.has(intent) || intent === 'video')
     && !isSuperAgentProjectIntentGrounded(chat, intent)
@@ -2640,14 +2638,13 @@ export function isSuperAgentProjectIntentGrounded(
     if (isCompatiblePromptIntent(intent, promptIntent)) return true;
   }
 
-  // If no standalone deliverable artifact exists yet and the user wrote a non-greeting ambiguous brief
-  // (e.g. "Race gliders through a canyon" started in Game Studio), retain the entry prior.
+  // Before any standalone deliverable artifact lands, retain an explicit studio prior for
+  // non-greeting prompts so reloads do not erase the user's selected Studio mode.
   const hasNonWebArtifact = artifacts.some(a => a.kind !== 'web');
   if (!hasNonWebArtifact) {
     const firstUser = userMessages[0];
-    const firstIntent = detectIntentFromPrompt(firstUser.text, firstUser.attachments);
     const hasAttachments = Boolean(firstUser.attachments?.length);
-    if (firstIntent === 'chat' && (hasAttachments || !isGreetingOrSmallTalkPrompt(firstUser.text))) {
+    if (hasAttachments || !isGreetingOrSmallTalkPrompt(firstUser.text)) {
       return true;
     }
   }
@@ -2656,10 +2653,10 @@ export function isSuperAgentProjectIntentGrounded(
 }
 
 /**
- * Resolves the conversation intent when starting a user turn.
- * - Established bound-project conversations keep their project intent unless explicitly switched.
- * - For project-less conversations, explicit text/attachment intent and pure greetings take
- *   precedence over creative studio entry priors, while ambiguous creative briefs inherit the prior.
+ * Resolves the conversation intent when starting a user turn from explicit signals only
+ * (bound project, explicit studio/composer mode, or explicit conversation intent).
+ * Never infers intent from prompt keyword regexes so neutral `super-agent` turns stay
+ * neutral and let the Agent route autonomously.
  */
 export function resolveTurnChatIntent(input: {
   currentIntent?: SuperAgentIntent;
@@ -2678,7 +2675,6 @@ export function resolveTurnChatIntent(input: {
     || input.projectKind === 'design',
   );
   const modeIntent = modeToSuperAgentIntent(input.mode);
-  const promptIntent = detectIntentFromPrompt(input.text, input.attachments);
   const hasAttachments = Boolean(input.attachments?.length);
   const pureGreeting = !hasAttachments && isGreetingOrSmallTalkPrompt(input.text);
 
@@ -2689,7 +2685,7 @@ export function resolveTurnChatIntent(input: {
     if (input.currentIntent && input.currentIntent !== 'chat') {
       return input.currentIntent;
     }
-    return modeIntent ?? (pureGreeting ? 'chat' : promptIntent);
+    return modeIntent ?? 'chat';
   }
 
   if (modeIntent) {
@@ -2700,9 +2696,6 @@ export function resolveTurnChatIntent(input: {
     if (pureGreeting) {
       return 'chat';
     }
-    if (promptIntent !== 'chat') {
-      return promptIntent;
-    }
     const hasSpecificDesignIntent =
       input.currentIntent === 'slides' || input.currentIntent === 'document' || input.currentIntent === 'poster' || input.currentIntent === 'website';
     if (modeIntent === 'design' && hasSpecificDesignIntent) {
@@ -2711,31 +2704,17 @@ export function resolveTurnChatIntent(input: {
     return modeIntent;
   }
 
-  // No mode passed on this turn.
+  // No mode passed on this turn: keep neutral conversations neutral instead of guessing via regex.
   if (!input.currentIntent || input.currentIntent === 'chat') {
-    return pureGreeting ? 'chat' : promptIntent;
-  }
-  // Standalone media intents (image/audio) yield to explicit creative/project text on follow-up turns.
-  if (input.currentIntent === 'image' || input.currentIntent === 'audio') {
-    if (promptIntent !== 'chat') {
-      return promptIntent;
-    }
-    return input.currentIntent;
-  }
-  // If a project-less chat already has a grounded intent from an earlier explicit prompt (e.g. an
-  // in-progress game chat asking for supporting BGM on turn 2), keep that intent intact.
-  const priorGrounded = isSuperAgentProjectIntentGrounded(
-    { artifacts: [], messages: input.messages ?? [], projectKind: input.projectKind, workingDir: input.workingDir },
-    input.currentIntent,
-  );
-  if (priorGrounded) {
-    return input.currentIntent;
-  }
-  if (pureGreeting) {
     return 'chat';
   }
-  if (promptIntent !== 'chat') {
-    return promptIntent;
+  if (
+    pureGreeting
+    && input.currentIntent !== 'coding'
+    && input.currentIntent !== 'research'
+    && input.currentIntent !== 'visualization'
+  ) {
+    return 'chat';
   }
   return input.currentIntent;
 }
@@ -2959,7 +2938,12 @@ export function inferSuperAgentIntent(
     if (!firstUser.attachments?.length && isGreetingOrSmallTalkPrompt(firstUser.text)) {
       return 'chat';
     }
-    return detectIntentFromPrompt(firstUser.text, firstUser.attachments);
+    const modeTag = firstUser.contextTags?.find(tag => tag.kind === 'mode');
+    const explicitScenarioIntent = designScenarioToSuperAgentIntent(modeTag?.designScenario);
+    if (explicitScenarioIntent) return explicitScenarioIntent;
+    const explicitModeIntent = modeToSuperAgentIntent(firstUser.mode);
+    if (explicitModeIntent) return explicitModeIntent;
+    return 'chat';
   }
   return normalizedChatIntent ?? 'chat';
 }
