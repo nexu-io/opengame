@@ -585,7 +585,7 @@ export async function followPilotTurn(input: {
           return;
         }
         sseOutcome = 'error';
-        input.log('Pilot event stream ended early; subscribing again', { sessionId, after: cursor, error: (error as Error)?.message });
+        input.log('Pilot event stream ended early; subscribing again', { sessionId, after: cursor, error });
       } finally {
         endSseStream(sseOutcome);
       }
@@ -627,7 +627,7 @@ export async function followPilotTurn(input: {
         after = result.next;
       }
     } catch (error) {
-      if (!signal.aborted) input.log('Could not read the rest of the Pilot turn', { sessionId, error: (error as Error)?.message });
+      if (!signal.aborted) input.log('Could not read the rest of the Pilot turn', { sessionId, error });
     }
   }
   return { final, cursor };
@@ -692,7 +692,7 @@ function turnGuards(chat: SuperAgentChat, deps: Pick<PilotTurnDeps, 'signal' | '
         await deps.turnToken?.issuer.revoke(requestId);
       } catch (error) {
         // The turn check still rejects the tokens; the grant also expires on its own.
-        deps.log?.('Could not revoke the Pilot turn tokens', { chatId: chat.id, requestId, error: (error as Error)?.message });
+        deps.log?.('Could not revoke the Pilot turn tokens', { chatId: chat.id, requestId, error });
       }
     },
   };
@@ -752,6 +752,7 @@ async function followToEnd(input: {
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
       await clearActiveInput(record.requestId);
+      if (!record.stopRequested) log('Pilot no longer has the input', { chatId: chat.id, requestId: record.requestId, sessionId: record.sessionId });
       return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost };
     }
     // The stream has drained. Keep its last applied cursor and reply count with the recoverable input.
@@ -769,10 +770,10 @@ async function followToEnd(input: {
         AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]));
       checkStopped();
       if (cancel === 'gone') await clearActiveInput(record.requestId);
-      log('Pilot input did not leave the queue before the deadline', { chatId: chat.id, requestId: record.requestId, cancel });
+      log('Pilot input did not leave the queue before the deadline', { chatId: chat.id, requestId: record.requestId, sessionId: record.sessionId, cancel });
       return { state: 'failed', error: PILOT_MESSAGES.queueTimeout };
     }
-    log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
+    log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, sessionId: record.sessionId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
   await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
@@ -781,7 +782,7 @@ async function followToEnd(input: {
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
   }
   if (final.state === 'cancelled' && record.stopRequested) return { state: 'cancelled' };
-  log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, state: final.state, reason: final.reason });
+  log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, sessionId: record.sessionId, state: final.state, reason: final.reason });
   return {
     state: 'failed',
     error: final.state === 'cancelled' ? PILOT_MESSAGES.turnCancelled : pilotFailureMessage(final.reason, final.error?.retryable),
@@ -1267,14 +1268,14 @@ export async function runPilotTurn(
         }
         if (policy) return await replaceAndRetry(client, record, policy);
         // Pilot may hold the input: the turn keeps running and is picked up to reconcile it (OPEND-6671).
-        log('Could not tell whether Pilot holds the input; the turn will be picked up', { chatId: chat.id, requestId });
+        log('Could not tell whether Pilot holds the input; the turn will be picked up', { chatId: chat.id, requestId, sessionId: record.sessionId });
         return { state: 'unreachable' };
       }
       case 'conflict':
-        log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
+        log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, sessionId: record.sessionId, code: errorCode(result.error) });
         return fail(PILOT_MESSAGES.rejected, false);
       case 'rejected':
-        log('Pilot rejected the input', { chatId: chat.id, requestId, code: errorCode(result.error) });
+        log('Pilot rejected the input', { chatId: chat.id, requestId, sessionId: record.sessionId, code: errorCode(result.error) });
         return fail(rejectionMessage(result.error), true);
       default:
         break;

@@ -333,6 +333,8 @@ import {
   recordHttpRequest,
   renderPrometheusMetrics,
 } from '../observability/metrics.ts';
+import { createDiagnosticEventsHandler, diagnosticEventsBodyLimit } from '../observability/diagnostics.ts';
+import { bindSuperAgentObservability } from '../observability/super-agent.ts';
 import {
   workspaceCatalogChannel,
   HotTextCache,
@@ -5458,9 +5460,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.post('/motion-api/diagnostics', authMiddleware, (c) => {
     return c.json({ ok: true, mode: 'cloud-container', version: VERSION });
   });
-  app.post('/motion-api/diagnostics/events', authMiddleware, (c) => {
-    return c.json({ ok: true }, 202);
-  });
+  // Browser diagnostics and background Super Agent turn failures reach the API log, Lens and Prometheus (OPEND-6849).
+  // Conversations run in the cloud bridge after their request has answered, so they report through this binding.
+  bindSuperAgentObservability({ lens, logger });
+  app.post('/motion-api/diagnostics/events', authMiddleware, diagnosticEventsBodyLimit, createDiagnosticEventsHandler({
+    logger,
+    limiter: requestRateLimiter,
+    identity: (c) => {
+      const auth = getAuthContext(c as Context<AuthEnv>);
+      return { userId: auth.userId, workspaceId: auth.workspaceId };
+    },
+  }));
 
   // POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher.
   app.post('/motion-api/phase1/call', authWithWelcome, createPhase1CallHandler({

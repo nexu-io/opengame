@@ -6,6 +6,7 @@ import {
 } from '@powerformer/lens/node';
 import type { AppConfig } from './config.ts';
 import type { Logger } from './logger.ts';
+import { redactSensitiveId } from '../observability/safe-fields.ts';
 
 export type CloudLensServiceRole = 'api' | 'worker-media' | 'worker-render';
 
@@ -117,8 +118,9 @@ export function lensLogContextProvider(lens: NodeLensClient): () => Record<strin
     const fields: Record<string, unknown> = {};
     if (snap.traceId) fields.trace_id = snap.traceId;
     if (snap.spanId) fields.span_id = snap.spanId;
-    if (snap.requestId) fields.request_id = snap.requestId;
-    if (snap.sessionId) fields.session_id = snap.sessionId;
+    // These come from request headers: one that is not a plain ID is logged only as a hash (OPEND-6849).
+    if (snap.requestId) fields.request_id = redactSensitiveId(snap.requestId);
+    if (snap.sessionId) fields.session_id = redactSensitiveId(snap.sessionId);
     return fields;
   };
 }

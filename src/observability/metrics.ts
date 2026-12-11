@@ -50,6 +50,51 @@ const KNOWN_MCP_TOOL_NAMES = new Set<string>([
   'opendesign_publish',
 ]);
 
+/** Studios a Super Agent turn is counted under; the same values as the tracking `studio` field. */
+export const SUPER_AGENT_TURN_STUDIOS = ['game', 'motion', 'design', 'super_agent', 'none'] as const;
+/** How a Super Agent turn ended, as the person sees it (OPEND-6849). */
+export const SUPER_AGENT_TURN_OUTCOMES = ['completed', 'failed', 'timeout', 'cancelled', 'lost'] as const;
+/**
+ * Why a turn did not complete. `none` for completed and cancelled turns; the lower-case Super Agent error code for a
+ * failed turn; `turn_limit`, `queue_timeout` or `timeout` for a timed-out turn; `turn_lost` or `interrupted` for a
+ * lost turn. Anything else is `other`. A turn whose end could not be stored is not counted here: the store still
+ * holds it as running, and it is counted when the next request picks it up and ends it.
+ */
+export const SUPER_AGENT_TURN_REASONS = [
+  'none',
+  'turn_limit',
+  'queue_timeout',
+  'timeout',
+  'turn_lost',
+  'interrupted',
+  'aborted',
+  'auth_error',
+  'rate_limited',
+  'runtime_unavailable',
+  'spawn_failed',
+  'process_exited',
+  'network_error',
+  'model_error',
+  'protocol_error',
+  'turn_failed',
+  'other',
+] as const;
+/** Why a conversation save failed after its retries: another writer changed it, or the store kept failing. */
+export const SUPER_AGENT_SAVE_FAILURE_KINDS = ['conflict', 'store'] as const;
+/** Browser diagnostic kinds that mean a page or app crash (OPEND-6849). */
+export const BROWSER_CRASH_KINDS = [
+  'react_crash',
+  'route_error',
+  'settings_error',
+  'unhandled_error',
+  'unhandled_rejection',
+] as const;
+
+const KNOWN_SUPER_AGENT_TURN_STUDIOS = new Set<string>(SUPER_AGENT_TURN_STUDIOS);
+const KNOWN_SUPER_AGENT_TURN_OUTCOMES = new Set<string>(SUPER_AGENT_TURN_OUTCOMES);
+const KNOWN_SUPER_AGENT_TURN_REASONS = new Set<string>(SUPER_AGENT_TURN_REASONS);
+const KNOWN_BROWSER_CRASH_KINDS = new Set<string>(BROWSER_CRASH_KINDS);
+
 const KNOWN_DEPENDENCY_NAMES = new Set<string>(['pg', 'redis', 's3']);
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
@@ -108,6 +153,10 @@ export type PilotGrantTokenOp = 'issue' | 'refresh';
 export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';
 export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
+export type SuperAgentTurnStudio = (typeof SUPER_AGENT_TURN_STUDIOS)[number];
+export type SuperAgentTurnOutcome = (typeof SUPER_AGENT_TURN_OUTCOMES)[number];
+export type SuperAgentTurnReason = (typeof SUPER_AGENT_TURN_REASONS)[number];
+export type BrowserCrashKind = (typeof BROWSER_CRASH_KINDS)[number];
 
 export function normalizeHttpMethodLabel(method: string): string {
   const upper = method.trim().toUpperCase();
@@ -166,6 +215,24 @@ function normalizePilotRequestOp(op: string): string {
 
 function normalizePilotGrantOp(op: string): string {
   return PILOT_GRANT_OPS.has(op) ? op : 'other';
+}
+
+export function normalizeSuperAgentTurnStudio(studio: string | null | undefined): SuperAgentTurnStudio {
+  return typeof studio === 'string' && KNOWN_SUPER_AGENT_TURN_STUDIOS.has(studio) ? studio as SuperAgentTurnStudio : 'none';
+}
+
+export function normalizeSuperAgentTurnOutcome(outcome: string): SuperAgentTurnOutcome {
+  return KNOWN_SUPER_AGENT_TURN_OUTCOMES.has(outcome) ? outcome as SuperAgentTurnOutcome : 'failed';
+}
+
+export function normalizeSuperAgentTurnReason(reason: string | null | undefined): SuperAgentTurnReason {
+  const candidate = typeof reason === 'string' ? reason.trim().toLowerCase() : '';
+  return KNOWN_SUPER_AGENT_TURN_REASONS.has(candidate) ? candidate as SuperAgentTurnReason : 'other';
+}
+
+/** A browser crash kind, or null for every other diagnostic kind. */
+export function browserCrashKind(kind: string): BrowserCrashKind | null {
+  return KNOWN_BROWSER_CRASH_KINDS.has(kind) ? kind as BrowserCrashKind : null;
 }
 
 function normalizeDependencyName(dep: string): string {
@@ -241,6 +308,35 @@ export const mcpToolCallDurationSeconds = new Histogram({
   help: 'Duration of MCP tool callback invocations in seconds.',
   labelNames: ['tool', 'outcome'] as const,
   buckets: [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60],
+  registers: [metricsRegistry],
+});
+
+export const superAgentTurnsTotal = new Counter({
+  name: 'opengame_super_agent_turns_total',
+  help: 'Total Super Agent turns ended by studio, outcome and reason.',
+  labelNames: ['studio', 'outcome', 'reason'] as const,
+  registers: [metricsRegistry],
+});
+
+export const superAgentTurnDurationSeconds = new Histogram({
+  name: 'opengame_super_agent_turn_duration_seconds',
+  help: 'Duration in seconds of ended Super Agent turns by studio and outcome.',
+  labelNames: ['studio', 'outcome'] as const,
+  buckets: [1, 5, 10, 30, 60, 120, 300, 600, 900, 1800, 3600],
+  registers: [metricsRegistry],
+});
+
+export const superAgentConversationSaveFailuresTotal = new Counter({
+  name: 'opengame_super_agent_conversation_save_failures_total',
+  help: 'Total Super Agent conversation saves that failed after their retries while a turn ran or ended, by studio and kind.',
+  labelNames: ['studio', 'kind'] as const,
+  registers: [metricsRegistry],
+});
+
+export const browserCrashEventsTotal = new Counter({
+  name: 'opengame_browser_crash_events_total',
+  help: 'Total browser crash diagnostics received by kind.',
+  labelNames: ['kind'] as const,
   registers: [metricsRegistry],
 });
 
@@ -407,6 +503,35 @@ export function recordMcpToolCall(params: {
   };
   mcpToolCallsTotal.inc(labels);
   mcpToolCallDurationSeconds.observe(labels, Math.max(0, params.durationSeconds));
+}
+
+/** Counts one ended Super Agent turn. Every label is reduced to its fixed set; no ID is ever a label. */
+export function recordSuperAgentTurn(params: {
+  studio: string | null | undefined;
+  outcome: SuperAgentTurnOutcome | string;
+  reason: SuperAgentTurnReason | string | null | undefined;
+  durationSeconds: number;
+}): void {
+  const studio = normalizeSuperAgentTurnStudio(params.studio);
+  const outcome = normalizeSuperAgentTurnOutcome(params.outcome);
+  superAgentTurnsTotal.inc({ studio, outcome, reason: normalizeSuperAgentTurnReason(params.reason) });
+  const seconds = Number.isFinite(params.durationSeconds) ? Math.max(0, params.durationSeconds) : 0;
+  superAgentTurnDurationSeconds.observe({ studio, outcome }, seconds);
+}
+
+/** Counts one conversation save that failed after its retries. */
+export function recordSuperAgentConversationSaveFailure(params: {
+  studio: string | null | undefined;
+  conflict: boolean;
+}): void {
+  superAgentConversationSaveFailuresTotal.inc({
+    studio: normalizeSuperAgentTurnStudio(params.studio),
+    kind: params.conflict ? 'conflict' : 'store',
+  });
+}
+
+export function recordBrowserCrashEvent(kind: BrowserCrashKind): void {
+  browserCrashEventsTotal.inc({ kind });
 }
 
 export function recordBullMqJobCompleted(queue: QueueName | string): void {

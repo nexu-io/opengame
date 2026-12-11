@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
+import { inspect } from 'node:util';
 import path from 'node:path';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { ModelSelection, SessionSettings, SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
@@ -61,6 +62,17 @@ import type { SuperAgentChat, SuperAgentPilotInput, SuperAgentResourceAttachment
 import { applyChatPatch, type SuperAgentChatPatch } from '../shared/super-agent-stream.ts';
 import { fixture } from './fixtures.ts';
 import { sharedConversations } from './shared-conversations.ts';
+import { createLogger } from '../src/infra/logger.ts';
+import { createCloudNodeLens, lensLogContextProvider } from '../src/infra/node-lens.ts';
+import {
+  SUPER_AGENT_TURN_OUTCOMES,
+  SUPER_AGENT_TURN_REASONS,
+  SUPER_AGENT_TURN_STUDIOS,
+  metricsRegistry,
+  resetMetricsForTests,
+} from '../src/observability/metrics.ts';
+import { bindSuperAgentObservability } from '../src/observability/super-agent.ts';
+import { redactedId } from '../src/observability/safe-fields.ts';
 
 const sdkError = (code: string) => Object.assign(new Error(code), { code });
 const usage = { input: 1, output: 1, total: 2, cost: 0 };
@@ -4013,4 +4025,562 @@ test('OPEND-6402: queued cloud messages follow the latest switched model across 
     assert.equal(afterQ3.remote?.session?.modelId, 'model-b');
     assert.equal(afterQ3.queuedMessages?.length ?? 0, 0);
   });
+}));
+
+// ---------------------------------------------------------------------------
+// Turn metrics and background failure reports (OPEND-6849)
+// ---------------------------------------------------------------------------
+
+type ObservedTest = { mock: { method: (...args: any[]) => any }; after: (fn: () => unknown) => void };
+
+/**
+ * The api app's Lens and logger, real, with every captured error and log line kept. With `otlpEndpoint`, Lens exports
+ * its spans there as it does in the cloud.
+ */
+function observedApi(t: ObservedTest, options: { otlpEndpoint?: string } = {}) {
+  const lens = createCloudNodeLens({
+    role: 'api',
+    config: { NODE_ENV: 'test', SENTRY_ENVIRONMENT: undefined, SENTRY_RELEASE: undefined, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: options.otlpEndpoint, OTEL_TRACES_SAMPLE_RATE: 1 },
+    version: 'test',
+    ...(options.otlpEndpoint ? { otlpOverrides: { flushIntervalMs: 0 } } : {}),
+  });
+  if (options.otlpEndpoint) t.after(() => lens.shutdown(1000));
+  const captureError = t.mock.method(lens, 'captureError');
+  const lines: Array<Record<string, any>> = [];
+  const logger = createLogger({ contextProvider: lensLogContextProvider(lens), sink: (_level, line) => { lines.push(JSON.parse(line)); } });
+  const unbind = bindSuperAgentObservability({ lens, logger });
+  return { lens, captureError, lines, unbind, failures: () => lines.filter(line => line.event === 'super_agent_turn_failed') };
+}
+
+/** A local OTLP/HTTP trace collector keeping every batch Lens exports. */
+async function otlpCollector(t: ObservedTest) {
+  const batches: unknown[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      if (req.method === 'POST') batches.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/traces`, batches };
+}
+
+/** Every console line the service writes during the test, as its arguments and as printed. */
+function consoleLines(t: ObservedTest) {
+  const calls: Array<{ args: unknown[]; text: string }> = [];
+  for (const level of ['warn', 'error', 'info', 'log'] as const) {
+    t.mock.method(console, level, (...args: unknown[]) => {
+      calls.push({ args, text: args.map(arg => typeof arg === 'string' ? arg : inspect(arg, { depth: 8, breakLength: Infinity })).join(' ') });
+    });
+  }
+  return {
+    calls,
+    text: () => calls.map(call => call.text).join('\n'),
+    find: (message: string) => calls.filter(call => typeof call.args[0] === 'string' && call.args[0].includes(message)),
+  };
+}
+
+const turnMetrics = async () => {
+  const families = await metricsRegistry.getMetricsAsJSON();
+  const counts = families.find(family => family.name === 'opengame_super_agent_turns_total')?.values ?? [];
+  const durations = (families.find(family => family.name === 'opengame_super_agent_turn_duration_seconds')?.values ?? [])
+    .filter(entry => (entry as { metricName?: string }).metricName === 'opengame_super_agent_turn_duration_seconds_count');
+  const saveFailures = families.find(family => family.name === 'opengame_super_agent_conversation_save_failures_total')?.values ?? [];
+  return { counts, durations, saveFailures };
+};
+
+const PRIVATE_PROMPT = 'PRIVATE-PROMPT-6849 hide the treasure under level 3';
+
+test('turn metrics: completed, failed, timed-out and cancelled cloud turns are counted once each with fixed labels; only failures are captured (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const pilot = new FakePilot();
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      const run = async (requestId: string, end: (id: string) => Promise<SuperAgentChat>) => {
+        await service().start(chat.id, { requestId, text: PRIVATE_PROMPT }, runtime);
+        const id = pilotInputRequestId(chat.id, requestId);
+        await until(() => pilot.inputs.has(id), `Pilot holds ${requestId}`);
+        return end(id);
+      };
+
+      const completed = await run('req-ok', async id => {
+        pilot.emit(reply('1', 'Done.'));
+        pilot.finish(id, 'completed');
+        return service().waitForChat(chat.id);
+      });
+      assert.equal(completed.state, 'idle');
+      assert.equal(observed.captureError.mock.callCount(), 0, 'a completed turn is not captured');
+
+      const failed = await run('req-fail', async id => {
+        pilot.finish(id, 'failed', 'rate_limited');
+        return service().waitForChat(chat.id);
+      });
+      assert.equal(failed.state, 'failed');
+      assert.equal(failed.error, PILOT_MESSAGES.rateLimited, 'the failure the person sees is unchanged');
+
+      const cancelled = await run('req-stop', async () => service().stop(chat.id));
+      assert.equal(cancelled.state, 'cancelled');
+      assert.equal(cancelled.error, undefined);
+
+      setPilotTurnLimitMs(150);
+      let timedOut: SuperAgentChat;
+      try {
+        timedOut = await run('req-slow', async () => service().waitForChat(chat.id));
+      } finally {
+        setPilotTurnLimitMs(undefined);
+      }
+      assert.equal(timedOut.errorCode, 'TIMEOUT');
+      assert.equal(timedOut.turnLimitReached, true);
+
+      const { counts, durations } = await turnMetrics();
+      const byOutcome = Object.fromEntries(counts.map(entry => [String(entry.labels.outcome), { reason: entry.labels.reason, value: entry.value }]));
+      assert.deepEqual(byOutcome, {
+        completed: { reason: 'none', value: 1 },
+        failed: { reason: 'rate_limited', value: 1 },
+        cancelled: { reason: 'none', value: 1 },
+        timeout: { reason: 'turn_limit', value: 1 },
+      });
+      assert.deepEqual(Object.fromEntries(durations.map(entry => [String(entry.labels.outcome), entry.value])), {
+        completed: 1, failed: 1, cancelled: 1, timeout: 1,
+      });
+      for (const { labels } of [...counts, ...durations]) {
+        assert.ok((SUPER_AGENT_TURN_STUDIOS as readonly string[]).includes(String(labels.studio)), `studio ${labels.studio}`);
+        assert.ok((SUPER_AGENT_TURN_OUTCOMES as readonly string[]).includes(String(labels.outcome)), `outcome ${labels.outcome}`);
+        if (labels.reason !== undefined) assert.ok((SUPER_AGENT_TURN_REASONS as readonly string[]).includes(String(labels.reason)), `reason ${labels.reason}`);
+        assert.ok(!Object.values(labels).some(value => String(value).includes(chat.id)), 'no conversation ID is a label');
+      }
+
+      // The failed and timed-out turns are captured, each with the conversation, turn, Pilot input and session.
+      assert.equal(observed.captureError.mock.callCount(), 2);
+      const captured = observed.captureError.mock.calls.map((call: { arguments: [Error, Record<string, any>] }) => call.arguments);
+      assert.deepEqual(captured.map(([, context]: [Error, Record<string, any>]) => context.tags.outcome), ['failed', 'timeout']);
+      for (const [[error, context], requestId] of captured.map((entry: unknown, index: number) => [entry, ['req-fail', 'req-slow'][index]] as const)) {
+        assert.equal(context.feature, 'super_agent');
+        assert.equal(context.extra.chatId, chat.id);
+        assert.equal(context.extra.pilotInputId, pilotInputRequestId(chat.id, requestId));
+        assert.equal(context.extra.pilotSessionId, 's-1');
+        assert.ok(context.extra.turnId, 'the turn ID is reported');
+        assert.ok(!error.message.includes('PRIVATE-PROMPT'));
+      }
+      const failures = observed.failures();
+      assert.equal(failures.length, 2);
+      assert.deepEqual(failures.map(line => [line.outcome, line.reason, line.pilotSessionId, line.chatId]), [
+        ['failed', 'rate_limited', 's-1', chat.id],
+        ['timeout', 'turn_limit', 's-1', chat.id],
+      ]);
+      const everything = JSON.stringify(observed.lines);
+      assert.ok(!everything.includes('PRIVATE-PROMPT'), 'the person\'s message is not logged');
+      assert.ok(!everything.includes('amr-grant-'), 'the grant token is not logged');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a background turn failure is captured in the trace of the request that started the turn (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const pilot = new FakePilot();
+  const traceId = '0af7651916cd43dd8448eb211c80319c';
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      // The turn request answers at once; Pilot fails the input after the request has gone.
+      await observed.lens.withContext({ traceId, requestId: 'req_turn_6849' }, () =>
+        service().start(chat.id, { requestId: 'req-1', text: PRIVATE_PROMPT }, runtime));
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      pilot.finish(id, 'failed', 'upstream_unavailable');
+      assert.equal((await service().waitForChat(chat.id)).state, 'failed');
+
+      assert.equal(observed.captureError.mock.callCount(), 1);
+      const [line] = observed.failures();
+      assert.equal(line.trace_id, traceId, 'the failure is logged in the turn request\'s trace');
+      assert.equal(line.request_id, 'req_turn_6849');
+      assert.notEqual(line.span_id, undefined);
+      assert.deepEqual(
+        { chatId: line.chatId, pilotInputId: line.pilotInputId, pilotSessionId: line.pilotSessionId, outcome: line.outcome, reason: line.reason },
+        { chatId: chat.id, pilotInputId: id, pilotSessionId: 's-1', outcome: 'failed', reason: 'runtime_unavailable' },
+      );
+      assert.equal(line.errorMessage, 'Super Agent turn failed: runtime_unavailable', 'the report names the cause, not the text');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a turn whose end could not be saved is captured as a save failure, and counted once when the next request picks it up (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const pilot = new FakePilot();
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      let storeDown = false;
+      chats.save = (...args) => storeDown ? Promise.reject(new Error('connection terminated')) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: PRIVATE_PROMPT }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'The runner is ready.'));
+      pilot.finish(id, 'completed');
+      const ended = await service().waitForChat(chat.id);
+      storeDown = false;
+      assert.equal(ended.state, 'running', 'the stored conversation still says the turn is running, as before');
+
+      const saveFailures = observed.lines.filter(line => line.event === 'super_agent_turn_save_failed');
+      assert.ok(saveFailures.length >= 1, 'the failed save is logged');
+      for (const line of saveFailures) {
+        assert.equal(line.chatId, chat.id);
+        assert.equal(line.pilotSessionId, 's-1');
+        assert.equal(line.errorMessage, 'Super Agent conversation save failed: save_failed');
+      }
+      assert.equal(observed.failures().length, 0, 'the turn end is not reported a second time');
+      assert.equal(observed.captureError.mock.callCount(), saveFailures.length);
+      const before = await turnMetrics();
+      assert.deepEqual(before.counts, [], 'the store still holds the turn as running, so it is not counted yet');
+      assert.deepEqual(before.saveFailures.map(entry => [entry.labels.kind, entry.value]), [['store', saveFailures.length]]);
+
+      // The next request (a new message, or a model switch) picks the turn up; Pilot's answer ends it as it really ended.
+      await service().resumePilot(chat.id, runtime);
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      const after = await turnMetrics();
+      assert.deepEqual(after.counts.map(entry => [entry.labels.outcome, entry.labels.reason, entry.value]), [['completed', 'none', 1]],
+        'the turn is counted once, as completed');
+      assert.equal(observed.failures().length, 0);
+      assert.equal(observed.captureError.mock.callCount(), saveFailures.length, 'nothing more is captured');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+const SECRET_GRANT = `amr-grant-${'k'.repeat(43)}`;
+const SECRET_COOKIE = 'COOKIE-SECRET-6849';
+const SECRET_SIGNATURE = 'SIG6849SIGNATUREVALUE';
+/** A file that exists here, for a frame that points at code. */
+const GATEWAY_FILE = new URL('../gateway/super-agent.ts', import.meta.url).href;
+
+test('turn metrics: a failed save whose error quotes the conversation, a grant and a cookie reaches no log, console line, Lens capture or OTLP export (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const collector = await otlpCollector(t);
+  const observed = observedApi(t, { otlpEndpoint: collector.url });
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      // A store error that quotes the row it could not write, as PostgreSQL does, from code reached through a signed URL.
+      const storeError = () => {
+        const message = `new row violates check constraint: Failing row contains (${PRIVATE_PROMPT}, ${SECRET_GRANT})\nCookie: session=${SECRET_COOKIE}`;
+        const error = Object.assign(new Error(message), { code: '23514' });
+        error.stack = [
+          `Error: ${message}`,
+          `    at signedUpload (https://bucket.example.test/object?X-Amz-Signature=${SECRET_SIGNATURE}:1:2)`,
+          `    at saveChat (${GATEWAY_FILE}:10:5)`,
+        ].join('\n');
+        return error;
+      };
+      let storeDown = false;
+      chats.save = (...args) => storeDown ? Promise.reject(storeError()) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: PRIVATE_PROMPT }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'The runner is ready.'));
+      pilot.finish(id, 'completed');
+      await service().waitForChat(chat.id);
+      storeDown = false;
+      await observed.lens.flush({ timeoutMs: 2000 });
+
+      // The failure is still reported and logged, by its kind, the error's name and code, and the IDs.
+      const saveFailures = observed.lines.filter(line => line.event === 'super_agent_turn_save_failed');
+      assert.ok(saveFailures.length >= 1, 'the failed save is logged');
+      assert.deepEqual(
+        [saveFailures[0].errorMessage, saveFailures[0].causeName, saveFailures[0].causeCode, saveFailures[0].chatId, saveFailures[0].pilotSessionId],
+        ['Super Agent conversation save failed: save_failed', 'Error', '23514', chat.id, 's-1'],
+      );
+      const captures = observed.captureError.mock.calls.map((call: { arguments: [Error, Record<string, unknown>] }) => {
+        const [error, context] = call.arguments;
+        return { message: error.message, stack: error.stack, context };
+      });
+      assert.equal(captures.length, saveFailures.length);
+      assert.ok(String(captures[0].stack).includes(`    at saveChat (${GATEWAY_FILE}:10:5)`), 'frames that point at code are kept');
+      const retries = printed.find('Retrying a failed conversation save');
+      assert.ok(retries.length >= 1, 'the retries are still printed');
+      assert.deepEqual(retries[0].args[1], { chatId: chat.id, attempt: 1, conflict: false, errorName: 'Error', errorCode: '23514' });
+      assert.equal(printed.find('Failed to persist chat').length, saveFailures.length);
+      const exported = JSON.stringify(collector.batches);
+      assert.ok(exported.includes('super_agent.super_agent_turn_save_failed'), 'the failure span is exported');
+
+      const places: Array<[string, string]> = [
+        ['the API log', JSON.stringify(observed.lines)],
+        ['Lens captures', JSON.stringify(captures)],
+        ['the console', printed.text()],
+        ['the OTLP export', exported],
+      ];
+      for (const [where, text] of places) {
+        for (const secret of ['PRIVATE-PROMPT', SECRET_GRANT, SECRET_COOKIE, SECRET_SIGNATURE]) {
+          assert.ok(!text.includes(secret), `${secret.slice(0, 16)}… reaches ${where}`);
+        }
+      }
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a turn request ID that looks like a credential is logged and reported only as a hash, and a plain one as it is (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      // Pilot no longer has the input: the turn is lost.
+      const lose = async (requestId: string) => {
+        await service().start(chat.id, { requestId, text: PRIVATE_PROMPT }, runtime);
+        const id = pilotInputRequestId(chat.id, requestId);
+        await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+        pilot.inputs.delete(id);
+        (pilot as unknown as { notify(): void }).notify();
+        const ended = await service().waitForChat(chat.id);
+        assert.equal(ended.error, PILOT_MESSAGES.turnLost, 'what the person sees is unchanged');
+        return id;
+      };
+      const secretId = await lose(SECRET_GRANT);
+      const plainId = await lose('req-plain');
+
+      const lost = printed.find('Pilot no longer has the input');
+      assert.deepEqual(lost.map(call => call.args[1]), [
+        { chatId: chat.id, requestId: redactedId(secretId), sessionId: 's-1' },
+        { chatId: chat.id, requestId: plainId, sessionId: 's-1' },
+      ], 'a plain request ID still correlates; one that looks like a credential is a hash');
+      const extras = observed.captureError.mock.calls.map((call: { arguments: [Error, { extra: Record<string, unknown> }] }) => call.arguments[1].extra);
+      assert.deepEqual(extras.map(extra => extra.pilotInputId), [redactedId(secretId), plainId]);
+      assert.deepEqual(observed.failures().map(line => [line.outcome, line.reason, line.pilotInputId, line.pilotSessionId]), [
+        ['lost', 'turn_lost', redactedId(secretId), 's-1'],
+        ['lost', 'turn_lost', plainId, 's-1'],
+      ]);
+      const everything = [JSON.stringify(observed.lines), JSON.stringify(extras), printed.text()].join('\n');
+      assert.ok(!everything.includes('k'.repeat(43)), 'the credential-shaped request ID is never logged or reported as it is');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+const SCENE = 'at dawn the silver comet rises';
+
+test('turn metrics: a failed save whose own multi-line message quotes the turn leaves no line of it in Lens captures or the OTLP export (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const collector = await otlpCollector(t);
+  const observed = observedApi(t, { otlpEndpoint: collector.url });
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  // Two lines; the second is indented and starts with "at", like a stack frame.
+  const prompt = `Make a night sky level\n    ${SCENE}`;
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      let storeDown = false;
+      // A plain Error quoting the turn, with the stack Node writes for it.
+      chats.save = (...args) => storeDown ? Promise.reject(new Error(`Failing row contains (${prompt})`)) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: prompt }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'The runner is ready.'));
+      pilot.finish(id, 'completed');
+      await service().waitForChat(chat.id);
+      storeDown = false;
+      await observed.lens.flush({ timeoutMs: 2000 });
+
+      const stacks = observed.captureError.mock.calls.map((call: { arguments: [Error] }) => String(call.arguments[0].stack));
+      assert.ok(stacks.length >= 1, 'the failed save is captured');
+      assert.ok(stacks.every(stack => stack.includes('cloud-pilot-control.test.ts')), 'the frames of the code that failed are kept');
+      const exported = JSON.stringify(collector.batches);
+      const exportedStacks = exported.match(/exception\.stacktrace/g) ?? [];
+      assert.equal(exportedStacks.length, stacks.length, 'every capture is exported with its stack');
+      for (const [where, text] of [
+        ['Lens captures', stacks.join('\n')],
+        ['the OTLP export', exported],
+        ['the API log', JSON.stringify(observed.lines)],
+        ['the console', printed.text()],
+      ] as Array<[string, string]>) {
+        for (const secret of [SCENE, 'night sky level']) assert.ok(!text.includes(secret), `"${secret}" reaches ${where}`);
+      }
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a failed save whose stack was read before its message was rewritten reports where it failed from, without the old message (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const collector = await otlpCollector(t);
+  const observed = observedApi(t, { otlpEndpoint: collector.url });
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  // The turn holds a client error someone pasted, with a frame.
+  const pasted = 'My game crashes:\n    at onClick (/srv/client/PASTED_FRAME_6849.js:10:20)\n    at fireLaser (/srv/client/game.js:3:7)';
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const internals = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      internals.options.turnSaveRetryMs = 1;
+      const chats = internals.stores.chats;
+      const realSave = chats.save.bind(chats);
+      let storeDown = false;
+      // A store error quoting the turn: its stack is read (and so written with that message), then the message changes.
+      const storeError = () => {
+        const error = new Error(`Failing row contains (${pasted})`);
+        void error.stack;
+        error.message = 'store unavailable';
+        return error;
+      };
+      chats.save = (...args) => storeDown ? Promise.reject(storeError()) : realSave(...args);
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: pasted }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+      storeDown = true;
+      pilot.emit(reply('1', 'Fixed the laser.'));
+      pilot.finish(id, 'completed');
+      await service().waitForChat(chat.id);
+      storeDown = false;
+      await observed.lens.flush({ timeoutMs: 2000 });
+
+      const captures = observed.captureError.mock.calls.map((call: { arguments: [Error] }) => call.arguments[0]);
+      assert.ok(captures.length >= 1, 'the failed save is still captured');
+      for (const error of captures) {
+        assert.equal(error.message, 'Super Agent conversation save failed: save_failed');
+        assert.match(String(error.stack), /src\/observability\/super-agent\.ts:\d+:\d+\)/, 'the stack is where the failure is reported from');
+      }
+      const exported = JSON.stringify(collector.batches);
+      assert.equal((exported.match(/exception\.stacktrace/g) ?? []).length, captures.length, 'every capture is exported with its stack');
+      for (const [where, text] of [
+        ['Lens captures', captures.map(error => String(error.stack)).join('\n')],
+        ['the OTLP export', exported],
+        ['the API log', JSON.stringify(observed.lines)],
+        ['the console', printed.text()],
+      ] as Array<[string, string]>) {
+        for (const secret of ['PASTED_FRAME_6849', 'fireLaser', 'My game crashes']) assert.ok(!text.includes(secret), `"${secret}" reaches ${where}`);
+      }
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+test('turn metrics: a Pilot event stream error that quotes the turn is logged as its name and code only (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  const sentence = 'Please build a calm garden where the fox naps beside the old well';
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const events = pilot.events.bind(pilot);
+      let failed = false;
+      pilot.events = (async function* (sessionId: string, options?: { after?: string | null; signal?: AbortSignal }) {
+        if (!failed) {
+          failed = true;
+          throw new Error(`stream closed while answering: ${sentence}`);
+        }
+        yield* events(sessionId, options);
+      }) as typeof pilot.events;
+
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      await service().start(chat.id, { requestId: 'req-1', text: sentence }, runtime);
+      const id = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => printed.find('Pilot event stream ended early').length >= 1, 'the stream fails');
+      pilot.emit(reply('1', 'The garden is ready.'));
+      pilot.finish(id, 'completed');
+      const ended = await service().waitForChat(chat.id);
+      assert.equal(ended.state, 'idle', 'the turn still completes');
+
+      const endedEarly = printed.find('Pilot event stream ended early');
+      assert.deepEqual(endedEarly.map(call => call.args[1]), [{ sessionId: 's-1', errorName: 'Error' }]);
+      const everything = [printed.text(), JSON.stringify(observed.lines)].join('\n');
+      assert.ok(!everything.includes('calm garden'), 'the turn is not in any service log');
+    });
+  } finally {
+    observed.unbind();
+  }
+}));
+
+const UNKNOWN_REASON = 'lilac_lighthouse';
+
+test('turn metrics: a Pilot failure reason that is free text or unknown is logged as other, and a known reason as it is (OPEND-6849)', t => fixture(async store => {
+  resetMetricsForTests();
+  const observed = observedApi(t);
+  const printed = consoleLines(t);
+  const pilot = new FakePilot();
+  try {
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+      const fail = async (requestId: string, reason: string, text = PRIVATE_PROMPT) => {
+        await service().start(chat.id, { requestId, text }, runtime);
+        const id = pilotInputRequestId(chat.id, requestId);
+        await until(() => pilot.inputs.has(id), 'Pilot holds the input');
+        pilot.finish(id, 'failed', reason);
+        return service().waitForChat(chat.id);
+      };
+      const freeText = await fail('req-text', `could not answer ${PRIVATE_PROMPT} with ${SECRET_GRANT}`);
+      assert.equal(freeText.state, 'failed');
+      assert.equal(freeText.error, PILOT_MESSAGES.turnFailedRetry, 'what the person sees is unchanged');
+      // A word from the turn that looks like a reason code, but is not one Pilot sends.
+      const word = await fail('req-word', UNKNOWN_REASON, UNKNOWN_REASON);
+      assert.equal(word.error, PILOT_MESSAGES.turnFailedRetry, 'what the person sees is unchanged');
+      const known = await fail('req-code', 'model_not_found');
+      assert.equal(known.error, PILOT_MESSAGES.modelUnavailable);
+
+      const notCompleted = printed.find('Pilot did not complete the input');
+      assert.deepEqual(notCompleted.map(call => call.args[1]), [
+        { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-text'), sessionId: 's-1', state: 'failed', reason: 'other' },
+        { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-word'), sessionId: 's-1', state: 'failed', reason: 'other' },
+        { chatId: chat.id, requestId: pilotInputRequestId(chat.id, 'req-code'), sessionId: 's-1', state: 'failed', reason: 'model_not_found' },
+      ]);
+      const everything = [JSON.stringify(observed.lines), JSON.stringify(observed.captureError.mock.calls.map((call: { arguments: unknown[] }) => call.arguments)), printed.text()].join('\n');
+      for (const secret of ['PRIVATE-PROMPT', SECRET_GRANT, UNKNOWN_REASON]) assert.ok(!everything.includes(secret), `${secret.slice(0, 16)}… is logged`);
+    });
+  } finally {
+    observed.unbind();
+  }
 }));
