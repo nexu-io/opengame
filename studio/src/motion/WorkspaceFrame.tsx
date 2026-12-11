@@ -28,7 +28,7 @@ import { ErrorNotice } from '../components/ui/ErrorNotice';
 import { isConnectionFailure } from '../components/ui/errorNoticeMessage';
 import { preservePresentation, workspacePresentation, type ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { DesktopMenuAction } from '../../../shared/platform-host';
-import { exportDesktopDiagnosticBundle, getDesktopBridge, openExternalUrl } from '../utils/platformHost';
+import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { discord } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { trackMotion } from './tracking';
@@ -269,8 +269,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
-  // Explore home carries its own Black Friday hero and card, so the top banner stays off there (other pages keep it).
-  const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -745,9 +743,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
-  // Never stack the top campaign banner alongside an open desktop workspace rail that already renders SidebarUpgradeCard.
-  const desktopSidebarShowsUpgradeCard = desktopShell && dockWorkspaceRail && appSidebarOpen;
-  const bfBannerVisible = !hostChrome && bfBannerShown && !onExploreHome && !desktopSidebarShowsUpgradeCard;
+  const bfBannerVisible = !hostChrome && bfBannerShown;
+  const desktopApp = isDesktopApp();
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -797,7 +794,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-navigation-collapsed={navigationCollapsed}>
       <div className="om-app-shell" data-unified-nav={showHomeTopNav || undefined}>
-        {showHomeTopNav && bfBannerVisible && (
+        {bfBannerVisible && !desktopApp && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
         {showHomeTopNav && (
@@ -812,6 +809,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               }}
             />
           </Suspense>
+        )}
+        {bfBannerVisible && desktopApp && showHomeTopNav && (
+          <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (
@@ -851,7 +851,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             </Dialog.Root>
           )}
           <div className="om-app-stage">
-            {!showHomeTopNav && bfBannerVisible && (
+            {bfBannerVisible && desktopApp && !showHomeTopNav && (
               <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
             )}
             <div className="om-app-stage-body">
