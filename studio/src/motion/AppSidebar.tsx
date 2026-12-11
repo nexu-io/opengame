@@ -1166,7 +1166,7 @@ export function AppSidebar({
               variant="plain"
               type="button"
               className="om-nav-item om-app-brand"
-              aria-label={brand.editorName}
+              aria-label={`${brand.editorName} (Beta)`}
               onClick={() => navigateAndClose(() => onOpenPage('explore'))}
             >
               <BrandLogo variant="editor" compact />
@@ -1822,7 +1822,7 @@ export function AppCollapsedTopBar({
             variant="plain"
             type="button"
             className="om-nav-item om-app-brand"
-            aria-label={brand.editorName}
+            aria-label={`${brand.editorName} (Beta)`}
             onClick={() => onOpenPage('explore')}
           >
             <BrandLogo variant="editor" compact />

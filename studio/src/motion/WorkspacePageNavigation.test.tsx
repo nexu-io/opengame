@@ -495,7 +495,7 @@ it('opens settings without starting the retained project and resolves it only on
   expect(page().explore).toBe(true);
   // Home trades the left sidebar for the top bar; its wordmark carries the brand.
   await waitForMount(() => container.querySelector('.om-home-topnav-brand'), 'home top bar');
-  expect(container.querySelector('.om-home-topnav-brand')?.getAttribute('aria-label')).toBe('OpenDesign');
+  expect(container.querySelector('.om-home-topnav-brand')?.getAttribute('aria-label')).toBe('OpenDesign (Beta)');
   expect(container.querySelector('.om-home-topnav-brand .om-beta-badge')?.textContent).toBe('Beta');
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
   expect(container.querySelector('.om-app-rail, [data-project]')).toBeNull();

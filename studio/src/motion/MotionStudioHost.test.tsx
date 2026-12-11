@@ -169,6 +169,7 @@ it('keeps project switching, templates, history actions and native export in the
   expect(state.open).toHaveBeenCalledWith('projects', 'second');
   expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'studio', area: 'workspace', element: 'open_project' }));
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${translate('zh-CN', 'Open sidebar')}"]`)!.click());
+  expect(document.querySelector('.om-app-brand')?.getAttribute('aria-label')).toBe('OpenDesign (Beta)');
   expect(document.querySelector('.om-app-brand [role=img]')?.getAttribute('aria-label')).toBe('OpenDesign');
   expect(document.querySelector('.om-app-brand .motion-brand-lockup--responsive')).not.toBeNull();
   expect(document.querySelector('.om-app-brand .om-beta-badge')?.textContent).toBe('Beta');
