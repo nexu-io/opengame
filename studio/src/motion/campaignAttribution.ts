@@ -220,7 +220,10 @@ export type CampaignEntrySource =
   | 'opengame_publish_unlisted'
   | 'opengame_model_hub_bf_pill'
   | 'opengame_explore_bf_hero'
-  | 'opengame_explore_bf_grid';
+  | 'opengame_explore_bf_grid'
+  | 'opengame_happywan_hub'
+  | 'opengame_model_hub_signin'
+  | 'opengame_happywan_params';
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   openmotion_bf_banner: 'bf_banner',
@@ -239,6 +242,9 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
   opengame_model_hub_bf_pill: 'model_hub_bf_pill',
   opengame_explore_bf_hero: 'explore_bf_hero',
   opengame_explore_bf_grid: 'explore_bf_grid',
+  opengame_happywan_hub: 'happywan_hub',
+  opengame_model_hub_signin: 'model_hub_signin',
+  opengame_happywan_params: 'happywan_params',
 };
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
@@ -258,6 +264,9 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_model_hub_bf_pill: 'model_hub',
   opengame_explore_bf_hero: 'explore',
   opengame_explore_bf_grid: 'explore',
+  opengame_happywan_hub: 'model_hub',
+  opengame_model_hub_signin: 'model_hub',
+  opengame_happywan_params: 'cinema',
 };
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;

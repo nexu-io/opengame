@@ -39,6 +39,7 @@ import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import {
   reportYearEndChannelSelect,
+  reportYearEndChannelView,
   reportYearEndEasterEggExit,
   reportYearEndEasterEggRemix,
   reportYearEndEasterEggStart,
@@ -654,6 +655,8 @@ export function ExploreYearEndArcadeHero({
   }, [clearIntroTimers, clearRightHandTimers, introActivated, magi2ModalOpen, startedInstant, triggerCalmButtonPress]);
 
   const [visible, setVisible] = useState(() => !document.hidden);
+  // `visible` starts true so playback is not delayed; exposure waits until the observer has actually seen the hero in view.
+  const [inViewConfirmed, setInViewConfirmed] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
     const hero = heroRef.current;
     if (!hero || !active) return;
@@ -661,6 +664,7 @@ export function ExploreYearEndArcadeHero({
     const update = () => setVisible(inView && !document.hidden);
     const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
       inView = entries[entries.length - 1].isIntersecting;
+      setInViewConfirmed(inView);
       update();
     });
     observer?.observe(hero);
@@ -831,6 +835,18 @@ export function ExploreYearEndArcadeHero({
       entry_id: entryId,
     });
   }, [active, entryId]);
+
+  // Per-channel exposure: once the screen is revealed and actually seen (hero in view, no launch modal over it), each perk
+  // channel shown counts once per hero entry.
+  const channelViewsRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!playing || !inViewConfirmed || !wiped || easterEggActive) return;
+    const channel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
+    const key = `${entryId}|${channel.id}`;
+    if (channelViewsRef.current.has(key)) return;
+    channelViewsRef.current.add(key);
+    reportYearEndChannelView(channel.id, (ARCADE_CHANNELS[channelIdx] ? channelIdx : 0) + 1, entryId);
+  }, [playing, inViewConfirmed, wiped, easterEggActive, channelIdx, entryId]);
 
   const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, YEAR_END_PRICING);
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>, slideId?: string) => {

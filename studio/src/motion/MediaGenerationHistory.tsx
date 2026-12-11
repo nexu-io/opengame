@@ -24,6 +24,7 @@ import { AssetHoverVideo } from './AssetHoverVideo';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
+import { galleryModelFilterFields, reportGalleryClick, type GalleryFields, type GenerationContext } from './generationTracking';
 import {
   dayKey,
   formatAspectTag,
@@ -38,6 +39,7 @@ import {
 } from './generationLabels';
 
 type FeedDensity = 'compact' | 'comfortable' | 'large';
+type GalleryTrack = (element: Parameters<typeof reportGalleryClick>[1], asset?: LibraryAsset, fields?: GalleryFields) => void;
 type DateFilter = 'all' | 'today' | '7d' | '30d';
 type RatioFilter = 'all' | '1:1' | '16:9' | '9:16' | '3:4';
 
@@ -175,6 +177,7 @@ function GenerationLightbox({
   extendingAssetId,
   onOpenDetail,
   onDownload,
+  onTrack,
 }: {
   assets: LibraryAsset[];
   activeId: string;
@@ -188,6 +191,7 @@ function GenerationLightbox({
   extendingAssetId?: string | null;
   onOpenDetail: (asset: LibraryAsset) => void;
   onDownload?: () => void;
+  onTrack: GalleryTrack;
 }) {
   const { t } = useI18n();
   const [zoomed, setZoomed] = useState(false);
@@ -207,8 +211,8 @@ function GenerationLightbox({
     const onKey = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target)) return;
       if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-      else if (event.key === 'ArrowLeft' && index > 0) { event.preventDefault(); onSelectId(assets[index - 1].id); }
-      else if (event.key === 'ArrowRight' && index >= 0 && index < assets.length - 1) { event.preventDefault(); onSelectId(assets[index + 1].id); }
+      else if (event.key === 'ArrowLeft' && index > 0) { event.preventDefault(); onTrack('preview_previous', assets[index - 1]); onSelectId(assets[index - 1].id); }
+      else if (event.key === 'ArrowRight' && index >= 0 && index < assets.length - 1) { event.preventDefault(); onTrack('preview_next', assets[index + 1]); onSelectId(assets[index + 1].id); }
       else if ((event.key === 'd' || event.key === 'D') && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         downloadRef.current?.click();
@@ -216,7 +220,7 @@ function GenerationLightbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [asset, index, assets, onSelectId, onClose]);
+  }, [asset, index, assets, onSelectId, onClose, onTrack]);
 
   if (!asset || !version) return null;
   const src = assetMediaUrl(asset.id, version.id);
@@ -248,12 +252,12 @@ function GenerationLightbox({
           </div>
           <div className="om-asset-actions">
             {asset.modality === 'image' && (
-              <Button variant="plain" className="om-button" onClick={() => setZoomed(value => !value)}>
+              <Button variant="plain" className="om-button" onClick={() => { onTrack('zoom_preview', asset, { expanded: !zoomed }); setZoomed(value => !value); }}>
                 <RemixIcon name="search-line" size={15} />
                 {t(zoomed ? 'Fit to screen' : 'Zoom 100%')}
               </Button>
             )}
-            <a ref={downloadRef} className="om-button" href={src} download={version.filename || asset.name} onClick={() => onDownload?.()}>
+            <a ref={downloadRef} className="om-button" href={src} download={version.filename || asset.name} onClick={() => { onTrack('download_asset', asset); onDownload?.(); }}>
               <RemixIcon name="download-2-line" size={15} />
               {t('Download')}
             </a>
@@ -269,7 +273,7 @@ function GenerationLightbox({
 
         <div className="om-gen-lightbox-stage" data-zoomed={zoomed || undefined}>
           {index > 0 && (
-            <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="prev" aria-label={t('Previous')} onClick={() => onSelectId(assets[index - 1].id)}>
+            <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="prev" aria-label={t('Previous')} onClick={() => { onTrack('preview_previous', assets[index - 1]); onSelectId(assets[index - 1].id); }}>
               <RemixIcon name="arrow-left-line" size={18} />
             </Button>
           )}
@@ -281,11 +285,11 @@ function GenerationLightbox({
               src={src}
               alt={asset.name}
               className={`om-gen-lightbox-image${transparent ? ' motion-color-checkerboard' : ''}`}
-              onClick={() => setZoomed(value => !value)}
+              onClick={() => { onTrack('zoom_preview', asset, { expanded: !zoomed }); setZoomed(value => !value); }}
             />
           )}
           {index < assets.length - 1 && (
-            <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="next" aria-label={t('Next')} onClick={() => onSelectId(assets[index + 1].id)}>
+            <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="next" aria-label={t('Next')} onClick={() => { onTrack('preview_next', assets[index + 1]); onSelectId(assets[index + 1].id); }}>
               <RemixIcon name="arrow-right-line" size={18} />
             </Button>
           )}
@@ -299,7 +303,7 @@ function GenerationLightbox({
                 {orderedVersions.map(item => {
                   const num = asset.versions.findIndex(v => v.id === item.id) + 1;
                   return (
-                    <Button key={item.id} variant="plain" className="om-gen-action-pill" aria-pressed={item.id === version.id} onClick={() => setSelectedVersionId(item.id)}>
+                    <Button key={item.id} variant="plain" className="om-gen-action-pill" aria-pressed={item.id === version.id} onClick={() => { if (item.id !== version.id) onTrack('switch_version', asset); setSelectedVersionId(item.id); }}>
                       V{num}
                     </Button>
                   );
@@ -309,7 +313,7 @@ function GenerationLightbox({
           </div>
           <div className="om-asset-actions">
             {promptText && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { onReusePrompt(promptText); onClose(); }}>
+              <Button variant="ghost" className="om-button h-auto" onClick={() => { onTrack('reuse_prompt', asset); onReusePrompt(promptText); onClose(); }}>
                 <RemixIcon name="refresh-line" size={15} />
                 {t('Reuse prompt')}
               </Button>
@@ -318,7 +322,7 @@ function GenerationLightbox({
               <Button
                 variant="ghost"
                 className="om-button h-auto"
-                onClick={() => { onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
+                onClick={() => { onTrack('use_as_reference', asset); onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
               >
                 <RemixIcon name="image-line" size={15} />
                 {t('Use as reference')}
@@ -329,7 +333,7 @@ function GenerationLightbox({
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
-                onClick={() => { onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
+                onClick={() => { onTrack('use_first_frame', asset); onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
               >
                 <RemixIcon name="film-line" size={15} />
                 {t('Use as first frame')}
@@ -341,7 +345,7 @@ function GenerationLightbox({
                 className="om-button h-auto"
                 data-primary
                 disabled={extendingAssetId === asset.id}
-                onClick={() => { void Promise.resolve(onContinueFromLastFrame(asset, version.id)).then(() => onClose()); }}
+                onClick={() => { onTrack('continue_last_frame', asset); void Promise.resolve(onContinueFromLastFrame(asset, version.id)).then(() => onClose()); }}
               >
                 <RemixIcon
                   name={extendingAssetId === asset.id ? 'loader-4-line' : 'clapperboard-line'}
@@ -424,6 +428,7 @@ export function MediaGenerationHistory({
   onRetryJob,
   onDismissJob,
   onDownload,
+  trackingContext = {},
 }: {
   modality: 'image' | 'video';
   browser: ReturnType<typeof useAssetBrowser>;
@@ -447,6 +452,8 @@ export function MediaGenerationHistory({
   onRetryJob?: (job: GenerationJob) => Promise<void>;
   onDismissJob: (jobId: string) => void;
   onDownload?: () => void;
+  /** Studio, scene and current composer model sent with each gallery click. */
+  trackingContext?: GenerationContext;
 }) {
   const { t, locale } = useI18n();
   const { query, setQuery, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
@@ -607,6 +614,46 @@ export function MediaGenerationHistory({
   const canHoverPreview = active && !loading;
   const renderedCount = groups.reduce((sum, g) => sum + g.items.length, 0);
   const isFew = renderedCount > 0 && renderedCount <= 2;
+
+  // ---------- Reporting ----------
+  // Card position is 1-based in the order the gallery shows; display names and search words never leave the browser.
+  const trackingContextRef = useRef(trackingContext);
+  trackingContextRef.current = trackingContext;
+  const orderedAssetsRef = useRef(orderedAssets);
+  orderedAssetsRef.current = orderedAssets;
+  const track = useCallback<GalleryTrack>((element, asset, fields = {}) => {
+    const position = asset ? orderedAssetsRef.current.findIndex(item => item.id === asset.id) + 1 : 0;
+    reportGalleryClick(trackingContextRef.current, element, { modality, ...(position > 0 ? { position } : {}), ...fields });
+  }, [modality]);
+  // One report per settled search: typing has stopped for a second and the results for that query have arrived.
+  const reportedQuery = useRef(query.trim());
+  const [settledQuery, setSettledQuery] = useState(reportedQuery.current);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledQuery(query.trim()), 1000);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  useEffect(() => {
+    if (settledQuery === reportedQuery.current || settledQuery !== query.trim() || loading || stale || error) return;
+    reportedQuery.current = settledQuery;
+    track('search_submit', undefined, { has_query: settledQuery.length > 0, result_count: totalVisibleCount });
+  }, [settledQuery, query, loading, stale, error, totalVisibleCount, track]);
+  const modelKeyForLabel = (label: string) => models?.find(model => model.modality === modality && modelDisplayLabel(models, model.id, model.label) === label)?.id;
+  const chooseModelFilter = (label: string) => {
+    if (label !== modelFilter) track('filter_select', undefined, galleryModelFilterFields(label === 'all' ? null : modelKeyForLabel(label)));
+    setModelFilter(label);
+  };
+  const chooseDateFilter = (key: DateFilter) => {
+    if (key !== dateFilter) track('filter_select', undefined, { filter_type: 'date', filter_value: key });
+    setDateFilter(key);
+  };
+  const chooseRatioFilter = (key: RatioFilter) => {
+    if (key !== ratioFilter) track('filter_select', undefined, key === 'all' ? { filter_type: 'ratio', filter_value: 'all' } : { filter_type: 'ratio', aspect: key });
+    setRatioFilter(key);
+  };
+  const changeDensity = (next: FeedDensity) => {
+    if (next !== density) track('density_change', undefined, { density: next });
+    setDensity(next);
+  };
 
   const firstActiveJobKey = useMemo(() => {
     for (const group of groups) {
@@ -812,7 +859,7 @@ export function MediaGenerationHistory({
             variant="plain"
             className="om-gen-open"
             aria-label={asset.name}
-            onClick={() => setLightboxAssetId(asset.id)}
+            onClick={() => { track('open_preview', asset); setLightboxAssetId(asset.id); }}
           >
             {asset.modality === 'video' ? (
               <>
@@ -841,7 +888,7 @@ export function MediaGenerationHistory({
                   className="om-gen-icon-pill"
                   aria-label={t('Continue from last frame')}
                   disabled={extendingAssetId === asset.id}
-                  onClick={() => { void onContinueFromLastFrame(asset, version.id); }}
+                  onClick={() => { track('continue_last_frame', asset); void onContinueFromLastFrame(asset, version.id); }}
                 >
                   <RemixIcon
                     name={extendingAssetId === asset.id ? 'loader-4-line' : 'clapperboard-line'}
@@ -853,13 +900,13 @@ export function MediaGenerationHistory({
             )}
             {asset.modality === 'image' && (
               <Tooltip label={t('Zoom preview')} wrap>
-                <Button variant="plain" className="om-gen-icon-pill" aria-label={t('Zoom preview')} onClick={() => setLightboxAssetId(asset.id)}>
+                <Button variant="plain" className="om-gen-icon-pill" aria-label={t('Zoom preview')} onClick={() => { track('zoom_preview', asset); setLightboxAssetId(asset.id); }}>
                   <RemixIcon name="search-line" size={14} />
                 </Button>
               </Tooltip>
             )}
             <Tooltip label={t('Download')} wrap>
-              <a className="om-gen-icon-pill" href={src} download={version.filename || asset.name} aria-label={t('Download')} onClick={() => onDownload?.()}>
+              <a className="om-gen-icon-pill" href={src} download={version.filename || asset.name} aria-label={t('Download')} onClick={() => { track('download_asset', asset); onDownload?.(); }}>
                 <RemixIcon name="download-2-line" size={14} />
               </a>
             </Tooltip>
@@ -883,7 +930,7 @@ export function MediaGenerationHistory({
                 <Button
                   variant="plain"
                   className="om-gen-animate-pill"
-                  onClick={() => onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
+                  onClick={() => { track('use_first_frame', asset); onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); }}
                 >
                   <RemixIcon name="film-line" size={12} />
                   <span>{t('Image to video')}</span>
@@ -981,6 +1028,7 @@ export function MediaGenerationHistory({
           extendingAssetId={extendingAssetId}
           onOpenDetail={onOpenDetail}
           onDownload={onDownload}
+          onTrack={track}
         />
       )}
 
@@ -1003,7 +1051,7 @@ export function MediaGenerationHistory({
               </Button>
             )}
             {hasFilters && (
-              <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSearchOpen(false); resetLocalFilters(); }}>
+              <Button variant="plain" className="om-nav-item" onClick={() => { track('filter_reset'); setQuery(''); setSearchOpen(false); resetLocalFilters(); }}>
                 {t('Clear filters')}
               </Button>
             )}
@@ -1024,7 +1072,7 @@ export function MediaGenerationHistory({
                   className="om-nav-item om-gen-tool-icon"
                   aria-label={t('Search assets')}
                   icon={<RemixIcon name="search-line" size={15} />}
-                  onClick={() => setSearchOpen(true)}
+                  onClick={() => { track('search_open'); setSearchOpen(true); }}
                 />
               </Tooltip>
             )}
@@ -1033,7 +1081,7 @@ export function MediaGenerationHistory({
               side="bottom"
               align="end"
               open={filterOpen}
-              onOpenChange={setFilterOpen}
+              onOpenChange={next => { if (next && !filterOpen) track('filter_open'); setFilterOpen(next); }}
               aria-label={t('Filter')}
               className="om-gen-filter-popover"
               trigger={
@@ -1047,18 +1095,18 @@ export function MediaGenerationHistory({
               <div className="om-creation-row">
                 <strong>{t('Filter')}</strong>
                 {activeFilterCount > 0 && (
-                  <Button variant="plain" className="om-nav-item" onClick={resetLocalFilters}>{t('Reset')}</Button>
+                  <Button variant="plain" className="om-nav-item" onClick={() => { track('filter_reset'); resetLocalFilters(); }}>{t('Reset')}</Button>
                 )}
               </div>
               {availableFilterModels.length > 0 && (
                 <div className="om-gen-filter-group">
                   <span className="om-eyebrow">{t('Generation model')}</span>
                   <div className="om-option-pills" role="group" aria-label={t('Generation model')}>
-                    <Button variant="plain" className="om-option-pill" aria-pressed={modelFilter === 'all'} onClick={() => setModelFilter('all')}>
+                    <Button variant="plain" className="om-option-pill" aria-pressed={modelFilter === 'all'} onClick={() => chooseModelFilter('all')}>
                       {t('All models')}
                     </Button>
                     {availableFilterModels.map(name => (
-                      <Button key={name} variant="plain" className="om-option-pill" aria-pressed={modelFilter === name} onClick={() => setModelFilter(name)}>
+                      <Button key={name} variant="plain" className="om-option-pill" aria-pressed={modelFilter === name} onClick={() => chooseModelFilter(name)}>
                         {name}
                       </Button>
                     ))}
@@ -1074,7 +1122,7 @@ export function MediaGenerationHistory({
                     ['7d', 'Last 7 days', 'generations filter'],
                     ['30d', 'Last 30 days', 'generations filter'],
                   ] as const).map(([key, text, context]) => (
-                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={dateFilter === key} onClick={() => setDateFilter(key)}>
+                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={dateFilter === key} onClick={() => chooseDateFilter(key)}>
                       {context ? t(text, undefined, context) : t(text)}
                     </Button>
                   ))}
@@ -1090,7 +1138,7 @@ export function MediaGenerationHistory({
                     ['9:16', '9:16'],
                     ['3:4', '3:4'],
                   ] as const).map(([key, text]) => (
-                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={ratioFilter === key} onClick={() => setRatioFilter(key)}>
+                    <Button key={key} variant="plain" className="om-option-pill" aria-pressed={ratioFilter === key} onClick={() => chooseRatioFilter(key)}>
                       {key === 'all' ? t(text) : text}
                     </Button>
                   ))}
@@ -1110,7 +1158,11 @@ export function MediaGenerationHistory({
                 </Button>
               }
             >
-              <MenuRadioGroup value={sort} onValueChange={value => setSort(String(value))}>
+              <MenuRadioGroup value={sort} onValueChange={value => {
+                const next = String(value);
+                if (next !== sort && (next === 'newest' || next === 'oldest' || next === 'name')) track('sort_change', undefined, { gallery_sort: next });
+                setSort(next);
+              }}>
                 <MenuRadioItem value="newest" closeOnClick>{t('Newest first')}</MenuRadioItem>
                 <MenuRadioItem value="oldest" closeOnClick>{t('Oldest first')}</MenuRadioItem>
                 <MenuRadioItem value="name" closeOnClick>{t('Name')}</MenuRadioItem>
@@ -1123,7 +1175,7 @@ export function MediaGenerationHistory({
                 className="om-nav-item om-gen-scale-step"
                 aria-label={t('Zoom out')}
                 disabled={density === 'compact'}
-                onClick={() => setDensity(current => (current === 'large' ? 'comfortable' : 'compact'))}
+                onClick={() => changeDensity(density === 'large' ? 'comfortable' : 'compact')}
                 icon={<span aria-hidden="true">−</span>}
               />
               {([
@@ -1137,7 +1189,7 @@ export function MediaGenerationHistory({
                     className="om-nav-item om-gen-scale-glyph"
                     aria-pressed={density === value}
                     aria-label={t(ariaKey)}
-                    onClick={() => setDensity(value)}
+                    onClick={() => changeDensity(value)}
                   >
                     <GridDensityGlyph density={value} />
                   </Button>
@@ -1148,7 +1200,7 @@ export function MediaGenerationHistory({
                 className="om-nav-item om-gen-scale-step"
                 aria-label={t('Zoom in')}
                 disabled={density === 'large'}
-                onClick={() => setDensity(current => (current === 'compact' ? 'comfortable' : 'large'))}
+                onClick={() => changeDensity(density === 'compact' ? 'comfortable' : 'large')}
                 icon={<RemixIcon name="add-line" size={12} />}
               />
             </div>
@@ -1179,7 +1231,7 @@ export function MediaGenerationHistory({
             <h2 className="om-subtitle">{t(hasFilters ? 'No matching assets' : 'Your next idea starts here')}</h2>
             <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
             {hasFilters && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); resetLocalFilters(); }}>
+              <Button variant="ghost" className="om-button h-auto" onClick={() => { track('filter_reset'); setQuery(''); resetLocalFilters(); }}>
                 {t('Clear filters')}
               </Button>
             )}
@@ -1270,14 +1322,14 @@ export function MediaGenerationHistory({
           return (
             <>
               {promptText && (
-                <MenuItem icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => onReusePrompt(promptText)}>
+                <MenuItem icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => { track('reuse_prompt', asset); onReusePrompt(promptText); }}>
                   {t('Reuse prompt')}
                 </MenuItem>
               )}
               {asset.modality === 'image' && onUseReference && (
                 <MenuItem
                   icon={<RemixIcon name="image-line" size={14} />}
-                  onClick={() => onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
+                  onClick={() => { track('use_as_reference', asset); onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); }}
                 >
                   {t('Use as reference')}
                 </MenuItem>
@@ -1285,7 +1337,7 @@ export function MediaGenerationHistory({
               {asset.modality === 'image' && onUseFirstFrame && (
                 <MenuItem
                   icon={<RemixIcon name="film-line" size={14} />}
-                  onClick={() => onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
+                  onClick={() => { track('use_first_frame', asset); onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); }}
                 >
                   {t('Use as first frame')}
                 </MenuItem>
@@ -1293,7 +1345,7 @@ export function MediaGenerationHistory({
               {asset.modality === 'video' && onContinueFromLastFrame && (
                 <MenuItem
                   icon={<RemixIcon name="clapperboard-line" size={14} />}
-                  onClick={() => { void onContinueFromLastFrame(asset, version.id); }}
+                  onClick={() => { track('continue_last_frame', asset); void onContinueFromLastFrame(asset, version.id); }}
                 >
                   {t('Continue from last frame')}
                 </MenuItem>

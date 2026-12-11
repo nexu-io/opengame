@@ -27,6 +27,16 @@
   color: var(--motion-black-friday-ink-light) !important;
 }
 .start.start:hover { border-color: var(--motion-brand); }
+/* Touchpoint ig_07: the sign-in perk inside the call to action, a brand-tinted tag that reads before the click. */
+.perk {
+  margin-left: var(--motion-space-2);
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-step-9);
+  background: color-mix(in srgb, var(--motion-brand) 20%, transparent);
+  color: var(--motion-brand);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+}
 .start:focus-visible { outline: 1.5px solid var(--motion-brand); outline-offset: 2px; }
 .start:disabled { cursor: progress; }
 .icon { flex: none; color: var(--motion-brand); }

@@ -78,13 +78,27 @@ export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize
     : modelFamilyLabel(model),
 );
 
-/** Preset OpenDesign image models highlighted as free-available after sign-in. */
+/**
+ * Preset OpenDesign image models highlighted as free-available after sign-in. Nano Banana 3 Lite is the model the
+ * sign-in perk names ("100 Nano images", `signInPerks`), so it stays selectable on the Free plan.
+ */
 export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
   if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return false;
   const id = normalize(model.modelId);
-  if (id === 'gpt-image-2.6-flare' || id === 'seedream-5.0-flash') return true;
+  if (id === 'gpt-image-2.6-flare' || id === 'seedream-5.0-flash' || id === 'nano-banana-3-lite') return true;
   const label = modelFamilyLabel(model as Model);
-  return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label);
+  return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label) || /nano banana 3 lite/i.test(label);
+}
+
+/**
+ * HappyWan Lite, the video model the "10 HappyWan videos" sign-in perk names (`signInPerks`). Like the free image models
+ * it shows a plain Free tag and stays selectable signed out and on the Free plan; options beyond Lite stay marked Plus
+ * by the parameter popovers (hw_07).
+ */
+export function isFreeAfterSignInVideoModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
+  if (model.modality !== 'video' || !isOpenDesignProvider(model.provider)) return false;
+  if (normalize(model.modelId) === 'happywan-lite') return true;
+  return /happy\s*wan[\s-]*lite/i.test(modelFamilyLabel(model as Model));
 }
 
 export type ImageModelTier = 'free' | 'plus' | 'pro';

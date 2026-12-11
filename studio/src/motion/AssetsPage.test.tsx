@@ -21,6 +21,8 @@ let lastComposerCanCollapseDock: boolean | undefined;
 let lastComposerOnDockCollapsedChange: ((collapsed: boolean) => void) | undefined;
 vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob, dockCollapsed, canCollapseDock, onDockCollapsedChange }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; lastComposerDockCollapsed = dockCollapsed; lastComposerCanCollapseDock = canCollapseDock; lastComposerOnDockCollapsedChange = onDockCollapsedChange; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} data-dock-collapsed={dockCollapsed ? 'true' : 'false'} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
+const sentEvents: { event: string; properties: Record<string, unknown> }[] = [];
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sentEvents.push({ event, properties }); return 'queued'; }) }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: async () => ({ conversations: [] }) }));
@@ -2527,4 +2529,82 @@ it('remixes Community templates into their destination scene with a fresh draft 
   expect(savedDraft?.target).toBeUndefined();
   expect(savedDraft?.references).toEqual([]);
   expect(savedDraft?.model).toBe(nanoBanana3.id);
+});
+
+it('reports gallery controls, card actions and the final result of a submitted job on the image page', async () => {
+  const { validProperties } = await import('../../../tracking/core.ts');
+  const { studioEvents } = await import('../../../tracking/events.ts');
+  await (await import('./reporting')).loadReportingTransport();
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const banana: import('../../../shared/gateway').Model = { id: 'account:nano-banana-3', provider: 'account', modelId: 'nano-banana-3', label: 'Nano Banana 3', modality: 'image', source: 'live', mode: 'text-to-image' };
+  const generated = (id: string, updatedAt: number): LibraryAsset => ({ ...fixture(id), name: `PRIVATE ${id}.png`, updatedAt,
+    versions: [{ ...fixture(id).versions[0], source: 'generated', model: banana.id, prompt: 'PRIVATE prompt', width: 1024, height: 1024 }] });
+  records.clear();
+  records.set('one', generated('one', 20)); records.set('two', generated('two', 10));
+  const studio = { destination: mediaEditorDestination('text-to-image'), remember: vi.fn(), chooseModel: vi.fn(),
+    catalog: { catalog: { models: [banana], status: { routes: {}, providers: [], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() } };
+  await act(async () => root.render(<AssetsPage active studio={studio} />));
+  await flush();
+  sentEvents.length = 0;
+  const clicks = () => sentEvents.filter(row => row.event === 'ui_click').map(row => row.properties);
+
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
+  const pill = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover .om-option-pill')].find(node => node.textContent?.trim() === 'Nano Banana 3')!;
+  await act(async () => pill.click());
+  const today = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover .om-option-pill')].find(node => node.textContent?.trim() === 'Today')!;
+  await act(async () => today.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Large preview"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Search assets"]')!.click());
+  const input = container.querySelector<HTMLInputElement>('input[type=search]')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'PRIVATE'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => vi.advanceTimersByTimeAsync(1_200));
+  await flush();
+  const gallery = clicks().filter(row => row.area === 'asset_gallery');
+  expect(gallery.map(row => row.element)).toEqual(['filter_open', 'filter_select', 'filter_select', 'density_change', 'search_open', 'search_submit']);
+  expect(gallery[1]).toMatchObject({ page_name: 'creative_studio', studio_id: 'design', scene_id: 'text-to-image', filter_type: 'model', filter_model_id: 'nano-banana-3' });
+  expect(gallery[2]).toMatchObject({ filter_type: 'date', filter_value: 'today' });
+  expect(gallery[3]).toMatchObject({ density: 'large' });
+  expect(gallery[5]).toMatchObject({ has_query: true });
+
+  const clear = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === 'Clear filters')!;
+  await act(async () => clear.click());
+  await act(async () => vi.advanceTimersByTimeAsync(1_200));
+  await flush();
+  expect(clicks().filter(row => row.area === 'asset_gallery').map(row => row.element).slice(-2)).toEqual(['filter_reset', 'search_submit']);
+  expect(clicks().at(-1)).toMatchObject({ has_query: false });
+
+  sentEvents.length = 0;
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-gen-open')[0].click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-gen-lightbox-nav[data-side="next"]')!.click());
+  await act(async () => document.querySelector<HTMLAnchorElement>('.om-gen-lightbox a[download]')!.click());
+  expect(clicks().filter(row => row.area === 'asset_gallery').map(row => [row.element, row.position])).toEqual([['open_preview', 1], ['preview_next', 2], ['download_asset', 2]]);
+
+  sentEvents.length = 0;
+  const running: import('../../../shared/gateway').GenerationJob = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', modality: 'image', prompt: 'PRIVATE prompt', state: 'running', model: banana,
+    parameters: { aspect_ratio: '16:9', resolution: '2K' }, capabilityId: 'text-to-image', requestHash: 'h', phase: 'running', assets: [], createdAt: 1_000, updatedAt: 1_000 };
+  await act(async () => { lastComposerOnCreated?.(running); });
+  vi.mocked(assetRequest).mockImplementation(async args => args.action === 'jobs'
+    ? { jobs: [{ ...running, state: 'failed', phase: 'failed', errorCode: 'CONTENT_BLOCKED', error: 'PRIVATE upstream message', updatedAt: 9_000 }] }
+    : { assets: [], total: 0, nextOffset: null });
+  await act(async () => vi.advanceTimersByTimeAsync(2_600));
+  await flush();
+  await act(async () => vi.advanceTimersByTimeAsync(2_600));
+  const results = sentEvents.filter(row => row.event === 'asset_generation_job_result');
+  expect(results).toHaveLength(1);
+  expect(results[0].properties).toMatchObject({ page_name: 'creative_studio', studio_id: 'design', scene_id: 'text-to-image', model_id: 'nano-banana-3', outcome: 'failed',
+    duration_ms: 8_000, aspect: '16:9', resolution: '2k', error_category: 'provider_content_policy', error_code: 'CONTENT_BLOCKED', job_id: running.id });
+  for (const row of sentEvents) expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);
+  expect(JSON.stringify(sentEvents)).not.toMatch(/PRIVATE|Nano Banana/);
+  // A job that was already running elsewhere (another window, or before a reload) is not this page's to report.
+  const elsewhere = { ...running, id: '9b2e1d4c-6f7a-4b8c-9d0e-1f2a3b4c5d6e', createdAt: 10_000, updatedAt: 10_000 };
+  vi.mocked(assetRequest).mockImplementation(async args => args.action === 'jobs' ? { jobs: [elsewhere] } : { assets: [], total: 0, nextOffset: null });
+  await act(async () => vi.advanceTimersByTimeAsync(2_600));
+  await flush();
+  vi.mocked(assetRequest).mockImplementation(async args => args.action === 'jobs'
+    ? { jobs: [{ ...elsewhere, state: 'failed', phase: 'failed', errorCode: 'TIMEOUT', updatedAt: 12_000 }] }
+    : { assets: [], total: 0, nextOffset: null });
+  await act(async () => vi.advanceTimersByTimeAsync(2_600));
+  await flush();
+  await act(async () => vi.advanceTimersByTimeAsync(2_600));
+  expect(sentEvents.filter(row => row.event === 'asset_generation_job_result')).toHaveLength(1);
 });

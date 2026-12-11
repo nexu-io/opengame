@@ -13,7 +13,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
-import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
+import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields, type YearEndFields } from './yearEndTracking';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -252,13 +253,24 @@ function RatioGlyph({ label, size = 14 }: { label: string; size?: number }) {
 }
 
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
-export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, onSwitchRatioModel, suppressCampaign = false, onChange }: {
+/** Touchpoint ye_08 for signed-out visitors: the lock hint leads with the sign-in perk and starts sign-in. */
+export function ye08SignInFields(campaign: boolean): YearEndFields {
+  return { ...yearEndFields('ye_08', { campaign }), plan_tier: 'guest', offer_variant: 'sign_in_first' };
+}
+
+export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, lockedResolutionSignIn = false, onSwitchRatioModel, optionMark, fieldFooter, suppressCampaign = false, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
   isLockedResolution?: (value: string) => boolean;
-  onLockedResolutionClick?: (value: string, label: string, entryId?: string) => void;
+  onLockedResolutionClick?: (value: string, label: string, entryId?: string, event?: { detail: number }) => void;
+  /** Signed-out visitor: the lock hint states the sign-in perk and locked resolutions start sign-in (touchpoint ye_08). */
+  lockedResolutionSignIn?: boolean;
+  /** A short plan mark beside an option the current plan cannot use (e.g. 'Plus'); it does not block picking it. */
+  optionMark?: (key: string, value: unknown) => string | undefined;
+  /** Extra content under one field's options (e.g. an upgrade line). */
+  fieldFooter?: (key: string) => ReactNode;
   onSwitchRatioModel?: () => void;
   suppressCampaign?: boolean;
   onChange: (draft: ParameterDraft) => void;
@@ -308,11 +320,15 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const rawLabel = option?.label ?? String(v);
     return t(field.key === 'resolution' ? formatResolutionLabel(rawLabel) : rawLabel);
   };
-  const set = (field: GenerationOption, value: unknown, closePopover = false) => {
+  const set = (field: GenerationOption, value: unknown, closePopover = false, event?: { detail: number }) => {
     if (field.key === 'resolution' && typeof value === 'string' && isLockedResolution?.(value)) {
       const option = field.choices?.find(c => c.value === value);
       setOpenPopover(null);
-      onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
+      if (lockedResolutionSignIn) {
+        // Signed out, a locked option starts the same sign-in as the hint, under the entry the hint's exposure carries.
+        onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value), resolutionHintEntryId, event);
+        window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
+      } else onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
       return;
     }
     const values = { ...draft.values };
@@ -380,7 +396,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             className="om-option-tile"
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={value(field) === option.value}
-            onClick={() => set(field, option.value, closeOnPick)}
+            onClick={event => set(field, option.value, closeOnPick, event)}
           >
             {match ? <RatioGlyph label={option.label} size={18} /> : <RemixIcon name="ruler-line" size={18} />}
             <span>{t(option.label)}</span>
@@ -391,13 +407,16 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   );
 
   const renderLockedResolutionHint = (field: GenerationOption, options: ReadonlyArray<{ value: string | number | boolean; label: string }>) => {
-    if (!campaign || field.key !== 'resolution' || !onLockedResolutionClick) return null;
+    // Shown whenever a resolution is locked; inside the Year-End window it carries the campaign offer.
+    if (field.key !== 'resolution' || !onLockedResolutionClick) return null;
     const lockedResolutions = options.filter(option => typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value)));
     const highestLocked = lockedResolutions[lockedResolutions.length - 1];
     if (!highestLocked || typeof highestLocked.value !== 'string') return null;
     const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
     // Touchpoint 08: the hint opens the resolution gate (touchpoint 11), which reports its own view and Pricing click.
-    const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
+    const yearEnd = lockedResolutionSignIn
+      ? ye08SignInFields(campaign)
+      : yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
       <Button
@@ -405,19 +424,24 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         type="button"
         className="om-resolution-yearend-hint"
         onClick={event => {
-          reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
+          // Signed out, the composer's sign-in reports the click with these fields.
+          if (!lockedResolutionSignIn) reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
           setOpenPopover(null);
-          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId);
+          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label), resolutionHintEntryId, event);
           window.setTimeout(() => setResolutionHintEntryId(newCampaignEntryId()), 0);
         }}
       >
         {openPopover !== null && <YearEndExposure exposureKey={yearEndExposureKey(yearEnd, `resolution_hint|${resolutionHintEntryId}`)} report={() =>
-          reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
+          reportYearEndView('creative_studio', 'generation_params', lockedResolutionSignIn ? 'sign_in' : 'upgrade', { ...yearEnd, hook_id: lockedResolutionSignIn ? 'studio_generate' : 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality })} />}
         <RemixIcon name="flashlight-fill" size={11} />
         <span className="om-resolution-yearend-hint-text">
-          {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+          {lockedResolutionSignIn
+            ? [hasLiveSignInPerk('image') ? signInPerkText('image', t) : '', t('{resolutions} need Pro', { resolutions: lockedLabels.join(' / ') })].filter(Boolean).join(' · ')
+            : campaign
+              ? t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })
+              : t('Upgrade to Pro · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
         </span>
-        <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
+        <span className="om-resolution-yearend-hint-cta">{t(lockedResolutionSignIn ? 'Sign in' : 'Upgrade')}</span>
       </Button>
     );
   };
@@ -440,15 +464,17 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
                 aria-pressed={active}
                 data-locked={locked || undefined}
-                onClick={() => set(field, option.value, true)}
+                onClick={event => set(field, option.value, true, event)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
+                {!locked && optionMark?.(field.key, option.value) && <span className="om-picker-lock-badge" data-tier="plus"><RemixIcon name="lock-line" size={10} />{optionMark(field.key, option.value)}</span>}
                 {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
               </Button>
             );
           })}
         </div>
         {renderLockedResolutionHint(field, list)}
+        {fieldFooter?.(field.key)}
       </>
     );
   };
@@ -472,15 +498,16 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
                 aria-pressed={!locked && value(field) === option.value}
                 data-locked={locked || undefined}
-                onClick={() => set(field, option.value, closeOnPick)}
+                onClick={event => set(field, option.value, closeOnPick, event)}
               >
                 {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
-                {locked && <RemixIcon name="lock-line" size={12} />}
+                {locked ? <RemixIcon name="lock-line" size={12} /> : optionMark?.(field.key, option.value) && <span className="om-picker-lock-badge" data-tier="plus"><RemixIcon name="lock-line" size={10} />{optionMark(field.key, option.value)}</span>}
               </Button>
             );
           })}
         </div>
         {renderLockedResolutionHint(field, options)}
+        {fieldFooter?.(field.key)}
       </>
     );
   };
@@ -607,6 +634,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                   </div>
                   <DurationControl field={durationField} boxed={boxed} currentValue={typeof value(durationField) === 'number' ? value(durationField) as number : undefined}
                     onCommit={v => set(durationField, v)} />
+                  {fieldFooter?.(durationField.key)}
                 </Popover>
               )}
               {ratioField ? (
@@ -620,6 +648,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                     {Object.hasOwn(draft.values, ratioField.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(ratioField, undefined)}>{t('Reset')}</Button>}
                   </div>
                   {renderRatioTiles(ratioField, true)}
+                  {fieldFooter?.(ratioField.key)}
                 </Popover>
               ) : inputImageRatio ? (
                 <span className="om-strip-pill om-strip-pill-static" title={t('Aspect ratio follows the first frame.')}>

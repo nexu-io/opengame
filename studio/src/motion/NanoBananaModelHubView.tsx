@@ -2,7 +2,7 @@ import './nanoBananaHub.css';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -128,10 +128,13 @@ export function NanoBananaModelHubView({
   hub,
   preferredModelId,
   onLaunchDraft,
+  headerPromo,
 }: {
   hub: ModelHub;
   preferredModelId?: string;
   onLaunchDraft: (destination: StudioDestination, draft: AssetDraft) => void;
+  /** A chip beside the page's first visible heading (the guest sign-in chip, hw_02). */
+  headerPromo?: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const templateTitle = (item: AestheticTemplate) => locale === 'zh-CN' ? item.titleZh : item.titleEn;
@@ -299,7 +302,12 @@ export function NanoBananaModelHubView({
 
         <section className="om-nb3-core" aria-label={t('Core Features')}>
           <div className="om-nb3-core-head">
-            <h2 className="om-nb3-core-title">{t('Core Features')}</h2>
+            {headerPromo ? (
+              <div className="om-hub-editorial-heading-row">
+                <h2 className="om-nb3-core-title">{t('Core Features')}</h2>
+                {headerPromo}
+              </div>
+            ) : <h2 className="om-nb3-core-title">{t('Core Features')}</h2>}
             <div className="om-nb3-filter-bar" role="tablist" aria-label={t('Core feature tabs')}>
               {CORE_FEATURE_TABS.map(tab => (
                 <Button

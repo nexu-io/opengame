@@ -11,6 +11,7 @@ import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
+import { entryField, hubField, parameterFields, type GenerationSubmitFailure } from './generationTracking';
 
 export { newTrackingId };
 type Click = Fields<'ui_click'>;
@@ -165,13 +166,15 @@ export function reportAssetsClick(area: AssetClickArea, element: Click['element'
 }
 /** `studio` is the Design, Cinema or Sound Studio form the generation was submitted from, as catalogue ids. */
 export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success' | 'failure', referenceCount: number, newVersion: boolean,
-  studio?: { studio: string; scene: string; model?: string; capabilityId?: string }) {
+  studio?: { studio: string; scene: string; model?: string; capabilityId?: string },
+  details: { parameters?: Record<string, unknown>; failureReason?: GenerationSubmitFailure; entryId?: string } = {}) {
   const field = modalityField(modality);
   if (!field.modality) return;
   const rawCap = typeof studio?.capabilityId === 'string' ? studio.capabilityId.trim() : '';
   const capabilityField = rawCap ? { capability_id: /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(rawCap) && rawCap.length <= 64 ? rawCap : 'other' } : {};
   send('asset_generation_submit_result', { ...(studio ? { page_name: 'creative_studio' as const, ...slugField('studio_id', studio.studio), ...slugField('scene_id', studio.scene),
-    ...modelFields(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion });
+    ...modelFields(studio.model), ...hubField(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
+    ...parameterFields(details.parameters), ...entryField(details.entryId), ...(outcome === 'failure' && details.failureReason ? { failure_reason: details.failureReason } : {}) });
 }
 /** Which change an asset write made: only the kind of change, never the new name. */
 export function assetUpdateAction(changes: Record<string, unknown>): Fields<'asset_update_result'>['action'] {

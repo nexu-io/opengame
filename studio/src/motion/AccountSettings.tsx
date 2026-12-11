@@ -22,6 +22,7 @@ import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitive
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { setMotionSignedIn } from './trackingContext';
+import { publishAccountSummary } from './accountSummaryStore';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { formatBalance } from './balanceFormat';
@@ -127,6 +128,8 @@ function syncAccountAttributionBoundary(value: AccountSummary) {
   lastSignedInIdentity = next;
 }
 
+export { useLastAccountSummary } from './accountSummaryStore';
+
 /** Coalesces simultaneous cold-start `settings/account` reads without caching settled responses. */
 export function fetchAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<AccountSummary> {
   if (options?.billing) {
@@ -150,7 +153,7 @@ export function useAccountSummary(options?: { eager?: boolean }) {
   const eager = options?.eager ?? true;
   const [account, updateAccount] = useState<AccountSummary | null>(null), [error, setError] = useState(false);
   const request = useRef(0);
-  const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, []);
+  const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); publishAccountSummary(value); setError(false); }, []);
   const refresh = useCallback(async (billing = false, coalesce = false) => {
     const current = ++request.current;
     try {
@@ -158,7 +161,7 @@ export function useAccountSummary(options?: { eager?: boolean }) {
       if (current !== request.current) return;
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
-      updateAccount(value); setError(false);
+      updateAccount(value); publishAccountSummary(value); setError(false);
       return value;
     } catch { if (current === request.current) setError(true); }
   }, []);

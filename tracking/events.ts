@@ -171,6 +171,28 @@ const creative = { studio_id: 'slug', scene_id: 'slug', model_provider: 'slug', 
   nav_target: 'slug', slide_id: 'slug', collection_id: 'slug', in_overflow: 'boolean', landing: 'boolean',
   // Which primary navigation the build renders: the top tab bar or the app sidebar. Lets one dashboard compare the two layouts.
   nav_layout: ['top', 'sidebar'] } as const;
+// The image/video generation page: gallery controls and composer settings. Values are fixed enums or catalogue ids;
+// prompts, search words and model display names never become fields.
+const generationGallery = { gallery_tab: ['guide', 'history', 'community'], has_query: 'boolean', filter_type: ['model', 'date', 'ratio'], filter_model_id: 'model_id',
+  gallery_sort: ['newest', 'oldest', 'name'], density: ['compact', 'comfortable', 'large'] } as const;
+// A video's requested length: whole seconds, or duration_auto when the model picks it. HappyWan publishes -1 for
+// "automatic" among its durations; that is reported as duration_auto, never as a negative length.
+const videoLength = { duration_sec: { min: 1, max: 3600, integer: true }, duration_auto: 'boolean' } as const;
+const generationComposer = { from_capability_id: 'slug', from_model_id: 'model_id', aspect: mediaGenerationAspectRatios, resolution: mediaGenerationResolutions,
+  blocked: 'boolean', reference_count: 'integer', batch_count: 'integer', prompt_length_bucket: ['0', '1-20', '21-100', '101-500', '501+'],
+  ...videoLength,
+  // The video sidebar: which add-media slot was used, and whether the draft uses free references or first / end frames.
+  reference_role: ['reference', 'first_frame', 'last_frame'], reference_mode: ['reference', 'frames'] } as const;
+// Generation page exposure, click and result share one entry_id per (scene, model) view, as the Year-End touchpoints do (#815).
+// hub_id: the model hub the generating model belongs to (happywan for HappyWan and HappyWan Lite), joining hub page views and clicks.
+const generationShape = { aspect: mediaGenerationAspectRatios, resolution: mediaGenerationResolutions, entry_id: 'uuid', ...videoLength, hub_id: 'slug' } as const;
+// Why a generation submit was refused, from the gateway's status and structured code. Never the message text.
+// local_validation: refused by the Studio's own parameter check before any request was sent.
+const generationSubmitFailures = ['plan_gate', 'balance_gate', 'concurrency_gate', 'signed_out', 'local_validation', 'invalid_request', 'rate_limited', 'server_error', 'network', 'other'] as const;
+// Who a failed generation job is on: the model provider's own limits (provider_*), the account's quota, the network, or our side.
+// Derived from the job's errorCode (tracking/tool-fields.ts mediaGenerationError); anything without a reliable signal is provider_other.
+export const generationJobErrorCategories = ['provider_content_policy', 'provider_unsupported_param', 'provider_timeout', 'provider_rate_limit', 'provider_other',
+  'quota_insufficient', 'network', 'internal'] as const;
 // A model hub (page=model-hub) and one of its community videos, by catalogue id; whether the viewer is signed in to OpenDesign.
 const modelHub = { hub_id: 'slug', hub_video_id: 'slug', signed_in: 'boolean' } as const;
 // One game in Game Studio. Built-in and community games have catalogue ids; games made here have UUIDs. Titles, briefs and URLs never leave the browser.
@@ -202,6 +224,9 @@ export const entitlementHookIds = [
   'agent_media_gate',
   // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
   'bf_modal_image', 'bf_modal_discount',
+  // HappyWan video touchpoints (studio/src/motion/HappyWanOffer.tsx): the model hub line (hw_02) and the parameter
+  // popovers (hw_07). hw_02's guest chip on the Nano Banana 3 hub uses model_hub_signin.
+  'happywan_hub', 'happywan_params',
   // Free/Go accounts after their first export or game publish (studio/src/motion/monetization/FirstExportUpsellBar.tsx).
   'export_done_upsell',
 ] as const;
@@ -212,12 +237,20 @@ const campaign = { campaign_id: ['black_friday_2026', 'year_end_2026'], entry_id
 // touchpoint, the viewer's current plan and cadence, and the plan the touchpoint recommends. Names and values mirror
 // Tracking v2: `plan_tier` / `plan_billing_cycle` as in the AMR `plan_history` table, `plan_tier_target` / `billing_cycle`
 // as on AMR `checkout_finished`; `unknown` when the account has not been read yet.
-export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12'] as const;
+// Image generation page touchpoints: sign-in perks shown to visitors (ig_03 Generate, ig_07 header), on the same
+// exposure → click → outcome funnel as Year-End; they report `campaign_id` only inside the campaign window. Retired ids
+// (ig_01, ig_02, ig_04–ig_06, ig_08–ig_10) stay unused so their numbers are not reassigned.
+export const imageTouchpointIds = ['ig_03', 'ig_07'] as const;
+// hw_02, hw_07: the HappyWan touchpoints (hw_02 also the Nano Banana 3 hub's guest sign-in chip), reported on the same funnel (studio/src/motion/HappyWanOffer.tsx).
+export const yearEndTouchpointIds = ['ye_01', 'ye_02', 'ye_03', 'ye_04', 'ye_05', 'ye_06', 'ye_07', 'ye_08', 'ye_09', 'ye_10', 'ye_11', 'ye_12',
+  'hw_02', 'hw_07', ...imageTouchpointIds] as const;
 export const yearEndAccountTiers = ['guest', 'free', 'go', 'plus', 'pro', 'max', 'ultra', 'other', 'unknown'] as const;
 const yearEnd = { touchpoint_id: yearEndTouchpointIds, plan_tier: yearEndAccountTiers, plan_billing_cycle: ['monthly', 'yearly', 'unknown'],
   plan_tier_target: ['plus', 'pro', 'max', 'ultra'], billing_cycle: ['monthly', 'yearly'],
   // Which copy variant the touchpoint showed: the account-menu low-quota nudge, or the sidebar card's annual-first strategy.
-  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max'] } as const;
+  // HappyWan touchpoints: sign in first (guest), the plan does not include video (Free / Go), or switch to annual.
+  offer_variant: ['promo', 'low_quota', 'non_annual_free', 'non_annual_paid', 'annual_low', 'annual_pro', 'annual_max',
+    'sign_in_first', 'needs_plus', 'go_annual'] } as const;
 // Workspace assets: which shelf the library shows and what kind of media an action is about.
 const assetKind = ['all', 'image', 'video', 'audio', 'trash'] as const;
 const modality = ['image', 'video', 'audio'] as const;
@@ -496,7 +529,7 @@ export const omEvents = {
       'header', 'project_drawer', 'left_panel', 'right_panel', 'clips', 'assets', 'catalog',
       'preview', 'properties', 'layers', 'timeline', 'export_panel', 'settings',
       'mcp_client', 'mcp_setup', 'mcp_start', 'mcp_templates', 'mcp_capabilities', 'mcp_resources', 'mcp_faq', 'mcp_footer',
-      'assets_library', 'asset_detail', 'asset_create', 'asset_tasks',
+      'assets_library', 'asset_detail', 'asset_create', 'asset_tasks', 'asset_gallery',
       'settings_nav', 'provider_list', 'provider_detail', 'default_agent', 'local_agents', 'account', 'diagnostics', 'help_resources',
       'project_manager', 'version_history',
       'creative_nav', 'explore_tabs', 'explore_spotlight', 'explore_featured', 'explore_feed', 'explore_collection', 'capability_index', 'studio_bar', 'model_overview',
@@ -504,6 +537,8 @@ export const omEvents = {
       'game_composer', 'game_market', 'game_leaderboard', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_sidebar', 'game_build_wait', 'game_remix', 'web_publish', 'game_publish',
       'command_palette', 'template_zero_result_skills', 'entitlement_modal', 'entitlement_gate',
       'sidebar', 'account_menu', 'model_picker', 'generation_params',
+      // A model's own plan offer beside its controls (the HappyWan touchpoints hw_02 and hw_07).
+      'model_offer',
       'game_share_guide', 'ads_hero', 'ads_kits', 'ads_templates', 'ads_recreate', 'ads_workbench'],
     element: ['new_creation', 'recent_session', 'open_project', 'select_template', 'copy_template',
       'select_work', 'select_chapter', 'browse_timeline', 'expand_learning', 'compare_brands',
@@ -547,7 +582,15 @@ export const omEvents = {
       'close_modal', 'check_balance',
       'open_account', 'open_subscription', 'open_upgrade', 'open_browser_signin', 'get_api_key', 'open_account_settings', 'connect_provider',
       // Shared with the Tracking v2 element dictionary so the Year-End hero reports the same names on both transports.
-      'dismiss', 'remix', 'create', 'nav_item'],
+      'dismiss', 'remix', 'create', 'nav_item',
+      // Image/video generation page: gallery (area asset_gallery) and composer (area asset_create).
+      'gallery_tab', 'search_open', 'search_submit', 'filter_select', 'filter_reset', 'sort_change', 'density_change',
+      'open_preview', 'zoom_preview', 'preview_previous', 'preview_next', 'reuse_prompt', 'use_first_frame', 'continue_last_frame',
+      'capability_switch', 'composer_toggle', 'model_picker_open', 'model_select', 'aspect_select', 'resolution_select', 'generate_click',
+      // Image page guidance: the capability tab's hover guide, the "Try:" examples and the curated idea deck. `position` names the example.
+      'guide_fill_example', 'try_prompt', 'idea_select', 'use_example',
+      // Video generation (HappyWan and other video models): the duration control and the reference / first-frame / end-frame slots.
+      'duration_select', 'reference_mode_switch', 'reference_add', 'reference_clear'],
     // The chosen value of a control with a small fixed set of choices; never free text.
     option: ['on', 'off', 'light', 'dark', 'en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr',
       'all', 'images', 'video', 'audio', 'fonts',
@@ -563,7 +606,8 @@ export const omEvents = {
     doc_id: ['mcp_tools', 'skills', 'agent_adapters', 'docs_home', 'repository'], section_id: 'slug', faq_index: 'integer',
     search_scope: paletteScope, palette_item_kind: paletteItemKind, palette_action: paletteAction, resource_id: 'slug',
     ...workspacePages, modality: attributionModality, ...creative, ...modelHub, ...campaign, ...yearEnd, ...generationOffer,
-    ...game, ...gameLeaderboard, game_option_kind: ['genre', 'style', 'setting', 'orientation', 'playable_ad', 'multiplayer'], game_view: ['preview', 'code', 'trailer'], ...gameNews, publish_target: webPublishTargets, publish_platform: gamePublishPlatforms },
+    ...game, ...gameLeaderboard, game_option_kind: ['genre', 'style', 'setting', 'orientation', 'playable_ad', 'multiplayer'], game_view: ['preview', 'code', 'trailer'], ...gameNews, publish_target: webPublishTargets, publish_platform: gamePublishPlatforms,
+    ...generationGallery, ...generationComposer },
     required: ['page_name', 'area', 'element'] },
   // Studio UI exports run in the editor's own render pipeline, not the worker that owns export_result.
   studio_export_request_result: { producers: ['studio'], fields: { export_id: 'uuid', diagnostics_version: 'integer', outcome: ['accepted', 'rejected', 'unknown'], ...exportSettings,
@@ -592,10 +636,15 @@ export const omEvents = {
   // A surface that became visible: the library, a template card, one template's detail, or the instruction to copy.
   // A card counts once it is at least half visible for a second, once per result set.
   surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'explore_spotlight', 'game_market', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_community', 'game_remix', 'hub_header', 'provider_detail', 'ads_recreate', 'ads_workbench',
-      'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait'],
-    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'prompt', 'pricing_entry', 'upgrade', 'tier_badge'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
+      'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait',
+      // Explore's model hub cards (HappyWan's featured card among them), reported with hub_id.
+      'explore_featured', 'model_offer'],
+    // slide: one channel of the Explore Year-End arcade hero became the one on screen (slide_id, position).
+    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'prompt', 'pricing_entry', 'upgrade', 'tier_badge', 'sign_in', 'composer', 'slide'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
-    studio_id: creative.studio_id, modality: attributionModality, ...game, ...gameLeaderboard, ...gameNews, publish_target: webPublishTargets, hub_id: modelHub.hub_id, signed_in: modelHub.signed_in },
+    studio_id: creative.studio_id, modality: attributionModality, ...game, ...gameLeaderboard, ...gameNews, publish_target: webPublishTargets, hub_id: modelHub.hub_id, signed_in: modelHub.signed_in,
+    // The generation page composer (area asset_create, element composer): one exposure per (scene, model) view with its entry_id.
+    model_provider: creative.model_provider, model_id: creative.model_id, capability_id: 'code', slide_id: creative.slide_id },
     required: ['page_name', 'area', 'element'] },
   // Global Cmd+K command palette settled search; one per settled query, never per keystroke.
   command_palette_search_result: { producers: ['studio'], fields: { page_name: pages, area: ['command_palette'],
@@ -640,7 +689,14 @@ export const omEvents = {
     copy_status: ['clipboard_written', 'failed'], includes_setup: 'boolean' }, required: ['copy_kind', 'copy_status', 'mcp_client'] },
   // Workspace assets. A submitted generation is accepted work, not a finished asset; the worker reports the media result.
   asset_generation_submit_result: { producers: ['studio'], fields: { page_name: ['assets', 'creative_studio'], modality, outcome: ['success', 'failure'],
-    reference_count: 'integer', new_version: 'boolean', studio_id: creative.studio_id, scene_id: creative.scene_id, model_provider: creative.model_provider, model_id: creative.model_id, capability_id: 'code' }, required: ['modality', 'outcome', 'reference_count', 'new_version'] },
+    reference_count: 'integer', new_version: 'boolean', studio_id: creative.studio_id, scene_id: creative.scene_id, model_provider: creative.model_provider, model_id: creative.model_id, capability_id: 'code',
+    ...generationShape, failure_reason: generationSubmitFailures }, required: ['modality', 'outcome', 'reference_count', 'new_version'] },
+  // One per generation job submitted from this page view once it reaches a terminal state. duration_ms is the job's own
+  // created→finished time. job_id joins the worker's media_generation_result, which carries the full upstream error detail.
+  asset_generation_job_result: { producers: ['studio'], fields: { page_name: ['assets', 'creative_studio'], modality, job_id: 'uuid', outcome: ['completed', 'failed', 'cancelled'],
+    duration_ms: 'integer', studio_id: creative.studio_id, scene_id: creative.scene_id, model_provider: creative.model_provider, model_id: creative.model_id, capability_id: 'code',
+    ...generationShape, error_category: generationJobErrorCategories, error_code: mediaGenerationErrorCodes },
+    required: ['modality', 'outcome', 'duration_ms'] },
   asset_update_result: { producers: ['studio'], fields: { page_name: ['assets'], modality, action: ['rename', 'trash', 'restore', 'switch_version', 'other'],
     outcome: ['success', 'failure'] }, required: ['action', 'outcome'] },
   // Settings. One result per saved change; credentials, names, URLs and model ids never become fields.

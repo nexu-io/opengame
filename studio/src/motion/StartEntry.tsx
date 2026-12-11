@@ -9,6 +9,9 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
+import { useBlackFridayActive } from './campaignAttribution';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
+import { YearEndExposure, yearEndExposureKey, yearEndFields, reportYearEndView } from './yearEndTracking';
 import styles from './StartEntry.module.css';
 
 /**
@@ -44,6 +47,12 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
   const own = (id: string | undefined) => { ownedEntryId = id; setOwned(id); };
   const ownsSignIn = Boolean(account.signInEntryId) && account.signInEntryId === ownedEntryId;
   const showWaitingHint = onScreen && authorizing && !syncing && ownsSignIn && Boolean(activationUrl || account.browserOpened === false);
+  // Touchpoint ig_07: the visitor's sign-in perk on the always-visible entry. Exposure and click share `perkEntryId`,
+  // which the sign-in request carries as its entry.
+  const campaign = useBlackFridayActive();
+  const showPerk = !authorizing && hasLiveSignInPerk('both');
+  const perkFields = yearEndFields('ig_07', { account, campaign });
+  const [perkEntryId, setPerkEntryId] = useState(newTrackingId);
 
   // A collapsed sidebar keeps its entry mounted but clipped to nothing; its popover would float on its own.
   useEffect(() => {
@@ -104,7 +113,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       }
       return;
     }
-    const entryId = newTrackingId();
+    const entryId = showPerk ? perkEntryId : newTrackingId();
+    if (showPerk) window.setTimeout(() => setPerkEntryId(newTrackingId()), 0);
     void trackMotion('ui_click', {
       page_name: trackingPage,
       area: 'header',
@@ -112,6 +122,7 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       hook_id: 'header_signin',
       entry_id: entryId,
       interaction_method: interactionMethod,
+      ...(showPerk ? perkFields : {}),
     });
     own(entryId);
     setBusy(true);
@@ -137,14 +148,19 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
   return (
     <>
       <Popover.Root modal={false} open={showWaitingHint}>
+        {/* The button stays the direct child: the sidebar sizes `.om-app-sidebar-start-wrap > button`. */}
         <Popover.Trigger
           render={
-            <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
+            <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}
+              title={showPerk ? signInPerkText('both', t) : undefined}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
+              {showPerk && <span className={styles.perk} data-testid="start-entry-perk">{t('Free trial')}</span>}
             </Button>
           }
         />
+        {showPerk && onScreen && <YearEndExposure exposureKey={yearEndExposureKey(perkFields, `header|${perkEntryId}`)} report={() =>
+          reportYearEndView(trackingPage, 'header', 'sign_in', { ...perkFields, hook_id: 'header_signin', entry_id: perkEntryId })} />}
         <Popover.Portal>
           <Popover.Positioner side="bottom" align="end" sideOffset={8} collisionPadding={12} className={styles.positioner}>
             <Popover.Popup initialFocus={false} className={styles.popover} role="status" data-testid="start-entry-waiting-hint">

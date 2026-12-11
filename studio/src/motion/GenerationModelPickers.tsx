@@ -22,7 +22,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndView, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import { normalizePlanTier } from './yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
-import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
+import { imageModelBadge, isFreeAfterSignInVideoModel, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
 import videoVfxLiquid from './scene-art/video-vfx-liquid.jpg';
@@ -129,9 +129,10 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, onOpenModels, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void;
+  /** Called each time the model list opens (reporting only). */ onOpenModels?: () => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive() && !suppressCampaign;
@@ -189,6 +190,12 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         return { kind: 'plus', label: 'Plus', locked: true };
       }
     }
+    // HappyWan Lite, the sign-in perk's video model, is free like the free image models: a plain Free tag on the Free plan.
+    const freeVideo = accountBilled && isFreeAfterSignInVideoModel(model);
+    if (freeVideo && isFreePlanUser && freeTrialActive) return { kind: 'free', label: 'Free', locked: false };
+    // Signed out, the free models carry the same Free tag as on the Free plan rather than the Plus lock, matching the
+    // sign-in perk the Generate button states; choosing one leaves sign-in to the Generate button.
+    if (accountPrompt === 'sign-in' && !signedInAccount && (imageTier === 'free' || freeVideo)) return { kind: 'free', label: 'Free', locked: false };
     if (accountPrompt && model.provider === 'account' && !isModelRunnableOnProvider(model, providers) && lockedLabel) {
       return { kind: 'legacy-locked', label: lockedLabel, locked: true };
     }
@@ -225,7 +232,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const providerModels = models.filter(model => model.provider === currentProvider);
   const needle = query.trim();
   const close = () => { setOpen(null); setQuery(''); };
-  const openChange = (which: 'model' | 'provider') => (next: boolean) => { setOpen(next ? which : null); if (!next) setQuery(''); };
+  const openChange = (which: 'model' | 'provider') => (next: boolean) => { if (next && which === 'model' && open !== 'model') onOpenModels?.(); setOpen(next ? which : null); if (!next) setQuery(''); };
   const providerName = (id: string) => providerDisplayName(id, providers);
   const search = (placeholder: string, label: string) => <label className="om-field om-picker-search">
     <RemixIcon name="search-line" size={14} />

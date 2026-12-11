@@ -444,10 +444,49 @@ it('passes the Year-End resolution hint entry from its exposure through its clic
     await act(async () => hint!.click());
     const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')?.[1];
     expect(click).toMatchObject({ element: 'open_upgrade', entry_id: view!.entry_id });
-    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id);
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id, expect.objectContaining({ detail: expect.any(Number) }));
   } finally {
     await act(async () => root.unmount());
     container.remove();
     vi.useRealTimers();
+  }
+});
+
+it('signed out, the locked resolution hint states the sign-in perk and hands the click to sign-in (ye_08)', async () => {
+  sentEvents.length = 0;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  try {
+    await act(async () => root.render(
+      <GenerationParameters model={gptImage2ProfiledModel} draft={emptyParameters} appearance="boxed" lockedResolutionSignIn
+        isLockedResolution={value => value === '2k'} onLockedResolutionClick={onLocked} onChange={vi.fn()} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint')!;
+    expect(hint.textContent).toContain('Sign in to generate {images} Nano images free · {resolutions} need Pro');
+    expect(hint.querySelector('.om-resolution-yearend-hint-cta')?.textContent).toBe('Sign in');
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')?.[1];
+    expect(view).toMatchObject({ element: 'sign_in', hook_id: 'studio_generate', plan_tier: 'guest', offer_variant: 'sign_in_first' });
+    await act(async () => hint.click());
+    // The composer's sign-in reports the click; the hint itself reports none.
+    expect(sentEvents.some(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')).toBe(false);
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view!.entry_id, expect.objectContaining({ detail: expect.any(Number) }));
+
+    // A locked option carries the entry of the hint shown beside it.
+    onLocked.mockClear();
+    sentEvents.length = 0;
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const shown = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')?.[1];
+    // This model's resolution is a Select: the commit carries the hint's entry but no click event.
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent === '2K · Pro')!;
+    await act(async () => option.click());
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', shown!.entry_id, undefined);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
   }
 });

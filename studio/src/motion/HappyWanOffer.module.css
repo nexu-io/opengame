@@ -1,0 +1,196 @@
+/* HappyWan offer line and title chip (hw_02, hw_07): a borderless tonal strip with one link. Shares the Year-End studio bar's
+   tokens (StudioFreeGateCard) so the two read as one family. */
+.offer {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+  color: var(--motion-text);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-xs);
+  line-height: 1.45;
+}
+
+.offer[data-layout="line"] {
+  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-6) var(--motion-space-10);
+}
+
+.offer[data-layout="bar"] {
+  width: 100%;
+  padding: var(--motion-space-8) var(--motion-space-12);
+}
+
+.offer[data-campaign="year-end"] {
+  background:
+    radial-gradient(
+      ellipse 88% 200% at 92% 50%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent) 48%,
+      transparent 82%
+    ),
+    var(--motion-yearend-arcade-ink-deep);
+  color: var(--motion-yearend-arcade-headline);
+}
+
+:global([data-theme="paper"]) .offer[data-campaign="year-end"] {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-inset)) 100%
+  );
+  color: var(--motion-strong);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--motion-creation-home-accent);
+}
+
+:global([data-theme="paper"]) .icon {
+  color: var(--motion-success);
+}
+
+.copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--motion-weight-medium);
+  color: inherit;
+}
+
+.offer:not([data-campaign]) .copy {
+  color: var(--motion-muted);
+}
+
+.cta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--motion-space-4);
+  height: 26px;
+  padding: 0 var(--motion-space-10);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-creation-home-accent);
+  color: var(--motion-creation-home-accent-ink);
+  font-weight: var(--motion-weight-bold);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.cta:hover,
+.cta:focus-visible {
+  background: color-mix(in srgb, var(--motion-strong) 12%, var(--motion-creation-home-accent));
+  color: var(--motion-creation-home-accent-ink);
+  text-decoration: none;
+}
+
+.cta:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
+}
+
+.offer[data-campaign="year-end"] .cta {
+  background: var(--motion-yearend-arcade-white);
+  color: var(--motion-yearend-arcade-ink-deep);
+}
+
+.offer[data-campaign="year-end"] .cta:hover,
+.offer[data-campaign="year-end"] .cta:focus-visible {
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 12%, var(--motion-yearend-arcade-white));
+  color: var(--motion-yearend-arcade-ink-deep);
+}
+
+/* hw_02 for guests: a chip beside the HappyWan title, sized like the hub's Year-End chip (.om-hub-promo-pill).
+   It wraps inside the heading row on narrow screens instead of overflowing. */
+.offer[data-layout="pill"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-4) var(--motion-space-6);
+  max-width: 100%;
+  padding: var(--motion-space-4) var(--motion-space-8);
+  border-radius: var(--motion-radius-md);
+  line-height: 1.25;
+}
+
+.offer[data-layout="pill"][data-campaign="year-end"] {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 20%, transparent),
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent)
+  );
+  color: var(--motion-yearend-arcade-badge-fg);
+}
+
+:global([data-theme="paper"]) .offer[data-layout="pill"][data-campaign="year-end"] {
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent),
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, transparent)
+  );
+  color: var(--motion-yearend-arcade-extrude-1);
+}
+
+.offer[data-layout="pill"] .copy {
+  flex: 0 1 auto;
+  font-weight: var(--motion-weight-semibold);
+  color: inherit;
+}
+
+.offer[data-layout="pill"] .cta,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta {
+  height: auto;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: var(--motion-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.offer[data-layout="pill"] .cta:hover,
+.offer[data-layout="pill"] .cta:focus-visible,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta:hover,
+.offer[data-layout="pill"][data-campaign="year-end"] .cta:focus-visible {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+}
+
+/* hw_02: HappyWan's capabilities as quiet chips above the offer line. */
+.hub {
+  display: grid;
+  gap: var(--motion-space-8);
+  margin-top: var(--motion-space-12);
+  max-width: 720px;
+}
+
+.caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cap {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--motion-space-8);
+  border-radius: var(--motion-radius-pill);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-text);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+}

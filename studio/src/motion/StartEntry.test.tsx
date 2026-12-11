@@ -55,10 +55,16 @@ async function startHere(waiting: Omit<AccountSummary, 'state' | 'signInEntryId'
 it('starts the OpenDesign sign-in in one click and stays on the current page', async () => {
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });
   const openAccount = render({ state: 'signed-out' });
-  expect(button().textContent).toBe('开始使用');
+  // Touchpoint ig_07: the free-image perk sits inside the call to action, and its exposure shares the click's entry.
+  expect(button().textContent).toBe('开始使用免费体验');
+  await vi.waitFor(() => expect(vi.mocked(trackMotion).mock.calls.some(([event]) => event === 'surface_view')).toBe(true));
+  const perkView = vi.mocked(trackMotion).mock.calls.find(([event, fields]) => event === 'surface_view' && (fields as Record<string, unknown>).touchpoint_id === 'ig_07')![1] as Record<string, unknown>;
+  expect(perkView).toMatchObject({ area: 'header', element: 'sign_in', hook_id: 'header_signin', plan_tier: 'guest' });
+  expect(validProperties(studioEvents, 'surface_view', perkView)).toBe(true);
   await act(async () => { button().click(); });
   const click = vi.mocked(trackMotion).mock.calls.find(([event]) => event === 'ui_click')![1] as Record<string, unknown>;
-  expect(click).toMatchObject({ page_name: 'explore', area: 'header', element: 'start_sign_in', hook_id: 'header_signin', entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  expect(click).toMatchObject({ page_name: 'explore', area: 'header', element: 'start_sign_in', hook_id: 'header_signin', touchpoint_id: 'ig_07', entry_id: perkView.entry_id });
+  expect(validProperties(studioEvents, 'ui_click', click)).toBe(true);
   expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'header_signin', entryId: click.entry_id });
   expect(openAccount).not.toHaveBeenCalled();
   expect(validProperties(studioEvents, 'ui_click', click)).toBe(true);
@@ -139,7 +145,7 @@ it('tells the visitor to approve on the opened page and counts the guide once pe
   render(waiting);
   const hint = document.body.querySelector('[data-testid="start-entry-waiting-hint"]')!;
   expect(hint.textContent).toContain('在打开的网页上点击「确认」，然后回到这里。');
-  const views = vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'surface_view').map(([, fields]) => fields as Record<string, unknown>);
+  const views = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'surface_view' && (fields as Record<string, unknown>).element === 'guide').map(([, fields]) => fields as Record<string, unknown>);
   expect(views).toHaveLength(1);
   expect(views[0]).toMatchObject({ area: 'account', element: 'guide', offer_kind: 'sign_in', hook_id: 'header_signin', entry_id: waiting.signInEntryId });
   expect(validProperties(studioEvents, 'surface_view', views[0]!)).toBe(true);

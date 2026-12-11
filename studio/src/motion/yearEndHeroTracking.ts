@@ -28,6 +28,15 @@ export function reportYearEndChannelSelect(channelId: string, position: number, 
   heroClick('section_select', entryId, { ...slugField('slide_id', channelId), position, interaction_method: method });
 }
 
+/**
+ * v2: element_viewed { page: explore, area: hero, element: slide, position } — one CRT perk channel became the one on screen
+ * (auto-rotation or a switch), once per channel per hero entry. Lets each channel's claim rate use its own exposure, e.g. the
+ * Nano Banana 3 · HappyWan channel (`nano-banana-happywan`).
+ */
+export function reportYearEndChannelView(channelId: string, position: number, entryId: string) {
+  send('surface_view', { page_name: 'explore', area: 'campaign_banner', element: 'slide', ...heroAttribution(entryId), ...slugField('slide_id', channelId), position });
+}
+
 /** v2: element_clicked { area: hero, element: play } — the Neon Chomp easter egg was opened (joystick or arrow keys); once per opening, restarts inside it are not counted. */
 export function reportYearEndEasterEggStart(entryId: string, method: InteractionMethod) {
   heroClick('play', entryId, { ...slugField('slide_id', 'neon-chomp'), interaction_method: method });

@@ -115,5 +115,9 @@ describe('imageMenuModels server display_name precedence', () => {
     expect(isFreeAfterSignInImageModel(renamedFlare)).toBe(true);
     expect(openDesignImageModelTier(renamedFlare)).toBe('free');
     expect(openDesignImageModelTier(renamedSeedream55)).toBe('pro');
+    // The sign-in perk's model (100 Nano images) is free; the rest of the Nano family is not.
+    const nano = (modelId: string, label: string): Model => ({ ...renamedSeedream55, id: `account:${modelId}`, modelId, label });
+    expect(openDesignImageModelTier(nano('nano-banana-3-lite', 'Nano Banana 3 Lite'))).toBe('free');
+    expect(openDesignImageModelTier(nano('nano-banana-3', 'Nano Banana 3'))).toBe('plus');
   });
 });

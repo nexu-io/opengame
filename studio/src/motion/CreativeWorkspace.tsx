@@ -15,6 +15,7 @@ import { findCinemaTemplate, type CinemaTemplate } from './cinemaTemplates';
 import type { AssetDraft } from './AssetComposer';
 import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
+import { reportCapabilitySwitch } from './generationTracking';
 import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, studioIconTone, studioDestination, studioDraftKey, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
@@ -44,6 +45,8 @@ export type StudioCreation = {
   dockSceneSwitcher?: ReactNode;
   /** Optional portal host inside the top studio bar for Video Studio view tabs. */
   barTabsContainer?: HTMLElement | null;
+  /** The generation page's current tracking entry, so the scene switcher's click joins the view it leaves. */
+  onTrackingEntry?: (entryId: string | undefined) => void;
 };
 
 export function CreativeWorkspace({ destination, soundTab, studioTab, communityHub, communityHubArrival, onSelectStudioTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
@@ -62,6 +65,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const { t, locale } = useI18n();
   const landingTabsRef = useRef<HTMLElement>(null);
   const [videoBarTabsHost, setVideoBarTabsHost] = useState<HTMLDivElement | null>(null);
+  const trackingEntry = useRef<string | undefined>(undefined);
   const comingSoon = studioComingSoon(destination?.studio);
   const catalog = useMediaCatalog(active && Boolean(destination) && !comingSoon,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
@@ -157,6 +161,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
               ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
               : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
             reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
+            reportCapabilitySwitch({ studio: studio.id, scene: scene.id, model: destination.model, modality: scene.modality, entryId: trackingEntry.current }, scene.id, item.id);
             onNavigate(next);
           }}
         >
@@ -204,7 +209,7 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, onTrackingEntry: (entryId: string | undefined) => { trackingEntry.current = entryId; }, barTabsContainer: isVideoStudio ? videoBarTabsHost : undefined,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;

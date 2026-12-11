@@ -12,6 +12,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
+import { HappyWanHubOffer, ModelHubSignInPill, showsHubSignInPill } from './HappyWanOffer';
 import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
 import type { GameCard } from '../../../shared/game-contract';
@@ -62,7 +63,9 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  // HappyWan and Nano Banana 3 show a guest their sign-in chip (hw_02) in the Year-End chip's place.
+  const hubSignInPill = showsHubSignInPill(hub?.id, account.account);
+  const showBfPill = Boolean(hub && bfActive && !isUltra && !hubSignInPill && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -139,7 +142,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     else onUse();
   };
 
-  const launchShowcaseRemix = (item: HubShowcaseCase, promptText: string) => {
+  const launchShowcaseRemix = (item: HubShowcaseCase, promptText: string, position?: number) => {
     const prompt = promptText.trim();
     const aspect = aspectRatioLabel(item.aspectRatio);
     const modality = item.destination.scene.modality;
@@ -158,7 +161,8 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       },
       references: [],
     };
-    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
+    // A case's Remix is the same open_in_studio as the hero CTA; hub_video_id and its 1-based position in the shown list tell the two apart.
+    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id, video: item.id, ...(position ? { position } : {}) });
     openDestination(item.destination, draft);
   };
 
@@ -167,6 +171,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       <NanoBananaModelHubView
         hub={hub}
         preferredModelId={preferredModelId}
+        headerPromo={hubSignInPill ? <ModelHubSignInPill hubId={hub.id} account={account.account} /> : undefined}
         onLaunchDraft={(destination, draft) => {
           track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
           if (onScene) onScene(destination, draft);
@@ -229,7 +234,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
         <span>{primaryCtaText}</span>
       </Button>
     ) : undefined;
-    const headerPromo = bfActive && !isUltra && promoBadgeText ? (
+    const headerPromo = hubSignInPill ? <ModelHubSignInPill hubId={hub.id} account={account.account} /> : bfActive && !isUltra && promoBadgeText ? (
       <a
         className="om-hub-promo-pill"
         href={pricingHref}
@@ -254,6 +259,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
             searchQuery={query}
             headerPromo={headerPromo}
             headerCta={primaryCta}
+            headerNote={hub.id === 'happywan' ? <HappyWanHubOffer /> : undefined}
             emptyCta={primaryCta}
             onRemix={launchShowcaseRemix}
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}

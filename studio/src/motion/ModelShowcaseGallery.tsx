@@ -32,6 +32,8 @@ export interface ModelShowcaseGalleryProps {
   topSlot?: ReactNode;
   headerPromo?: ReactNode;
   headerCta?: ReactNode;
+  /** Shown under the summary: a model's own capabilities and plan offer. */
+  headerNote?: ReactNode;
   emptyCta?: ReactNode;
   /** Displays the source model name chip on cards when blending multiple models. */
   showCardModelBadge?: boolean;
@@ -39,7 +41,8 @@ export interface ModelShowcaseGalleryProps {
   autoPlayFirstFold?: boolean;
   /** Pauses ambient video playback when the parent view is hidden or inactive. */
   active?: boolean;
-  onRemix: (item: ShowcaseCaseEntry, promptText: string) => void;
+  /** `position` is the case's 1-based place in the list as shown (after the tag filter and search). */
+  onRemix: (item: ShowcaseCaseEntry, promptText: string, position?: number) => void;
   onToast?: (message: string, tone: 'info' | 'error') => void;
 }
 
@@ -183,6 +186,7 @@ export function ModelShowcaseGallery({
   topSlot,
   headerPromo,
   headerCta,
+  headerNote,
   emptyCta,
   showCardModelBadge = false,
   autoPlayFirstFold = false,
@@ -326,7 +330,8 @@ export function ModelShowcaseGallery({
   const triggerRemix = (item: ShowcaseCaseEntry, promptOverride?: string) => {
     const prompt = (promptOverride ?? t(item.prompt)).trim();
     setActiveCaseId(null);
-    onRemix(item, prompt);
+    const index = filteredCases.findIndex(entry => entry.id === item.id);
+    onRemix(item, prompt, index >= 0 ? index + 1 : undefined);
   };
 
   return (
@@ -340,6 +345,7 @@ export function ModelShowcaseGallery({
               {headerPromo}
             </div>
             <p>{summary}</p>
+            {headerNote}
           </div>
 
           <div className="om-hub-editorial-controls">
