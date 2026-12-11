@@ -136,10 +136,17 @@ test('Super Agent uses distinct task icons for design scenarios, media, and stan
     artifacts: [{ id: 'report', kind: 'design-project', title: 'Report', scenario: 'document', createdAt: 1, updatedAt: 1 }],
     messages: [{ ...firstPrompt, contextTags: [{ kind: 'mode', label: 'Research', icon: 'book-open-line' }] }],
   }), 'book-open-line');
+  // Standalone audio presentation stays audio instead of hijacking to game via prompt regex.
   assert.equal(icon({
     intent: 'audio',
     artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
     messages: [{ id: 'u-game', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
+  }), 'music-2-line');
+  // Explicit game intent stays grounded while supporting audio lands before the game project.
+  assert.equal(icon({
+    intent: 'game',
+    artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
+    messages: [{ id: 'u-game-grounded', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
   }), 'gamepad-line');
   assert.equal(icon({
     intent: 'image',
