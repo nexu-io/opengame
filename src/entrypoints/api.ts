@@ -368,6 +368,8 @@ type CloudGameCreateCall = Parameters<PilotGamesPort['createGame']>[1];
 type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign']>>[1];
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
+import { createPublicAssetShareRoutes } from '../routes/asset-shares.ts';
+import { AssetShareService } from '../services/asset-share-service.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort } from '../routes/models.ts';
@@ -3982,6 +3984,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ? { dataDir: config.APP_DATA_DIR } : { storage }),
     cloudTracking,
   });
+  const assetShares = new AssetShareService({
+    db,
+    assetService: assets,
+    origin: shareOrigin.origin,
+  });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: new WechatPublishStore(db),
     runner: deps.wechatCiRunner, cipher: new WechatCredentialCipher(config), egressIp: config.WECHAT_EGRESS_IP,
@@ -4361,6 +4368,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
+    } else if (c.req.path === '/share/asset' || c.req.path.startsWith('/share/asset/')) {
+      if (!shareHost) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
       if (!shareHost || !gameRuntimeAnalytics) return c.notFound();
     } else if (shareHost && shareOrigin.host !== appOriginUrl.host && shareOrigin.host !== previewOriginUrl?.host) {
@@ -4387,6 +4396,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
     trustProxyHops: config.TRUST_PROXY_HOPS,
   };
   app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
+  app.route(
+    '/share/asset',
+    createPublicAssetShareRoutes({
+      shareService: assetShares,
+      appOrigin: appOriginUrl.origin,
+      rateLimiter: requestRateLimiter,
+      trustProxyHops: config.TRUST_PROXY_HOPS,
+    }),
+  );
   if (publication) {
     app.route(
       '/share/game',
@@ -5594,7 +5612,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   );
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
-  app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
+  app.route('/motion-api/assets', createAssetRoutes({ assetService: assets, assetShareService: assetShares }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',

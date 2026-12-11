@@ -185,3 +185,29 @@ it('reveals a clipped action label only on overflow and rechecks resized or tran
   await act(async () => action.click());
   expect(edit).toHaveBeenCalledOnce();
 });
+
+it('renders optional shareControls alongside the version-pinned Download action in the header', async () => {
+  await act(async () =>
+    root.render(
+      <AssetDetailWorkspace
+        asset={asset}
+        versionId="v1"
+        navigation={<div>Asset navigation</div>}
+        active
+        uploading={false}
+        shareControls={<button type="button">Share V1</button>}
+        onBack={back}
+        onVersion={version}
+        onUpdate={update}
+        onEdit={edit}
+        onReference={vi.fn()}
+        onOpenReference={reference}
+        onUpload={vi.fn()}
+        onDownload={vi.fn()}
+      />,
+    ),
+  );
+  const actions = container.querySelector('.om-asset-workspace-actions')!;
+  expect(actions.textContent).toContain('Share V1');
+  expect(actions.querySelector('a[download]')?.getAttribute('href')).toContain('/versions/v1/file?download=1');
+});

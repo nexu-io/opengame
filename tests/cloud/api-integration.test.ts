@@ -118,6 +118,7 @@ class ApiTestPgClient {
       'catalog_template_files',
       'assets',
       'asset_versions',
+      'asset_shares',
       'library_shelf_tombstones',
       'upload_tickets',
       'jobs',

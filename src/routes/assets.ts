@@ -1,13 +1,18 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AssetListInput } from '../../shared/asset-library.ts';
+import type { AssetShareMutationMode } from '../../shared/asset-share.ts';
+import { NO_STORE_HEADERS } from '../../shared/http-header.ts';
 import { assertWorkspaceWritable, hasMinRole, hasScope, isWriteScope, type AuthContext, type PatScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AssetModality, UploadTicketPurpose } from '../db/schema/blobs-assets.ts';
 import type { AssetLibraryService } from '../services/asset-library-service.ts';
+import type { AssetShareService } from '../services/asset-share-service.ts';
 
 export interface AssetRoutesDeps {
   readonly assetService: AssetLibraryService;
+  readonly assetShareService?: AssetShareService;
   readonly getAuth?: (c: Context) => AuthContext | undefined;
 }
 
@@ -100,7 +105,7 @@ async function readJsonBody(c: Context): Promise<Record<string, unknown>> {
 
 export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
   const app = new Hono();
-  const { assetService } = deps;
+  const { assetService, assetShareService } = deps;
 
   app.onError((error, c) => {
     if (isCloudError(error)) {
@@ -371,6 +376,70 @@ export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
       },
     });
   });
+
+  // GET, POST, DELETE /:assetId/versions/:versionId/share — read-only version-pinned share links (OPEND-6768)
+  if (assetShareService) {
+    app.get('/:assetId/versions/:versionId/share', async (c) => {
+      const auth = resolveAuth(c, deps);
+      assertAuthorized(auth, 'assets:read');
+      const result = await assetShareService.getShare(
+        auth,
+        requireParam(c, 'assetId'),
+        requireParam(c, 'versionId'),
+      );
+      return c.json(result, 200, NO_STORE_HEADERS);
+    });
+
+    app.post(
+      '/:assetId/versions/:versionId/share',
+      bodyLimit({
+        maxSize: 4096,
+        onError: (c) =>
+          c.json({ code: 'PAYLOAD_TOO_LARGE', error: 'Request body exceeds 4 KiB.' }, 413, NO_STORE_HEADERS),
+      }),
+      async (c) => {
+        const auth = resolveAuth(c, deps);
+        assertAuthorized(auth, 'assets:write', true);
+        let body: Record<string, unknown> = {};
+        const raw = await c.req.text();
+        if (raw.trim().length > 0) {
+          const contentType = c.req.header('content-type')?.toLowerCase() ?? '';
+          if (contentType && !contentType.includes('application/json')) {
+            throw new CloudError('INVALID_ARGUMENT', 'Content-Type must be application/json', { status: 400 });
+          }
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            throw new CloudError('INVALID_ARGUMENT', 'Invalid JSON request body', { status: 400 });
+          }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new CloudError('INVALID_ARGUMENT', 'Request body must be a JSON object', { status: 400 });
+          }
+          body = parsed as Record<string, unknown>;
+        }
+        const mode = (body.mode ?? 'create') as AssetShareMutationMode;
+        const result = await assetShareService.createOrUpdateShare(
+          auth,
+          requireParam(c, 'assetId'),
+          requireParam(c, 'versionId'),
+          mode,
+        );
+        return c.json(result, result.created ? 201 : 200, NO_STORE_HEADERS);
+      },
+    );
+
+    app.delete('/:assetId/versions/:versionId/share', async (c) => {
+      const auth = resolveAuth(c, deps);
+      assertAuthorized(auth, 'assets:write', true);
+      const result = await assetShareService.stopShare(
+        auth,
+        requireParam(c, 'assetId'),
+        requireParam(c, 'versionId'),
+      );
+      return c.json(result, 200, NO_STORE_HEADERS);
+    });
+  }
 
   return app;
 }

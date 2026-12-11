@@ -94,8 +94,8 @@ function AssetVersionItem({ preview, selected, onSelect, children }: { preview: 
   </Button>;
 }
 
-export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
-  asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; taskControls?: ReactNode;
+export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, taskControls, shareControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
+  asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; taskControls?: ReactNode; shareControls?: ReactNode;
   backLabel?: string; modelDisplayName?: string; voiceName?: string; durationLabel?: string; editLabel?: string;
   onBack: () => void; onVersion: (id: string) => void;
   onUpdate: (changes: Record<string, unknown>) => Promise<boolean | void>; onEdit: () => void; onFirstFrame?: () => void; onReference?: () => void;
@@ -119,7 +119,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
     <header className="om-asset-workspace-header">
       <Button variant="plain" className="om-nav-item" onClick={onBack}><RemixIcon name="arrow-left-line" size={16} />{backLabel ?? t('All assets')}</Button>
       <Tooltip label={asset.name} wrap><strong>{asset.name}</strong></Tooltip><span className="om-badge">V{number}</span>
-      <div className="om-asset-workspace-actions">{taskControls}<a className="om-button" href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RemixIcon name="download-2-line" size={15} />{t('Download')}</a></div>
+      <div className="om-asset-workspace-actions">{taskControls}{shareControls}<a className="om-button" href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RemixIcon name="download-2-line" size={15} />{t('Download')}</a></div>
     </header>
     <div className="om-asset-workspace-body">
       <ResizablePane className="om-asset-filmstrip om-surface-divider" storageKey="motion-asset-filmstrip-width" initial={150} min={112} max={280} edge="right" label={t('Resize asset navigation')}>

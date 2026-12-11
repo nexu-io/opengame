@@ -20,6 +20,7 @@ const CORE_CLOUD_TABLES = [
   'project_versions',
   'assets',
   'asset_versions',
+  'asset_shares',
   'upload_tickets',
   'jobs',
   'idempotency_receipts',

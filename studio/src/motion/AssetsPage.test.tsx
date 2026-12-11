@@ -26,7 +26,14 @@ vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
+let cloudAccountSummary: Record<string, unknown> | null = null;
+vi.mock('./gatewayClient', () => ({
+  gatewayRequest: async (path: string) => {
+    if (path === 'settings/account') return { state: accountState };
+    if (cloudAccountSummary && path.startsWith('account/summary')) return cloudAccountSummary;
+    return { conversations: [] };
+  },
+}));
 vi.mock('./game/gameCatalog', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalog')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
@@ -2462,5 +2469,82 @@ it('still refreshes a stale cached library after a failed search when initial jo
   } finally {
     invalidateAssetListCache();
     setClientCacheOverrideForTest(null);
+  }
+});
+
+it('shows the read-only Share entry in Cloud mode for non-trashed archived render assets and hides it in local mode, guest mode, or trash', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  const { setCloudAuthHint } = await import('../utils/cloudRuntime');
+  const renderAsset: LibraryAsset = {
+    id: 'render-asset-1',
+    name: 'Archived Export',
+    modality: 'video',
+    createdAt: 1,
+    updatedAt: 2,
+    currentVersionId: 'render-v1',
+    versions: [
+      {
+        id: 'render-v1',
+        createdAt: 1,
+        source: 'render',
+        filename: 'media.mp4',
+        mimeType: 'video/mp4',
+        bytes: 4096,
+        sha256: 'abc',
+        project: { id: 'source-proj-1', versionId: 'source-pv-1', title: 'Launch Film', versionNumber: 1 },
+        references: [],
+      },
+    ],
+  };
+  const trashedAsset: LibraryAsset = { ...renderAsset, id: 'render-asset-trashed', trashedAt: 999 };
+  records.set(renderAsset.id, renderAsset);
+  records.set(trashedAsset.id, trashedAsset);
+  const onAssetRoute = vi.fn();
+
+  try {
+    // 1. Local/desktop mode omits the cloud Share trigger
+    setCachedCloudDisklessMode(false);
+    await act(async () => root.render(<AssetsPage active routeId={renderAsset.id} routeVersion="render-v1" onAssetRoute={onAssetRoute} />));
+    await flush();
+    expect(previewName()).toBe('Archived Export');
+    expect(container.querySelector('.om-asset-workspace-actions button[aria-label="Share"]')).toBeNull();
+
+    // 2. Cloud mode exposes the Share trigger for signed-in non-trashed archived render outputs
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    resetAccountSummaryCacheForTest();
+    cloudAccountSummary = {
+      authenticated: true,
+      user: { id: 'test-user', email: 'test@example.com' },
+      activeWorkspace: { id: 'test-ws', slug: 'test-ws', name: 'Test WS', role: 'owner' },
+    };
+    setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-ws' });
+    setCachedCloudDisklessMode(true);
+    await act(async () => root.render(<AssetsPage active routeId={renderAsset.id} routeVersion="render-v1" onAssetRoute={onAssetRoute} />));
+    await flush();
+    expect(previewName()).toBe('Archived Export');
+    expect(container.querySelector('.om-asset-workspace-actions button[aria-label="Share"]')).not.toBeNull();
+
+    // 3. Trashed assets in Cloud mode omit the Share trigger
+    await act(async () => root.render(<AssetsPage active routeId={trashedAsset.id} routeVersion="render-v1" onAssetRoute={onAssetRoute} />));
+    await flush();
+    expect(previewName()).toBe('Archived Export');
+    expect(container.querySelector('.om-asset-workspace-actions button[aria-label="Share"]')).toBeNull();
+
+    // 4. Signed-out Cloud guest mode omits the Share trigger
+    await act(async () => {
+      setCloudAuthHint('guest');
+      root.render(<AssetsPage active routeId={renderAsset.id} routeVersion="render-v1" onAssetRoute={onAssetRoute} />);
+    });
+    await flush();
+    expect(container.querySelector('.om-asset-workspace-actions button[aria-label="Share"]')).toBeNull();
+  } finally {
+    await act(async () => {
+      cloudAccountSummary = null;
+      resetAccountSummaryCacheForTest();
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    });
   }
 });

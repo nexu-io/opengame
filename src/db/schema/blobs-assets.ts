@@ -24,6 +24,7 @@ import { projects } from './projects.ts';
 export type CatalogTemplateKind = 'builtin' | 'prism';
 export type AssetModality = 'image' | 'video' | 'audio';
 export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
+export type AssetShareStatus = 'active' | 'stopped';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
 
@@ -178,6 +179,41 @@ export const assetVersions = pgTable(
     index('idx_asset_versions_shelf').on(t.workspaceId, t.shelfProjectId, t.shelfPath),
     check('chk_asset_versions_source', sql`${t.source} IN ('upload', 'generated', 'game', 'render')`),
     check('chk_asset_versions_size_pos', sql`${t.sizeBytes} > 0`),
+  ],
+);
+
+/**
+ * Read-only public share links pinned to a single `(asset_id, version_id)` pair (OPEND-6768).
+ * Revocation (`status = 'stopped'`), link rotation (`slug` replacement), asset soft-trash,
+ * or cascading asset/version deletion immediately invalidates public access.
+ */
+export const assetShares = pgTable(
+  'asset_shares',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => assetVersions.id, { onDelete: 'cascade' }),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    slug: uuid('slug').notNull().unique(),
+    status: varchar('status', { length: 16 }).$type<AssetShareStatus>().notNull().default('active'),
+    rotationVersion: integer('rotation_version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    stoppedAt: timestamp('stopped_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('uq_asset_shares_workspace_asset_version').on(t.workspaceId, t.assetId, t.versionId),
+    index('idx_asset_shares_asset').on(t.assetId),
+    index('idx_asset_shares_version').on(t.versionId),
+    check('chk_asset_shares_status', sql`${t.status} IN ('active', 'stopped')`),
+    check('chk_asset_shares_rotation_pos', sql`${t.rotationVersion} >= 1`),
   ],
 );
 

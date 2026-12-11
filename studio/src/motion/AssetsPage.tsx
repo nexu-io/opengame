@@ -27,6 +27,7 @@ import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
 import { AssetUploadError } from './assetUploadError';
 import { assetUploadMessage, type AssetUploadSummary } from '../i18n/assetUploadMessages';
 import { AssetDetailWorkspace } from './AssetDetailWorkspace';
+import { AssetSharePopover } from './AssetSharePopover';
 import { ResizablePane } from './ResizablePane';
 import type { StudioCreation } from './CreativeWorkspace';
 import { sceneLayout } from './sceneShowcase';
@@ -942,6 +943,18 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const detailModelLabel = selected?.modality === 'audio' && version ? resolveAudioModelLabel(version.model, detailModels) : undefined;
   const detailVoiceName = detailAudioKind === 'speech' && version ? resolveSavedVoiceName(version.parameters?.voice, version.model, detailModels, true) : undefined;
   const detailDurationLabel = version?.duration && version.duration > 0 ? formatDuration(version.duration) : undefined;
+  const detailVersionNumber = selected && version ? selected.versions.findIndex(v => v.id === version.id) + 1 : 1;
+  const detailShareControls = cloudWeb && !hostedGuest && selected && version && !selected.trashedAt ? (
+    <AssetSharePopover
+      asset={selected}
+      version={version}
+      versionNumber={detailVersionNumber}
+      active={active}
+      disabled={updatingAssets.has(selected.id)}
+      readOnly={account?.activeWorkspace?.role === 'viewer'}
+      onNotify={(message, variant) => toast.showToast(message, variant === 'error' ? 'error' : 'info')}
+    />
+  ) : undefined;
   const editSoundAsset = () => {
     if (!selected || !version || !studio) return;
     tracking.reportAssetsClick('asset_detail', 'edit_version', { modality: selected.modality });
@@ -967,7 +980,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t('Prompt and settings loaded'), 'info');
   };
   return <div ref={pageRef} className="om-assets-page" data-scene-layout={layout} data-image-dock={isImageDockStudio && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
-    {selected ? <AssetDetailWorkspace asset={selected} versionId={versionId} active={active} uploading={uploading} saving={updatingAssets.has(selected.id)} editor={creating ? composer : undefined} taskControls={mediaGenerations || soundWorkbench ? undefined : taskMenu}
+    {selected ? <AssetDetailWorkspace asset={selected} versionId={versionId} active={active} uploading={uploading} saving={updatingAssets.has(selected.id)} editor={creating ? composer : undefined} taskControls={mediaGenerations || soundWorkbench ? undefined : taskMenu} shareControls={detailShareControls}
       backLabel={soundWorkbench ? t('Audio') : backLabel}
       modelDisplayName={detailModelLabel}
       voiceName={detailVoiceName}

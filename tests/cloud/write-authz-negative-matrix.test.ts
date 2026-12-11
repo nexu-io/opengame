@@ -133,6 +133,7 @@ class MatrixPgClient {
     ['game_web_publications', []],
     ['assets', []],
     ['asset_versions', []],
+    ['asset_shares', []],
     ['upload_tickets', []],
     ['workspaces', []],
     ['projects', []],

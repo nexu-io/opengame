@@ -22,6 +22,7 @@ import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   assets,
+  assetShares,
   assetVersions,
   libraryShelfTombstones,
   uploadTickets,
@@ -1985,6 +1986,20 @@ export class AssetLibraryService {
         .update(assets)
         .set(asUpdate(assets, updates))
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)));
+
+      // Immediately revoke any active public share links when an asset moves to trash (OPEND-6768).
+      if (patch.trashed === true) {
+        await tx
+          .update(assetShares)
+          .set(asUpdate(assetShares, { status: 'stopped', stoppedAt: now, updatedAt: now }))
+          .where(
+            and(
+              eq(assetShares.workspaceId, ctx.workspaceId),
+              eq(assetShares.assetId, assetId),
+              eq(assetShares.status, 'active'),
+            ),
+          );
+      }
     });
 
     const { asset } = await this.getAsset(ctx, assetId);
@@ -2196,10 +2211,44 @@ export class AssetLibraryService {
       throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset is in trash', { status: 404 });
     }
 
+    return this.buildAssetFileMetadata(ctx, {
+      assetId: row.assetId,
+      versionId: row.versionId,
+      filename: row.filename,
+      mimeType: row.mimeType,
+      sizeBytes: Number(row.sizeBytes),
+      sha256: row.sha256,
+      shelfProjectId: row.shelfProjectId,
+      shelfPath: row.shelfPath,
+      shelfRevision: row.shelfRevision,
+      shelfEtag: row.shelfEtag,
+      metadata: row.blobMetadata ?? null,
+    });
+  }
+
+  /**
+   * Builds a tenant-validated `AssetFileMetadata` from an already-fetched `asset_versions` row
+   * so single-query callers (such as public asset shares) avoid redundant DB round-trips.
+   */
+  buildAssetFileMetadata(
+    ctx: Pick<AuthContext, 'workspaceId'>,
+    row: {
+      assetId: string;
+      versionId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      sha256: string;
+      shelfProjectId: string | null;
+      shelfPath: string | null;
+      shelfRevision: string | null;
+      shelfEtag: string | null;
+      metadata?: AssetFileMetadata['metadata'];
+    },
+  ): AssetFileMetadata {
     const s3Key = workspaceBlobKey(ctx.workspaceId, row.sha256);
     assertTenantScopedKey(ctx.workspaceId, s3Key);
     const location = versionLocation(row);
-
     return {
       assetId: row.assetId,
       versionId: row.versionId,
@@ -2209,7 +2258,7 @@ export class AssetLibraryService {
       sha256: row.sha256,
       etag: `"sha256:${row.sha256}"`,
       s3Key,
-      metadata: row.blobMetadata ?? null,
+      metadata: row.metadata ?? null,
       ...(location ? { location } : {}),
     };
   }
@@ -2263,7 +2312,7 @@ export class AssetLibraryService {
   }
 
   private async openFileBodyFromMetadata(
-    ctx: AuthContext,
+    ctx: Pick<AuthContext, 'workspaceId'>,
     metadata: AssetFileMetadata,
     options: { range?: { start: number; end: number } | null; moveToShelf?: boolean } = {},
   ): Promise<AsyncIterable<Uint8Array>> {
@@ -2346,13 +2395,32 @@ export class AssetLibraryService {
    * queues its move to Shelf unless `moveToShelf` is false (the thumbnail fallback, so browsing moves nothing).
    */
   async openAssetVersionFile(
-    ctx: AuthContext,
+    ctx: Pick<AuthContext, 'workspaceId'>,
     reference: AssetReference,
-    options: { range?: string; ifNoneMatch?: string | null; allowTrash?: boolean; moveToShelf?: boolean; maxBytes?: number } = {},
+    options: {
+      range?: string;
+      ifNoneMatch?: string | null;
+      allowTrash?: boolean;
+      moveToShelf?: boolean;
+      maxBytes?: number;
+      preloadedMetadata?: AssetFileMetadata;
+    } = {},
   ): Promise<OpenedAssetFile> {
-    const metadata = await this.getAssetVersionMetadata(ctx, reference, {
-      allowTrash: options.allowTrash ?? true,
-    });
+    let metadata: AssetFileMetadata;
+    if (options.preloadedMetadata) {
+      if (
+        options.preloadedMetadata.assetId !== reference.assetId ||
+        options.preloadedMetadata.versionId !== reference.versionId
+      ) {
+        throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset version not found', { status: 404 });
+      }
+      assertTenantScopedKey(ctx.workspaceId, options.preloadedMetadata.s3Key);
+      metadata = options.preloadedMetadata;
+    } else {
+      metadata = await this.getAssetVersionMetadata(ctx, reference, {
+        allowTrash: options.allowTrash ?? true,
+      });
+    }
     const range = parseByteRange(options.range, metadata.sizeBytes);
     if (!range && matchesIfNoneMatch(options.ifNoneMatch, metadata.etag)) {
       return { metadata, status: 304, contentLength: 0, body: EMPTY_CHUNKS };
