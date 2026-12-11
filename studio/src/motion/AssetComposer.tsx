@@ -818,7 +818,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       open={mentionOpen}
       onOpenChange={setMentionOpen}
       aria-label={t('Reference asset')}
-      className={cn('om-vertical-popover', formPopupClass)}
+      className={cn('om-vertical-popover om-video-mention-popover', formPopupClass)}
       trigger={<Button variant="plain" className="om-mention-trigger" aria-label={t('Mention asset')}>
         <span aria-hidden="true">@</span><span>{t('Mention asset')}</span>
       </Button>}
@@ -832,6 +832,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             variant="plain"
             key={`${item.reference.assetId}/${item.reference.versionId}`}
             className="om-vertical-option"
+            title={item.name}
             onClick={() => insertReferenceMention(item.name)}
           >
             <img className="om-mention-thumb" src={assetMediaUrl(item.reference.assetId, item.reference.versionId)} alt="" />
@@ -1382,12 +1383,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                     </Tooltip>
                   </div>
                 )}
-                {draft.references.map((item, index) => {
+                {draft.references.map(item => {
                   const { assetId, versionId } = item.reference;
                   return (
                     <div key={`${assetId}/${versionId}/${item.reference.role ?? ''}`} className="om-scene-source-file om-video-ref-thumb" title={item.name}>
                       <img src={assetMediaUrl(assetId, versionId)} alt="" />
-                      <span className="om-video-ref-index" aria-hidden="true">@{index + 1}</span>
                       <span className="om-sr-only">{item.name}</span>
                       <IconButton
                         variant="plain"
@@ -1467,7 +1467,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
 
   const renderCapabilityControls = () => <>
     {feature === 'relight' && <section className="om-relight-controls" aria-label={t('Lighting')}>{renderLightingFields()}</section>}
-    {videoFeatureRule && <section className="om-relight-controls" aria-label={t(scene!.label)}>
+    {videoFeatureRule && <section className={cn('om-relight-controls', isVideoSidebar && 'om-video-feature-card')} aria-label={t(scene!.label)}>
       {(capabilityControls.length ? capabilityControls : videoFeatureRule.controls).map(control => <div className="om-relight-field" key={control.key}>
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}

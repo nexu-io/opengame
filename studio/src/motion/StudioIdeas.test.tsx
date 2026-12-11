@@ -6,7 +6,7 @@ import { mediaEditorDestination } from './creativeStudios';
 import { sceneExamples } from './sceneShowcase';
 import { StudioIdeas, videoGuidePresets } from './StudioIdeas';
 
-vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: Record<string, string>) => text.replace(/\{(\w+)\}/g, (match, key: string) => values?.[key] ?? match) }) }));
 
 let root: Root, container: HTMLDivElement;
 beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
@@ -95,9 +95,33 @@ it.each([false, true])('only starts the control-free video guide in view (reduce
   expect(pause).toHaveBeenCalled();
 });
 
+it.each(['text-to-video', 'video-camera-control', 'video-multi-shot'] as const)('shows the shared walkthrough for %s and copies its illustrated prompt into the composer', async scene => {
+  const onPrompt = vi.fn();
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination(scene)} onPrompt={onPrompt} />));
+  expect([...container.querySelectorAll('ol li > :first-child h3')].map(h => h.textContent)).toEqual([
+    '01Add references', '02Enter a prompt', '03Generate in one click',
+  ]);
+  expect(container.querySelector('.om-video-preset-tabs')).toBeNull();
+  const prompt = container.querySelector('li:nth-child(2) p:has(strong)')!;
+  expect([...prompt.querySelectorAll('strong')].map(node => node.textContent)).toEqual(['@Character reference', '@Scene reference']);
+  expect(prompt.textContent).toBe('The camera orbits @Character reference as raindrops hang over the nighttime city in @Scene reference.');
+  const player = container.querySelector('video')!;
+  expect(container.querySelector('h2')?.textContent).toBe('Shoot an AI blockbuster in 3 steps');
+  expect(player.controls).toBe(false);
+  expect(player.muted).toBe(true);
+  expect(player.loop).toBe(true);
+  expect(player.getAttribute('src')).toContain('video-vfx-bullet.mp4');
+  expect(player.getAttribute('poster')).toContain('create-video-poster.webp');
+  const remix = container.querySelector<HTMLButtonElement>('button')!;
+  expect(remix.textContent).toBe('Recreate this shot');
+  expect(remix.querySelector('img')).toBeNull();
+  await act(async () => remix.click());
+  expect(onPrompt).toHaveBeenCalledExactlyOnceWith(prompt.textContent);
+});
+
 it('renders the interactive 3-step AI VFX storyboard, switches presets, and populates the active preset prompt on remix', async () => {
   const onPrompt = vi.fn();
-  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-video')} onPrompt={onPrompt} />));
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('image-to-video')} onPrompt={onPrompt} />));
   expect(container.querySelector('.om-video-steps-stage')).not.toBeNull();
   expect(container.querySelectorAll('.om-video-step-card')).toHaveLength(3);
   expect(container.querySelector('video.om-step-output-art')).not.toBeNull();

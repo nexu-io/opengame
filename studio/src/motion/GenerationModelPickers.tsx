@@ -1,7 +1,6 @@
 import { NB3_FLAGSHIP_MODEL } from '../../../shared/signup-grant';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Model, type ProviderState } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -294,7 +293,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     const props = {
       className: cn(
         'om-picker-trigger',
-        isVideoHero && (kind === 'model' ? 'om-hero-model-trigger' : 'om-hero-provider-trigger'),
+        isVideoHero && kind === 'provider' && 'om-hero-provider-trigger',
         isDock && (kind === 'model' ? 'om-dock-pill om-dock-model-pill' : 'om-dock-pill om-dock-provider-pill'),
       ),
       disabled,
@@ -565,8 +564,8 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   </Popover>;
 
   if (isVideoHero) {
-    const heroModelTrigger = <Button variant="plain" className="om-picker-trigger om-hero-model-trigger" disabled={disabled}
-      aria-label={t('Generation model')} aria-description={accountLabel} data-form-control={boxed ? 'boxed' : undefined}>
+    const heroModelTrigger = <Button variant="plain" className="om-picker-trigger" disabled={disabled}
+      aria-label={t('Generation model')} aria-description={accountLabel}>
       {selected ? <>
         <span className="om-mono-avatar">
           <ModelAvatar name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />
@@ -582,7 +581,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     </Button>;
 
     const heroProviderTrigger = currentProvider && <Button variant="plain" className="om-picker-trigger om-hero-provider-trigger" disabled={disabled}
-      aria-label={t('Provider')} aria-description={signInStatus} data-form-control={boxed ? 'boxed' : undefined}>
+      aria-label={t('Provider')} aria-description={signInStatus}>
       <span className="om-mono-avatar">
         <ProviderAvatar name={providerName(currentProvider)} provider={{ id: currentProvider, custom: selected?.source === 'custom' }} />
       </span>
@@ -602,9 +601,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         <div className="om-hero-model-stage" aria-hidden="true">
           <HeroStageMedia visual={heroVisual} active={active} />
           <div className="om-hero-model-scrim" />
-          <span className="om-hero-model-corner" data-corner="tl" />
-          <span className="om-hero-model-corner" data-corner="tr" />
-          <span className="om-hero-model-corner" data-corner="br" />
           <div className="om-hero-model-caption">
             <div className="om-hero-model-headline">
               <span className="om-hero-model-dot" />
@@ -654,9 +650,6 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
                 </div>
                 {footer}
               </Popover>
-              {onManageProviders && (
-                <IconButton variant="plain" className="om-hero-settings-btn" aria-label={t('Model providers')} onClick={onManageProviders} icon={<RemixIcon name="settings-3-line" size={14} />} />
-              )}
             </div>
           )}
         </div>

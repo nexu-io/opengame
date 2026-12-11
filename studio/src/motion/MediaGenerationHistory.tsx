@@ -50,7 +50,7 @@ import {
   resolveLayoutAspect,
 } from './generationLabels';
 
-type FeedDensity = 'compact' | 'comfortable' | 'large';
+type FeedDensity = 'compact' | 'large';
 type DateFilter = 'all' | 'today' | '7d' | '30d';
 type RatioFilter = 'all' | '1:1' | '16:9' | '9:16' | '3:4';
 
@@ -371,21 +371,11 @@ function GenerationLightbox({
   );
 }
 
-function GridDensityGlyph({ density }: { density: 'compact' | 'comfortable' | 'large' }) {
+function GridDensityGlyph({ density }: { density: FeedDensity }) {
   if (density === 'large') {
     return (
       <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <rect x="2" y="2" width="10" height="10" rx="2" />
-      </svg>
-    );
-  }
-  if (density === 'comfortable') {
-    return (
-      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-        <rect x="1.75" y="1.75" width="4.25" height="4.25" rx="1" />
-        <rect x="8" y="1.75" width="4.25" height="4.25" rx="1" />
-        <rect x="1.75" y="8" width="4.25" height="4.25" rx="1" />
-        <rect x="8" y="8" width="4.25" height="4.25" rx="1" />
       </svg>
     );
   }
@@ -1053,7 +1043,7 @@ export function MediaGenerationHistory({
               aria-label={t('Filter')}
               className="om-gen-filter-popover"
               trigger={
-                <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={activeFilterCount > 0 || undefined} aria-label={t('Filter')}>
+                <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={(modality === 'image' && activeFilterCount > 0) || undefined} aria-label={t('Filter')}>
                   <RemixIcon name="filter-3-line" size={14} />
                   <span>{t('Filter')}</span>
                   {activeFilterCount > 0 && <span className="om-gen-filter-badge">{activeFilterCount}</span>}
@@ -1134,17 +1124,8 @@ export function MediaGenerationHistory({
             </Menu>
 
             <div className="om-choice-tabs om-gen-view-scale" role="group" aria-label={t('Preview size')}>
-              <IconButton
-                variant="plain"
-                className="om-nav-item om-gen-scale-step"
-                aria-label={t('Zoom out')}
-                disabled={density === 'compact'}
-                onClick={() => setDensity(current => (current === 'large' ? 'comfortable' : 'compact'))}
-                icon={<span aria-hidden="true">−</span>}
-              />
               {([
                 ['compact', 'Compact grid'],
-                ['comfortable', 'Medium grid'],
                 ['large', 'Large preview'],
               ] as const).map(([value, ariaKey]) => (
                 <Tooltip key={value} label={t(ariaKey)} wrap>
@@ -1159,14 +1140,6 @@ export function MediaGenerationHistory({
                   </Button>
                 </Tooltip>
               ))}
-              <IconButton
-                variant="plain"
-                className="om-nav-item om-gen-scale-step"
-                aria-label={t('Zoom in')}
-                disabled={density === 'large'}
-                onClick={() => setDensity(current => (current === 'compact' ? 'comfortable' : 'large'))}
-                icon={<RemixIcon name="add-line" size={12} />}
-              />
             </div>
           </div>
         </header>

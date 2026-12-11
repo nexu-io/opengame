@@ -4,9 +4,11 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
-import { type StudioDestination } from './creativeStudios';
+import { usesCreateVideoLayout, type StudioDestination } from './creativeStudios';
 import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase';
 import { isHostedSkillMedia } from './skillCoverMedia';
+import { GuideVideo } from './GuideVideo';
+import { CreateVideoGuide } from './CreateVideoGuide';
 import { useSkillPreview } from './useSkillPreview';
 import { isXVideoUrl, xVideoDocument } from './xVideoEmbed';
 import { trackV2ElementClicked } from './trackingV2';
@@ -167,86 +169,6 @@ const atelierImageIdeas: readonly [SceneExample, ...SceneExample[]] = [
   },
 ];
 
-function AmbientStepVideo({ poster, clip, active, onSecond }: {
-  poster: string;
-  clip: string;
-  active: boolean;
-  onSecond: (second: number | null) => void;
-}) {
-  const frame = useRef<HTMLDivElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
-  const lastSecond = useRef<number | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-    lastSecond.current = null;
-    onSecond(null);
-  }, [clip, onSecond]);
-
-  useEffect(() => {
-    const element = frame.current;
-    const player = video.current;
-    if (!element || !player || failed) return;
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    let inView = typeof IntersectionObserver === 'undefined';
-    const sync = () => {
-      player.defaultMuted = true;
-      player.muted = true;
-      const visible = active && inView && !document.hidden && !motion?.matches;
-      if (visible) void player.play?.()?.catch?.(() => {});
-      else player.pause?.();
-    };
-    const observer = typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(([entry]) => {
-          inView = Boolean(entry?.isIntersecting);
-          sync();
-        })
-      : undefined;
-    observer?.observe(element);
-    document.addEventListener('visibilitychange', sync);
-    motion?.addEventListener?.('change', sync);
-    player.addEventListener('loadeddata', sync);
-    sync();
-    return () => {
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', sync);
-      motion?.removeEventListener?.('change', sync);
-      player.removeEventListener('loadeddata', sync);
-      player.pause?.();
-    };
-  }, [active, clip, failed]);
-
-  return <div ref={frame} className="om-step-output-media">
-    {!failed ? (
-      <video
-        key={clip}
-        ref={video}
-        className="om-step-output-art"
-        poster={poster}
-        src={clip}
-        muted
-        loop
-        playsInline
-        preload="metadata"
-        onTimeUpdate={event => {
-          const sec = Math.min(5, Math.max(0, Math.floor(event.currentTarget.currentTime)));
-          if (sec !== lastSecond.current) {
-            lastSecond.current = sec;
-            onSecond(sec);
-          }
-        }}
-        onError={() => {
-          setFailed(true);
-          onSecond(null);
-        }}
-      />
-    ) : (
-      <img src={poster} alt="" className="om-step-output-art" />
-    )}
-  </div>;
-}
-
 function ImageGuideHeading({ title, description, titleId }: { title: ReactNode; description: string; titleId?: string }) {
   return <header className="om-canvas-head">
     <h2 id={titleId} className="om-title">{title}</h2>
@@ -391,6 +313,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       </div>
     </section>;
   }
+  if (usesCreateVideoLayout(destination)) {
+    return <CreateVideoGuide active={active} onPrompt={onPrompt} />;
+  }
   if (scene.id === 'image-edit') return (
     <SceneComparisonGuide src={sofaEdit} width={1506} height={1032}
       alt="An armchair before and after changing the room"
@@ -528,7 +453,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         <li className="om-video-step-card" data-spotlight="true">
           <div className="om-video-step-visual">
             <div className="om-step-output-frame">
-              <AmbientStepVideo poster={preset.poster} clip={preset.clip} active={active} onSecond={setStepSecond} />
+              <div className="om-step-output-media">
+                <GuideVideo poster={preset.poster} clip={preset.clip} active={active} className="om-step-output-art" onSecond={setStepSecond} />
+              </div>
               <div className="om-step-output-scrim" aria-hidden="true" />
               <div className="om-step-output-hud" aria-hidden="true">
                 <div className="om-step-output-live">

@@ -610,27 +610,24 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   }
   await act(async () => root.render(<Harness />));
 
-  // Seedance 2.5 renders the compact video parameter strip (Duration, Resolution, Aspect ratio, and Generate audio On by default),
-  // and hides the legacy settings summary button when all fields are already covered.
-  const durationCard = () => container.querySelector<HTMLButtonElement>('.om-strip-pill[aria-label="Duration"]')!;
-  const resolutionCard = () => container.querySelector<HTMLButtonElement>('.om-strip-pill[aria-label="Resolution"]')!;
-  const audioCard = () => container.querySelector<HTMLButtonElement>('.om-strip-audio[aria-label="Generate audio"]')!;
-  expect(durationCard().textContent).toContain('5s');
-  expect(resolutionCard().textContent).toContain('720p');
-  expect(audioCard().getAttribute('aria-checked')).toBe('true');
-  expect(container.querySelector('.om-generation-summary')).toBeNull();
-
-  // Clicking Duration card opens slider + tick buttons [4, 10, 15, 20, 30] instead of a 27-item dropdown.
-  await act(async () => durationCard().click());
-  expect(document.querySelector('[role="combobox"][aria-label="Duration (seconds)"]')).toBeNull();
-  const ticks = [...document.querySelectorAll<HTMLButtonElement>('.om-duration-tick')];
+  const settings = () => container.querySelector<HTMLButtonElement>('button.om-video-param-strip')!;
+  const panel = () => document.querySelector<HTMLElement>('.om-video-settings-popover')!;
+  expect(settings().textContent).toContain('5s');
+  expect(settings().textContent).toContain('720p');
+  expect(container.querySelectorAll('.om-video-param-card button[aria-haspopup]')).toHaveLength(1);
+  await act(async () => settings().click());
+  expect(panel().querySelector('[role="group"][aria-label="Aspect ratio"]')).not.toBeNull();
+  expect(panel().querySelector('[role="switch"]')).toBeNull();
+  const audio = container.querySelector<HTMLButtonElement>('.om-video-param-row [role="switch"]')!;
+  expect(audio.getAttribute('aria-checked')).toBe('true');
+  const ticks = [...panel().querySelectorAll<HTMLButtonElement>('.om-duration-tick')];
   expect(ticks.map(node => node.textContent?.trim())).toEqual(['4', '10', '15', '20', '30']);
   await act(async () => ticks.find(node => node.textContent?.trim() === '15')!.click());
-  expect(durationCard().textContent).toContain('15s');
-
-  // Toggle Generate audio off via quick card and verify submission carries duration: 15 and generate_audio: false.
-  await act(async () => audioCard().click());
-  expect(audioCard().getAttribute('aria-checked')).toBe('false');
+  expect(settings().textContent).toContain('15s');
+  await act(async () => settings().click());
+  await act(async () => audio.click());
+  expect(audio.getAttribute('aria-checked')).toBe('false');
+  expect(panel()).toBeNull();
   generate.mockResolvedValue({ job: { id: 'seedance-15s' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledWith(expect.objectContaining({
@@ -640,20 +637,16 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   // Switch model to wan-2.7: audio renders as a static always-on card (no switch), resolution has [720p, 1080p], duration ticks update to [2, 5, 10, 15].
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.includes('Wan 2.7'))!.click());
-  expect(container.querySelector('.om-strip-audio[role="switch"]')).toBeNull();
-  const staticAudio = container.querySelector('.om-strip-pill-static[aria-label="Generate audio"]')!;
-  expect(staticAudio).not.toBeNull();
-  expect(staticAudio.getAttribute('data-active')).toBe('true');
-  await act(async () => durationCard().click());
-  expect([...document.querySelectorAll<HTMLButtonElement>('.om-duration-tick')].map(node => node.textContent?.trim())).toEqual(['2', '5', '10', '15']);
-  await act(async () => resolutionCard().click());
-  expect([...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].map(node => node.textContent?.trim())).toEqual(['720p', '1080p']);
+  await act(async () => settings().click());
+  expect(panel().querySelector('[role="switch"]')).toBeNull();
+  expect(container.querySelector('span.om-strip-audio[aria-label="Generate audio"]')?.getAttribute('data-active')).toBe('true');
+  expect([...panel().querySelectorAll('.om-duration-tick')].map(node => node.textContent?.trim())).toEqual(['2', '5', '10', '15']);
+  expect([...panel().querySelectorAll('[aria-label="Resolution"] .om-option-pill')].map(node => node.textContent?.trim())).toEqual(['720p', '1080p']);
 
-  // A pinned doubao-seedance-2-0-260128 (outside the fixed menu list): discrete durations [5, 10] render as compact pills, not a slider.
   await act(async () => pick(seedance20.id));
-  await act(async () => durationCard().click());
-  expect(document.querySelector('.om-duration-track')).toBeNull();
-  expect([...document.querySelectorAll<HTMLButtonElement>('.om-option-pill')].map(node => node.textContent?.trim())).toEqual(['5s', '10s']);
+  if (settings().getAttribute('aria-expanded') !== 'true') await act(async () => settings().click());
+  expect(panel().querySelector('.om-duration-track')).toBeNull();
+  expect([...panel().querySelectorAll('[aria-label="Duration (seconds)"] .om-option-pill')].map(node => node.textContent?.trim())).toEqual(['5s', '10s']);
 });
 
 it('hides reference controls when unsupported and clears image references when switching to audio', async () => {
@@ -1582,8 +1575,8 @@ it('seeds 10s duration and composes camera/multi-shot prompts on video feature s
   }} />));
   expect([...container.querySelectorAll('.om-relight-field .om-eyebrow')].map(node => node.textContent)).toEqual(['Shot count', 'Shot progression']);
   expect(container.querySelectorAll('.om-relight-field [data-form-control="boxed"]')).toHaveLength(2);
-  expect(container.querySelectorAll('.om-creation-model .om-picker-trigger[data-form-control="boxed"]')).toHaveLength(2);
-  expect(container.querySelector('button[aria-label="Duration"]')?.getAttribute('data-form-control')).toBe('boxed');
+  expect(container.querySelectorAll('.om-hero-model-card .om-picker-trigger:not([data-form-control])')).toHaveLength(2);
+  expect(container.querySelector('button.om-video-param-strip')?.textContent).toContain('10s');
   expect(container.querySelector<HTMLTextAreaElement>('.om-media-prompt')?.labels?.[0].textContent).toBe('Prompt');
   expect(container.querySelector('.om-media-submit .om-creation-submit-button')).not.toBeNull();
   expect(container.querySelector('.om-creation-billing')).toBeNull();
@@ -2164,10 +2157,10 @@ it('locks 2K/4K resolution choices for Plus account plans while leaving Pro unlo
     }}
   />));
 
-  const resBtn = Array.from(container.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === 'Resolution');
+  const resBtn = container.querySelector<HTMLButtonElement>('button.om-video-param-strip');
   expect(resBtn).toBeTruthy();
   await act(async () => resBtn!.click());
-  const locked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')).find(b => b.textContent?.includes('2K'));
+  const locked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')).find(b => b.textContent?.includes('2K'));
   expect(locked2k?.dataset.locked).toBe('true');
   await act(async () => locked2k!.click());
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
@@ -2190,9 +2183,9 @@ it('locks 2K/4K resolution choices for Plus account plans while leaving Pro unlo
       destination: mediaEditorDestination('video-camera-control'),
     }}
   />));
-  const proResBtn = Array.from(container.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === 'Resolution');
+  const proResBtn = container.querySelector<HTMLButtonElement>('button.om-video-param-strip');
   await act(async () => proResBtn!.click());
-  const unlocked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')).find(b => b.textContent?.includes('2K'));
+  const unlocked2k = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')).find(b => b.textContent?.includes('2K'));
   expect(unlocked2k?.dataset.locked).toBeUndefined();
 });
 
@@ -2387,16 +2380,16 @@ it.each(['guest', 'free'] as const)('shows interactive image and video generatio
       destination: mediaEditorDestination('text-to-video'),
     }}
   />));
-  const resTrigger = container.querySelector<HTMLButtonElement>('.om-param-card[aria-label="Resolution"], button[aria-label="Resolution"]')!;
-  expect(resTrigger).toBeTruthy();
+  const resTrigger = container.querySelector<HTMLButtonElement>('button.om-video-param-strip')!;
   expect(resTrigger.textContent).toContain('720p');
-  expect(container.querySelector('button[aria-label="Duration"]')).toBeTruthy();
-  expect(container.querySelector('button[aria-label="Aspect ratio"]')).toBeTruthy();
-  expect(container.querySelector('button[role="switch"][aria-label="Generate audio"]')).toBeTruthy();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
 
   await act(async () => resTrigger.click());
-  const resPills = [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')];
+  const panel = document.querySelector<HTMLElement>('.om-video-settings-popover')!;
+  expect(panel.querySelector('.om-duration-control, [aria-label="Duration (seconds)"]')).not.toBeNull();
+  expect(panel.querySelector('[aria-label="Aspect ratio"]')).not.toBeNull();
+  expect(container.querySelector('.om-strip-audio[role="switch"]')).not.toBeNull();
+  const resPills = [...panel.querySelectorAll<HTMLButtonElement>('[aria-label="Resolution"] .om-option-pill')];
   expect(resPills.map(node => node.textContent?.trim())).toEqual(['480p', '720p', '1080p']);
   await act(async () => resPills.find(node => node.textContent?.trim() === '1080p')!.click());
   expect(resTrigger.textContent).toContain('1080p');
@@ -2493,9 +2486,9 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
   />));
 
   await renderComposer(guestCatalog);
-  const resTrigger = () => container.querySelector<HTMLButtonElement>('.om-param-card[aria-label="Resolution"], button[aria-label="Resolution"]')!;
+  const resTrigger = () => container.querySelector<HTMLButtonElement>('button.om-video-param-strip')!;
   await act(async () => resTrigger().click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(node => node.textContent?.trim() === '1080p')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')].find(node => node.textContent?.trim() === '1080p')!.click());
   expect(resTrigger().textContent).toContain('1080p');
 
   // Switch to ready Cloud model with full 480p/720p/1080p support: 1080p survives across account -> opendesign provider switch.
@@ -2583,7 +2576,7 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
     },
   }, { ...lockedDest, model: hiResVideo.id });
   await act(async () => resTrigger().click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-vertical-option')].find(node => node.textContent?.includes('2K'))!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-video-settings-popover [aria-label="Resolution"] .om-option-pill')].find(node => node.textContent?.includes('2K'))!.click());
   expect(resTrigger().textContent).toContain('2K');
 
   await renderComposer({
@@ -2923,7 +2916,7 @@ it('enables clickable end-frame slot for multi-frame video models, submits first
   expect(container.querySelector('.om-video-frame-slot-soon')?.textContent).toContain('First frame only');
 });
 
-it('swaps first and end frames, shows @1/@2 reference indices, and filters video models by capability tags', async () => {
+it('swaps first and end frames, shows unnumbered reference thumbnails, and filters video models by capability tags', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const magi2: Model = {
     id: 'account:magi-2',
@@ -2999,14 +2992,14 @@ it('swaps first and end frames, shows @1/@2 reference indices, and filters video
     ['img-a', 'last_frame'],
   ]);
 
-  // Switching to Reference media mode shows @1 / @2 numbered badges on thumbnails.
   const refTab = [...container.querySelectorAll<HTMLButtonElement>('.om-video-mode-tab')].find(btn => btn.textContent === 'Reference media')!;
   await act(async () => refTab.click());
-  const indices = [...container.querySelectorAll('.om-video-ref-index')].map(node => node.textContent);
-  expect(indices).toEqual(['@1', '@2']);
+  const thumbnails = [...container.querySelectorAll('.om-video-ref-thumb')];
+  expect(thumbnails.map(node => node.getAttribute('title'))).toEqual(['Start', 'End']);
+  expect(thumbnails.map(node => node.textContent)).toEqual(['Start', 'End']);
 
   // Model picker displays capability tags and filters to end-frame models only.
-  const modelTrigger = container.querySelector<HTMLButtonElement>('.om-hero-model-trigger')!;
+  const modelTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
   await act(async () => modelTrigger.click());
   const capTags = [...document.querySelectorAll('.om-picker-cap-tag')].map(node => node.textContent);
   expect(capTags).toContain('First & end frames');
