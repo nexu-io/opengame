@@ -85,27 +85,19 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-head .om-app-brand {
+  gap: var(--motion-space-6);
   height: var(--motion-control-sm);
   min-height: var(--motion-control-sm);
   padding: 0 var(--motion-space-6);
   margin-inline-start: calc(-1 * var(--motion-space-6));
   border-radius: var(--motion-radius-md);
+  white-space: nowrap;
 }
 
 .om-app-sidebar-head .om-app-brand .motion-brand-lockup {
   display: block;
   height: 17px;
   width: auto;
-}
-
-/* Logo button plus its sibling Beta pill; kept on one line and never shrunk. */
-.om-app-brand-group {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  flex-shrink: 0;
-  min-width: 0;
-  white-space: nowrap;
 }
 
 .om-app-sidebar-head-actions {
@@ -695,8 +687,10 @@
 }
 
 .om-app-collapsed-bar .om-app-brand {
+  gap: var(--motion-space-6);
   height: var(--motion-control-sm);
-  padding-inline: var(--motion-space-4);
+  padding-inline: var(--motion-space-6);
+  white-space: nowrap;
 }
 
 /* Non-overlapping desktop titlebar strip for custom window controls or Windows caption-button inset when sidebar is expanded */

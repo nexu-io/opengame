@@ -123,6 +123,12 @@
   cursor: default;
   user-select: none;
 }
+[data-motion-studio] .om-nav-item:is(.om-home-topnav-brand, .om-app-brand):hover {
+  background: transparent;
+}
+[data-motion-studio] .om-nav-item .om-beta-badge {
+  cursor: inherit;
+}
 [data-motion-studio] .om-nav-item:has(> [data-nav-badge]) { gap: var(--motion-space-6); }
 [data-motion-studio] .om-badge[data-nav-badge] {
   flex: none;

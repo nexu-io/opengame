@@ -44,10 +44,20 @@
 [data-desktop='true'] .om-home-topnav :is(button, a, input, [role='button'], [role='menuitem'], .om-nav-item, .om-desktop-window-controls) {
   -webkit-app-region: no-drag;
 }
-.om-home-topnav-brand { flex: none; }
-/* Logo plus its sibling Beta pill; never wraps or shrinks. The pill hugs the wordmark (offsetting the logo button's inline padding) and keeps clear of the first nav link. */
-.om-home-topnav-brand-group { display: flex; align-items: center; flex: none; margin-inline-end: var(--motion-space-10); white-space: nowrap; }
-.om-home-topnav-brand-group .om-beta-badge { margin-inline-start: calc(-1 * var(--motion-space-4)); }
+.om-home-topnav-sidebar-toggle[data-active='true'] {
+  color: var(--motion-strong);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+}
+/* Logo plus its Beta pill; matches the 32px nav height, keeps clear of the first nav link, and stays visually quiet on hover. */
+[data-motion-studio] .om-nav-item.om-home-topnav-brand {
+  flex: none;
+  gap: var(--motion-space-6);
+  height: var(--motion-control);
+  min-height: var(--motion-control);
+  padding: 0 var(--motion-space-8);
+  margin-inline-end: var(--motion-space-4);
+  white-space: nowrap;
+}
 .om-home-topnav-links { position: relative; display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .om-home-topnav-indicator {
   position: absolute;

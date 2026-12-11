@@ -254,12 +254,10 @@ export function HomeTopNav({
   };
   return (
     <header className="om-home-topnav" aria-label={t('Home navigation')}>
-      <div className="om-home-topnav-brand-group">
-        <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={brand.editorName} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
-          <BrandLogo variant="editor" compact />
-        </Button>
+      <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={`${brand.editorName} (Beta)`} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
+        <BrandLogo variant="editor" compact />
         <BetaBadge />
-      </div>
+      </Button>
       <nav ref={navRef} className="om-home-topnav-links" data-has-indicator={hasIndicator || undefined} aria-label={t('Home navigation')}>
         <span ref={indicatorRef} className="om-home-topnav-indicator" aria-hidden="true" />
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
