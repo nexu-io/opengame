@@ -268,9 +268,56 @@ const EXCLUDED_NAMES = new Set([
   '.pypirc',
 ]);
 
+const DESIGN_EXCLUDED_NAMES = new Set([
+  ...EXCLUDED_NAMES,
+  '__MACOSX',
+  'dist',
+  'build',
+  '.next',
+]);
+
+export function isDesignPublishFilePath(filePath: string): boolean {
+  if (!filePath || filePath.length > 240 || /[\\:\x00-\x1f\x7f]/.test(filePath)) return false;
+  return filePath.split('/').every(part =>
+    Boolean(part) && part !== '.' && part !== '..' && !part.startsWith('.') && !DESIGN_EXCLUDED_NAMES.has(part),
+  );
+}
+
 const JS_MODULE_FILE = /\.(?:m?js|cjs)$/i;
 const GAME_PLAY_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/games\/([^/]+)\/play\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
-const DESIGN_RAW_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/design\/raw\/([^/]+)\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
+const DESIGN_RAW_REF = /(?:(?:https?:)?\/\/[a-zA-Z0-9.-]+(?::\d+)?)?\/(?:motion-api|cloud-api|api)\/design\/raw\/([^/"'`\s<>\\]+)\/(?:~t\/[^/"'`\s<>\\]+\/)?([^"'`\s<>),\\?#]*(?:\?[^"'`\s<>),\\#]*)?(?:#[^"'`\s<>),\\]*)?)/g;
+const DESIGN_PREVIEW_TOKEN_SEGMENT_RE = /\/~t\/om_dpt_[A-Za-z0-9._%-]+(?=\/|$)/g;
+
+function rewriteDesignRawRefsInText(
+  text: string,
+  filePath: string,
+  runtimeBasePath: string,
+  targetId: string,
+): string {
+  const rewritten = text.replace(DESIGN_RAW_REF, (matched, rawDesignId: string, relSuffix: string) => {
+    let sameProject = false;
+    try {
+      sameProject = decodeURIComponent(rawDesignId).toLowerCase() === targetId.toLowerCase();
+    } catch {
+      sameProject = false;
+    }
+    if (!sameProject) {
+      return matched.replace(DESIGN_PREVIEW_TOKEN_SEGMENT_RE, '');
+    }
+    const cleanTarget = relSuffix.replace(/[?#].*$/, '');
+    const suffix = relSuffix.slice(cleanTarget.length);
+    if (!cleanTarget) {
+      const rootRel = path.posix.relative(path.posix.dirname(runtimeBasePath), '.');
+      const dirPrefix = rootRel ? `${rootRel}/` : './';
+      return `${dirPrefix}${suffix}`;
+    }
+    const basePath = JS_MODULE_FILE.test(filePath) && JS_MODULE_FILE.test(cleanTarget)
+      ? filePath
+      : runtimeBasePath;
+    return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
+  });
+  return rewritten.replace(DESIGN_PREVIEW_TOKEN_SEGMENT_RE, '');
+}
 
 export interface StagedPublishFile {
   file: string;
@@ -517,7 +564,7 @@ export async function buildPublishBundle(input: {
   virtualEntryHtml?: string;
   motionSource?: never;
 } | {
-  kind: 'motion';
+  kind: 'motion' | 'design';
   motionSource: {
     appOrigin?: string;
     files: Array<{ path: string; data: Buffer }>;
@@ -660,6 +707,12 @@ export async function buildPublishBundle(input: {
         const optimized = await optimizeGlbTexturesForPublish(file.data);
         data = optimized.data;
         if (optimized.optimized) optimizedGlbCount++;
+      } else if (input.kind === 'design' && data.includes('om_dpt_')) {
+        const runtimeBasePath = runtimeUrlBase(file.path, input.entryPath);
+        data = Buffer.from(
+          rewriteDesignRawRefsInText(data.toString('utf8'), file.path, runtimeBasePath, input.targetId),
+          'utf8',
+        );
       }
       totalBytes += data.length;
       if (!deferGameBudgetCheck && totalBytes > maxBytes) {
@@ -692,19 +745,7 @@ export async function buildPublishBundle(input: {
         return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
       });
     } else if (input.kind === 'design') {
-      text = text.replace(DESIGN_RAW_REF, (matched, rawDesignId: string, relSuffix: string) => {
-        try {
-          if (decodeURIComponent(rawDesignId) !== input.targetId) return matched;
-        } catch {
-          return matched;
-        }
-        const cleanTarget = relSuffix.replace(/[?#].*$/, '');
-        const suffix = relSuffix.slice(cleanTarget.length);
-        const basePath = JS_MODULE_FILE.test(file.path) && JS_MODULE_FILE.test(cleanTarget)
-          ? file.path
-          : runtimeBasePath;
-        return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
-      });
+      text = rewriteDesignRawRefsInText(text, file.path, runtimeBasePath, input.targetId);
     }
 
     const nextBuf = Buffer.from(text, 'utf8');

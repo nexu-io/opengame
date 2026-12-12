@@ -70,7 +70,9 @@ import { metricsRegistry, resetMetricsForTests } from '../../src/observability/m
 import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
 import { gameFileRoutes, mapGameChannelExportFormat, publicPreviewRoutes } from '../../src/routes/games/publication.ts';
 import { GameWebPublishService } from '../../src/services/game-web-publish.ts';
+import { DesignWebPublishService } from '../../src/services/design-web-publish.ts';
 import { MotionWebPublishService } from '../../src/services/motion-web-publish.ts';
+import { MotionShareStorage } from '../../src/services/motion-share-storage.ts';
 import type { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
 import type { GameProjectReadPort } from '../../src/services/game-ports.ts';
@@ -5809,6 +5811,125 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     await cloudTracking.shutdown({ timeoutMs: 2000 });
   });
 
+  it('OPEND-6932: DesignWebPublishService stamps consistent scenario work_type across share_created, custom-entry share HTML, __od_track, and exportSharesDimension', async () => {
+    const capture = createPosthogCapture();
+    const cloudTracking = createCloudTracking('2.2.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const workspaceId = randomUUID();
+    const userId = randomUUID();
+    const projectId = randomUUID();
+    const uppercaseId = projectId.toUpperCase();
+    const blobs = new Map<string, Buffer>();
+    const shareStorage = new MotionShareStorage({
+      storage: {
+        async putBlobIfAbsent(key, body) {
+          const uploaded = !blobs.has(key);
+          if (uploaded) blobs.set(key, Buffer.from(body as Uint8Array));
+          return { uploaded };
+        },
+        async headObject(key) {
+          const b = blobs.get(key);
+          return b ? { contentLength: b.byteLength } : null;
+        },
+        async getObjectBuffer(key) {
+          const b = blobs.get(key);
+          if (!b) throw new Error('missing blob');
+          return b;
+        },
+      },
+    });
+    let savedRow: GamePublication | null = null;
+    const designStore: GamePublicationStore = {
+      async byGame() { return savedRow; },
+      async bySlug(slug) { return savedRow && savedRow.slug === slug ? savedRow : null; },
+      async mutate(_id, fn) {
+        savedRow = await fn(savedRow);
+        return savedRow;
+      },
+    };
+    const designService = new DesignWebPublishService({
+      origin: 'https://share.open-design.ai',
+      store: designStore,
+      storage: shareStorage,
+      source: async () => ({
+        title: 'Q4 Deck',
+        entryPath: 'slides/deck.html',
+        workType: 'ppt',
+        appOrigin: 'https://app.open-design.ai',
+        files: async () => [
+          {
+            path: 'slides/deck.html',
+            size: 64,
+            read: async () => Buffer.from('<!doctype html><html><body><h1>Slide 1</h1></body></html>'),
+          },
+        ],
+        resolveAsset: async () => { throw new Error('unused'); },
+      }),
+      cloudTracking,
+    });
+    const auth: AuthContext = {
+      userId,
+      appUserId: 'acct_design_1',
+      workspaceId,
+      externalWorkspaceId: 'ws_design_1',
+      workspaceType: 'personal',
+      role: 'owner',
+      authMode: 'oidc',
+      authMethod: 'session_cookie',
+      scopes: ['projects:read', 'projects:write'],
+    };
+
+    const published = await designService.change(auth, uppercaseId, 'publish');
+    const slug = published.publication.slug;
+    assert.ok(slug);
+    assert.match(published.url ?? '', /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+
+    const app = new Hono();
+    app.route('/share/design', publicPreviewRoutes('design', designService, 'https://app.open-design.ai', { cloudTracking }));
+
+    // Synthetic root redirect index.html must NOT inject share tracking snippet, while real entry slides/deck.html MUST inject it with workType="ppt".
+    const redirectHtml = await (await app.request(`/share/design/${slug}/index.html`)).text();
+    assert.doesNotMatch(redirectHtml, /data-od-tracking-v2="1"/);
+
+    const deckRes = await app.request(`/share/design/${slug}/slides/deck.html`);
+    assert.equal(deckRes.status, 200);
+    const deckHtml = await deckRes.text();
+    assert.match(deckHtml, /data-od-tracking-v2="1"/);
+    assert.match(deckHtml, /"workType":"ppt"/);
+
+    const beaconRes = await app.request(`/share/design/${slug}/__od_track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        device_id: randomUUID(),
+        events: [
+          {
+            event_id: randomUUID(),
+            event_name: 'page_viewed',
+            occurred_at: new Date().toISOString(),
+            visit_id: randomUUID(),
+            properties: { referrer_kind: 'direct', load_ms: 42 },
+          },
+        ],
+      }),
+    });
+    assert.equal(beaconRes.status, 202);
+    await cloudTracking.flush();
+
+    const shareCreated = capture.events.find(e => e.event === 'share_created');
+    assert.ok(shareCreated);
+    assert.equal(shareCreated.properties.studio, 'design');
+    assert.equal(shareCreated.properties.work_type, 'ppt');
+    assert.equal(shareCreated.properties.work_id, projectId);
+
+    const pageViewed = capture.events.find(e => e.event === 'page_viewed');
+    assert.ok(pageViewed);
+    assert.equal(pageViewed.properties.studio, 'design');
+    assert.equal(pageViewed.properties.work_type, 'ppt');
+    assert.equal(pageViewed.properties.work_id, projectId);
+
+    await cloudTracking.shutdown({ timeoutMs: 2000 });
+  });
+
   it('Round 3 Fix 3: POST /motion-api/tracking drops stale cross-tab account, workspace, and guest/auth mismatch batches', async () => {
     const PUBLIC_ORIGIN = 'https://app.open-design.ai';
     const capture = createPosthogCapture();
@@ -6133,6 +6254,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       updatedAt: Date;
       appUserId: string | null;
       ownerId: string;
+      designData?: Record<string, unknown> | null;
     }
     interface WechatShareFixture {
       id: string;
@@ -6141,6 +6263,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       updatedAt: Date;
       appUserId: string | null;
       ownerId: string;
+      designData?: Record<string, unknown> | null;
     }
 
     const recordedQueries: Array<{ table: string; sql: string; limit: number }> = [];
@@ -6422,6 +6545,24 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.deepEqual(incShares.rows.map((r) => r.share_id), ['slug-2']);
     assert.equal(incShares.has_more, false);
     assert.equal(incShares.next_cursor, null);
+
+    // 7b. Design shares in exportSharesDimension map scenario -> canonical work_type ('ppt' | 'prototype' | 'website' | 'design').
+    const designDimDb = buildDimensionMockDb({
+      works: [],
+      webShares: [
+        { id: webId1, slug: 'slug-design-deck', gameId: 'design-deck-1', targetKind: 'design', status: 'published', publishedAt: t2, updatedAt: t2, appUserId: 'acct_1', ownerId: 'owner_1', designData: { scenario: 'deck' } },
+        { id: webId2, slug: 'slug-design-orphan', gameId: 'design-orphan-1', targetKind: 'design', status: 'published', publishedAt: t1, updatedAt: t1, appUserId: 'acct_1', ownerId: 'owner_1', designData: null },
+      ],
+      wechatShares: [],
+    });
+    const designDimPage = await exportSharesDimension(designDimDb, { limit: 10 });
+    assert.deepEqual(
+      designDimPage.rows.map((r) => ({ share_id: r.share_id, work_type: r.work_type })),
+      [
+        { share_id: 'slug-design-deck', work_type: 'ppt' },
+        { share_id: 'slug-design-orphan', work_type: 'design' },
+      ],
+    );
 
     // 8. HTTP endpoints validate limit/cursor/updated_since with HTTP 400 INVALID_ARGUMENT and return paginated envelope.
     const PUBLIC_ORIGIN = 'https://app.open-design.ai';

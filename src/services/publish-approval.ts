@@ -57,7 +57,7 @@ export function cloudPublicationDigest(row: GamePublication | null) {
 }
 
 export async function requireCloudPublishApproval(
-  approvals: PublishApprovals | undefined, origin: string, auth: AuthContext, kind: 'game' | 'motion',
+  approvals: PublishApprovals | undefined, origin: string, auth: AuthContext, kind: 'game' | 'motion' | 'design',
   project: string, mode: 'publish' | 'resume' | 'new_link' | 'stop', revision?: string, approvalId?: unknown,
   selectPublication?: () => Promise<{ digest: string; publication?: string; revision?: string }>,
 ) {

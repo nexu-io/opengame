@@ -97,6 +97,7 @@ function amrWorkspace(effectiveWriteAccess: AmrWorkspaceSnapshot['effectiveWrite
 
 function setup(options: {
   active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; role?: WorkspaceRole;
+  omitGetDesign?: boolean;
   /** AMR's live answer for the person's workspace; without it the turn uses the local membership only. */
   amr?: () => Promise<AmrIdentityLookupResult>;
 } = {}) {
@@ -260,6 +261,25 @@ function setup(options: {
         };
       },
     } as unknown as import('../../src/services/game-web-publish.ts').GameWebPublishService,
+    designPublication: {
+      async status(actor: AuthContext, designId: string, _revision?: string, opts?: { allowPilotTurn?: boolean }) {
+        assert.equal(opts?.allowPilotTurn, true);
+        publicationStatusCalls.push({ auth: actor, gameId: `design:${designId}` });
+        return {
+          targetKind: 'design',
+          targetId: designId,
+          projectId: designId,
+          title: 'Launch Deck',
+          entryPath: 'index.html',
+          accountSignedIn: true,
+          accountState: 'signed-in',
+          publications: [],
+          deployments: [],
+          active: null,
+          freshness: 'unknown',
+        };
+      },
+    } as unknown as import('../../src/services/design-web-publish.ts').DesignWebPublishService,
     pilotGames: {
       async callGameTool(c, call) {
         bridgeCalls.push({ claims: c, call });
@@ -297,18 +317,23 @@ function setup(options: {
           versions: rev ? [{ versionId: rev, revision: rev, current: true }] : [],
         };
       },
-      async getDesign(_c, projectId) {
-        return {
-          studio: 'design',
-          projectId,
-          title: 'Launch Deck',
-          scenario: 'deck',
-          entry: 'index.html',
-          revision: 'rev-d1',
-          access: 'rw',
-          mount: { path: `/workspace/projects/${projectId}/`, writable: true },
-        };
-      },
+      ...(options.omitGetDesign ? {} : {
+        async getDesign(_c: PilotTurnClaims, projectId: string) {
+          if (projectId === 'unmounted-design') {
+            throw Object.assign(new Error('Design unmounted-design is not mounted in this conversation.'), { status: 403, code: 'project_not_mounted' });
+          }
+          return {
+            studio: 'design',
+            projectId,
+            title: 'Launch Deck',
+            scenario: 'deck',
+            entry: 'index.html',
+            revision: 'rev-d1',
+            access: 'rw',
+            mount: { path: `/workspace/projects/${projectId}/`, writable: true },
+          };
+        },
+      }),
       async indexGameAssets(c, call) {
         indexCalls.push({ claims: c, call });
         return {
@@ -1225,6 +1250,43 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     }, null);
     assert.equal(unmountedStatus.result.isError, true);
     assert.equal(unmountedStatus.result.structuredContent.error?.status, 403);
+
+    // Mounted Design projects also support read-only cloud_web status while blocking unmounted reads and direct writes (OPEND-6932)
+    const designStatus = await callTool(app, token, 'opendesign_publish', {
+      studio: 'design', projectId: 'design-1', target: 'cloud_web', action: 'status',
+    }, null);
+    assert.notEqual(designStatus.result.isError, true, JSON.stringify(designStatus));
+    assert.equal((designStatus.result.structuredContent as Record<string, any>).studio, 'design');
+    assert.equal((designStatus.result.structuredContent as Record<string, any>).targetKind, 'design');
+    assert.equal(publicationStatusCalls.some(entry => entry.gameId === 'design:design-1'), true);
+
+    const unmountedDesignStatus = await callTool(app, token, 'opendesign_publish', {
+      studio: 'design', projectId: 'unmounted-design', target: 'cloud_web', action: 'status',
+    }, null);
+    assert.equal(unmountedDesignStatus.result.isError, true);
+    assert.equal(unmountedDesignStatus.result.structuredContent.error?.status, 403);
+
+    const blockedDesignPublish = await callTool(app, token, 'opendesign_publish', {
+      studio: 'design', projectId: 'design-1', target: 'cloud_web', action: 'publish',
+    }, null);
+    assert.equal(blockedDesignPublish.result.isError, true);
+    assert.equal(blockedDesignPublish.result.structuredContent.error?.status, 403);
+    assert.equal(blockedDesignPublish.result.structuredContent.error?.code, 'CLOUD_PUBLISH_REQUIRES_STUDIO_APPROVAL');
+
+    // local_market is game-only (400), and missing getDesign fails closed with 503 instead of bypassing mount check
+    const designLocalMarket = await callTool(app, token, 'opendesign_publish', {
+      studio: 'design', projectId: 'design-1', target: 'local_market', action: 'publish',
+    }, null);
+    assert.equal(designLocalMarket.result.isError, true);
+    assert.equal(designLocalMarket.result.structuredContent.error?.status, 400);
+
+    const withoutDesignMountPort = setup({ omitGetDesign: true });
+    const failClosedDesignStatus = await callTool(withoutDesignMountPort.app, withoutDesignMountPort.token, 'opendesign_publish', {
+      studio: 'design', projectId: 'design-1', target: 'cloud_web', action: 'status',
+    }, null);
+    assert.equal(failClosedDesignStatus.result.isError, true);
+    assert.equal(failClosedDesignStatus.result.structuredContent.error?.status, 503);
+    assert.equal(withoutDesignMountPort.publicationStatusCalls.length, 0);
 
     // Mutating cloud_web publish/deploy/unpublish is strictly blocked (Studio Publish approval required)
     for (const action of ['publish', 'deploy', 'unpublish'] as const) {

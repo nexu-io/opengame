@@ -196,7 +196,7 @@ export function WebPublishPopover({
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
-  const showPlayStats = targetKind !== 'motion' && sharePlayStatsEnabled;
+  const showPlayStats = targetKind === 'game' && sharePlayStatsEnabled;
   const [open, setOpenState] = useState(false);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;

@@ -823,9 +823,10 @@ export async function handlePilotPublishCloudWeb(
   validateInput(def.inputSchema, input);
 
   const action = String(input.action);
+  const studio = typeof input.studio === 'string' ? input.studio : 'game';
   const projectId = typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId.trim() : undefined;
   if (!projectId) {
-    throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
+    throw new ToolInputError(`Pass the ${studio === 'design' ? 'design project' : 'game'} as projectId.`, 'projectId', 'missing');
   }
 
   if (action !== 'status' && action !== 'deploy_status') {
@@ -837,6 +838,29 @@ export async function handlePilotPublishCloudWeb(
   }
 
   requireScopes(ctx.auth, ['projects:read']);
+  if (studio === 'design') {
+    if (!ports.designPublication) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design publication service is unavailable.', { status: 503, applied: false });
+    }
+    const getDesign = ports.pilotGames?.getDesign;
+    if (!getDesign) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+    }
+    try {
+      await getDesign(claims, projectId);
+    } catch (error) {
+      throw mapGameError(error);
+    }
+    const status = await ports.designPublication.status(ctx.auth, projectId, undefined, { allowPilotTurn: true });
+    return {
+      workId: projectId,
+      result: {
+        studio: 'design',
+        target: 'cloud_web',
+        ...(status as unknown as Args),
+      },
+    };
+  }
   if (!ports.gamePublication) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Game publication service is unavailable.', { status: 503, applied: false });
   }

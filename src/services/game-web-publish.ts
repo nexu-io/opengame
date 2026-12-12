@@ -21,12 +21,19 @@ function locked(error?: unknown) {
     applied: false, details: { retryAfterSeconds: Math.max(1, Math.ceil((ms ?? 3000) / 1000)) },
   });
 }
-export function publicationRecord(row: GamePublication, kind: 'game' | 'motion', origin: string, projectId = row.gameId): WebPublicationRecord {
+export function publicationRecord(
+  row: GamePublication,
+  kind: 'game' | 'motion' | 'design',
+  origin: string,
+  projectId = row.gameId,
+  entryPath = 'index.html',
+): WebPublicationRecord {
+  const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
   return {
     schemaVersion: 1, targetKind: kind, targetId: projectId, projectId, cloudProjectId: row.id,
-    name: row.title, filePath: 'index.html', entryPath: 'index.html', workspaceId: row.workspaceId,
+    name: row.title, filePath: entryPath, entryPath, workspaceId: row.workspaceId,
     ownerMemberId: row.ownerId, resourceId: row.id, sourceFileId: projectId, sourceKey: projectId,
-    slug: row.slug, status: row.status, url: row.status === 'published' ? origin + '/share/' + kind + '/' + row.slug + '/index.html' : null,
+    slug: row.slug, status: row.status, url: row.status === 'published' ? `${origin}/share/${kind}/${row.slug}/${encodedEntry}` : null,
     sourceRevision: row.frozenRevision, version: row.version, versionId: row.frozenRevision,
     publishedAt: row.publishedAt.getTime(), updatedAt: row.updatedAt.getTime(), fileCount: row.fileCount, totalBytes: row.totalBytes,
   };

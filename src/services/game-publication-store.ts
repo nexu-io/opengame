@@ -17,7 +17,7 @@ export interface GamePublicationStore {
   ): Promise<GamePublication>;
 }
 
-export function pgGamePublications(db: Database, targetKind: 'game' | 'motion' = 'game'): GamePublicationStore {
+export function pgGamePublications(db: Database, targetKind: 'game' | 'motion' | 'design' = 'game'): GamePublicationStore {
   const byGame = async (tx: DbExecutor, id: string, owner?: PublicationOwnerScope) => {
     const predicate = owner
       ? and(eq(table.workspaceId, owner.workspaceId), eq(table.ownerId, owner.ownerId), eq(table.gameId, id), eq(table.targetKind, targetKind))

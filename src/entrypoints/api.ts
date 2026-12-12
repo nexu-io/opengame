@@ -234,6 +234,8 @@ import type {
   GameTemplateCatalogPort,
 } from '../services/game-ports.ts';
 import { GameBundleFiles } from '../services/game-bundle-files.ts';
+import { DesignWebPublishService } from '../services/design-web-publish.ts';
+import { createDesignSourceLoader } from '../services/design-share-source.ts';
 import { MotionWebPublishService } from '../services/motion-web-publish.ts';
 import { MotionShareStorage } from '../services/motion-share-storage.ts';
 import { createMotionSourceLoader } from '../services/motion-share-source.ts';
@@ -280,7 +282,7 @@ import {
 } from '../services/game-search-service.ts';
 import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
-import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
+import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
   cloudRuntimeDirectory,
   getCachedCloudModels,
@@ -1101,6 +1103,8 @@ export interface CreateApiAppDeps {
   readonly gameSearchTemplateCatalog?: GameTemplateCatalogPort;
   /** Library files in Shelf; defaults to the process Shelf client (OPEND-6234). */
   readonly library?: LibraryFileStore | null;
+  /** Optional Shelf client override for workspace game and Design project files in tests. */
+  readonly shelf?: ShelfClient | null;
   /**
    * Overrides the PostgreSQL active-turn lookup that the Motion write guards depend on, so tests that
    * do not model `agent_turns` / `agent_chats` can still exercise write routes (OPEND-6424).
@@ -3933,8 +3937,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const resolveGameTemplateRoot = createGameTemplateRootResolver({
     fallbackRoot: defaultGameTemplatesRoot,
   });
-  // Cloud workspace games keep their files in Shelf when it is configured (OPEND-6092).
-  const shelfForGames = isCloudBridgeEnabled(config) ? gameShelf() : null;
+  // Cloud workspace games and Design projects keep their files in Shelf when configured (OPEND-6092, OPEND-6489).
+  const shelfForGames = deps.shelf !== undefined ? deps.shelf : (isCloudBridgeEnabled(config) ? gameShelf() : null);
   const appOriginUrl = new URL(config.APP_PUBLIC_ORIGIN);
   // With Shelf, game metadata is in PostgreSQL, where the cloud bridge keeps it (OPEND-6399).
   const cloudGameRecords = isCloudBridgeEnabled(config)
@@ -3971,11 +3975,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
         }
       : {}),
   }) : undefined;
+  const shareSnapshotStorage = new MotionShareStorage(config.APP_DATA_DIR && !config.objectStorageConfigured
+    ? { dataDir: config.APP_DATA_DIR } : { storage });
   const motionPublication = new MotionWebPublishService({
     origin: shareOrigin.origin, store: pgGamePublications(db, 'motion'),
     source: createMotionSourceLoader({ db, files, assets, dataDir: config.APP_DATA_DIR, appOrigin: appOriginUrl.origin }),
-    storage: new MotionShareStorage(config.APP_DATA_DIR && !config.objectStorageConfigured
-      ? { dataDir: config.APP_DATA_DIR } : { storage }),
+    storage: shareSnapshotStorage,
+    cloudTracking,
+  });
+  const designPublication = new DesignWebPublishService({
+    origin: shareOrigin.origin, store: pgGamePublications(db, 'design'),
+    source: createDesignSourceLoader({ db, shelf: shelfForGames, assets, dataDir: config.APP_DATA_DIR, appOrigin: appOriginUrl.origin }),
+    storage: shareSnapshotStorage,
     cloudTracking,
   });
   const wechatPublish = bundleFiles && shelfGames ? new WechatCloudPublishService({
@@ -4008,7 +4019,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       cloudTracking,
       workUsableMilestones,
       mediaJobs,
-    }), gamePublication: publication, motionPublication, wechatPublish, publishApprovals,
+    }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4355,6 +4366,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const shareHost = incoming === shareOrigin.host.toLowerCase();
     if (c.req.path.startsWith('/share/motion/')) {
       if (!shareHost) return c.notFound();
+    } else if (c.req.path.startsWith('/share/design/')) {
+      if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
@@ -4383,6 +4396,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     trustProxyHops: config.TRUST_PROXY_HOPS,
   };
   app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
+  app.route('/share/design', publicPreviewRoutes('design', designPublication, appOriginUrl.origin, sharePreviewTrackingOptions));
   if (publication) {
     app.route(
       '/share/game',
@@ -5690,6 +5704,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const motionShareRouter = webPublicationRoutes(motionPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'motion' });
   app.route('/motion-api/web-publish/motion', motionShareRouter);
   app.route('/cloud-api/web-publish/motion', motionShareRouter);
+  const designShareRouter = webPublicationRoutes(designPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'design' });
+  app.route('/motion-api/web-publish/design', designShareRouter);
+  app.route('/cloud-api/web-publish/design', designShareRouter);
   if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game' }));
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);

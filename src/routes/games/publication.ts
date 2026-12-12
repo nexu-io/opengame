@@ -12,6 +12,7 @@ import {
   TRACKING_V2_SCHEMA_VERSION,
   type V2Caller,
   type V2ExportFormat,
+  type V2WorkType,
 } from '../../../tracking/v2/enums.ts';
 import { normalizeClientApp } from '../../../tracking/v2/contract.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
@@ -20,6 +21,7 @@ import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
 import { fileContentVersion, getMimeType } from '../../studio/etag.ts';
+import type { DesignWebPublishService } from '../../services/design-web-publish.ts';
 import type { MotionWebPublishService } from '../../services/motion-web-publish.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
@@ -119,7 +121,7 @@ function prefersChineseLanguage(acceptLanguage: string | undefined): boolean {
   return false;
 }
 
-function buildUnavailableShareHtml(kind: 'game' | 'motion', acceptLanguage: string | undefined): string {
+function buildUnavailableShareHtml(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): string {
   const isZh = prefersChineseLanguage(acceptLanguage);
   const lang = isZh ? 'zh-CN' : 'en';
   const title = kind === 'game'
@@ -207,7 +209,7 @@ function buildUnavailableShareHtml(kind: 'game' | 'motion', acceptLanguage: stri
 </html>`;
 }
 
-function unavailableShareResponse(kind: 'game' | 'motion', acceptLanguage: string | undefined): Response {
+function unavailableShareResponse(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): Response {
   return new Response(buildUnavailableShareHtml(kind, acceptLanguage), {
     status: 404,
     headers: {
@@ -422,8 +424,8 @@ export function gameFileRoutes(
 }
 
 export function webPublicationRoutes(
-  service: GameWebPublishService | MotionWebPublishService, auth: MiddlewareHandler<AuthEnv>,
-  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' },
+  service: GameWebPublishService | MotionWebPublishService | DesignWebPublishService, auth: MiddlewareHandler<AuthEnv>,
+  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' | 'design' },
 ) {
   const router = publicationRouter();
   router.use('/:id', gameRequestContext, auth);
@@ -492,13 +494,14 @@ function escapeInlineJson(value: unknown): string {
 function buildShareTrackingSnippet(params: {
   slug: string;
   workId: string;
-  kind: 'game' | 'motion';
+  kind: 'game' | 'motion' | 'design';
+  workType?: V2WorkType;
   appOrigin: string;
   trackUrl: string;
 }): string {
   const cfg = escapeInlineJson(params);
   // Deterministic script (no server-side random tokens) so frozen share HTML bytes stay stable across requests.
-  return `<script data-od-tracking-v2="1">(function(){try{if(navigator&&(navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true))return;var C=${cfg};var uuid=function(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(_){}return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(ch){var r=Math.random()*16|0;return(ch==="x"?r:(r&3|8)).toString(16);});};var devId=uuid(),visId=uuid(),loadId=uuid(),t0=Date.now(),settled=false;var refKind=function(){var r=document.referrer||"";if(!r)return"direct";var l=r.toLowerCase();if(l.indexOf("open-design.ai")>=0)return"internal";if(l.indexOf("weixin")>=0||l.indexOf("wechat")>=0)return"wechat";if(l.indexOf("twitter.com")>=0||l.indexOf("x.com")>=0||l.indexOf("t.co")>=0)return"x";if(l.indexOf("discord")>=0)return"discord";if(l.indexOf("reddit.com")>=0)return"reddit";if(l.indexOf("google.")>=0||l.indexOf("bing.")>=0||l.indexOf("baidu.")>=0)return"search";return"other";};var qs=new URLSearchParams(location.search||"");var utm={};["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){var v=qs.get(k);if(v)utm[k]=v.slice(0,128);});var locale=(navigator&&navigator.language)?String(navigator.language).slice(0,32):undefined;var tz;try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(_){}var utcOff=-new Date().getTimezoneOffset();var send=function(name,props,traceId){var pkt={event_id:uuid(),event_name:name,schema_version:${TRACKING_V2_SCHEMA_VERSION},occurred_at:new Date().toISOString(),emitter:"client",product:"${TRACKING_V2_PRODUCT}",surface:"cloud_web",studio:C.kind,work_type:C.kind,device_id:devId,visit_id:visId,properties:props};if(traceId)pkt.trace_id=traceId;if(locale)pkt.locale=locale;if(tz)pkt.timezone=tz;if(typeof utcOff==="number"&&isFinite(utcOff))pkt.utc_offset_minutes=utcOff;try{fetch(C.trackUrl,{method:"POST",credentials:"omit",keepalive:true,headers:{"content-type":"application/json"},body:JSON.stringify({device_id:devId,events:[pkt]})}).catch(function(){});}catch(_){}};var pv=Object.assign({page:"share",share_id:C.slug,work_id:C.workId,is_owner_view:false,referrer_kind:refKind(),load_ms:typeof performance!=="undefined"?Math.max(0,Math.round(performance.now())):0},utm);send("page_viewed",pv);var finishLoad=function(outcome,code,cat){if(settled)return;settled=true;var p={load_id:loadId,work_id:C.workId,load_scene:"share_page",share_id:C.slug,is_owner_view:false,outcome:outcome,duration_ms:Math.max(0,Date.now()-t0)};if(code)p.failure_code=code;if(cat)p.failure_category=cat;send("work_load_finished",p,loadId);};if(document.readyState==="complete"){finishLoad("success");}else{window.addEventListener("load",function(){finishLoad("success");},{once:true});}window.addEventListener("error",function(){finishLoad("failure","runtime_error","product");},{once:true});window.addEventListener("pagehide",function(){finishLoad("cancelled");},{once:true});document.addEventListener("click",function(ev){var el=ev.target&&ev.target.closest?ev.target.closest("[data-od-share-cta],a[href]"):null;if(!el)return;var href=el.getAttribute("href")||"";var isCta=el.hasAttribute("data-od-share-cta")||href.indexOf(C.appOrigin)===0;if(!isCta)return;try{if(href){var u=new URL(href,C.appOrigin);u.searchParams.set("od_ref_share",C.slug);u.searchParams.set("od_ref_work",C.workId);el.setAttribute("href",u.toString());}}catch(_){}send("element_clicked",{page:"share",area:"share_page",element:"make_one_like_this",share_id:C.slug,work_id:C.workId,hook_id:"share_remix",entry_id:uuid()});},true);}catch(_){}})();</script>`;
+  return `<script data-od-tracking-v2="1">(function(){try{if(navigator&&(navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true))return;var C=${cfg};var uuid=function(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(_){}return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(ch){var r=Math.random()*16|0;return(ch==="x"?r:(r&3|8)).toString(16);});};var devId=uuid(),visId=uuid(),loadId=uuid(),t0=Date.now(),settled=false;var refKind=function(){var r=document.referrer||"";if(!r)return"direct";var l=r.toLowerCase();if(l.indexOf("open-design.ai")>=0)return"internal";if(l.indexOf("weixin")>=0||l.indexOf("wechat")>=0)return"wechat";if(l.indexOf("twitter.com")>=0||l.indexOf("x.com")>=0||l.indexOf("t.co")>=0)return"x";if(l.indexOf("discord")>=0)return"discord";if(l.indexOf("reddit.com")>=0)return"reddit";if(l.indexOf("google.")>=0||l.indexOf("bing.")>=0||l.indexOf("baidu.")>=0)return"search";return"other";};var qs=new URLSearchParams(location.search||"");var utm={};["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){var v=qs.get(k);if(v)utm[k]=v.slice(0,128);});var locale=(navigator&&navigator.language)?String(navigator.language).slice(0,32):undefined;var tz;try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(_){}var utcOff=-new Date().getTimezoneOffset();var send=function(name,props,traceId){var pkt={event_id:uuid(),event_name:name,schema_version:${TRACKING_V2_SCHEMA_VERSION},occurred_at:new Date().toISOString(),emitter:"client",product:"${TRACKING_V2_PRODUCT}",surface:"cloud_web",studio:C.kind,work_type:C.workType||C.kind,device_id:devId,visit_id:visId,properties:props};if(traceId)pkt.trace_id=traceId;if(locale)pkt.locale=locale;if(tz)pkt.timezone=tz;if(typeof utcOff==="number"&&isFinite(utcOff))pkt.utc_offset_minutes=utcOff;try{fetch(C.trackUrl,{method:"POST",credentials:"omit",keepalive:true,headers:{"content-type":"application/json"},body:JSON.stringify({device_id:devId,events:[pkt]})}).catch(function(){});}catch(_){}};var pv=Object.assign({page:"share",share_id:C.slug,work_id:C.workId,is_owner_view:false,referrer_kind:refKind(),load_ms:typeof performance!=="undefined"?Math.max(0,Math.round(performance.now())):0},utm);send("page_viewed",pv);var finishLoad=function(outcome,code,cat){if(settled)return;settled=true;var p={load_id:loadId,work_id:C.workId,load_scene:"share_page",share_id:C.slug,is_owner_view:false,outcome:outcome,duration_ms:Math.max(0,Date.now()-t0)};if(code)p.failure_code=code;if(cat)p.failure_category=cat;send("work_load_finished",p,loadId);};if(document.readyState==="complete"){finishLoad("success");}else{window.addEventListener("load",function(){finishLoad("success");},{once:true});}window.addEventListener("error",function(){finishLoad("failure","runtime_error","product");},{once:true});window.addEventListener("pagehide",function(){finishLoad("cancelled");},{once:true});document.addEventListener("click",function(ev){var el=ev.target&&ev.target.closest?ev.target.closest("[data-od-share-cta],a[href]"):null;if(!el)return;var href=el.getAttribute("href")||"";var isCta=el.hasAttribute("data-od-share-cta")||href.indexOf(C.appOrigin)===0;if(!isCta)return;try{if(href){var u=new URL(href,C.appOrigin);u.searchParams.set("od_ref_share",C.slug);u.searchParams.set("od_ref_work",C.workId);el.setAttribute("href",u.toString());}}catch(_){}send("element_clicked",{page:"share",area:"share_page",element:"make_one_like_this",share_id:C.slug,work_id:C.workId,hook_id:"share_remix",entry_id:uuid()});},true);}catch(_){}})();</script>`;
 }
 
 function injectShareTrackingIntoHtml(html: Buffer, snippet: string): Buffer {
@@ -721,12 +724,13 @@ export function tracertRelayRoutes(options: {
 
 /** Mounted before session resolution. Shared documents have an opaque origin even on localhost. */
 export function publicPreviewRoutes(
-  kind: 'game' | 'motion',
+  kind: 'game' | 'motion' | 'design',
   service: {
     origin: string;
     readShare(slug: string, name: string): Promise<Buffer>;
     readShareWithEtag?(slug: string, name: string): Promise<{ data: Buffer; etag?: string }>;
-    getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string } | null>;
+    resolveShareEntryPath?(slug: string): Promise<string>;
+    getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string; entryPath?: string; workType?: V2WorkType } | null>;
   },
   appOrigin: string,
   options?: {
@@ -839,7 +843,7 @@ export function publicPreviewRoutes(
         schema_version: TRACKING_V2_SCHEMA_VERSION,
         surface: 'cloud_web',
         studio: kind,
-        work_type: kind,
+        work_type: meta.workType ?? kind,
         properties: rawProps,
       });
     }
@@ -879,8 +883,12 @@ export function publicPreviewRoutes(
 
   router.get('/:slug', async c => {
     const slug = c.req.param('slug');
+    let entryPath = 'index.html';
     try {
-      await service.readShare(slug, 'index.html');
+      if (typeof service.resolveShareEntryPath === 'function') {
+        entryPath = await service.resolveShareEntryPath(slug);
+      }
+      await service.readShare(slug, entryPath);
     } catch (error) {
       if (
         error instanceof CloudError
@@ -891,7 +899,8 @@ export function publicPreviewRoutes(
       }
       throw error;
     }
-    return c.redirect(`/share/${kind}/${encodeURIComponent(slug)}/index.html`, 302);
+    const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
+    return c.redirect(`/share/${kind}/${encodeURIComponent(slug)}/${encodedEntry}`, 302);
   });
 
   router.get('/:slug/*', async c => {
@@ -900,10 +909,11 @@ export function publicPreviewRoutes(
     let relative: string;
     try { relative = decodeURIComponent(new URL(c.req.url).pathname.slice(prefix.length)); }
     catch { throw new CloudError('INVALID_PATH', 'Invalid game asset path.'); }
-    if (kind === 'motion' && relative && relative.split('/').some(part =>
-      !part || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
-    )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
-    const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
+    const snapshotKind = kind === 'motion' || kind === 'design';
+    if (snapshotKind && relative && relative.split('/').some(part =>
+      !part || part === '.' || part === '..' || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
+    )) throw new CloudError('INVALID_PATH', `Invalid ${kind === 'design' ? 'Design' : 'Motion'} preview path.`);
+    const name = snapshotKind ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
     let data: Buffer;
     let precomputedEtag: string | undefined;
     try {
@@ -916,7 +926,7 @@ export function publicPreviewRoutes(
       }
     } catch (error) {
       if (
-        name === 'index.html'
+        (name === 'index.html' || (kind === 'design' && /\.html?$/i.test(name)))
         && error instanceof CloudError
         && error.code === 'NOT_FOUND'
         && wantsUnavailableShareHtml(c.req.header('accept'), c.req.header('sec-fetch-dest'))
@@ -927,12 +937,17 @@ export function publicPreviewRoutes(
     }
     const assets = service.origin + prefix;
     let trackingDegraded = false;
-    if (name === 'index.html' && options?.cloudTracking?.isEnabled() && typeof service.getShareTrackingMeta === 'function') {
-      let meta: { workId: string; ownerId: string } | null = null;
+    const eligibleForTracking =
+      (kind === 'design' ? /\.html?$/i.test(name) : name === 'index.html')
+      && options?.cloudTracking?.isEnabled()
+      && typeof service.getShareTrackingMeta === 'function';
+    if (eligibleForTracking) {
+      type TrackingMeta = { workId: string; ownerId: string; entryPath?: string; workType?: V2WorkType };
+      let meta: TrackingMeta | null = null;
       try {
-        meta = await new Promise<{ workId: string; ownerId: string } | null>((resolve) => {
+        meta = await new Promise<TrackingMeta | null>((resolve) => {
           let settled = false;
-          const finish = (value: { workId: string; ownerId: string } | null) => {
+          const finish = (value: TrackingMeta | null) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
@@ -949,31 +964,49 @@ export function publicPreviewRoutes(
         meta = null;
       }
       if (meta) {
-        data = injectShareTrackingIntoHtml(
-          data,
-          buildShareTrackingSnippet({
-            slug,
-            workId: meta.workId,
-            kind,
-            appOrigin,
-            trackUrl: `${assets}__od_track`,
-          }),
-        );
-        precomputedEtag = undefined;
+        if (name === (meta.entryPath ?? 'index.html')) {
+          data = injectShareTrackingIntoHtml(
+            data,
+            buildShareTrackingSnippet({
+              slug,
+              workId: meta.workId,
+              kind,
+              ...(meta.workType ? { workType: meta.workType } : {}),
+              appOrigin,
+              trackUrl: `${assets}__od_track`,
+            }),
+          );
+          precomputedEtag = undefined;
+        }
       } else {
         trackingDegraded = true;
       }
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
     const analyticsConnect = kind === 'game' && analyticsEndpoint ? ` ${analyticsEndpoint}` : '';
-    const csp = [
-      kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
-      `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
-      `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
-      `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
-      ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
-      "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
-    ].join('; ');
+    const csp = kind === 'design'
+      ? [
+          'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads',
+          "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' blob: data: https: ${assets}`,
+          `style-src 'unsafe-inline' blob: data: https: ${assets}`,
+          `img-src data: blob: https: ${assets}`,
+          `media-src blob: data: https: ${assets}`,
+          `font-src data: blob: https: ${assets}`,
+          `connect-src blob: data: https: ${assets}`,
+          'frame-src about: blob: data:',
+          `worker-src blob: ${assets}`,
+          "base-uri 'none'",
+          `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ')
+      : [
+          kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
+          `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
+          `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
+          ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
+          "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ');
     const cacheableGameShare = kind === 'game' && !trackingDegraded;
     const cacheHeaders = cacheableGameShare ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
     const etag = cacheableGameShare ? (precomputedEtag ?? fileContentVersion(data)) : null;
@@ -990,7 +1023,7 @@ export function publicPreviewRoutes(
       return new Response(null, { status: 304, headers: baseHeaders });
     }
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name),
+      'Content-Type': snapshotKind ? getMimeType(name) : gameMimeForPath(name),
       ...baseHeaders,
     } });
   });

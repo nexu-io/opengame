@@ -234,10 +234,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_publish',
-    'Publish or check publication status for a mounted game when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes the game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
+    'Publish or check publication status for a mounted game or design when explicitly requested. REDLINE: never auto-publish during drafting; validate first. target=local_market with action=publish publishes a game to its workspace market. target=cloud_web supports read-only action=status|deploy_status to inspect live HTTPS share status (creating, updating, or stopping public HTTPS links requires user confirmation in Studio\'s Publish/Share panel; WeChat Mini Game CLI is local-only and unavailable in cloud).',
     ['params'],
     { target: ['local_market', 'cloud_web'], action: ['publish', 'status', 'deploy_status'] },
-    { studios: ['game'], projectIdRequired: true },
+    { studios: ['game', 'design'], projectIdRequired: true },
   ),
   buildScopedKernelTool(
     'opendesign_present',
@@ -385,6 +385,9 @@ export function pilotGameOperation(name: string, raw: Args) {
   }
   validateInput(tool.inputSchema, input);
   const { studio, projectId, action, target: _target, verifier, params, ...fields } = input;
+  if (studio !== 'game') {
+    throw new ToolInputError(`${name} with target="${String(_target ?? '')}" is only supported for studio="game".`, 'studio', 'invalid_enum');
+  }
   if (typeof projectId !== 'string') throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
   const gameId = projectId;
   const options = { ...(params as Args), ...fields };

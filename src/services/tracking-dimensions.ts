@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, gt, gte, isNotNull, lt, or, type SQL } from 'drizzle-orm';
+import { designScenarioToV2WorkType } from '../../shared/cloud-tracking-bridge.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
 import { users } from '../db/schema/auth.ts';
+import { designProjects } from '../db/schema/design-projects.ts';
 import { gameWebPublications } from '../db/schema/game-publications.ts';
 import { trackingWorks } from '../db/schema/tracking-v2.ts';
 import { wechatPublishStates } from '../db/schema/wechat-publish.ts';
@@ -416,11 +418,19 @@ function mapWebShareRow(row: {
   publishedAt: Date;
   appUserId: string | null;
   ownerId: string;
+  designData?: Record<string, unknown> | null;
 }): SharesDimensionRow {
   return {
     share_id: row.slug,
     work_id: row.gameId,
-    work_type: row.targetKind === 'motion' ? 'motion' : 'game',
+    work_type:
+      row.targetKind === 'motion'
+        ? 'motion'
+        : row.targetKind === 'design'
+          ? designScenarioToV2WorkType(
+              typeof row.designData?.scenario === 'string' ? row.designData.scenario : undefined,
+            )
+          : 'game',
     author_account_id: row.appUserId ?? row.ownerId,
     share_target: 'cloud_link',
     created_at: row.publishedAt.toISOString(),
@@ -568,9 +578,19 @@ export async function exportSharesDimension(
       updatedAt: gameWebPublications.updatedAt,
       appUserId: users.appUserId,
       ownerId: gameWebPublications.ownerId,
+      designData: designProjects.data,
     })
     .from(gameWebPublications)
-    .leftJoin(users, eq(gameWebPublications.ownerId, users.id));
+    .leftJoin(users, eq(gameWebPublications.ownerId, users.id))
+    .leftJoin(
+      designProjects,
+      and(
+        eq(gameWebPublications.targetKind, 'design'),
+        eq(gameWebPublications.workspaceId, designProjects.workspaceId),
+        eq(gameWebPublications.ownerId, designProjects.userId),
+        eq(gameWebPublications.gameId, designProjects.projectId),
+      ),
+    );
 
   const webFilteredQuery =
     webPredicates.length === 0

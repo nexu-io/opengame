@@ -10,7 +10,7 @@ import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { normalizeWebPublicationRecord, normalizeWebPublishList, normalizeWebPublishStatus } from './webPublishStats';
 
 export function supportsHostedWebPublish(targetKind: WebPublishTargetKind): boolean {
-  return targetKind === 'game' || targetKind === 'motion';
+  return targetKind === 'game' || targetKind === 'motion' || targetKind === 'design';
 }
 
 export class WebPublishApiError extends Error {
