@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  remixCopySelection,
   aiThemesFor, allParams, baseSkinId, buildRemixStateInput, changedParams, defaultSelection, flushPendingRemixSaves, gamePlayFileUrl, getRemixState, heroPreviewUrl, hydrateGameCopyFromServer, isOriginalSelection, lookFor, persistGameCopy, playQuery, readRemixSpec,
   finishAgentEdit, recordGameCopy, remixTemplateFor, resetGameSkinsForTest, saveAiTheme, setAiThemeThumb, setSkinSelection, startAgentEdit, updateGameCopy, type AiTheme,
 } from './gameSkins';
@@ -287,5 +288,19 @@ describe('game remix spec', () => {
     // Switching away drops the copy-local hydrated entry so deleted disk files are never re-selected.
     updateGameCopy('copy-hydrated', { skinId: 'candy', params: {} });
     expect(getRemixState().aiThemes['ai-remote']).toBeUndefined();
+  });
+});
+
+describe('remixCopySelection', () => {
+  const saved = { skinId: 'ocean', params: { time: 60 }, hero: 'ninja' };
+  it('keeps the saved hero for a plain make mine without one in the overrides', () => {
+    expect(remixCopySelection({ skinId: 'ocean', params: {} }, saved, false)).toEqual({ skinId: 'ocean', params: {}, hero: 'ninja' });
+  });
+  it('drops the saved hero when a theme drawing goes to the Agent', () => {
+    expect(remixCopySelection({ skinId: 'original', params: { time: 60 } }, saved, true)).toEqual({ skinId: 'original', params: { time: 60 } });
+  });
+  it('keeps the picked hero for a hero drawing and falls back to the saved pick without overrides', () => {
+    expect(remixCopySelection({ skinId: 'ocean', params: {}, hero: 'robot' }, saved, true)).toEqual({ skinId: 'ocean', params: {}, hero: 'robot' });
+    expect(remixCopySelection(undefined, saved, false)).toBe(saved);
   });
 });

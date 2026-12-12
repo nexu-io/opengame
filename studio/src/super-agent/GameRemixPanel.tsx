@@ -1,18 +1,18 @@
-// The remix side panel beside a game: pick a prebuilt look, drag numbers, drop in a hero picture,
-// make it mine, then hand the copy to the Agent. See motion/game/gameSkins.ts for what the service does not store yet.
-import { useMemo, useState, type ReactNode } from 'react';
+// The remix side panel beside a template trial: pick a prebuilt look, drag numbers, drop in a hero picture, then
+// make it mine. "Draw with AI" makes the copy and hands the drawing to the Super Agent; a copy itself gets no panel.
+// See motion/game/gameSkins.ts for what the service does not store yet.
+import { type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import {
-  aiThemesFor, allParams, changedParams, clearAgentEdit, defaultSelection, formatParamValue, gamePlayFileUrl, lookFor, paramValue,
-  startAgentEdit, useRemixState, type AiTheme, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
+  aiThemesFor, allParams, changedParams, defaultSelection, formatParamValue, gamePlayFileUrl, lookFor, paramValue,
+  useRemixState, type AiTheme, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate, type RemixAgentDraw,
 } from '../motion/game/gameSkins';
 import { reportGameRemixClick } from '../motion/game/gameTracking';
 import type { MechanicMetadata } from '../../../shared/game-mechanic-contract';
 import type { GameCard } from '../../../shared/game-contract';
-import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { GameReplayGuard, useGameReplayGuard } from './GameReplayGuard';
 import { GameHeroPicker } from './GameHeroPicker';
 import { GameThemeAiPicker } from './GameThemeAiPicker';
@@ -83,9 +83,9 @@ function Section({ icon, title, hint, children, testId }: { icon: string; title:
   );
 }
 
-/** The edits that never wait for an Agent: look, hero picture, numbers. */
-function LightEdits({ gameId, template, selection, onChange, onPreview, game, account, mechanic }: {
-  account?: GameRemixAccount;
+/** The edits that never wait for an Agent: look, hero picture, numbers (and the AI drawing handed to the Agent). */
+function LightEdits({ gameId, template, selection, onChange, onPreview, game, onAgentDraw, mechanic }: {
+  onAgentDraw?: (request: RemixAgentDraw) => void;
   mechanic: MechanicMetadata | null;
   gameId: string;
   template: GameSkinTemplate;
@@ -156,15 +156,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
               </Button>
             ))}
             {template.themeAi && (
-              <GameThemeAiPicker
-                gameId={gameId}
-                template={template}
-                selection={selection}
-                onChange={onChange}
-                game={game}
-                onOpenAccount={account?.onSignIn}
-                onOpenSettings={account?.onOpenCardSettings}
-              />
+              <GameThemeAiPicker game={game} onAgentDraw={onAgentDraw} />
             )}
           </div>
         </Section>
@@ -176,8 +168,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
           selection={selection}
           onChange={onChange}
           game={game}
-          onOpenAccount={account?.onSignIn}
-          onOpenSettings={account?.onOpenCardSettings}
+          onAgentDraw={onAgentDraw}
         />
       )}
       {template.params.length > 0 && (
@@ -254,23 +245,13 @@ export function selectionSummary(template: GameSkinTemplate | null, selection: G
   ].filter(Boolean).join(' · ');
 }
 
-/** Who is playing, for the steps that need an account. */
-export type GameRemixAccount = {
-  signedIn: boolean;
-  onSignIn?: () => void;
-  /** The Super Agent's card settings handler ("use your own key" opens Model providers). */
-  onOpenCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
-};
-
 export type GameRemixPanelProps = {
-  account?: GameRemixAccount;
-  mode: 'trial' | 'copy';
+  /** Sign-in for "make it mine". */
+  onSignIn?: () => void;
   game: GameCard | null;
   /** The game whose bundle the look thumbnails are read from. */
   gameId: string;
-  title: string;
-  /** Null for templates without prebuilt looks: a copy still gets the Agent actions, a trial gets no panel. */
-  template: GameSkinTemplate | null;
+  template: GameSkinTemplate;
   selection: GameSkinSelection | null;
   onChangeSelection: (next: GameSkinSelection) => void;
   /** A slider step while dragging: the game follows it, nothing is stored until the thumb is let go. */
@@ -279,204 +260,89 @@ export type GameRemixPanelProps = {
   cleared?: GameRemixEvent | null;
   /** The host shares the panel result with its sign-in resume action. */
   replayGuard?: ReturnType<typeof useGameReplayGuard>;
-  // trial
   resumedAfterSignIn?: boolean;
   makeMineState?: 'idle' | 'busy' | 'error' | 'needs-sign-in';
   onMakeMine?: () => void;
-  // copy
-  compare?: 'mine' | 'original';
-  onCompare?: (side: 'mine' | 'original') => void;
-  canCompare?: boolean;
-  onSendPrompt?: (prompt: string) => void | Promise<unknown>;
-  onShare?: () => void;
+  /** "Draw with AI": make the copy, then have the Super Agent draw the theme or hero in a new conversation. */
+  onAgentDraw?: (request: RemixAgentDraw) => void;
 };
 
 export function GameRemixPanel(props: GameRemixPanelProps) {
   const { t } = useI18n();
-  const { mode, game, gameId, template, selection, title, cleared } = props;
+  const { game, gameId, template, selection, cleared } = props;
   const remix = useRemixState();
-  const effective = selection ?? (template ? defaultSelection(template) : null);
-  const standaloneGuard = useGameReplayGuard(!props.replayGuard && template ? gameId : null, template && effective ? allParams(template, effective) : {});
+  const effective = selection ?? defaultSelection(template);
+  const standaloneGuard = useGameReplayGuard(!props.replayGuard ? gameId : null, allParams(template, effective));
   const guard = props.replayGuard ?? standaloneGuard;
-  const guardSection = effective && <GameReplayGuard guard={guard} onRestore={params => props.onChangeSelection({ ...effective, params })} />;
   const guardHint = guard.report && !guard.report.ok ? (
     <p className="om-remix-hint om-remix-warn">{t('Gameplay may be broken. Restore safe defaults before continuing.')}</p>
   ) : null;
   const summary = selectionSummary(template, effective, t, remix.aiThemes, gameId);
-  const [subject, setSubject] = useState('');
-  const suggestions = useMemo(() => remixSuggestions(template?.id ?? game?.remixOf), [game?.remixOf, template?.id]);
-
-  const send = (prompt: string, kind: 'swap' | 'gameplay') => {
-    if (!props.onSendPrompt) return;
-    startAgentEdit(gameId, { prompt, kind });
-    // A request that never left gives the panel back instead of waiting on a turn that does not exist.
-    void Promise.resolve(props.onSendPrompt(prompt)).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
-  };
-
+  const state = props.makeMineState ?? 'idle';
+  const pendingDraw = state === 'needs-sign-in' ? remix.pendingAgentDraw : null;
   const hasScoreGoal = Boolean(
     cleared
     && typeof cleared.score === 'number' && Number.isFinite(cleared.score)
     && typeof cleared.goal === 'number' && Number.isFinite(cleared.goal),
   );
-  const clearedCard = cleared ? (
-    <div className="om-remix-cleared" data-testid="remix-cleared" role="status">
-      <strong><RemixIcon name="sparkling-fill" size={16} />{t('Level {level} cleared!', { level: cleared.level ?? 1 })}</strong>
-      {hasScoreGoal && (
-        <p>{t('You made {score} against a goal of {goal}.', { score: `$${cleared.score}`, goal: `$${cleared.goal}` })}</p>
-      )}
-      {mode === 'copy' && (
-        <>
-          {guardHint}
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game, 'cleared'); props.onShare?.(); }}>
-            <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
-          </Button>
-        </>
-      )}
-    </div>
-  ) : null;
 
-  if (mode === 'trial') {
-    if (!template || !effective) return null;
-    const state = props.makeMineState ?? 'idle';
-    return (
-      <aside className="om-remix-panel" data-mode="trial" data-testid="game-remix-panel" aria-label={t('Make it yours')}>
-        <div className="om-remix-head">
-          <strong>{t('Make it yours')}</strong>
-          <p>{t('Change the theme, the hero or the numbers first, then keep it as your own game.')}</p>
-        </div>
-        {clearedCard}
-        {props.resumedAfterSignIn && (
-          <p className="om-remix-notice" data-tone="success" data-testid="remix-resumed">
-            <RemixIcon name="check-line" size={14} />
-            <span>{t('Signed in. Your pick is still here: {summary}', { summary: summary || t('Original version') })}</span>
-          </p>
-        )}
-        <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} onPreview={props.onPreviewSelection} />
-        {guardSection}
-        <div className="om-remix-cta">
-          {state === 'needs-sign-in' ? (
-            <div className="om-remix-gate" data-testid="remix-sign-in-gate" role="group" aria-label={t('Sign in to keep this game')}>
-              <strong>{t('Sign in to keep this game')}</strong>
-              <p>{t('Your pick is saved: {summary}', { summary: summary || t('Original version') })}</p>
-              <Button variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.account?.onSignIn}>
-                <RemixIcon name="login-box-line" size={15} />
-                <span>{t('Sign in')}</span>
-              </Button>
-            </div>
-          ) : (
-            <>
-              {guardHint}
-              <Button
-                variant="ghost"
-                className="om-button h-auto om-remix-primary"
-                data-primary
-                data-testid="remix-make-mine"
-                data-busy={state === 'busy' || undefined}
-                disabled={state === 'busy' || guard.blocked}
-                onClick={props.onMakeMine}
-              >
-                <RemixIcon name={state === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={15} />
-                <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>
-              </Button>
-              {state === 'error'
-                ? <p className="om-remix-notice" data-tone="error" role="alert">{t('Could not make your copy. Try again.')}</p>
-                : <p className="om-remix-hint">{t('Keeps this theme, hero and these numbers as your own game. About 3 seconds.')}</p>}
-            </>
+  return (
+    <aside className="om-remix-panel" data-mode="trial" data-testid="game-remix-panel" aria-label={t('Make it yours')}>
+      <div className="om-remix-head">
+        <strong>{t('Make it yours')}</strong>
+        <p>{t('Change the theme, the hero or the numbers first, then keep it as your own game.')}</p>
+      </div>
+      {cleared && (
+        <div className="om-remix-cleared" data-testid="remix-cleared" role="status">
+          <strong><RemixIcon name="sparkling-fill" size={16} />{t('Level {level} cleared!', { level: cleared.level ?? 1 })}</strong>
+          {hasScoreGoal && (
+            <p>{t('You made {score} against a goal of {goal}.', { score: `$${cleared.score}`, goal: `$${cleared.goal}` })}</p>
           )}
         </div>
-      </aside>
-    );
-  }
-
-  // ---- copy ----
-  const compare = props.compare ?? 'mine';
-  return (
-    <aside className="om-remix-panel" data-mode="copy" data-testid="game-remix-panel" aria-label={t('This one is yours')}>
-      <div className="om-remix-head" data-tone="success">
-        <strong><RemixIcon name="checkbox-circle-fill" size={16} />{t('This one is yours')}</strong>
-        <p>{[title, summary].filter(Boolean).join(' · ')}</p>
-        {props.canCompare && (
-          <div className="om-remix-compare" role="radiogroup" aria-label={t('Compare with the original')}>
-            {(['original', 'mine'] as const).map(side => (
-              <Button
-                key={side}
-                variant="plain"
-                type="button"
-                role="radio"
-                aria-checked={compare === side}
-                data-active={compare === side || undefined}
-                data-side={side}
-                onClick={() => {
-                  if (compare === side) return;
-                  reportGameRemixClick('compare_toggle', game, side);
-                  props.onCompare?.(side);
-                }}
-              >
-                {t(side === 'mine' ? 'My version' : 'Original version')}
-              </Button>
-            ))}
+      )}
+      {props.resumedAfterSignIn && (
+        <p className="om-remix-notice" data-tone="success" data-testid="remix-resumed">
+          <RemixIcon name="check-line" size={14} />
+          <span>{t('Signed in. Your pick is still here: {summary}', { summary: summary || t('Original version') })}</span>
+        </p>
+      )}
+      <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} onAgentDraw={props.onAgentDraw} onChange={props.onChangeSelection} onPreview={props.onPreviewSelection} />
+      <GameReplayGuard guard={guard} onRestore={params => props.onChangeSelection({ ...effective, params })} />
+      <div className="om-remix-cta">
+        {state === 'needs-sign-in' ? (
+          <div className="om-remix-gate" data-testid="remix-sign-in-gate" data-draw={pendingDraw?.kind} role="group" aria-label={t('Sign in to keep this game')}>
+            <strong>{t('Sign in to keep this game')}</strong>
+            <p>{pendingDraw
+              ? t(pendingDraw.kind === 'theme'
+                ? 'Once you are signed in, your game is made and the Super Agent starts drawing the theme.'
+                : 'Once you are signed in, your game is made and the Super Agent starts drawing the hero.')
+              : t('Your pick is saved: {summary}', { summary: summary || t('Original version') })}</p>
+            <Button variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.onSignIn}>
+              <RemixIcon name="login-box-line" size={15} />
+              <span>{t('Sign in')}</span>
+            </Button>
           </div>
+        ) : (
+          <>
+            {guardHint}
+            <Button
+              variant="ghost"
+              className="om-button h-auto om-remix-primary"
+              data-primary
+              data-testid="remix-make-mine"
+              data-busy={state === 'busy' || undefined}
+              disabled={state === 'busy' || guard.blocked}
+              onClick={props.onMakeMine}
+            >
+              <RemixIcon name={state === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={15} />
+              <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>
+            </Button>
+            {state === 'error'
+              ? <p className="om-remix-notice" data-tone="error" role="alert">{t('Could not make your copy. Try again.')}</p>
+              : <p className="om-remix-hint">{t('Keeps this theme, hero and these numbers as your own game. About 3 seconds.')}</p>}
+          </>
         )}
       </div>
-      {clearedCard}
-      {template && effective && (
-        <div className="om-remix-group" data-testid="remix-light-edits">
-          <p className="om-remix-eyebrow">{t('Keep tweaking, no waiting')}</p>
-          <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} onPreview={props.onPreviewSelection} />
-        </div>
-      )}
-      {guardSection}
-      <Section
-        icon="sparkling-line"
-        title={t('Ask the Agent for bigger changes')}
-        hint={t('Tap one and it is sent right away. About {minutes} minutes each; the conversation on the left shows the progress.', { minutes: AGENT_EDIT_MINUTES })}
-        testId="remix-suggestions"
-      >
-        <div className="om-remix-suggestions">
-          {suggestions.map((item, index) => (
-            <Button
-              key={item}
-              variant="plain"
-              type="button"
-              className="om-remix-suggestion"
-              data-testid="remix-suggestion"
-              onClick={() => {
-                reportGameRemixClick('agent_suggestion', game, undefined, index + 1);
-                send(t(item), 'gameplay');
-              }}
-            >
-              <span>{t(item)}</span>
-              <RemixIcon name="arrow-right-up-line" size={14} />
-            </Button>
-          ))}
-        </div>
-        <div className="om-remix-swap">
-          <input
-            type="text"
-            value={subject}
-            maxLength={80}
-            placeholder={t('Or redraw the hero, e.g. my orange cat')}
-            aria-label={t('Who should the hero be?')}
-            onChange={event => setSubject(event.target.value)}
-          />
-          <Button
-            variant="ghost"
-            className="om-button h-auto"
-            data-testid="remix-swap-send"
-            disabled={!subject.trim()}
-            onClick={() => {
-              reportGameRemixClick('swap_hero', game, 'text');
-              send(t('Replace the main character with {subject}. Keep the art style and the gameplay the same.', { subject: subject.trim() }), 'swap');
-            }}
-          >
-            <RemixIcon name="sparkling-fill" size={14} /><span>{t('Hand to the Agent')}</span>
-          </Button>
-        </div>
-      </Section>
-      {guardHint}
-      <Button variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game, 'panel'); props.onShare?.(); }}>
-        <RemixIcon name="share-forward-line" size={15} /><span>{t('Send to a friend')}</span>
-      </Button>
     </aside>
   );
 }

@@ -3,48 +3,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
-import { claimAgentEdit, getRemixState, remixTemplateFor, resetGameSkinsForTest, startAgentEdit } from '../motion/game/gameSkins';
+import { claimAgentEdit, getRemixState, remixTemplateFor, resetGameSkinsForTest, setPendingMakeMine, startAgentEdit } from '../motion/game/gameSkins';
+import { reportGameRemixClick } from '../motion/game/gameTracking';
 
 vi.mock('../motion/game/gameTracking', () => ({ reportGameRemixClick: vi.fn(), reportGameRemixShown: vi.fn(), reportGameRemixResult: vi.fn() }));
-// The drawing service: what stands in the way, and what one drawing returns.
-const draw = vi.hoisted(() => ({
-  setup: { account: 'sign-in' as 'sign-in' | 'upgrade' | undefined, model: { id: 'account:gpt-image-2.6-flare', provider: 'account', modelId: 'gpt-image-2.6-flare', mode: 'text-to-image' } as unknown },
-  plan: 'free',
-  result: Promise.resolve({ hero: 'data:image/png;base64,HERO', model: 'account:gpt-image-2.6-flare', jobId: 'job-1', durationMs: 31000 }) as Promise<unknown>,
-  prompts: [] as string[],
-}));
-vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-in', plan: draw.plan })) }));
-vi.mock('../motion/game/heroDrawing', async importOriginal => ({
-  ...(await importOriginal<typeof import('../motion/game/heroDrawing')>()),
-  heroDrawSetup: vi.fn(async () => draw.setup),
-  drawHero: vi.fn(async (_model: unknown, prompt: string, options: { signal?: AbortSignal }) => {
-    draw.prompts.push(prompt);
-    return new Promise((resolve, reject) => {
-      options.signal?.addEventListener('abort', async () => reject(new (await import('../motion/game/heroDrawing')).HeroDrawError('cancelled')));
-      void draw.result.then(resolve, reject);
-    });
-  }),
-}));
-// The Super Agent's own card is covered by its own tests; here it only needs to show which card was asked for.
-type MockCardProps = {
-  card: { kind: string; entry: string };
-  onResume?: (card: unknown, account: { key: string }) => void;
-  onOpenSettings?: (card: unknown, target: 'account' | 'api_key') => void;
-};
-vi.mock('./AccountHandoffCard', () => ({
-  AccountHandoffCard: ({ card, onResume, onOpenSettings }: MockCardProps) => (
-    <>
-      <button data-testid="handoff-card" data-kind={card.kind} data-entry={card.entry} onClick={() => onResume?.(card, { key: 'k' })}>handoff</button>
-      <button data-testid="handoff-key" onClick={() => onOpenSettings?.(card, 'api_key')}>key</button>
-    </>
-  ),
-}));
-// The Super Agent's top-up card (opens the balance dialog) is covered with ExecutionTimeline.
-vi.mock('./ExecutionTimeline', () => ({
-  GateActionCard: ({ card, onResume }: MockCardProps) => (
-    <button data-testid="gate-action-card" data-kind={card.kind} data-entry={card.entry} onClick={() => onResume?.(card, { key: 'k' })}>top up</button>
-  ),
-}));
 const { GameRemixPanel, GameSkinStrip } = await import('./GameRemixPanel');
 const { GameRemixChatNote } = await import('./GameRemixChatNote');
 type Props = import('./GameRemixPanel').GameRemixPanelProps;
@@ -53,13 +15,13 @@ type Props = import('./GameRemixPanel').GameRemixPanelProps;
 
 const goldMiner = remixTemplateFor('gold-miner')!;
 const base: Props = {
-  mode: 'trial', game: null, gameId: 'gold-miner', title: 'Gold Miner', template: goldMiner,
+  game: null, gameId: 'gold-miner', template: goldMiner,
   selection: { skinId: 'original', params: {} }, onChangeSelection: () => {},
 };
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const show = (props: Partial<Props>) => act(() => root.render(<I18nProvider initialLocale="en"><GameRemixPanel {...base} {...props} /></I18nProvider>));
-// The AI hero popover renders in a portal, so look in the whole document.
+// The AI popovers render in a portal, so look in the whole document.
 const q = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 const all = (testId: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
 const click = (el: Element | null) => act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -114,264 +76,51 @@ describe('GameRemixPanel', () => {
     expect(onChangeSelection).toHaveBeenLastCalledWith({ skinId: 'sea', params: { time: 90 } });
   });
 
-  const askForHero = async () => {
-    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+  const openPopover = (testId: string) => act(async () => { q(testId)!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+
+  it('hands "Draw a theme with AI" to the Agent with the description, without drawing in the panel', async () => {
+    const onAgentDraw = vi.fn();
+    show({ onAgentDraw });
+    await openPopover('remix-theme-ai');
+    expect(all('remix-theme-example')).toHaveLength(4);
+    expect(q('remix-theme-agent-hint')!.textContent).toContain('new conversation');
+    click(all('remix-theme-example')[0]);
+    click(q('remix-theme-generate'));
+    expect(onAgentDraw).toHaveBeenCalledWith({ kind: 'theme', description: 'Cyberpunk night market' });
+    expect(reportGameRemixClick).toHaveBeenCalledWith('theme_ai_generate', null, 'agent_described');
+    // The popover closes and nothing is drawn in the panel.
+    expect(q('remix-theme-ai')!.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('lets the Agent pick the theme when the description is left empty', async () => {
+    const onAgentDraw = vi.fn();
+    show({ onAgentDraw });
+    await openPopover('remix-theme-ai');
+    expect((q('remix-theme-generate') as HTMLButtonElement).disabled).toBe(false);
+    click(q('remix-theme-generate'));
+    expect(onAgentDraw).toHaveBeenCalledWith({ kind: 'theme', description: '' });
+    expect(reportGameRemixClick).toHaveBeenCalledWith('theme_ai_generate', null, 'agent');
+  });
+
+  it('hands "Draw with AI" in the hero row to the Agent and keeps ready-made and uploaded heroes instant', async () => {
+    const onAgentDraw = vi.fn();
+    const onChangeSelection = vi.fn();
+    show({ onAgentDraw, onChangeSelection });
+    await openPopover('remix-hero-ai');
     click(all('remix-hero-example')[1]);
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-  };
-
-  const flush = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
-
-  it('shows the Super Agent sign-in card before drawing, keeps the description, and draws once it resumes', async () => {
-    draw.setup.account = 'sign-in';
-    const onChangeSelection = vi.fn();
-    show({ onChangeSelection });
-    await askForHero();
-    expect(q('handoff-card')!.dataset.kind).toBe('sign_in');
-    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_signed_out');
-    expect(q('remix-hero-gate')!.textContent).toContain('A robot miner with a glowing helmet');
-    draw.setup.account = undefined;
-    click(q('handoff-card'));
-    await flush();
-    expect(draw.prompts.at(-1)).toContain('A robot miner with a glowing helmet');
-    expect(draw.prompts.at(-1)).toContain('Side view facing right');
-    expect(onChangeSelection).toHaveBeenCalledWith({ skinId: 'original', params: {}, hero: 'data:image/png;base64,HERO' });
-    expect(getRemixState().heroLibrary['gold-miner'].map(item => item.kind)).toEqual(['ai']);
-    expect(q('remix-hero-drawn')).toBeTruthy();
-    expect(container.contains(q('remix-hero-drawn'))).toBe(true);
-  });
-
-  it('opens drawing as a popover; closing it keeps the description and lets the drawing finish in the panel', { timeout: 10000 }, async () => {
-    draw.setup.account = undefined;
-    let finish!: (value: unknown) => void;
-    draw.result = new Promise(resolve => { finish = resolve; });
-    const onChangeSelection = vi.fn();
-    show({ onChangeSelection });
-    expect(container.querySelector('[data-testid="remix-hero-ai-panel"]')).toBeNull();
-    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    const panel = q('remix-hero-ai-panel')!;
-    expect(container.contains(panel)).toBe(false);
-    click(all('remix-hero-example')[2]);
-    click(q('remix-hero-ai-close'));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
-    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    expect((q('remix-hero-prompt') as HTMLInputElement).value).toBe('A panda in a hot-air balloon');
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-    expect(q('remix-hero-drawing')).toBeTruthy();
-    // The popover closes by itself a few seconds after the drawing starts.
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 3400)); });
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
-    expect(q('remix-hero-drawing-inline')).toBeTruthy();
-    finish({ hero: 'data:image/png;base64,PANDA', model: 'account:gpt-image-2.6-flare', jobId: 'job-2', durationMs: 28000 });
-    await flush();
-    expect(onChangeSelection).toHaveBeenCalledWith({ skinId: 'original', params: {}, hero: 'data:image/png;base64,PANDA' });
-    expect(getRemixState().heroLibrary['gold-miner'].map(item => item.kind)).toEqual(['ai']);
-    expect(container.contains(q('remix-hero-drawn'))).toBe(true);
-  });
-
-  it('shows the upgrade card for a plan without AI media, with a way to carry on without drawing', async () => {
-    draw.setup.account = 'upgrade';
-    show({});
-    await askForHero();
-    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_free');
-    click(q('remix-hero-keep-current'));
+    click(q('remix-hero-generate'));
+    expect(onAgentDraw).toHaveBeenCalledWith({ kind: 'hero', description: 'A robot miner with a glowing helmet' });
+    expect(reportGameRemixClick).toHaveBeenCalledWith('hero_ai_generate', null, 'agent_described');
+    expect(onChangeSelection).not.toHaveBeenCalled();
     expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says when a drawing fails, and goes quiet when the player stops it', async () => {
-    draw.setup.account = undefined;
-    draw.result = Promise.reject(new Error('provider error'));
-    draw.result.catch(() => undefined);
-    show({});
-    await askForHero();
-    await flush();
-    expect(q('remix-hero-failed')!.textContent).toContain('Could not draw this hero');
-    draw.result = new Promise(() => {});
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-    expect(q('remix-hero-drawing')).toBeTruthy();
-    click(q('remix-hero-cancel'));
-    await flush();
-    expect(q('remix-hero-drawing')).toBeNull();
-    expect(q('remix-hero-failed')).toBeNull();
-  });
-  it('opens the popover again for a balance refusal that arrives after it closed, with the top-up card', { timeout: 10000 }, async () => {
-    draw.setup.account = undefined;
-    let fail!: (error: Error) => void;
-    draw.result = new Promise((_resolve, reject) => { fail = reject; });
-    show({});
-    await askForHero();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 3400)); });
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
-    fail(new Error('Insufficient balance. Top up to continue.'));
-    await flush();
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('true');
-    expect(q('gate-action-card')!.dataset.kind).toBe('top_up');
-    expect(q('gate-action-card')!.dataset.entry).toBe('agent_media_balance_low');
-    expect(q('handoff-card')).toBeNull();
-    draw.result = Promise.resolve({ hero: 'data:image/png;base64,HERO', model: 'm', jobId: 'job-3', durationMs: 20000 });
-    click(q('gate-action-card'));
-    await flush();
-    expect(draw.prompts.at(-1)).toContain('A robot miner with a glowing helmet');
-  });
-
-  it('shows the plan upgrade handoff card (never top_up) on a runtime ACCOUNT_NOT_ENTITLED refusal', async () => {
-    draw.setup.account = undefined;
-    draw.plan = 'go';
-    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
-    draw.result.catch(() => undefined);
-    show({});
-    await askForHero();
-    await flush();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_go');
-    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_upgrade_go');
-    draw.plan = 'free';
-  });
-
-  it('does not open the plan upgrade card if the player clicks Stop while live plan refresh is pending', async () => {
-    const { gatewayRequest } = await import('../motion/gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    let resolvePlan!: (value: unknown) => void;
-    mockGateway.mockImplementationOnce(() => new Promise(resolve => { resolvePlan = resolve; }) as never);
-
-    draw.setup.account = undefined;
-    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
-    draw.result.catch(() => undefined);
-    show({});
-    await askForHero();
-    // Still waiting on settings/account?refresh=true; player clicks Stop drawing.
-    expect(q('remix-hero-cancel')).toBeTruthy();
-    click(q('remix-hero-cancel'));
-    await act(async () => {
-      resolvePlan({ state: 'signed-in', plan: 'go' });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await flush();
-    expect(q('handoff-card')).toBeNull();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('remix-hero-drawing')).toBeNull();
-
-    // A subsequent drawing still works normally.
-    draw.result = Promise.resolve({ hero: 'data:image/png;base64,HERO', model: 'm', jobId: 'job-after-stop', durationMs: 12000 });
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    await flush();
-    expect(q('remix-hero-drawn')).toBeTruthy();
-  });
-
-  it('opens the popover again for a failure that arrives after it closed', { timeout: 10000 }, async () => {
-    draw.setup.account = undefined;
-    let fail!: (error: Error) => void;
-    draw.result = new Promise((_resolve, reject) => { fail = reject; });
-    show({});
-    await askForHero();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 3400)); });
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
-    fail(new Error('concurrency limit reached'));
-    await flush();
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('true');
-    expect(q('remix-hero-failed')!.textContent).toContain('Another drawing is still running');
-  });
-
-  it('keeps the popover shut for a late result after the player closed it, and says so in the panel', async () => {
-    draw.setup.account = undefined;
-    let fail!: (error: Error) => void;
-    draw.result = new Promise((_resolve, reject) => { fail = reject; });
-    show({});
-    await askForHero();
-    click(q('remix-hero-ai-close'));
-    fail(new Error('Insufficient balance. Top up to continue.'));
-    await flush();
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
-    expect(q('remix-hero-missed')!.textContent).toContain('One more step');
-    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    expect(q('gate-action-card')!.dataset.kind).toBe('top_up');
-    expect(q('remix-hero-missed')).toBeNull();
-  });
-
-  it('drops a late refusal for a game the player has left', async () => {
-    draw.setup.account = undefined;
-    let fail!: (error: Error) => void;
-    draw.result = new Promise((_resolve, reject) => { fail = reject; });
-    const heroDrawing = await import('../motion/game/heroDrawing');
-    // The submit request ignores the stop signal: the refusal is what comes back.
-    vi.mocked(heroDrawing.drawHero).mockImplementationOnce(async () => draw.result as never);
-    show({});
-    await askForHero();
-    show({ gameId: 'gold-miner-copy' });
-    fail(new Error('Insufficient balance. Top up to continue.'));
-    await flush();
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('remix-hero-missed')).toBeNull();
-    expect(q('remix-hero-drawing-inline')).toBeNull();
-  });
-
-  it('drops a late drawing even after the player came back to its game', async () => {
-    draw.setup.account = undefined;
-    let finish!: (value: unknown) => void;
-    draw.result = new Promise(resolve => { finish = resolve; });
-    const heroDrawing = await import('../motion/game/heroDrawing');
-    vi.mocked(heroDrawing.drawHero).mockImplementationOnce(async () => draw.result as never);
-    const onChangeSelection = vi.fn();
-    show({ onChangeSelection });
-    await askForHero();
-    show({ onChangeSelection, gameId: 'gold-miner-copy' });
-    show({ onChangeSelection });
-    finish({ hero: 'data:image/png;base64,LATE', model: 'm', jobId: 'job-late', durationMs: 1000 });
-    await flush();
-    expect(onChangeSelection).not.toHaveBeenCalledWith(expect.objectContaining({ hero: 'data:image/png;base64,LATE' }));
-    expect(q('remix-hero-drawn')).toBeNull();
-  });
-
-  it("keeps a new game's drawing in progress when the old game's drawing ends late", async () => {
-    draw.setup.account = undefined;
-    let failOld!: (error: Error) => void;
-    const old = new Promise((_resolve, reject) => { failOld = reject; });
-    const heroDrawing = await import('../motion/game/heroDrawing');
-    vi.mocked(heroDrawing.drawHero)
-      .mockImplementationOnce(async () => old as never)
-      .mockImplementationOnce(async () => new Promise(() => {}) as never);
-    show({});
-    await askForHero();
-    show({ gameId: 'gold-miner-copy' });
-    await flush();
-    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-    expect(q('remix-hero-drawing')).toBeTruthy();
-    failOld(new Error('provider error'));
-    await flush();
-    expect(q('remix-hero-drawing')).toBeTruthy();
-    expect(q('remix-hero-failed')).toBeNull();
-  });
-
-  it('shows nothing for a refusal that comes back after the player stopped the drawing', async () => {
-    draw.setup.account = undefined;
-    let fail!: (error: Error) => void;
-    draw.result = new Promise((_resolve, reject) => { fail = reject; });
-    const heroDrawing = await import('../motion/game/heroDrawing');
-    // The submit request ignores the stop signal: the refusal is what comes back.
-    vi.mocked(heroDrawing.drawHero).mockImplementationOnce(async () => draw.result as never);
-    show({});
-    await askForHero();
-    click(q('remix-hero-cancel'));
-    click(q('remix-hero-ai-close'));
-    fail(new Error('Insufficient balance. Top up to continue.'));
-    await flush();
-    expect(q('remix-hero-ai')!.getAttribute('aria-expanded')).toBe('false');
-    expect(q('remix-hero-missed')).toBeNull();
-    await act(async () => { q('remix-hero-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    expect(q('gate-action-card')).toBeNull();
-    expect(q('remix-hero-failed')).toBeNull();
-  });
-
-  it("sends the card's own-key path to the Super Agent settings handler", async () => {
-    draw.setup.account = 'upgrade';
-    const onOpenCardSettings = vi.fn();
-    const onSignIn = vi.fn();
-    show({ account: { signedIn: true, onSignIn, onOpenCardSettings } });
-    await askForHero();
-    click(q('handoff-key'));
-    expect(onOpenCardSettings).toHaveBeenCalledWith(expect.objectContaining({ kind: 'upgrade_free', entry: 'agent_media_upgrade_free' }), 'api_key');
-    expect(onSignIn).not.toHaveBeenCalled();
+  it('says the Agent starts drawing after sign-in when "Draw with AI" is waiting for it', () => {
+    setPendingMakeMine('gold-miner', { kind: 'hero', description: 'a corgi' });
+    show({ makeMineState: 'needs-sign-in' });
+    expect(q('remix-sign-in-gate')!.dataset.draw).toBe('hero');
+    expect(q('remix-sign-in-gate')!.textContent).toContain('the Super Agent starts drawing the hero');
   });
 
   it('keeps one make-it-mine label whether or not anything was changed', () => {
@@ -396,24 +145,11 @@ describe('GameRemixPanel', () => {
 
   it('holds the pick behind sign-in and shows what was kept', () => {
     const onSignIn = vi.fn();
-    show({ selection: { skinId: 'sea', params: {} }, makeMineState: 'needs-sign-in', account: { signedIn: false, onSignIn } });
+    show({ selection: { skinId: 'sea', params: {} }, makeMineState: 'needs-sign-in', onSignIn });
     expect(q('remix-sign-in-gate')!.textContent).toContain('Deep-sea treasure theme');
     expect(q('remix-make-mine')).toBeNull();
     click(q('remix-sign-in-gate')!.querySelector('button'));
     expect(onSignIn).toHaveBeenCalled();
-  });
-
-  it('gives a copy the light edits, three ready-made requests and sharing', () => {
-    const onSendPrompt = vi.fn();
-    const onShare = vi.fn();
-    show({ mode: 'copy', gameId: 'copy-1', canCompare: true, onSendPrompt, onShare });
-    expect(q('remix-light-edits')).toBeTruthy();
-    expect(all('remix-suggestion')).toHaveLength(3);
-    click(q('remix-share'));
-    expect(onShare).toHaveBeenCalled();
-    click(all('remix-suggestion')[0]);
-    expect(onSendPrompt).toHaveBeenCalledWith('Add a moving mouse that costs time when you catch it');
-    expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'gameplay' });
   });
 
   it('tells progress and the result inside the conversation, with ready-made next requests', () => {
@@ -499,12 +235,6 @@ describe('GameRemixPanel', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('keeps Agent actions but no look section for a copy of a template without looks', () => {
-    show({ mode: 'copy', gameId: 'copy-2', template: null, selection: null });
-    expect(q('remix-light-edits')).toBeNull();
-    expect(all('remix-suggestion')).toHaveLength(3);
-  });
-
   it('renders a direct icon-free "1-click reskin" pill matching Remix styling and opens detail on click', () => {
     const onOpen = vi.fn();
     act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={goldMiner} onOpen={onOpen} /></I18nProvider>));
@@ -587,11 +317,11 @@ describe('GameRemixPanel replay guard', () => {
     expect(JSON.parse(String(response.mock.lastCall?.[1]?.body)).params).toEqual(chill);
   });
 
-  it.each(['trial', 'copy'] as const)('blocks the %s CTA on a red report and restores safe settings', async mode => {
+  it('blocks the make-it-mine CTA on a red report and restores safe settings', async () => {
     const onChangeSelection = vi.fn();
-    const gameId = mode === 'copy' ? 'workspace-copy' : 'gate-legion';
-    const cta = (mode === 'copy' ? 'remix-share' : 'remix-make-mine');
-    const props = { mode, gameId, onChangeSelection, selection: { skinId: 'original', params: { army: 4, foe: 1.5 } } };
+    const gameId = 'gate-legion';
+    const cta = 'remix-make-mine';
+    const props = { gameId, onChangeSelection, selection: { skinId: 'original', params: { army: 4, foe: 1.5 } } };
     await load(props);
     expect(response.mock.calls[0]?.[0]).toBe(`/motion-api/games/${gameId}/mechanic`);
     expect(q('remix-replay-guard')?.querySelector('[role="alert"]')?.textContent).toContain('The enemy camp is too strong.');

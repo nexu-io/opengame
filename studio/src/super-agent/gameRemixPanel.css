@@ -49,23 +49,6 @@
   aspect-ratio: 16 / 9;
 }
 
-.om-remix-stage-tag {
-  position: absolute;
-  bottom: var(--motion-space-20);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  flex: 0 0 auto;
-  padding: var(--motion-space-2) var(--motion-space-8);
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-raised);
-  box-shadow: var(--motion-shadow-md);
-  color: var(--motion-text);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-semibold);
-  pointer-events: none;
-}
-
 .om-remix-frame-state {
   display: flex;
   flex-direction: column;
@@ -110,8 +93,6 @@
   font-weight: var(--motion-weight-semibold);
 }
 
-.om-remix-head[data-tone='success'] strong svg { color: var(--motion-success); }
-
 .om-remix-head p,
 .om-remix-hint {
   margin: var(--motion-space-4) 0 0;
@@ -128,12 +109,6 @@
 }
 
 .om-remix-section header svg { color: var(--motion-accent); }
-
-.om-remix-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--motion-space-16);
-}
 
 .om-remix-eyebrow {
   margin: 0;
@@ -209,13 +184,6 @@
   background: var(--motion-accent-soft);
   color: var(--motion-accent);
 }
-.om-remix-skin[data-action='ai'] .om-remix-skin-thumb small { color: var(--motion-accent); font-weight: var(--motion-weight-semibold); }
-.om-remix-skin[data-action='ai'][data-busy] .om-remix-skin-thumb svg { animation: om-remix-spin 0.9s linear infinite; }
-
-/* Notes about a theme being drawn take the whole row under the tiles. */
-.om-remix-skins-note { grid-column: 1 / -1; margin: 0; }
-div.om-remix-skins-note { flex-wrap: wrap; }
-div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 
 .om-remix-params {
   display: flex;
@@ -242,7 +210,6 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
   color: var(--motion-accent);
   font-weight: var(--motion-weight-semibold);
 }
-
 
 .om-remix-warn { color: var(--motion-danger); font-size: var(--motion-text-xs); }
 
@@ -283,8 +250,7 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
   gap: var(--motion-space-6);
 }
 
-.om-remix-panel .om-button.om-remix-primary,
-.om-remix-panel .om-button.om-remix-share {
+.om-remix-panel .om-button.om-remix-primary {
   width: 100%;
   min-height: 40px;
   font-weight: var(--motion-weight-semibold);
@@ -328,47 +294,6 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 }
 
 .om-remix-mock svg { flex: 0 0 auto; margin-top: 2px; }
-
-.om-remix-compare {
-  display: inline-flex;
-  margin-top: var(--motion-space-10);
-  padding: var(--motion-space-2);
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-raised);
-}
-
-.om-remix-compare button {
-  padding: var(--motion-space-4) var(--motion-space-12);
-  border: 0;
-  border-radius: var(--motion-radius-full);
-  background: none;
-  color: var(--motion-muted);
-  font-size: var(--motion-text-xs);
-  cursor: pointer;
-}
-
-.om-remix-compare button[data-active] {
-  background: var(--motion-accent);
-  color: var(--motion-on-action);
-  font-weight: var(--motion-weight-semibold);
-}
-
-.om-remix-swap {
-  display: flex;
-  flex-direction: column;
-  gap: var(--motion-space-8);
-  margin-top: var(--motion-space-8);
-}
-
-.om-remix-swap input[type='text'] {
-  width: 100%;
-  padding: var(--motion-space-8) var(--motion-space-10);
-  border: 1px solid var(--motion-border);
-  border-radius: var(--motion-radius-sm);
-  background: var(--motion-bg);
-  color: var(--motion-text);
-  font-size: var(--motion-text-sm);
-}
 
 .om-remix-row {
   display: flex;
@@ -522,8 +447,6 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 .om-remix-cleared strong svg { color: var(--motion-success); }
 .om-remix-cleared p { margin: 0; color: var(--motion-muted); font-size: var(--motion-text-xs); }
 
-.om-remix-swap .om-button { align-self: flex-start; }
-
 /* Hero options: the look's own hero, ready-made ones, the player's pictures, upload and AI. */
 .om-remix-heroes {
   display: grid;
@@ -618,28 +541,6 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 
 .om-remix-notice[role='status'] svg { animation: om-remix-spin 0.9s linear infinite; }
 
-/* The Super Agent's sign-in / upgrade card, shown inside the hero row. */
-.om-remix-hero-gate {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--motion-space-6);
-}
-
-.om-remix-hero-gate blockquote {
-  margin: 0;
-  padding-inline-start: var(--motion-space-8);
-  border-inline-start: 2px solid var(--motion-accent);
-  font-size: var(--motion-text-xs);
-}
-
-.om-remix-hero-gate .om-sa-action-card { width: 100%; }
-/* In the narrow popover the card's copy stacks: the title takes its own height, not the chat's row basis. */
-.om-remix-hero-gate .om-sa-action-card-title { flex: 0 0 auto; }
-/* The sign-in card is the minimal one-row card: no extra dark box around it inside the popover. */
-.om-remix-hero-gate .om-sa-action-card:not([data-paid]) { padding: 0; background: transparent; }
-.om-remix-hero-gate .om-remix-link { margin-top: 0; }
-
 /* "Draw with AI" opens as a popover beside the hero row; the panel keeps only its tile. */
 .om-remix-hero-popover { width: 320px; max-width: calc(100vw - 32px); }
 .om-remix-hero-popover .om-remix-hero-ai { margin-top: 0; }
@@ -669,15 +570,6 @@ div.om-remix-skins-note .om-remix-link { margin-top: 0; margin-left: auto; }
 
 .om-remix-hero-popover .om-button[data-primary]:hover:not(:disabled) { background: var(--motion-accent-hover); }
 .om-remix-hero-popover .om-button:disabled { opacity: 0.55; cursor: default; }
-
-.om-remix-hero-progress {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--motion-space-4);
-}
-
-.om-remix-hero-progress .om-remix-link { margin-top: 0; }
 
 /* The trial's "make it mine" button stays pinned to the bottom of the panel while the edits above scroll. */
 .om-remix-panel[data-mode='trial'] .om-remix-cta {

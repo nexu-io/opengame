@@ -2433,13 +2433,11 @@ export function ArtifactBrowserPane({
   onClosePane,
   onAttachArtifact,
   onUseGameInAgent,
-  onSendGamePrompt,
   pendingDeployArtifactId,
   onConsumeDeployRequest,
   pendingCodeFile,
   onConsumePendingCodeFile,
   onOpenAccountSettings,
-  onOpenActionCardSettings,
   onAttachBrowserAnnotation,
   onNotify,
   onOpenInDesignStudio,
@@ -2476,16 +2474,14 @@ export function ArtifactBrowserPane({
   onToggleExpand: () => void;
   onClosePane: () => void;
   onAttachArtifact: (artifact: SuperAgentArtifact) => void;
-  onUseGameInAgent?: (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides) => void | Promise<GameCard | null | void>;
+  /** "Make it mine" (with the remix panel's overrides) or a plain remix; `agentPrompt` then hands the copy to the Super Agent. */
+  onUseGameInAgent?: (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, agentPrompt?: { prompt: string; kind: 'swap' | 'gameplay' }) => void | Promise<GameCard | null | void>;
   /** Sends a ready-made edit request about the game on screen straight to the Agent. */
-  onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
   pendingDeployArtifactId?: string | null;
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
   onConsumePendingCodeFile?: () => void;
   onOpenAccountSettings?: () => void;
-  /** Opens the settings a Super Agent account card points at (account or Model providers). */
-  onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInDesignStudio: (projectId: string) => void;
@@ -4846,11 +4842,8 @@ export function ArtifactBrowserPane({
             reloadKey={reloadKey}
             feedRail={hasTrialActionRail}
             audio={{ muted: gameAudioMuted, volume: gameAudioVolume }}
-            onMakeMine={toolbarGameAction ? overrides => toolbarGameAction(activeArtifact, overrides) : undefined}
-            onSendPrompt={onSendGamePrompt ? prompt => onSendGamePrompt(activeArtifact, prompt) : undefined}
-            onShare={() => viewerRef.current?.querySelector<HTMLButtonElement>('.om-sa-share-trigger')?.click()}
+            onMakeMine={toolbarGameAction ? (overrides, agentPrompt) => toolbarGameAction(activeArtifact, overrides, agentPrompt) : undefined}
             onSignIn={() => void startDirectAccountSignIn('game_remix_signin', onOpenAccountSettings)}
-            onOpenCardSettings={onOpenActionCardSettings}
           >
           <GameProjectArtifactView
             artifact={activeArtifact}
