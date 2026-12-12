@@ -1672,7 +1672,7 @@ async function runMain() {
             await rpc.request('initialize', { clientInfo: { name: 'openmotion_bridge', title: 'OpenMotion Bridge', version: BRIDGE_VERSION }, capabilities: { experimentalApi: true } });
             rpc.send({ method: 'initialized' });
             const opts = { cwd: execCwd, approvalPolicy: 'on-request', sandbox: resolvedWorkingDir ? 'workspace-write' : 'read-only', developerInstructions: dispatch.instructions, ...(dispatch.model && dispatch.model !== 'default' ? { model: dispatch.model } : {}) };
-            const thr = dispatch.threadId ? await rpc.request('thread/resume', { ...opts, threadId: dispatch.threadId }) : await rpc.request('thread/start', { ...opts, dynamicTools: dispatch.dynamicTools });
+            const thr = dispatch.threadId ? await rpc.request('thread/resume', { ...opts, threadId: dispatch.threadId, excludeTurns: true }) : await rpc.request('thread/start', { ...opts, dynamicTools: dispatch.dynamicTools });
             if (thr?.thread?.id) await sendEvent(dispatch.runId, { type: 'thread.started', threadId: String(thr.thread.id) });
             await rpc.request('turn/start', { threadId: thr.thread.id, ...(dispatch.model && dispatch.model !== 'default' ? { model: dispatch.model } : {}), effort: dispatch.reasoning && dispatch.reasoning !== 'default' ? dispatch.reasoning : null, input: [{ type: 'text', text: dispatch.prompt }] });
           })().catch(finish);

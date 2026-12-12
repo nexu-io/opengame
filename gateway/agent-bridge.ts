@@ -777,7 +777,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
               ...(dispatch.model && dispatch.model !== 'default' ? { model: dispatch.model } : {}),
             };
             const threadRes = dispatch.threadId
-              ? await rpc.request('thread/resume', { ...threadOpts, threadId: dispatch.threadId })
+              ? await rpc.request('thread/resume', { ...threadOpts, threadId: dispatch.threadId, excludeTurns: true })
               : await rpc.request('thread/start', { ...threadOpts, dynamicTools: dispatch.dynamicTools });
             const threadId = String(threadRes?.thread?.id || '');
             if (threadId) {

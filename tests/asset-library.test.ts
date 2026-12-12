@@ -811,7 +811,9 @@ test('in-app Agent streams, confirms generation, persists threads, rejects dupli
   assert.equal(chats.pending, 0);
   await chats.start(chat.id, { requestId: 'follow-up', text: 'Try another idea' });
   await until(() => binaries[1]?.requests.some((r: any) => r.method === 'turn/start'));
-  assert.equal(binaries[1].requests.find((r: any) => r.method === 'thread/resume').params.threadId, 'codex-thread');
+  const resumeRequest = binaries[1].requests.find((r: any) => r.method === 'thread/resume');
+  assert.equal(resumeRequest.params.threadId, 'codex-thread');
+  assert.equal(resumeRequest.params.excludeTurns, true, 'follow-up resume must not return historical turns');
   assert.equal((await chats.start(chat.id, input)).id, chat.id);
   await assert.rejects(chats.start(chat.id, { ...input, text: 'Different paid work' }), /REQUEST_ID_CONFLICT/);
   await chats.stop(chat.id); assert.equal((await chats.get(chat.id)).state, 'cancelled');

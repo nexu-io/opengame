@@ -612,6 +612,8 @@ test('standalone bridge script stays in Codex event and workingDir parity with g
     assert.ok(standaloneScript.includes(`p.item?.type === '${itemType}'`), `standalone bridge must handle item/completed for ${itemType}`);
   }
   assert.ok(standaloneScript.includes('dispatch.workingDir'), 'standalone bridge must support dispatch.workingDir');
+  assert.ok(bridgeSource.includes('excludeTurns: true'), 'gateway bridge must exclude historical turns when resuming a thread');
+  assert.ok(standaloneScript.includes('excludeTurns: true'), 'standalone bridge must exclude historical turns when resuming a thread');
   assert.ok(standaloneScript.includes("'workspace-write'"), 'standalone bridge must enable workspace-write sandbox for validated workingDir');
   assert.ok(standaloneScript.includes('prepareManagedCodexHome'), 'standalone bridge must isolate CODEX_HOME');
   assert.ok(standaloneScript.includes('evaluateCodexAutoApproval'), 'standalone bridge must gate auto-mode approvals');
