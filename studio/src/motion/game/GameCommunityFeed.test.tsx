@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, Activity } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { validProperties } from '../../../../tracking/core';
@@ -224,11 +224,60 @@ it('opens a post inside the tab with related posts and reactions, then returns t
   expect(reaction.properties).toMatchObject({ news_item_id: 'newest', filter_value: 'fire', selected: true });
   for (const row of packets()) expect(validProperties(studioEvents, row.event, row.properties), JSON.stringify(row)).toBe(true);
 
+  expect(packets().filter(entry => entry.event === 'surface_view' && entry.properties.element === 'detail').map(entry => entry.properties))
+    .toEqual([expect.objectContaining({ area: 'game_community', news_item_id: 'newest', placement: 'catalog' })]);
+  expect(open.properties.placement).toBe('catalog');
+
   click(detail.querySelector('[data-related-post="older"]')!);
   expect(document.querySelector('[data-community-detail="older"]')).toBeTruthy();
+  const related = packets().filter(entry => entry.properties.element === 'open_post').at(-1)!;
+  expect(related.properties).toMatchObject({ news_item_id: 'older', position: 1, placement: 'related' });
+  expect(packets().filter(entry => entry.event === 'surface_view' && entry.properties.element === 'detail').map(entry => entry.properties.placement))
+    .toEqual(['catalog', 'related']);
+  for (const row of packets()) expect(validProperties(studioEvents, row.event, row.properties), JSON.stringify(row)).toBe(true);
   click(button('Back to the feed'));
   expect(cards()).toEqual(['newest', 'policy', 'older']);
   localStorage.removeItem('openmotion.game.community.reactions');
+});
+
+it('marks a post opened from the hot posts board as popular in its click and detail view', () => {
+  click(document.querySelector('a[data-board-post="older"]')!);
+  expect(document.querySelector('[data-community-detail="older"]')).toBeTruthy();
+  expect(packets().find(entry => entry.properties.element === 'open_post')!.properties).toMatchObject({ news_item_id: 'older', position: 2, placement: 'popular' });
+  expect(packets().find(entry => entry.event === 'surface_view' && entry.properties.element === 'detail')!.properties)
+    .toMatchObject({ area: 'game_community', news_item_id: 'older', placement: 'popular' });
+});
+
+it('counts one detail view per open, even when the kept-alive page is shown again, and counts a reopen', async () => {
+  const detailViews = () => packets().filter(entry => entry.event === 'surface_view' && entry.properties.element === 'detail');
+  const render = (mode: 'visible' | 'hidden') => act(async () => {
+    root.render(<Activity mode={mode}><GameCommunityFeed items={items} /></Activity>);
+  });
+  await render('visible');
+  click(document.querySelector('[data-community-item="newest"] .om-game-community-open')!);
+  expect(detailViews()).toHaveLength(1);
+  await render('hidden');
+  await render('visible');
+  expect(document.querySelector('[data-community-detail="newest"]')).toBeTruthy();
+  expect(detailViews()).toHaveLength(1);
+  click(button('Back to the feed'));
+  click(document.querySelector('[data-community-item="newest"] .om-game-community-open')!);
+  expect(detailViews().map(entry => entry.properties.placement)).toEqual(['catalog', 'catalog']);
+});
+
+it('counts an entry from elsewhere that asks for the post already open as a new detail view', async () => {
+  const detailViews = () => packets().filter(entry => entry.event === 'surface_view' && entry.properties.element === 'detail');
+  const bundled = (feedData as CommunityFeedItem[]).find(entry => entry.verified && /^https:/.test(entry.sourceUrl))!;
+  await act(async () => { root.unmount(); root = createRoot(container); root.render(<GameCommunityFeed />); });
+  try {
+    await act(async () => { requestCommunityPost(bundled.id); });
+    await act(async () => { requestCommunityPost(bundled.id); });
+    expect(document.querySelector(`[data-community-detail="${bundled.id}"]`)).toBeTruthy();
+    expect(detailViews().map(entry => [entry.properties.news_item_id, entry.properties.placement]))
+      .toEqual([[bundled.id, 'navigation'], [bundled.id, 'navigation']]);
+  } finally {
+    await act(async () => { requestCommunityFeed(); });
+  }
 });
 
 it('shows the topic as a hashtag on the card and narrows the feed from it', () => {
@@ -296,6 +345,9 @@ it('opens straight on the post an entry asked for, and going back spends that re
   requestCommunityPost(bundled.id);
   await act(async () => { root.unmount(); root = createRoot(container); root.render(<GameCommunityFeed />); });
   expect(document.querySelector(`[data-community-detail="${bundled.id}"]`)).toBeTruthy();
+  expect(packets().filter(entry => entry.event === 'surface_view' && entry.properties.element === 'detail').map(entry => entry.properties))
+    .toEqual([expect.objectContaining({ news_item_id: bundled.id, placement: 'navigation' })]);
+  expect(packets().some(entry => entry.properties.element === 'open_post')).toBe(false);
   click(button('Back to the feed'));
   expect(document.querySelector('[data-community-detail]')).toBeNull();
   await act(async () => { root.unmount(); root = createRoot(container); root.render(<GameCommunityFeed />); });

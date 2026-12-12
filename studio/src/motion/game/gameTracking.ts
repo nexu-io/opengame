@@ -254,10 +254,21 @@ export function reportCommunityLike(item: CommunityItem, position: number, liked
   });
 }
 
+/** Where a post detail was opened from: the feed, the hot posts board, a related post, or a link/entry with no click here. */
+export type CommunityOpenPlacement = 'catalog' | 'popular' | 'related' | 'navigation';
+
 /** A post was opened inside the Community tab; `position` is its 1-based place in the list it was opened from. */
-export function reportCommunityPostOpen(item: CommunityItem, position: number) {
+export function reportCommunityPostOpen(item: CommunityItem, position: number, placement?: Exclude<CommunityOpenPlacement, 'navigation'>) {
   send('ui_click', {
-    ...studio, area: 'game_community', element: 'open_post', position,
+    ...studio, area: 'game_community', element: 'open_post', position, ...(placement ? { placement } : {}),
+    ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
+  });
+}
+
+/** A post detail became visible, once per opened post, with where it was opened from. Never titles, summaries or URLs. */
+export function reportCommunityDetailShown(item: CommunityItem, placement: CommunityOpenPlacement) {
+  send('surface_view', {
+    ...studio, area: 'game_community', element: 'detail', placement,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
 }

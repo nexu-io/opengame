@@ -197,6 +197,13 @@ export function sanitizeTracertProperties(input: Record<string, unknown>): Recor
   return result && typeof result === 'object' && !Array.isArray(result) ? result : {};
 }
 
+export type TrackingDeploymentMode = 'local' | 'cloud' | 'hybrid';
+/** Where this server runs, from the same MOTION_DEPLOYMENT_MODE switch the gateway uses; anything else is local. */
+export function trackingDeploymentMode(env: NodeJS.ProcessEnv = process.env): TrackingDeploymentMode {
+  const raw = env.MOTION_DEPLOYMENT_MODE?.trim().toLowerCase();
+  return raw === 'cloud' || raw === 'hybrid' ? raw : 'local';
+}
+
 export function posthogCommonProperties(options: {
   endpoint: Pick<PosthogEndpoint, 'env' | 'geoip' | 'testRunId'>;
   identity: Identity;
@@ -211,6 +218,8 @@ export function posthogCommonProperties(options: {
   deviceTimezone: string | null;
   utcOffsetMinutes: number;
   channel?: string;
+  visitorId?: string;
+  deploymentMode?: TrackingDeploymentMode;
 }) {
   const { endpoint, identity, device, appVersion, source, eventId, occurredAt, entrypoint, hostContext, deviceTimezone, utcOffsetMinutes, channel } = options;
   const appCommit = normalizeAppCommit(options.appCommit);
@@ -224,6 +233,8 @@ export function posthogCommonProperties(options: {
     ...(appCommit ? { app_commit: appCommit } : {}),
     env: endpoint.env,
     channel: channel ?? 'standalone',
+    deployment_mode: options.deploymentMode ?? trackingDeploymentMode(),
+    ...(options.visitorId ? { visitor_id: options.visitorId } : {}),
     ...(endpoint.testRunId ? { test_run_id: endpoint.testRunId } : {}),
     event_id: eventId,
     $insert_id: eventId,
@@ -266,6 +277,8 @@ export function tracertCommonProperties(options: {
   deviceTimezone: string | null;
   utcOffsetMinutes: number;
   channel?: string;
+  visitorId?: string;
+  deploymentMode?: TrackingDeploymentMode;
 }) {
   const { endpoint, identity, device, appVersion, source, eventId, occurredAt, entrypoint, hostContext, deviceTimezone, utcOffsetMinutes, channel } = options;
   const appCommit = normalizeAppCommit(options.appCommit);
@@ -279,6 +292,8 @@ export function tracertCommonProperties(options: {
     ...(appCommit ? { app_commit: appCommit } : {}),
     env: endpoint.env,
     channel: channel ?? 'standalone',
+    deployment_mode: options.deploymentMode ?? trackingDeploymentMode(),
+    ...(options.visitorId ? { visitor_id: options.visitorId } : {}),
     ...(endpoint.testRunId ? { test_run_id: endpoint.testRunId } : {}),
     event_id: eventId,
     occurred_at: occurredAt,
@@ -461,6 +476,7 @@ export function createPosthogSender(options: {
           deviceTimezone: event.device_timezone,
           utcOffsetMinutes: event.utc_offset_minutes,
           channel: typeof event.properties.channel === 'string' ? event.properties.channel : undefined,
+          visitorId: event.visitor_id,
         }),
       },
     }));
@@ -510,6 +526,7 @@ export function createTracertSender(options: {
           deviceTimezone: event.device_timezone,
           utcOffsetMinutes: event.utc_offset_minutes,
           channel: typeof event.properties.channel === 'string' ? event.properties.channel : undefined,
+          visitorId: event.visitor_id,
         }),
       },
     }));

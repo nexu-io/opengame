@@ -10,6 +10,8 @@ export type EventFields<S extends Registry[string]> =
 export type Entry = 'mcp' | 'studio' | 'webmcp' | 'installer' | 'worker';
 export type PendingEvent = {
   event: string; event_id: string; occurred_at: string; entrypoint: Entry;
+  /** Random per-browser UUID (Studio only); the only way to tell cloud visitors apart behind one server. */
+  visitor_id?: string;
   device_timezone: string | null; utc_offset_minutes: number; properties: Fields;
   host_context?: HostContext;
 };
@@ -54,8 +56,9 @@ const utf8Encoder = new TextEncoder();
 export function validPending(registry: Registry, value: unknown): value is PendingEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const e = value as PendingEvent;
-  if (Object.keys(e).some(k => !['event','event_id','occurred_at','entrypoint','device_timezone','utc_offset_minutes','properties','host_context'].includes(k))) return false;
+  if (Object.keys(e).some(k => !['event','event_id','occurred_at','entrypoint','device_timezone','utc_offset_minutes','properties','host_context','visitor_id'].includes(k))) return false;
   if (e.host_context !== undefined && !validHostContext(e.host_context)) return false;
+  if (e.visitor_id !== undefined && (e.entrypoint !== 'studio' || typeof e.visitor_id !== 'string' || !uuid.test(e.visitor_id))) return false;
   if (typeof e.occurred_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.occurred_at)) return false;
   const time = Date.parse(e.occurred_at), age = Date.now() - time;
   if (!uuid.test(e.event_id) || !Number.isFinite(time) || age < -300_000 || age > 86_400_000) return false;

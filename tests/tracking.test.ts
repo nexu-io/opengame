@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createTracker, deviceContext, validProperties } from '../tracking/core.ts';
+import { createTracker, deviceContext, validPending, validProperties } from '../tracking/core.ts';
 import { createNodeTracking, createPosthogSender, createTracertSender, loadIdentity, parsePosthogEndpoint, parseTracertEndpoint, TRACERT_EVENT_BYTES } from '../tracking/node.ts';
 import { APP_COMMIT, normalizeAppCommit, resolveAppCommit, resolveFullAppCommit } from '../shared/build-info.ts';
 import { buildUnifiedAiGenerationEvent, deliverSessionEventsInChunks, loadSessionTrackingContext } from '../shared/session-trace-common.ts';
@@ -306,6 +306,32 @@ test('concurrent identity creation has one winner, keeps its first source and fa
   await assert.rejects(loadIdentity(directory), /INVALID_IDENTITY/);
   await assert.rejects(loadIdentity(directory, 'https://private.example'), /INVALID_SOURCE/);
 }, false));
+
+test('Studio events carry the browser visitor id and every event names the deployment mode', async () => {
+  const identity = { installation_id: crypto.randomUUID(), utm_source: null, created_at: new Date().toISOString() };
+  const visitor = crypto.randomUUID();
+  const studioEvent = { ...packet(), visitor_id: visitor };
+  assert.equal(validPending(studioEvents, studioEvent), true);
+  assert.equal(validPending(studioEvents, { ...studioEvent, visitor_id: 'not-a-uuid' }), false);
+  assert.equal(validPending(studioEvents, { ...studioEvent, entrypoint: 'mcp' }), false);
+  const previous = process.env.MOTION_DEPLOYMENT_MODE;
+  try {
+    for (const [mode, expected] of [['cloud', 'cloud'], [' Hybrid ', 'hybrid'], ['', 'local'], ['other', 'local']] as const) {
+      process.env.MOTION_DEPLOYMENT_MODE = mode;
+      const seen: any[] = [];
+      const sender = createPosthogSender({ identity, appVersion: '0.0.0', env: 'test', host: 'https://us.i.posthog.com', token: 'phc_test',
+        fetch: async (_url, init) => { seen.push(JSON.parse(String(init?.body))); return Response.json({ status: 'Ok' }); } });
+      assert.equal(await sender([studioEvent, packet()], new AbortController().signal), 'accepted');
+      const [withVisitor, withoutVisitor] = seen[0].batch;
+      assert.equal(withVisitor.properties.deployment_mode, expected);
+      assert.equal(withVisitor.properties.visitor_id, visitor);
+      assert.equal(withVisitor.properties.distinct_id, identity.installation_id);
+      assert.equal(Object.hasOwn(withoutVisitor.properties, 'visitor_id'), false);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.MOTION_DEPLOYMENT_MODE; else process.env.MOTION_DEPLOYMENT_MODE = previous;
+  }
+});
 
 test('PostHog adapter uses public ingest only, privacy fields and real receipt semantics', async () => {
   const identity = { installation_id: crypto.randomUUID(), utm_source: 'alice', created_at: new Date().toISOString() };

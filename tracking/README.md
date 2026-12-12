@@ -241,6 +241,16 @@ preserving each installation's historical analytics identity across upgrade. Dif
 identities even when their device hash is the same. No identify/alias or person-profile
 migration is performed.
 
+Every event also carries `deployment_mode` (`local`, `cloud` or `hybrid`), read from the server's
+`MOTION_DEPLOYMENT_MODE` the same way the gateway reads it (anything else is `local`). In `cloud`, the
+platform device hash and `installation_id` belong to the server, so every visitor of one cloud server shares them.
+Studio batches therefore add `visitor_id`: a random UUID kept in the browser's `localStorage`
+(`openmotion.tracking.visitor`, or memory when storage is unavailable). It carries no account, device or
+fingerprint data, is accepted only on `entrypoint=studio` events, and is sent only while the existing collection
+controls allow tracking. Count cloud visitors as distinct `visitor_id` with `deployment_mode = 'cloud'`;
+`distinct_id` and `device_id` there measure servers, not people. Local installations keep their device semantics
+and also report `visitor_id` for their Studio events.
+
 Unreadable, invalid or unsupported platform identifiers produce `device_id=unknown`
 and `device_id_source=unavailable`, never an installation UUID presented as a device.
 Device counts must filter `device_id_source=platform` and count distinct `device_id`,
@@ -808,7 +818,7 @@ reports `ui_click` (`element=try_prompt`); paging reports `ui_click` (`element=l
 (`element=follow_community`) with the platform id in `filter_value` and `selected` (true when followed). Following a topic uses the same event with `filter_value` as `topic-<slug>`. The filter kinds
 also include `topic-all`, the board tabs `board-posts` / `board-topics` and their window
 `range-7` / `range-30`. A post opened from the hot posts board opens its detail in the tab and reports `open_post` with its rank as `position`. Liking a post on OpenGame reports `ui_click` (`element=like_post`) with the item fields and `selected`.
-Opening a post inside the tab reports `ui_click` (`element=open_post`); an emoji reaction on it reports
+Opening a post inside the tab reports `ui_click` (`element=open_post`) with `placement`: `catalog` (the feed), `popular` (the hot posts board) or `related` (a related post beside an open post). Each opened post then reports one `surface_view` (`element=detail`) with the item fields and the same `placement`, or `navigation` when the detail was reached without a click in the tab (a shared link or an entry from elsewhere); an emoji reaction on it reports
 `ui_click` (`element=react_post`) with the reaction id in `filter_value` and `selected`; a game played from the post's
 suggestions reports `ui_click` (`element=open_game`) with the game fields, the post's `news_item_id` and `position`.
 The next page loads on its own near the end of the list and reports `load_more` each time. The Explore banner that
