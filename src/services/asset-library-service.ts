@@ -215,6 +215,8 @@ export interface AssetFileMetadata {
   location?: LibraryFileLocation;
 }
 
+type ResolvedAssetReference = AssetFileMetadata & AssetReference & { modality: AssetModality };
+
 /** An opened library file: the bytes to send (all, or the requested range) and the headers that describe them. */
 export interface OpenedAssetFile {
   metadata: AssetFileMetadata;
@@ -2540,8 +2542,8 @@ export class AssetLibraryService {
   async resolveReferences(
     ctx: AuthContext,
     references: readonly AssetReference[],
-  ): Promise<Array<AssetFileMetadata & { modality: AssetModality }>> {
-    const resolved: Array<AssetFileMetadata & { modality: AssetModality }> = [];
+  ): Promise<ResolvedAssetReference[]> {
+    const resolved: ResolvedAssetReference[] = [];
     for (const ref of references) {
       const meta = await this.getAssetVersionMetadata(ctx, ref, { allowTrash: false });
       const assetRows = await this.db
@@ -2552,7 +2554,7 @@ export class AssetLibraryService {
       if (assetRows.length === 0) {
         throw new CloudError('ASSET_NOT_FOUND', 'Referenced asset not found', { status: 404 });
       }
-      resolved.push({ ...meta, modality: assetRows[0].modality });
+      resolved.push({ ...meta, modality: assetRows[0].modality, ...(ref.role ? { role: ref.role } : {}) });
     }
     return resolved;
   }

@@ -1030,6 +1030,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const referencesJson: AssetReference[] = spec.references.map((r) => ({
       assetId: r.assetId,
       versionId: r.versionId,
+      ...(r.role ? { role: r.role } : {}),
     }));
 
     // 5. Commit assets + asset_versions + jobs atomically.
