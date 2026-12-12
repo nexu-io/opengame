@@ -1,0 +1,215 @@
+/* Game capability entry in the composer and the suggestion note in the conversation. */
+
+.om-game-cap-trigger[data-open] {
+  border-color: var(--motion-border-strong);
+  background: var(--motion-hover);
+}
+
+.om-sa-mode-popover.om-game-cap-popover {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.om-game-cap-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-4);
+  max-height: min(520px, calc(100vh - 200px));
+  overflow-y: auto;
+  padding: var(--motion-space-4);
+}
+
+.om-game-cap-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-4) var(--motion-space-6) var(--motion-space-6);
+}
+
+.om-game-cap-head strong {
+  color: var(--motion-strong);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.om-game-cap-head span,
+.om-game-cap-group-label,
+.om-game-cap-desc,
+.om-game-cap-foot,
+.om-game-cap-suggest-head span,
+.om-game-cap-integrated > span:first-child {
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  line-height: 1.45;
+}
+
+.om-game-cap-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.om-game-cap-group-label {
+  margin: var(--motion-space-6) var(--motion-space-6) var(--motion-space-4);
+}
+
+.om-game-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--motion-space-6);
+}
+
+.om-game-cap-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--motion-space-8);
+  height: auto;
+  padding: var(--motion-space-8);
+  border: 1px solid var(--motion-border-subtle);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+  color: var(--motion-text);
+  text-align: start;
+  white-space: normal;
+}
+
+.om-game-cap-option:not(:disabled):hover {
+  border-color: var(--motion-border);
+  background: var(--motion-hover);
+}
+
+.om-game-cap-option[data-added] {
+  border-color: var(--motion-accent);
+}
+
+.om-game-cap-option:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.om-game-cap-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-hover);
+  color: var(--motion-text);
+}
+
+.om-game-cap-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-2);
+  min-width: 0;
+}
+
+.om-game-cap-title {
+  color: var(--motion-strong);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.om-game-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-hover);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  white-space: nowrap;
+}
+
+.om-game-cap-badge[data-tone='added'] {
+  background: var(--motion-accent-soft);
+  color: var(--motion-success);
+}
+
+/* Conversation note */
+.om-game-cap-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-10);
+  max-width: 560px;
+  margin: var(--motion-space-12) 0;
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+}
+
+.om-game-cap-integrated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--motion-space-6);
+}
+
+.om-game-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  height: 24px;
+  padding: 0 var(--motion-space-8);
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-accent-soft);
+  color: var(--motion-text);
+  font-size: var(--motion-text-xs);
+}
+
+.om-game-cap-suggest {
+  overflow: hidden;
+  border: 1px solid var(--motion-border);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+}
+
+.om-game-cap-suggest-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--motion-space-6);
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
+.om-game-cap-suggest-head strong {
+  color: var(--motion-strong);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.om-game-cap-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
+.om-game-cap-actions {
+  display: inline-flex;
+  gap: var(--motion-space-6);
+}
+
+.om-game-cap-actions .om-button {
+  padding: var(--motion-space-4) var(--motion-space-12);
+  border-radius: var(--motion-radius-full);
+}
+
+.om-game-cap-actions .om-button[data-primary] {
+  border-color: var(--motion-accent);
+  background: var(--motion-accent);
+  color: var(--motion-on-action);
+}
+
+.om-game-cap-foot {
+  margin: 0;
+  padding: var(--motion-space-8) var(--motion-space-12);
+  background: var(--motion-raised);
+}
+
+@media (max-width: 640px) {
+  .om-game-cap-grid { grid-template-columns: minmax(0, 1fr); }
+  .om-game-cap-row { grid-template-columns: auto minmax(0, 1fr); }
+  .om-game-cap-row > :last-child { grid-column: 2; }
+}

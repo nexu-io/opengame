@@ -462,6 +462,29 @@ export type SuperAgentLiveMediaJob = {
   errorSummary?: string;
 };
 
+/** Game SDK capabilities (available today) plus planned ones the conversation can name but not add. */
+export type SuperAgentGameCapabilityId =
+  | 'storage'
+  | 'engagement'
+  | 'share'
+  | 'ads'
+  | 'device'
+  | 'platform'
+  | 'login'
+  | 'cloud-save'
+  | 'funnel'
+  | 'multiplayer';
+
+/**
+ * Proposed contract, not produced yet: which capabilities a game project already uses and which ones
+ * the Agent suggests next, with a short reason in the creator's language. Studio only displays it and
+ * asks the creator to confirm; it never adds a capability on its own.
+ */
+export type SuperAgentGameCapabilityReport = {
+  integrated: SuperAgentGameCapabilityId[];
+  suggestions: { id: SuperAgentGameCapabilityId; reason: string }[];
+};
+
 export type SuperAgentArtifact = {
   id: string;
   kind: SuperAgentArtifactKind;
@@ -470,6 +493,8 @@ export type SuperAgentArtifact = {
   catalogDimension?: CatalogDimension;
   subtitle?: string;
   playableAd?: boolean;
+  /** Game projects only. See `SuperAgentGameCapabilityReport`. */
+  gameCapabilities?: SuperAgentGameCapabilityReport;
   projectId?: string;
   sessionId?: string;
   scenario?: string;
