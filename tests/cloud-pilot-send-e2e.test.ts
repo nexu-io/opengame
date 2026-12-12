@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
 import { createPilotClient, type PilotSendInputOptions } from '../gateway/cloud/pilot/client.ts';
+import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
@@ -48,7 +49,8 @@ type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   readMounts: (session: Created) => Mount[] | undefined = mountsOf,
   turnItems: (requestId: string) => TurnItem[] = () => [],
-  failureReason: (requestId: string) => string | undefined = () => undefined) {
+  failureReason: (requestId: string) => string | undefined = () => undefined,
+  revisionsFor: (requestId: string, session: Created) => Record<string, string> | undefined = () => undefined) {
   const requests: Array<{ path: string; method: string; authorization?: string }> = [];
   const sessions = new Map<string, Map<string, string>>();
   const created = new Map<string, Created & { sessionId: string }>();
@@ -137,7 +139,9 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     const finalCursor = completed ? timeline(inputs).finals.get(requestId) ?? null : null;
     const reason = completed && failureReason(requestId);
     if (reason) return reply(res, 200, { requestId, state: 'failed', finalCursor, reason });
-    return reply(res, 200, { requestId, state: completed ? 'completed' : 'processing', finalCursor, reason: null });
+    const session = [...created.values()].find(entry => entry.sessionId === sessionId);
+    const revisions = completed && session ? revisionsFor(requestId, session) : undefined;
+    return reply(res, 200, { requestId, state: completed ? 'completed' : 'processing', finalCursor, reason: null, ...(revisions ? { revisions } : {}) });
   });
   return { server, sessions, created, received, requests };
 }
@@ -1142,16 +1146,311 @@ test('cloud turn: a media job that overwrites a saved file gives its card a new 
       const cards = finished.artifacts.filter(a => a.id === `pilot-asset:${gameId}:assets/tree.png`);
       assert.equal(cards.length, 1, 'both jobs saved the same file, so they share one card');
       const versioned = new RegExp(`^/motion-api/games/${gameId}/play/assets/tree\\.png\\?v=.+`);
-      assert.equal(previewUrls.length, 2, 'the second job changes the card preview URL');
+      assert.equal(previewUrls.length, 3, 'each job and the post-commit turn end advance the card preview URL');
       assert.ok(previewUrls.every(url => versioned.test(url)), previewUrls.join(', '));
-      assert.notEqual(previewUrls[0], previewUrls[1]);
-      assert.equal(cards[0]!.previewUrl, previewUrls[1]);
-      assert.equal(cards[0]!.url, previewUrls[1]);
+      assert.equal(new Set(previewUrls).size, 3, 'mid-turn and post-commit URLs must all be distinct');
+      assert.equal(cards[0]!.previewUrl, previewUrls[2]);
+      assert.equal(cards[0]!.url, previewUrls[2]);
     } finally {
       unsub();
     }
   } finally {
     await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: overwriting an outputs image in a later turn advances the card URL after Shelf commit (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const outputsShelfProjectId = 'shelf-outputs-6755';
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: outputsShelfProjectId, revision: '1' }),
+    list: async () => ({ revision: '1', entries: [] }),
+  } as unknown as ShelfClient);
+
+  const runOutputsImage = (callId: string, requestId: string, jobId: string, prompt: string) => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: callId, name: 'opendesign_capability_run', arguments: { requestId, capabilityId: 'text-to-image', modality: 'image', filename: 'assets/qa-6755-media.png', prompt } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId,
+      name: 'opendesign_capability_run',
+      outcome: 'ok',
+      text: JSON.stringify({ ok: true, job: { id: jobId, requestId, state: 'queued', modality: 'image', targetFilename: 'assets/qa-6755-media.png' } }),
+    },
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: `wait-${jobId}`, name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: [jobId] } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: `wait-${jobId}`,
+      name: 'opendesign_job_read',
+      outcome: 'ok',
+      text: JSON.stringify({
+        ok: true,
+        jobs: [{
+          id: jobId,
+          requestId,
+          state: 'completed',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          path: '/workspace/projects/_outputs/assets/qa-6755-media.png',
+          bytes: 1_605_571,
+          mimeType: 'image/png',
+        }],
+      }),
+    },
+  ];
+
+  const pilot = startPilot(
+    async () => ({}),
+    () => true,
+    mountsOf,
+    requestId => {
+      if (requestId.endsWith(':turn-1')) return runOutputsImage('cap-blue', 'qa6755-media-blue-01', 'mjob_blue', 'Blue square');
+      if (requestId.endsWith(':turn-2')) return runOutputsImage('cap-star', 'qa6755-media-star-01', 'mjob_star', 'Large red five-point star icon');
+      if (requestId.endsWith(':turn-3')) return runOutputsImage('cap-fail', 'qa6755-media-fail-01', 'mjob_fail', 'Green triangle');
+      return [];
+    },
+    requestId => (requestId.endsWith(':turn-3') ? 'provider_error' : undefined),
+    requestId => {
+      if (requestId.endsWith(':turn-1')) return { [outputsShelfProjectId]: '101' };
+      if (requestId.endsWith(':turn-2')) return { [outputsShelfProjectId]: '102' };
+      return undefined;
+    },
+  );
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'chat' });
+    const artifactId = `pilot-asset:${chat.id}:assets/qa-6755-media.png`;
+    const observedUrls: string[] = [];
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      const url = snapshot.artifacts.find(a => a.id === artifactId)?.previewUrl;
+      if (url && observedUrls.at(-1) !== url) observedUrls.push(url);
+    });
+    try {
+      await service.start(chat.id, { requestId: 'turn-1', text: 'Draw a blue square' }, runtime);
+      const afterTurn1 = await service.waitForChat(chat.id);
+      assert.equal(afterTurn1.state, 'idle', afterTurn1.error);
+      const turn1Card = afterTurn1.artifacts.find(a => a.id === artifactId);
+      assert.ok(turn1Card?.previewUrl);
+      assert.equal(new URL(turn1Card.previewUrl, 'http://localhost').searchParams.get('v'), 'rev-101');
+      assert.equal(turn1Card.url, turn1Card.previewUrl);
+
+      await service.start(chat.id, { requestId: 'turn-2', text: 'Redraw the same file as a red five-point star' }, runtime);
+      const afterTurn2 = await service.waitForChat(chat.id);
+      assert.equal(afterTurn2.state, 'idle', afterTurn2.error);
+      const turn2Card = afterTurn2.artifacts.find(a => a.id === artifactId);
+      assert.ok(turn2Card?.previewUrl);
+      assert.equal(new URL(turn2Card.previewUrl, 'http://localhost').searchParams.get('v'), 'rev-102');
+      assert.equal(turn2Card.url, turn2Card.previewUrl);
+
+      const seenVersions = observedUrls.map(url => new URL(url, 'http://localhost').searchParams.get('v'));
+      assert.ok(seenVersions.includes('qa6755-media-star-01'), `expected mid-turn v before commit, got ${seenVersions.join(', ')}`);
+      assert.equal(seenVersions.at(-1), 'rev-102', 'after Shelf commit, v must advance past the mid-turn job key');
+
+      // Even when a turn ends in failure after a media job finished (so no revisions map is returned),
+      // the card still advances past the mid-turn job key to a settled version.
+      await service.start(chat.id, { requestId: 'turn-3', text: 'Redraw as a green triangle' }, runtime);
+      const afterTurn3 = await service.waitForChat(chat.id);
+      assert.equal(afterTurn3.state, 'failed');
+      const turn3Card = afterTurn3.artifacts.find(a => a.id === artifactId);
+      assert.ok(turn3Card?.previewUrl);
+      const turn3Version = new URL(turn3Card.previewUrl, 'http://localhost').searchParams.get('v') ?? '';
+      assert.match(turn3Version, /^settled-/);
+      assert.notEqual(turn3Version, 'qa6755-media-fail-01');
+      assert.equal(turn3Card.url, turn3Card.previewUrl);
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    setGameShelfForTesting(undefined);
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: redrawing a cover image on a building game uses the turn committed Shelf revision, not the older delivered revision (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  process.env.APP_DEPLOYMENT_MODE = 'cloud';
+  const service = new SuperAgentConversations(store);
+  const games = gameProjectsFor(store.directory);
+  const gameShelfId = 'shelf-game-cover-6755';
+  const indexHtml = new TextEncoder().encode('<!doctype html><canvas></canvas>');
+  const coverBytes = new TextEncoder().encode('png-v2');
+  // Seed a building game whose previous delivery recorded rev-10 for index.html (cover.png is excluded from digest).
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: gameShelfId, revision: '1' }),
+    commit: async () => ({ revision: '1', files: [] }),
+    list: async (input: { revision?: string }) => ({
+      revision: input.revision ?? '11',
+      entries: [
+        { kind: 'file', path: 'index.html', size: indexHtml.byteLength, etag: 'e-index' },
+        { kind: 'file', path: 'assets/cover.png', size: coverBytes.byteLength, etag: 'e-cover-v2' },
+      ],
+    }),
+  } as unknown as ShelfClient);
+  const { game: { id: gameId } } = await games.create({ prompt: 'Cover Redraw', multiplayer: false });
+  const { shelfFilesDigest } = await import('../gateway/cloud/pilot/delivery.ts');
+  const initialDigest = shelfFilesDigest([{ path: 'index.html', size: indexHtml.byteLength, etag: 'e-index' }]);
+  await games.recordShelfDelivery(gameId, initialDigest, true, '10');
+  await games.status(gameId, 'building');
+
+  const pilot = startPilot(
+    async () => ({}),
+    () => true,
+    mountsOf,
+    () => [
+      {
+        type: 'assistant',
+        text: '',
+        calls: [{ id: 'cap-cover', name: 'opendesign_capability_run', arguments: { requestId: 'req-cover-v2', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/cover.png', prompt: 'New cover' } }],
+        usage: { input: 1, output: 1, total: 2, cost: 0 },
+        outcome: 'toolUse',
+      },
+      {
+        type: 'tool',
+        callId: 'cap-cover',
+        name: 'opendesign_capability_run',
+        outcome: 'ok',
+        text: JSON.stringify({ ok: true, job: { id: 'mjob-cover-v2', requestId: 'req-cover-v2', state: 'completed', modality: 'image', capabilityId: 'text-to-image', path: 'assets/cover.png', bytes: coverBytes.byteLength, mimeType: 'image/png' } }),
+      },
+    ],
+    () => undefined,
+    () => ({ [gameShelfId]: '11' }),
+  );
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    await service.start(chat.id, {
+      requestId: 'req-cover-turn',
+      text: 'Redraw assets/cover.png',
+      attachments: [{ id: gameId, kind: 'game-project', title: 'Cover Redraw' }],
+    }, runtime);
+    const finished = await service.waitForChat(chat.id);
+    assert.equal(finished.state, 'idle', finished.error);
+
+    const coverCard = finished.artifacts.find(a => a.id === `pilot-asset:${gameId}:assets/cover.png`);
+    assert.ok(coverCard?.previewUrl);
+    assert.equal(new URL(coverCard.previewUrl, 'http://localhost').searchParams.get('v'), 'rev-11');
+  } finally {
+    await service.close();
+    setGameShelfForTesting(undefined);
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: stopping a turn when cancel confirmation times out still advances the media card URL past the mid-turn job key (OPEND-6755)', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store, { pilotStopConfirmMs: 50 });
+  const outputsShelfProjectId = 'shelf-outputs-stop-6755';
+  setGameShelfForTesting({
+    createProject: async () => ({ projectId: outputsShelfProjectId, revision: '1' }),
+    list: async () => ({ revision: '1', entries: [] }),
+  } as unknown as ShelfClient);
+
+  const pilot = startPilot(
+    async () => ({}),
+    () => false,
+    mountsOf,
+    () => [
+      {
+        type: 'assistant',
+        text: '',
+        calls: [{ id: 'cap-stop', name: 'opendesign_capability_run', arguments: { requestId: 'qa6755-stop-01', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/stop-card.png', prompt: 'Stop test' } }],
+        usage: { input: 1, output: 1, total: 2, cost: 0 },
+        outcome: 'toolUse',
+      },
+      {
+        type: 'tool',
+        callId: 'cap-stop',
+        name: 'opendesign_capability_run',
+        outcome: 'ok',
+        text: JSON.stringify({
+          ok: true,
+          job: {
+            id: 'mjob-stop',
+            requestId: 'qa6755-stop-01',
+            state: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            path: '/workspace/projects/_outputs/assets/stop-card.png',
+            bytes: 4096,
+            mimeType: 'image/png',
+          },
+        }),
+      },
+    ],
+  );
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'chat' });
+    const artifactId = `pilot-asset:${chat.id}:assets/stop-card.png`;
+    let sawMidTurn = false;
+    const midTurnReady = new Promise<void>(resolve => {
+      void observeChatStream(service, chat.id, snapshot => {
+        const url = snapshot.artifacts.find(a => a.id === artifactId)?.previewUrl;
+        if (url && new URL(url, 'http://localhost').searchParams.get('v') === 'qa6755-stop-01' && !sawMidTurn) {
+          sawMidTurn = true;
+          resolve();
+        }
+      });
+    });
+
+    await service.start(chat.id, { requestId: 'turn-stop', text: 'Draw a stop card' }, runtime);
+    await Promise.race([midTurnReady, delay(5_000)]);
+    assert.equal(sawMidTurn, true, 'expected mid-turn card before stopping');
+
+    const stopped = await service.stop(chat.id);
+    assert.equal(stopped.state, 'cancelled');
+    const card = stopped.artifacts.find(a => a.id === artifactId);
+    assert.ok(card?.previewUrl);
+    const version = new URL(card.previewUrl, 'http://localhost').searchParams.get('v') ?? '';
+    assert.match(version, /^settled-/);
+    assert.notEqual(version, 'qa6755-stop-01');
+  } finally {
+    await service.close();
+    setGameShelfForTesting(undefined);
     process.env = saved;
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }

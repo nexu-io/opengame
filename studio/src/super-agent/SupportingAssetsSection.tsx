@@ -431,17 +431,15 @@ function VisualAssetCard({
     modelDetail,
   ].filter(Boolean).join(' · ');
 
-  const fallback3dPoster = is3d && !modelThumbLoading && !modelThumbUrl && !thumbFailed
-    ? artifact.previewUrl
-    : undefined;
+  const rawPosterSrc = isImage
+    ? artifact.url
+    : (is3d && !modelThumbLoading && !modelThumbUrl ? artifact.previewUrl : undefined);
 
-  const posterSrc = isImage
-    ? (!thumbFailed ? artifact.url : undefined)
-    : fallback3dPoster;
+  const posterSrc = !thumbFailed ? rawPosterSrc : undefined;
 
   useLayoutEffect(() => {
-    const srcChanged = prevPosterRef.current !== posterSrc;
-    prevPosterRef.current = posterSrc;
+    const srcChanged = prevPosterRef.current !== rawPosterSrc;
+    prevPosterRef.current = rawPosterSrc;
     if (srcChanged) {
       setThumbFailed(false);
     }
@@ -454,7 +452,7 @@ function VisualAssetCard({
     } else if (srcChanged) {
       setImgLoaded(false);
     }
-  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc]);
+  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
 
   const handleDownload = async () => {
     if (!mediaDownloadUrl || downloadBusy) return;

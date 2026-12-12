@@ -468,6 +468,10 @@ interface ActiveSuperAgentChat {
   revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
+  /** True when this turn was picked up after a process restart (OPEND-6755). */
+  pilotPickedUp?: boolean;
+  /** True once post-commit media artifact URLs have been refreshed for this turn (OPEND-6755). */
+  refreshedPilotMediaArtifacts?: boolean;
   carriedDraftGameId?: string;
   initialGameFingerprints?: Map<string, string>;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
@@ -721,6 +725,17 @@ export function resolveGameArtifactPreviewUrl(gameId: string, cover: unknown): s
     return `/motion-api/games/${encodeURIComponent(gameId)}/play/${trimmed.replace(/^\/+/, '')}`;
   }
   return trimmed.replace(/^\/api\//, '/motion-api/');
+}
+
+function withUrlVersionParam(rawUrl: string, version: string): string {
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    parsed.searchParams.set('v', version);
+    if (/^[a-z][a-z\d+.-]*:/i.test(rawUrl)) return parsed.toString();
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return rawUrl;
+  }
 }
 
 function isCodexBeforeGpt62(userAgent: unknown): boolean {
@@ -7046,7 +7061,7 @@ export class SuperAgentConversations {
       // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
       // instead of the image the browser already loaded from the same URL (OPEND-6755).
       const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
-        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        ? withUrlVersionParam(filePreviewUrl, key)
         : filePreviewUrl;
 
       let artifactId: string | undefined;
@@ -8106,12 +8121,80 @@ export class SuperAgentConversations {
       await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    await this.refreshPilotMediaArtifacts(active, outcome);
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
     const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
     await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure });
     await this.indexPilotOutputs(active, outcome);
+  }
+
+  private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
+    return active.chat.artifacts.filter(artifact =>
+      artifact.id.startsWith('pilot-asset:')
+      && (active.turnArtifactIds?.has(artifact.id) || (active.pilotPickedUp === true && artifact.updatedAt >= active.turnStartedAt)),
+    );
+  }
+
+  private applyPilotMediaArtifactVersions(
+    active: ActiveSuperAgentChat,
+    artifacts: readonly SuperAgentArtifact[],
+    versionFor: (artifact: SuperAgentArtifact) => string,
+  ): void {
+    const now = Date.now();
+    for (const artifact of artifacts) {
+      const version = versionFor(artifact);
+      if (artifact.url) artifact.url = withUrlVersionParam(artifact.url, version);
+      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
+      artifact.updatedAt = Math.max(now, artifact.updatedAt);
+    }
+    active.refreshedPilotMediaArtifacts = true;
+  }
+
+  private refreshPilotMediaArtifactsFallback(active: ActiveSuperAgentChat): void {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, () => fallbackVersion);
+  }
+
+  /**
+   * Pilot commits mounted project writes to Shelf only when the turn ends, whereas `syncPilotMediaJobs` updates
+   * the media card mid-turn as soon as the job finishes inside the sandbox (OPEND-6755). A browser that requested
+   * the card's mid-turn URL therefore read either the previous turn's bytes (on overwrite) or 404 (on a new file)
+   * and kept it under that `v` parameter. Once the turn settles and Shelf holds the committed bytes, advance `v`
+   * to a post-commit version so the thumbnail and lightbox re-fetch the newly committed file without a reload.
+   */
+  private async refreshPilotMediaArtifacts(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<void> {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+
+    const revisions = outcome.state === 'idle' ? outcome.revisions : undefined;
+    const outputsProjectId = chatOutputsShelfProject(active.chat);
+    const outputsRevision = outputsProjectId ? revisions?.[outputsProjectId] : undefined;
+    const gameRevisions = new Map<string, string | undefined>();
+    if (revisions) {
+      const games = gameProjectsFor(this.store.directory);
+      for (const artifact of turnArtifacts) {
+        if (!artifact.projectId || gameRevisions.has(artifact.projectId)) continue;
+        const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
+        gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
+      }
+    }
+    if (active.stopped || active.refreshedPilotMediaArtifacts) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, artifact => {
+      // Prefer the Shelf revision Pilot just committed this turn over `deliveredGameRevisions`, which may still
+      // carry an earlier revision when a cover/media overwrite did not change the playable digest.
+      const committedRevision = artifact.projectId
+        ? (gameRevisions.get(artifact.projectId) ?? active.deliveredGameRevisions?.get(artifact.projectId))
+        : outputsRevision;
+      return committedRevision ? `rev-${committedRevision}` : fallbackVersion;
+    });
   }
 
   /**
@@ -8334,6 +8417,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
+      active.pilotPickedUp = true;
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
       active.turnUserMessageId = latestUserMessage?.id;
@@ -12485,6 +12569,9 @@ export class SuperAgentConversations {
           && item.buildPhase === 'ready'
           && Boolean(item.projectId && active.mutatedGameIds!.has(item.projectId)),
       );
+    }
+    if (!active.deleted && active.runtimeId === PILOT_RUNTIME_ID && !active.refreshedPilotMediaArtifacts) {
+      this.refreshPilotMediaArtifactsFallback(active);
     }
     const finishedAt = Date.now();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);
