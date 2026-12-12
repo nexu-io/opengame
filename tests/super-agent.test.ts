@@ -494,7 +494,7 @@ test('SuperAgentConversations resolves local Codex Default and compatibility fro
   for (const scenario of cases) {
     await t.test(scenario.name, () => fixture(async store => {
       const cursors: Array<string | undefined> = [];
-      const requests: Array<{ method: string; params: { model?: string; effort?: string | null; cursor?: string; threadId?: string } }> = [];
+      const requests: Array<{ method: string; params: { model?: string; effort?: string | null; cursor?: string; threadId?: string; excludeTurns?: boolean } }> = [];
       let connections = 0;
 
       class CompatibilityRpc {
@@ -583,6 +583,7 @@ test('SuperAgentConversations resolves local Codex Default and compatibility fro
         assert.deepEqual(requests.map(request => request.method), ['initialize', ...setup, 'turn/start']);
         const thread = requests.find(request => request.method === threadMethod)!.params;
         const turn = requests.at(-1)!.params;
+        if (scenario.resume) assert.equal(thread.excludeTurns, true, 'resume without returning historical turns');
         assert.equal(thread.model, scenario.expectedThreadModel);
         assert.equal(turn.model, scenario.expectedTurnModel);
         if (scenario.expectedEffort !== undefined) assert.equal(turn.effort, scenario.expectedEffort);
