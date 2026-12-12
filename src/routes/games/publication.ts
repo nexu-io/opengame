@@ -24,6 +24,7 @@ import type { MotionWebPublishService } from '../../services/motion-web-publish.
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
 import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
+import { buildPlayShellHtml } from '../../../shared/game-sdk/play-shell.ts';
 import { NO_STORE_HEADERS } from '../../../shared/http-header.ts';
 
 /** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
@@ -734,6 +735,7 @@ export function publicPreviewRoutes(
     rateLimiter?: WindowedRateLimiter;
     trustProxyHops?: number;
     analyticsEndpoint?: string;
+    runtimeOrigin?: string;
     shareTrackLimits?: {
       perIpPerMin?: number;
       perSlugPerMin?: number;
@@ -966,11 +968,12 @@ export function publicPreviewRoutes(
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
     const analyticsConnect = kind === 'game' && analyticsEndpoint ? ` ${analyticsEndpoint}` : '';
+    const runtimeConnect = kind === 'game' && options?.runtimeOrigin ? ` ${new URL(options.runtimeOrigin).origin}` : '';
     const csp = [
       kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
       `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
       `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
-      `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
+      `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}${runtimeConnect}`,
       ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
@@ -994,6 +997,75 @@ export function publicPreviewRoutes(
       ...baseHeaders,
     } });
   });
+  router.all('*', c => c.notFound());
+  return router;
+}
+
+/**
+ * Lightweight official `/play/:slug` share shell (OPEND-6750).
+ * Wraps the zero-cookie sandboxed `/share/game/:slug/index.html` iframe with the
+ * trusted host shell (`100dvh`, restricted `postMessage` bridge, hosted login modal).
+ */
+export function publicPlayShellRoutes(
+  service: {
+    origin: string;
+    getShareSnapshot(slug: string): Promise<{
+      slug: string;
+      gameId: string;
+      title: string;
+      status: 'active' | 'revoked';
+    } | null>;
+  },
+  options: {
+    shareOrigin: string;
+    appOrigin: string;
+    runtimeOrigin?: string;
+  },
+) {
+  const router = publicationRouter();
+  const shareOrigin = new URL(options.shareOrigin).origin;
+  const runtimeOrigin = options.runtimeOrigin ? new URL(options.runtimeOrigin).origin : undefined;
+
+  router.get('/:slug', async c => {
+    const slug = c.req.param('slug');
+    const snapshot = await service.getShareSnapshot(slug);
+    if (!snapshot || snapshot.status !== 'active') {
+      if (wantsUnavailableShareHtml(c.req.header('accept'), c.req.header('sec-fetch-dest'))) {
+        return unavailableShareResponse('game', c.req.header('accept-language'));
+      }
+      return c.notFound();
+    }
+    const iframeSrc = `${shareOrigin}/share/game/${encodeURIComponent(slug)}/index.html`;
+    const html = buildPlayShellHtml({
+      gameId: snapshot.gameId,
+      gameTitle: snapshot.title,
+      iframeSrc,
+      runtimeOrigin,
+      authEnabled: Boolean(runtimeOrigin),
+      cloudSaveEnabled: Boolean(runtimeOrigin),
+    });
+    const connectSrc = runtimeOrigin ? `'self' ${runtimeOrigin}` : "'self'";
+    const csp = [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      `frame-src ${shareOrigin}`,
+      `connect-src ${connectSrc}`,
+      "base-uri 'none'",
+      "form-action 'none'",
+      `frame-ancestors 'self' ${new URL(options.appOrigin).origin}`,
+    ].join('; ');
+    return new Response(html, {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': csp,
+        ...SHARE_NO_STORE_HEADERS,
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      },
+    });
+  });
+
   router.all('*', c => c.notFound());
   return router;
 }

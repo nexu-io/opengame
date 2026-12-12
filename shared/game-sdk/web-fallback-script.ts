@@ -33,6 +33,13 @@ export interface WebFallbackAnalyticsOptions {
   captureRuntimeErrors?: boolean;
 }
 
+export interface WebFallbackRuntimeOptions {
+  runtimeOrigin: string;
+  shellOrigin?: string;
+  slug?: string;
+  mode?: 'official' | 'preview';
+}
+
 export interface WebFallbackSdkOptions {
   gameId?: string;
   publicationId?: string;
@@ -40,6 +47,7 @@ export interface WebFallbackSdkOptions {
   channel?: string;
   namespace?: string;
   analytics?: WebFallbackAnalyticsOptions;
+  runtime?: WebFallbackRuntimeOptions;
   isExternalCallsSupported?: boolean;
   isExternalLinksAllowed?: boolean;
 }
@@ -107,6 +115,20 @@ export function buildWebFallbackSdkScript(options: WebFallbackSdkOptions = {}): 
     },
   });
   const primaryNameJson = safeJson(GAME_SDK_CONFIG.globalName);
+  const channel = options.channel ?? 'web_publish';
+  const runtimeConfigJson =
+    channel === 'web_publish'
+    && options.runtime
+    && typeof options.runtime.runtimeOrigin === 'string'
+    && options.runtime.runtimeOrigin.trim().length > 0
+      ? safeJson({
+          runtimeOrigin: options.runtime.runtimeOrigin.trim().replace(/\/+$/, ''),
+          gameId: options.gameId ?? '',
+          slug: options.runtime.slug ?? options.publicationId ?? '',
+          shellOrigin: options.runtime.shellOrigin ?? '',
+          mode: options.runtime.mode ?? 'official',
+        })
+      : null;
 
   return `<script ${FALLBACK_MARKER_ATTR}="1">
 (function () {
@@ -257,6 +279,7 @@ ${audioGuardSnippet}
   if (typeof existing.init !== 'function') existing.init = initWebSdk;
   if (!(existing.platform && typeof existing.platform === 'object')) existing.platform = platformApi;
   if (!(existing.ads && typeof existing.ads === 'object')) existing.ads = adsApi;
+  ${runtimeConfigJson ? `if (!root.__OPENGAME_RUNTIME_CONFIG__) root.__OPENGAME_RUNTIME_CONFIG__ = ${runtimeConfigJson};` : ''}
   ${installGlobalsSnippet}
 ${standardModulesSnippet}
 })();

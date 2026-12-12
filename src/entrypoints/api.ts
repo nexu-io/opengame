@@ -269,6 +269,7 @@ import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
   gameRequestContext,
+  publicPlayShellRoutes,
   publicPreviewRoutes,
   tracertRelayRoutes,
   webPublicationRoutes,
@@ -3961,6 +3962,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
     origin: shareOrigin.origin,
     retire: fleetRetireWorkspace(),
     cloudTracking,
+    ...(config.GAME_RUNTIME_ORIGIN
+      ? {
+          runtimeOrigin: config.GAME_RUNTIME_ORIGIN,
+          shellOrigin: appOriginUrl.origin,
+        }
+      : {}),
     ...(gameRuntimeAnalytics
       ? {
           analytics: {
@@ -4357,6 +4364,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
+    } else if (c.req.path.startsWith('/play/')) {
+      if (!publication) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
       if (!shareHost || !gameRuntimeAnalytics) return c.notFound();
     } else if (shareHost && shareOrigin.host !== appOriginUrl.host && shareOrigin.host !== previewOriginUrl?.host) {
@@ -4389,6 +4398,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
       publicPreviewRoutes('game', publication, appOriginUrl.origin, {
         ...sharePreviewTrackingOptions,
         analyticsEndpoint: gameRuntimeAnalytics?.relayUrl,
+        runtimeOrigin: config.GAME_RUNTIME_ORIGIN,
+      }),
+    );
+    app.route(
+      '/play',
+      publicPlayShellRoutes(publication, {
+        shareOrigin: shareOrigin.origin,
+        appOrigin: appOriginUrl.origin,
+        runtimeOrigin: config.GAME_RUNTIME_ORIGIN,
       }),
     );
   }

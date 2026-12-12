@@ -7,7 +7,7 @@ export type AnalyticsPropertyValue = string | number | boolean;
 
 export type AnalyticsProperties = Record<string, AnalyticsPropertyValue>;
 
-export type AnalyticsEnvironment = 'prod' | 'test';
+export type AnalyticsEnvironment = 'prod' | 'test' | 'preview';
 
 export type AnalyticsEventSource = 'custom' | 'funnel' | 'sdk_error' | 'sdk_summary';
 
@@ -23,6 +23,7 @@ export interface AnalyticsEventRecord {
 
 export interface AnalyticsBatchMeta {
   readonly anonymousId: string;
+  readonly userId?: string | null;
   readonly sessionId: string;
   readonly environment: AnalyticsEnvironment;
   readonly sdkName: string;
@@ -92,6 +93,10 @@ export interface GameBridgeAnalytics {
   /** Runtime privacy opt-in/opt-out toggle. */
   setEnabled(enabled: boolean): void;
   isEnabled(): boolean;
+  /** Bind or clear the active game-scoped player identity without resetting anonymous_id. */
+  setIdentity?(identity: { userId?: string | null }): void;
+  /** Read the currently bound game-scoped player identity, or null if guest/unbound. */
+  getUserId?(): string | null;
   /** Record SDK API usage/error telemetry (used internally by SDK wrappers & adapters). */
   recordApiUsage(
     moduleName: string,
@@ -108,7 +113,7 @@ export interface TracertCollectorEnvelope {
   readonly occurred_at: string;
   readonly identity: {
     readonly anonymous_id: string;
-    readonly user_id: null;
+    readonly user_id: string | null;
     readonly session_id: string;
   };
   readonly context: {

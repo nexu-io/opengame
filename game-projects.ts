@@ -59,6 +59,7 @@ import { lintGameAds } from './shared/game-sdk/lint.ts';
 import {
   inspectOpenPaaSPortGraph,
   isModuleScriptForPath,
+  lintGameCloudSafety,
   OPENPAAS_ADS_CONFIG_FILE,
   OPENPAAS_BRIDGE_SCRIPT_FILE,
   OPENPAAS_IGNORED_ENTRY_RE,
@@ -2478,7 +2479,7 @@ function assertGameSelfTestsPassed(game: StoredGame) {
   }
 }
 
-type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'> & { ads?: GameAdsManifest | null; gameplayScreenshots?: string[] | null };
+type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'> & { ads?: GameAdsManifest | null; cloud?: GameCard['cloud'] | null; gameplayScreenshots?: string[] | null };
 type Viewer = { plays: number; reaction: -1 | 0 | 1; favorite: boolean };
 
 function syncLocalizedTitles(game: StoredGame) {
@@ -5243,7 +5244,7 @@ server.listen(port, '127.0.0.1', () => {
    */
   async updateMeta(id: string, patch: GameMetaPatch, options: { coverBytes?: Buffer } = {}) { return this.mutate(async () => {
     const { dir } = await this.locate(id, true);
-    const allowedKeys = ['title','description','controls','cover','gameplayScreenshots','i18n','genre','style','setting','orientation','playableAd','ads'];
+    const allowedKeys = ['title','description','controls','cover','gameplayScreenshots','i18n','genre','style','setting','orientation','playableAd','ads','cloud'];
     if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !allowedKeys.includes(key))) throw new GameError('Invalid metadata fields');
     const text = (key: string, value: unknown) => {
       const limit = key === 'title' ? 200 : key === 'controls' ? 4000 : 20000;
@@ -5282,6 +5283,27 @@ server.listen(port, '127.0.0.1', () => {
         } catch (error) {
           throw new GameError(error instanceof Error ? error.message : 'Invalid metadata ads');
         }
+      }
+    }
+    let clearCloud = false;
+    if (Object.hasOwn(patch, 'cloud')) {
+      if (patch.cloud === null) {
+        clearCloud = true;
+      } else if (!patch.cloud || typeof patch.cloud !== 'object' || Array.isArray(patch.cloud)) {
+        throw new GameError('Invalid metadata cloud');
+      } else {
+        const rawCloud = patch.cloud as Record<string, unknown>;
+        const cloudAllowed = new Set(['auth', 'cloudSave', 'customAnalytics']);
+        for (const [k, v] of Object.entries(rawCloud)) {
+          if (!cloudAllowed.has(k) || (v !== undefined && typeof v !== 'boolean')) {
+            throw new GameError(`Invalid metadata cloud.${k}`);
+          }
+        }
+        changes.cloud = {
+          ...(rawCloud.auth !== undefined ? { auth: Boolean(rawCloud.auth) } : {}),
+          ...(rawCloud.cloudSave !== undefined ? { cloudSave: Boolean(rawCloud.cloudSave) } : {}),
+          ...(rawCloud.customAnalytics !== undefined ? { customAnalytics: Boolean(rawCloud.customAnalytics) } : {}),
+        };
       }
     }
     let clearGameplayScreenshots = false;
@@ -5347,6 +5369,7 @@ server.listen(port, '127.0.0.1', () => {
     if (game.titleCustomized) delete changes.title;
     Object.assign(game,changes);
     if (clearAds) delete game.ads;
+    if (clearCloud) delete game.cloud;
     if (clearGameplayScreenshots) delete game.gameplayScreenshots;
     if (clearMismatchedCover) game.cover = null;
     if (visualMetaChanged) {
@@ -5553,6 +5576,23 @@ server.listen(port, '127.0.0.1', () => {
       manifest: game as unknown as Record<string, unknown>,
     });
     for (const finding of adsAudit.diagnostics) {
+      if (finding.severity === 'error') {
+        diagnostics.push({
+          path: finding.path,
+          message: `[${finding.code}] ${finding.message}`,
+          code: finding.code,
+          line: finding.line,
+          fix: finding.fix,
+        });
+      } else {
+        warnings.push(`[${finding.code}] ${finding.path}:${finding.line}: ${finding.message} Fix: ${finding.fix}`);
+      }
+    }
+    const cloudAudit = lintGameCloudSafety({
+      moduleSources: moduleGraph.moduleSources,
+      indexHtml: indexHtmlSource,
+    });
+    for (const finding of cloudAudit.diagnostics) {
       if (finding.severity === 'error') {
         diagnostics.push({
           path: finding.path,

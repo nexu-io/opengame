@@ -1,0 +1,459 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  createCloudClient,
+  createPreviewSelfCheckBridge,
+  sanitizePlainText,
+  validateCustomMetricDeclarations,
+  type CloudFetchLike,
+  type CloudSaveSnapshotEntry,
+  type ShellAuthBridge,
+} from '../packages/opengame-sdk/src/cloud/index.ts';
+import { createGameBridge } from '../packages/opengame-sdk/src/core/index.ts';
+import { createAnalyticsModule } from '../packages/opengame-sdk/src/modules/analytics/index.ts';
+import { buildTracertEnvelope } from '../packages/opengame-sdk/src/modules/analytics/transports/tracert.ts';
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(k: string) {
+      return map.get(k) ?? null;
+    },
+    key(i: number) {
+      return [...map.keys()][i] ?? null;
+    },
+    removeItem(k: string) {
+      map.delete(k);
+    },
+    setItem(k: string, v: string) {
+      map.set(k, v);
+    },
+  };
+}
+
+interface MockRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown> | null;
+}
+
+function createMockRuntimeServer(opts?: {
+  entitlementStatus?: 'active' | 'grace_7d' | 'suspended_readonly' | 'purged';
+  abuseSuspended?: boolean;
+  cloudConflictOnFirstPut?: CloudSaveSnapshotEntry;
+  mergeConflictCloud?: Record<string, CloudSaveSnapshotEntry>;
+}) {
+  const requests: MockRequest[] = [];
+  const kvStore = new Map<string, CloudSaveSnapshotEntry & { version: number }>();
+  let putCalls = 0;
+
+  const fetchFn: CloudFetchLike = async (input, init) => {
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+    const headers = (init?.headers as Record<string, string>) ?? {};
+    requests.push({ method, url: input, headers, body });
+
+    if (input.includes('/v1/bootstrap')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            runtimeOrigin: 'https://runtime.opengame.test',
+            entitlementStatus: opts?.entitlementStatus ?? 'active',
+            abuseSuspended: opts?.abuseSuspended ?? false,
+            capabilities: {
+              authEnabled: true,
+              cloudSaveEnabled: true,
+              customAnalyticsEnabled: true,
+            },
+            limits: {
+              maxEntryBytes: 262_144,
+              maxKeysPerPlayer: 32,
+            },
+          };
+        },
+      };
+    }
+
+    if (input.endsWith('/v1/auth/guest')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            token: 'og_rt_guest_tok.sig',
+            guestSecret: 'gsec_123',
+            player: {
+              playerId: 'p_guest_srv',
+              playerType: 'guest',
+              authProvider: 'guest',
+              displayName: 'Guest',
+            },
+          };
+        },
+      };
+    }
+
+    if (input.endsWith('/v1/auth/merge-guest')) {
+      const strategy = body?.conflictStrategy;
+      if (strategy === 'preview' && opts?.mergeConflictCloud) {
+        const guestSnap: Record<string, CloudSaveSnapshotEntry> = {};
+        for (const [k, v] of kvStore.entries()) guestSnap[k] = v;
+        return {
+          ok: false,
+          status: 409,
+          async json() {
+            return { cloud: opts.mergeConflictCloud, guest: guestSnap };
+          },
+        };
+      }
+      if (strategy === 'custom_merge' && body?.entries && typeof body.entries === 'object') {
+        kvStore.clear();
+        for (const [k, v] of Object.entries(body.entries as Record<string, unknown>)) {
+          kvStore.set(k, { value: v, version: 13, updatedAt: '2026-12-10T10:00:00.000Z' });
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            token: 'og_rt_reg_tok.sig',
+            player: {
+              playerId: 'p_reg_elian',
+              playerType: 'registered',
+              authProvider: 'opendesign',
+              displayName: 'Elian',
+            },
+            mergedFromGuest: true,
+          };
+        },
+      };
+    }
+
+    if (input.endsWith('/v1/kv') && method === 'GET') {
+      const entries: Record<string, CloudSaveSnapshotEntry> = {};
+      for (const [k, v] of kvStore.entries()) entries[k] = v;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { entries };
+        },
+      };
+    }
+
+    if (input.includes('/v1/kv/') && method === 'PUT') {
+      putCalls += 1;
+      const key = decodeURIComponent(input.split('/v1/kv/')[1] ?? '');
+      if (putCalls === 1 && opts?.cloudConflictOnFirstPut) {
+        return {
+          ok: false,
+          status: 409,
+          async json() {
+            return { latest: opts.cloudConflictOnFirstPut };
+          },
+        };
+      }
+      const nextVersion = (kvStore.get(key)?.version ?? 0) + 1;
+      const updatedAt = '2026-12-10T10:05:00.000Z';
+      kvStore.set(key, {
+        value: body?.value,
+        version: nextVersion,
+        updatedAt,
+        summary: typeof body?.summary === 'string' ? body.summary : undefined,
+      });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { version: nextVersion, updatedAt };
+        },
+      };
+    }
+
+    return { ok: false, status: 404, async json() { return { code: 'NOT_FOUND' }; } };
+  };
+
+  return { fetchFn, requests, kvStore };
+}
+
+test('lazy guest creation skips /v1/auth/guest on ready(), enforces hydration barrier, and coalesces debounced writes', async () => {
+  const { fetchFn, requests } = createMockRuntimeServer();
+  const localStorage = createMemoryStorage();
+  const client = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { localStorage },
+    fetchFn,
+    debounceMs: 50,
+  });
+
+  // 1. Cold-start hydration barrier blocks writes before ready()
+  const early = await client.storage.setJson('progress', { level: 1 });
+  assert.equal(early.ok, false);
+  assert.equal(early.code, 'NOT_HYDRATED');
+
+  // 2. ready() creates local guest WITHOUT calling /v1/auth/guest (Lazy Guest Creation)
+  const profile = await client.auth.ready();
+  assert.equal(profile.playerType, 'guest');
+  assert.equal(requests.filter((r) => r.url.includes('/v1/auth/guest')).length, 0);
+
+  // 3. Rapid writes on same slot coalesce into 1 PUT + trigger lazy guest creation once
+  await client.storage.setJson('progress', { level: 2, coins: 100 });
+  await client.storage.setJson('progress', { level: 3, coins: 250 }, { summary: '<b>Lv3</b> & safe' });
+  await client.storage.flush();
+
+  const guestCalls = requests.filter((r) => r.url.includes('/v1/auth/guest'));
+  const putCalls = requests.filter((r) => r.method === 'PUT' && r.url.includes('/v1/kv/progress'));
+  assert.equal(guestCalls.length, 1);
+  assert.equal(putCalls.length, 1);
+  assert.deepEqual(putCalls[0].body?.value, { level: 3, coins: 250 });
+  assert.equal(putCalls[0].body?.summary, 'Lv3 & safe');
+
+  client.dispose();
+});
+
+test('multi-device 409 CAS conflict self-heals via onMergeConflict and retries CAS once', async () => {
+  const { fetchFn, requests } = createMockRuntimeServer({
+    cloudConflictOnFirstPut: {
+      value: { level: 8, coins: 900 },
+      version: 5,
+      updatedAt: '2026-12-10T09:00:00.000Z',
+    },
+  });
+  const client = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { localStorage: createMemoryStorage() },
+    fetchFn,
+    debounceMs: 0,
+  });
+
+  await client.auth.ready();
+  client.auth.onMergeConflict((ctx) => {
+    assert.equal(ctx.reason, 'cas_conflict');
+    const cloudVal = ctx.cloud.progress.value as { level: number; coins: number };
+    const localVal = ctx.guest.progress.value as { level: number; coins: number };
+    return {
+      strategy: 'custom_merge',
+      entries: {
+        progress: {
+          level: Math.max(cloudVal.level, localVal.level),
+          coins: Math.max(cloudVal.coins, localVal.coins),
+        },
+      },
+    };
+  });
+
+  const res = await client.storage.setJson('progress', { level: 4, coins: 1200 }, { immediate: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.data?.degradedToLocal, false);
+
+  const putCalls = requests.filter((r) => r.method === 'PUT');
+  assert.equal(putCalls.length, 2);
+  assert.equal(putCalls[1].body?.expectedVersion, 5);
+  assert.deepEqual(putCalls[1].body?.value, { level: 8, coins: 1200 });
+
+  const merged = await client.storage.getJson('progress', { level: 0, coins: 0 });
+  assert.deepEqual(merged, { level: 8, coins: 1200 });
+  client.dispose();
+});
+
+test('signIn merges branch conflict, binds analytics user_id preserving anonymous_id, and signOut isolates local scope', async () => {
+  const { fetchFn } = createMockRuntimeServer({
+    mergeConflictCloud: {
+      progress: {
+        value: { level: 10, coins: 2450 },
+        version: 12,
+        updatedAt: '2026-12-09T21:14:00.000Z',
+        summary: 'Level 10',
+      },
+    },
+  });
+  const localStorage = createMemoryStorage();
+  const capturedBatches: Array<{ userId: string | null; anonymousId: string }> = [];
+
+  const core = createGameBridge({ host: { localStorage }, mode: 'production' }).use(
+    createAnalyticsModule({
+      gameId: 'sky-hopper',
+      transport: {
+        provider: 'capture',
+        send(events, meta) {
+          for (const ev of events) {
+            const env = buildTracertEnvelope(ev, meta);
+            capturedBatches.push({
+              userId: env.identity.user_id,
+              anonymousId: env.identity.anonymous_id,
+            });
+          }
+          return { ok: true, status: 200 };
+        },
+      },
+      flushIntervalMs: 0,
+    }),
+  );
+
+  const shellBridge: ShellAuthBridge = {
+    async requestSignIn() {
+      return { ok: true, credential: 'amr_oidc_cred_xyz' };
+    },
+  };
+
+  const client = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { localStorage },
+    fetchFn,
+    shellBridge,
+    analytics: core.analytics,
+  });
+
+  await client.auth.ready();
+  await client.storage.setJson('progress', { level: 3, coins: 3000 }, { immediate: true });
+  core.analytics.track('before_login');
+  await core.analytics.flush();
+
+  client.auth.onMergeConflict((ctx) => {
+    const cloudVal = ctx.cloud.progress.value as { level: number; coins: number };
+    const guestVal = ctx.guest.progress.value as { level: number; coins: number };
+    return {
+      strategy: 'custom_merge',
+      entries: {
+        progress: {
+          level: Math.max(cloudVal.level, guestVal.level),
+          coins: Math.max(cloudVal.coins, guestVal.coins),
+        },
+      },
+    };
+  });
+
+  const signInRes = await client.auth.signIn();
+  assert.equal(signInRes.ok, true);
+  assert.equal(signInRes.data?.player.playerId, 'p_reg_elian');
+  assert.equal(signInRes.data?.mergeStrategy, 'custom_merge');
+  assert.equal(core.analytics.getUserId?.(), 'p_reg_elian');
+
+  core.analytics.track('after_login');
+  await core.analytics.flush();
+
+  // Verify user_id transitioned null -> p_reg_elian while anonymous_id stayed continuous
+  const before = capturedBatches.find((b) => b.userId === null);
+  const after = capturedBatches.find((b) => b.userId === 'p_reg_elian');
+  assert.ok(before && after);
+  assert.equal(before.anonymousId, after.anonymousId);
+
+  // Shared-device signOut wipes signed-out local scope & clears analytics user_id
+  await client.auth.signOut();
+  assert.equal(core.analytics.getUserId?.(), null);
+  assert.equal(client.auth.getPlayer()?.playerType, 'guest');
+  const afterSignOutProgress = await client.storage.getJson('progress', null);
+  assert.equal(afterSignOutProgress, null);
+
+  client.dispose();
+  core.dispose();
+});
+
+test('third-party Playgama/MiniGame hosts, suspended entitlements, 256KiB cap, and 32-key cap silently degrade without crashing', async () => {
+  const { fetchFn, requests } = createMockRuntimeServer();
+
+  // 1. Playgama host: zero outbound HTTP calls
+  const playgamaClient = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { __omPlaygamaBridgeInstalled: true, localStorage: createMemoryStorage() },
+    fetchFn,
+  });
+  assert.equal(playgamaClient.isLocalFallback, true);
+  await playgamaClient.auth.ready();
+  const pgSave = await playgamaClient.storage.setJson('progress', { level: 5 }, { immediate: true });
+  assert.equal(pgSave.ok, true);
+  assert.equal(pgSave.data?.degradedToLocal, true);
+  assert.equal(requests.length, 0);
+  playgamaClient.dispose();
+
+  // 2. Expired day-8 suspended_readonly entitlement: silent local fallback
+  const suspendedServer = createMockRuntimeServer({ entitlementStatus: 'suspended_readonly' });
+  const suspendedClient = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { localStorage: createMemoryStorage() },
+    fetchFn: suspendedServer.fetchFn,
+  });
+  await suspendedClient.auth.ready();
+  assert.equal(suspendedClient.storage.cloudWritable, false);
+  assert.equal(suspendedClient.storage.getDegradeReason(), 'ENTITLEMENT_SUSPENDED');
+  const susSave = await suspendedClient.storage.setJson('progress', { level: 2 });
+  assert.equal(susSave.ok, true);
+  assert.equal(susSave.data?.degradedToLocal, true);
+  suspendedClient.dispose();
+
+  // 3. Payload > 256KiB & > 32 keys hard client guards
+  const guardClient = createCloudClient({
+    gameId: 'sky-hopper',
+    runtimeOrigin: 'https://runtime.opengame.test',
+    globalScope: { localStorage: createMemoryStorage() },
+    fetchFn,
+    maxEntryBytes: 128,
+    maxKeysPerPlayer: 2,
+  });
+  await guardClient.auth.ready();
+  const big = await guardClient.storage.setJson('k1', { blob: 'x'.repeat(200) });
+  assert.equal(big.ok, true);
+  assert.equal(big.code, 'PAYLOAD_TOO_LARGE');
+  assert.equal(big.data?.degradedToLocal, true);
+
+  await guardClient.storage.setJson('k2', { ok: 1 });
+  const overKeys = await guardClient.storage.setJson('k3', { ok: 2 });
+  assert.equal(overKeys.ok, true);
+  assert.equal(overKeys.code, 'MAX_KEYS_EXCEEDED');
+  guardClient.dispose();
+});
+
+test('Studio PreviewSelfCheckBridge isolates personas, replays conflict, and validates <= 10 custom metrics', async () => {
+  const captured: string[] = [];
+  const bridge = createPreviewSelfCheckBridge({
+    onMergeConflict: () => ({ strategy: 'keep_cloud' }),
+  });
+  bridge.onPreviewMetricCaptured((ev) => captured.push(`${ev.name}:${ev.count}:${String(ev.properties.environment)}`));
+
+  bridge.setPersonaSave('progress', { level: 2 });
+  await bridge.switchIdentity('test_account_a');
+  assert.deepEqual(bridge.getPersonaSave('progress', { level: 0 }), { level: 0 });
+  bridge.setPersonaSave('progress', { level: 7 });
+
+  await bridge.switchIdentity('test_account_b');
+  assert.deepEqual(bridge.getPersonaSave('progress', { level: 0 }), { level: 0 });
+
+  const reopen = await bridge.simulateReopen();
+  assert.equal(reopen.ok, true);
+
+  const conflictRes = await bridge.simulateMergeConflict();
+  assert.equal(conflictRes.ok, true);
+  assert.equal(conflictRes.data?.mergeStrategy, 'keep_cloud');
+  assert.equal((bridge.getPersonaSave('progress', { level: 0 }) as { level: number }).level, 10);
+
+  bridge.recordPreviewMetric('level_complete', { level: 3 });
+  bridge.recordPreviewMetric('level_complete', { level: 4 });
+  assert.deepEqual(captured, ['level_complete:1:preview', 'level_complete:2:preview']);
+
+  assert.equal(sanitizePlainText('<script>alert(1)</script>Hello <b>World</b>'), 'alert(1)Hello World');
+
+  const manyMetrics = Array.from({ length: 12 }, (_, idx) => ({
+    metricKey: `metric_${idx + 1}`,
+    title: `Metric ${idx + 1}`,
+    eventName: `event_${idx + 1}`,
+    chartType: 'funnel',
+  }));
+  const validation = validateCustomMetricDeclarations(manyMetrics);
+  assert.equal(validation.valid.length, 10);
+  assert.equal(validation.errors.length, 1);
+});

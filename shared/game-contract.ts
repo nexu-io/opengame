@@ -211,8 +211,16 @@ export type GameCard = {
   mcpOrigin?: ExternalMcpOrigin;
   /** Optional public ad placements manifest declared in game.json (channel-agnostic; never stores real ad unit IDs). */
   ads?: GameAdsManifest;
+  /** Optional Phase 1 official-share cloud capabilities enabled for this game (OPEND-6750). */
+  cloud?: GameCloudCapabilities;
   createdAt: string;
   updatedAt: string;
+};
+
+export type GameCloudCapabilities = {
+  auth?: boolean;
+  cloudSave?: boolean;
+  customAnalytics?: boolean;
 };
 
 /**

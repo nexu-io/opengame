@@ -33,6 +33,7 @@ When `remixOf` points to a ready built-in template, infer whether custom edits w
 | **Explicit buy-side playable ad** | [playable](references/game-playable-ad.md) |
 | **Commercial remake** | [remake](references/game-original-remake.md) |
 | **Named ref ("like X"), ideas or solver math** | [lookup](references/game-lookup.md) |
+| **Account login, cloud save, or custom analytics** | [Cloud SDK](references/game-cloud-sdk.md) |
 | **Optional deep dives** | [**SDK/Ads**](references/game-sdk.md), [**Audio & BGM**](references/game-audio.md), [genres](references/game-genres.md), [gates](references/game-gates.md), [review](references/review-rubric.md), [flow](references/game-flow.md), [style](references/game-stylization.md), [sprites](references/game-2d-animation.md), [textures](references/game-textures.md), [procedural](references/game-procedural-animation.md), [controls](references/game-3c-modules.md), [craft](references/game-feel-craft.md), [brief](references/game-brief.md), [design](references/game-design-system.md) |
 
 Re-read `start` if `openmotion_game_create` returns `runtimeUpdate.skillChanged`; mention restart only on `mcpSchemaChanged`/`restartDeferred`.
