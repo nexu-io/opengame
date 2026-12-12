@@ -9,6 +9,7 @@ import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting
 import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
+import { hasLiveSignInPerk, SIGN_IN_HAPPYWAN_VIDEOS, SIGN_IN_NANO_IMAGES } from '../motion/signInPerks';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
@@ -101,10 +102,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   let description = t(publish
     ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."
     : signIn
-      ? "Sign in to generate AI images, video, music and voice. I'll continue automatically once you're signed in."
+      ? hasLiveSignInPerk('both')
+        ? "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in."
+        : "Sign in to generate AI images, video, music and voice. I'll continue automatically once you're signed in."
       : card.kind === 'upgrade_go'
         ? "Go plan does not include AI media generation. Upgrade to Plus and I'll continue automatically."
-        : "Free plan does not include AI media generation. Upgrade to Plus and I'll continue automatically.");
+        : "Free plan does not include AI media generation. Upgrade to Plus and I'll continue automatically.",
+  { images: SIGN_IN_NANO_IMAGES, videos: SIGN_IN_HAPPYWAN_VIDEOS });
   if (copy?.title) title = copy.title;
   if (copy?.description) description = copy.description;
   let label = publish ? t('Sign in & publish') : signIn ? t('Sign in & continue') : upgradeLabel;

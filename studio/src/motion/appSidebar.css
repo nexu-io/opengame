@@ -549,6 +549,26 @@
   overflow: hidden;
 }
 
+/* Home-page floating sign-in perk card (SidebarLoginBonusCard) */
+.om-app-floating-login-bonus {
+  position: absolute;
+  top: 46px;
+  right: var(--motion-space-14);
+  z-index: 25;
+  width: max-content;
+  min-width: min(256px, calc(100% - 28px));
+  max-width: min(332px, calc(100% - 28px));
+  pointer-events: auto;
+}
+
+.om-app-floating-login-bonus[data-has-top-bar='true'] {
+  top: var(--motion-space-2);
+}
+
+.om-app-floating-login-bonus:empty {
+  display: none;
+}
+
 /* Manus-style borderless persistent top header blending with the page surface */
 .om-app-collapsed-bar {
   position: relative;

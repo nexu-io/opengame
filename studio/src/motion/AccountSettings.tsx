@@ -25,6 +25,7 @@ import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { formatBalance } from './balanceFormat';
+import { hasLiveSignInPerk, signInPerkText } from './signInPerks';
 
 type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
@@ -50,8 +51,15 @@ export function SignInGuide({ action }: { action: ReactNode }) {
   const { t } = useI18n();
   useEffect(() => { tracking.reportEntitlementGateView('settings', 'settings_signin'); }, []);
   return <section className="om-card om-plan-guide" data-guide="sign-in">
-    <div className="om-plan-guide-head"><h2 className="om-title">{t('Sign in to start multimodal generation')}</h2><span className="om-badge">{t('Plus and above')}</span></div>
-    <p className="om-muted" data-quiet>{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
+    {hasLiveSignInPerk('both')
+      ? <>
+        <div className="om-plan-guide-head"><h2 className="om-title">{signInPerkText('both', t)}</h2><span className="om-badge">{t('Free after sign-in')}</span></div>
+        <p className="om-muted" data-quiet>{t('Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.')}</p>
+      </>
+      : <>
+        <div className="om-plan-guide-head"><h2 className="om-title">{t('Sign in to start multimodal generation')}</h2><span className="om-badge">{t('Plus and above')}</span></div>
+        <p className="om-muted" data-quiet>{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
+      </>}
     <GuideCapabilities />
     <div className="om-settings-actions">{action}<GuideOffer callout /></div>
   </section>;
@@ -66,27 +74,37 @@ const subscriptionImageModels = [
   { id: 'seedream-5.0', name: 'Seedream 5.0' },
 ] as const;
 
+/** The models the signed-out sign-in perk names: Nano images or HappyWan videos. */
+const signInPerkModels = [
+  { id: 'nano-banana-3-lite', name: 'Nano Banana 3 Lite' },
+  { id: 'happywan-lite', name: 'HappyWan Lite' },
+] as const;
+
 function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgrade'; visit: OfferVisit; children: ReactNode }) {
   const { t } = useI18n();
   const headingId = useId();
   const signedOut = kind === 'sign-in';
   const offerKind = signedOut ? 'sign_in' : 'upgrade';
   const card = useOfferImpression(visit, offerKind);
+  // Signed out: the sign-in perk, not the Year-End plan offer (that is for signed-in Free / Go users).
+  const perk = signedOut && hasLiveSignInPerk('both') ? signInPerkText('both', t) : null;
   const title = signedOut ? t('Sign in for {offer} on 10 flagships') : t('{offer} on 10 flagships');
   const [before, after] = title.split('{offer}');
   return <section ref={card} data-generation-offer={offerKind} className={offerStyles.subscriptionCard} data-guide={kind} aria-labelledby={headingId}>
     <div className={offerStyles.subscriptionHeading}>
-      <h2 id={headingId}>{before}<span className={offerStyles.unlimitedText}>{t('up to 365 days unlimited')}</span>{after}</h2>
-      <span className={offerStyles.dealTag}>
+      {perk
+        ? <h2 id={headingId}>{perk}</h2>
+        : <h2 id={headingId}>{before}<span className={offerStyles.unlimitedText}>{t('up to 365 days unlimited')}</span>{after}</h2>}
+      {!perk && <span className={offerStyles.dealTag}>
         {t('Year-End · Up to 60% Off')}
-      </span>
+      </span>}
     </div>
     <div className={offerStyles.benefits}>
       <p className={offerStyles.modelSummary}>
-        {subscriptionImageModels.map(({ id, name }, index) => (
+        {(perk ? signInPerkModels : subscriptionImageModels).map(({ id, name }, index, models) => (
           <span className={offerStyles.modelItem} key={id}>
             <ModelAvatar modelId={id} name={name} />{name}
-            {index < subscriptionImageModels.length - 1 && <span className={offerStyles.modelSeparator} aria-hidden="true">｜</span>}
+            {index < models.length - 1 && <span className={offerStyles.modelSeparator} aria-hidden="true">｜</span>}
           </span>
         ))}
       </p>
