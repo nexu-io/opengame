@@ -66,8 +66,10 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.modal:focus {
+.modal:is(:focus, :focus-visible),
+:global(:root[data-motion-ui]) .modal:is(:focus, :focus-visible) {
   outline: none;
+  outline-offset: 0;
 }
 
 .modal[data-visible='true'] {

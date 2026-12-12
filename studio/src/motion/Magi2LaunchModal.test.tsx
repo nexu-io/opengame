@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -151,6 +151,11 @@ describe('OpenGame cloud/main Year-End LaunchModal logic & assets', () => {
 
     const posterBytes = statSync(resolve(import.meta.dirname, './black-friday-modal/yearend-hero.webp')).size;
     expect(posterBytes).toBeLessThan(80 * 1024);
+
+    // Dialog container receives initial focus (tabIndex=-1); ensure its focus-visible rule overrides
+    // the global `:root[data-motion-ui] :focus-visible` 1px outline without affecting inner controls.
+    const modalCss = readFileSync(resolve(import.meta.dirname, './Magi2LaunchModal.module.css'), 'utf8');
+    expect(modalCss).toMatch(/:global\(:root\[data-motion-ui\]\)\s+\.modal:is\(:focus,\s*:focus-visible\)\s*\{[^}]*outline:\s*none/);
   });
 
   it('keeps buildMagi2ConsolePlanUrl carrying year_end_2026 and yearend_modal', () => {
