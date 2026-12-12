@@ -1703,6 +1703,7 @@ async function runMain() {
         ];
         const claudeInstructions = dispatch.claudeInstructions || dispatch.instructions || '';
         const { command: claudeCmd, stdinPrompt: claudeStdin } = await claudeCliInvocation(bin, baseCliArgs, claudeInstructions, dispatch.prompt);
+        runController.signal.throwIfAborted();
         let msgId = randomUUID();
         const toolInputs = new Map();
         await new Promise((resolve, reject) => {
