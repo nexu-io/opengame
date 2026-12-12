@@ -55,7 +55,7 @@ test('code, dependency and analysis configuration changes retain maintainability
 });
 
 test('documentation checks validate real local references and reject product inputs', async () => {
-  await checkDocs(['README.md', 'README.zh-CN.md', 'docs/README.md', 'docs/README.ja.md', 'docs/README.zh-CN.md']);
+  await checkDocs(['README.md', 'README.zh-CN.md', 'README.ja.md', 'README.th.md', 'docs/README.md', 'docs/README.ja.md', 'docs/README.zh-CN.md']);
   await assert.rejects(checkDocs(['install.md']), /Not a presentation document/);
 });
 

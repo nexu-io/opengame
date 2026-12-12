@@ -24,7 +24,7 @@
 
 <div align="center">
 
-[English](README.md) · **简体中文** · [日本語](README.ja.md)
+[English](README.md) · **简体中文** · [日本語](README.ja.md) · [ภาษาไทย](README.th.md)
 
 </div>
 
