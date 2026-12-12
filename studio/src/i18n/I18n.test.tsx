@@ -23,11 +23,20 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
   localStorage.clear();
+  document.cookie = `${LOCALE_STORAGE_KEY}=; Path=/; Max-Age=0`;
   vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['unsupported']);
   vi.spyOn(navigator, 'language', 'get').mockReturnValue('unsupported');
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+
+it('reads the saved Studio language when local storage is empty on a new port', () => {
+  document.cookie = `${LOCALE_STORAGE_KEY}=zh-CN; Path=/`;
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en']);
+  expect(readLocale()).toBe('zh-CN');
+  localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+  expect(readLocale()).toBe('en');
+});
 
 function EditorState() {
   const { t, locale, setLocale } = useI18n();

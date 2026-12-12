@@ -68,7 +68,7 @@ export function DesignTemplateDetailModal({
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-design-dialog-backdrop" />
-        <Dialog.Popup ref={popupRef} className="om-media-detail-surface om-media-detail-popup om-design-tpl-detail-popup" data-feedback-modal={studioActions || undefined} aria-label={template.title}>
+        <Dialog.Popup ref={popupRef} className="om-media-detail-surface om-media-detail-popup om-design-tpl-detail-popup" data-feedback-modal={studioActions || undefined} aria-label={t(template.title)}>
           <div className="om-media-detail-grid">
             {/* Left interactive preview stage */}
             <div className="om-media-detail-stage om-design-tpl-stage">
@@ -101,7 +101,7 @@ export function DesignTemplateDetailModal({
                 >
                   <iframe
                     key={template.id}
-                    title={template.title}
+                    title={t(template.title)}
                     src={template.previewUrl}
                     sandbox="allow-scripts allow-forms allow-popups"
                     className="om-design-iframe"
@@ -121,13 +121,13 @@ export function DesignTemplateDetailModal({
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <h2 className="om-media-detail-title" style={{ margin: 0 }}>{template.title}</h2>
+                  <h2 className="om-media-detail-title" style={{ margin: 0 }}>{t(template.title)}</h2>
                   {template.description && (
-                    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: 'var(--motion-muted)' }}>{template.description}</p>
+                    <p style={{ margin: 0, fontSize: 'var(--motion-text-md)', lineHeight: 1.55, color: 'var(--motion-muted)' }}>{t(template.description)}</p>
                   )}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                     <span className="om-design-badge">{scen ? t(scen.label) : template.scenario}</span>
-                    {template.category && <span className="om-design-badge">{template.category}</span>}
+                    {template.category && <span className="om-design-badge">{t(template.category)}</span>}
                   </div>
                 </div>
 
@@ -144,7 +144,7 @@ export function DesignTemplateDetailModal({
                     <div className="om-design-tpl-meta-row" style={{ alignItems: 'flex-start' }}>
                       <span className="om-design-muted">{t('Tags')}</span>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'flex-end' }}>
-                        {template.tags.slice(0, 6).map(tag => <span key={tag} className="om-design-badge">{tag}</span>)}
+                        {template.tags.slice(0, 6).map(tag => <span key={tag} className="om-design-badge">{t(tag)}</span>)}
                       </div>
                     </div>
                   )}

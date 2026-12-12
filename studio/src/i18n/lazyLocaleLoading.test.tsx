@@ -224,11 +224,40 @@ describe('per-locale lazy i18n loading', () => {
     expect(host.querySelector('.om-sa-chat-status-badge[data-state="waiting"]')?.textContent).toBe('等待确认');
   });
 
+  it('localizes shared actions and the model label on a cold Chinese route', async () => {
+    await ensureLocaleNamespaces('zh-CN', ['core']);
+    for (const [key, label] of Object.entries({
+      'Run in Super Agent': '立即使用',
+      'Surprise me': '随机推荐',
+      'Generate with Open Design MCP': '使用 Open Design MCP 创作',
+      Transcription: '语音转写',
+    })) {
+      expect(translate('zh-CN', key)).toBe(label);
+      expect(translate('en', key)).toBe(key);
+    }
+  });
+
+  it('uses Super Agent copy for the audio shortcut and poster example on a cold Chinese route', async () => {
+    await ensureLocaleNamespaces('zh-CN', resolveInitialI18nNamespaces('/agent', '?mode=design&scene=image'));
+    expect(translate('zh-CN', 'Create audio', {}, 'creation shortcut')).toBe('创作音频');
+    expect(translate('zh-CN', 'Two-ink retro print poster', {}, 'showcase card')).toBe('双色孔版复古海报');
+  });
+
   it('localizes the shared footer links with only the core namespace loaded', async () => {
     for (const locale of NON_ENGLISH_LOCALES) {
       await ensureLocaleNamespaces(locale, ['core']);
       for (const label of ['MCP · Connect Agent', 'Report an issue']) {
         expect(translate(locale, label), `${locale}: ${label}`).not.toBe(label);
+      }
+    }
+  });
+
+  it('translates data-driven community model headings and offer badges in Chinese', async () => {
+    const { modelHubs } = await import('../motion/modelHubs');
+    await ensureLocaleNamespaces('zh-CN', ['core', 'model-hub']);
+    for (const hub of modelHubs) {
+      for (const text of [hub.summary, hub.eyebrow, hub.promoBadge, hub.primaryCta, ...(hub.highlights ?? [])]) {
+        if (text) expect(translate('zh-CN', text), `${hub.id}: ${text}`).toMatch(/\p{Script=Han}/u);
       }
     }
   });

@@ -14,6 +14,7 @@ import {
   type Locale,
   type MessageValues,
 } from './messages';
+import { studioLocaleCookie, studioLocaleKey } from '../../../shared/studio-locale';
 import { pageMetadata } from '../../../packages/design-system/metadata.js';
 export {
   languages,
@@ -26,7 +27,7 @@ export {
   sourceMessage,
 } from './messages';
 export type { Locale, I18nNamespace, MessageValues, Translate } from './messages';
-export const LOCALE_STORAGE_KEY = 'motion.studio.locale';
+export const LOCALE_STORAGE_KEY = studioLocaleKey;
 
 function browserLocale(): Locale | undefined {
   if (typeof navigator === 'undefined') return undefined;
@@ -47,6 +48,8 @@ export function readLocaleChoice(): { locale: Locale; explicit: boolean } {
   try {
     const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
     if (isLocale(saved)) return { locale: saved, explicit: true };
+    const cookieLocale = studioLocaleCookie(document.cookie);
+    if (isLocale(cookieLocale)) return { locale: cookieLocale, explicit: true };
   } catch { /* Private browsing can deny storage. */ }
   const detected = browserLocale();
   if (detected) return { locale: detected, explicit: true };
@@ -130,6 +133,11 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
   }, [locale]);
 
   useEffect(() => {
+    try {
+      if (localStorage.getItem(LOCALE_STORAGE_KEY) === locale) {
+        document.cookie = `${studioLocaleKey}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      }
+    } catch { /* Standalone pages can still use the browser language. */ }
     document.documentElement.lang = locale;
     const metadata = pageMetadata(locale);
     document.title = metadata.title;

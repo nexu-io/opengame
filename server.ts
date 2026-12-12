@@ -117,6 +117,7 @@ import { designExportSandboxWarning, designHttp } from './design-projects.ts';
 import { localPublishApprovals, localPublishIdentity } from './gateway/publish-approval.ts';
 import { confirmPublishInDesktop, matchesPublishOperator } from './gateway/publish-approval-host.ts';
 import { publishApprovalId, publishApprovalPath } from './shared/publish-approval.ts';
+import { standaloneLocale } from './shared/studio-locale.ts';
 import { isPublishApprovalSubmission, publishApprovalPage, publishApprovalPageHeaders } from './shared/publish-approval-page.ts';
 
 const sharedStore = new WorkspaceStore();
@@ -673,9 +674,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (rawPath.startsWith(publishApprovalPath + '/')) {
       const id = rawPath.slice(publishApprovalPath.length + 1);
+      const locale = standaloneLocale(req.headers.cookie, req.headers['accept-language']);
       const respond = (status: number, state: Parameters<typeof publishApprovalPage>[0], record?: Parameters<typeof publishApprovalPage>[1]) => {
         res.writeHead(status, publishApprovalPageHeaders);
-        res.end(publishApprovalPage(state, record, Boolean(context.publishApprovalCredential)));
+        res.end(publishApprovalPage(state, record, Boolean(context.publishApprovalCredential), locale));
       };
       if ((!isDirectLoopback(req) && !context.publishApprovalCredential) || !publishApprovalId.test(id) || req.headers.authorization || !['GET', 'POST'].includes(req.method ?? '')) {
         return respond(404, 'unavailable');

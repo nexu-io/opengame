@@ -1088,7 +1088,7 @@ export function AppSidebar({
     if (id === 'mcp') {
       return (
         <>
-          <h2 lang="en">Generate with Open Design MCP</h2>
+          <h2>{t('Generate with Open Design MCP')}</h2>
           <div className="om-mcp-client-grid">
             {mcpClients.filter(supportsLocalConnection).map(client => (
               <Button
@@ -1117,7 +1117,7 @@ export function AppSidebar({
     video: { label: `${t(mediaLabels.video)} · ${t('Scenes')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-video' },
     audio: { label: `${t(mediaLabels.audio)} · ${t('Scenes')}`, className: 'om-creative-menu om-creative-mega om-creative-menu-audio' },
     studios: { label: t('Studios'), className: 'om-sidebar-studios-flyout' },
-    mcp: { label: 'Generate with Open Design MCP', className: 'om-creative-client-menu' },
+    mcp: { label: t('Generate with Open Design MCP'), className: 'om-creative-client-menu' },
   };
 
   const flyoutPortal = !inDrawer && openFlyout && flyoutCoords && typeof document !== 'undefined'
@@ -1623,7 +1623,7 @@ export function AppSidebar({
                   variant="plain"
                   type="button"
                   className="om-app-sidebar-split-trigger"
-                  aria-label="Generate with Open Design MCP"
+                  aria-label={t('Generate with Open Design MCP')}
                   aria-expanded={openFlyout === 'mcp'}
                   aria-controls={openFlyout === 'mcp' ? 'om-sidebar-flyout-mcp' : undefined}
                   onClick={event => toggleFlyoutClick('mcp', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}

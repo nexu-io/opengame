@@ -1,5 +1,9 @@
 {
   "zh-CN": {
+    "Adapt the \"{title}\" template for my project.": "请把「{title}」模板改成适合我项目的版本。",
+    "SAAS Landing": "SaaS 落地页",
+    "marketing": "营销",
+    "Single-page SaaS landing with hero, features, social proof, pricing, and CTA. Respects the active DESIGN.md color/typography/layout tokens. Trigger keywords: \"saas landing\", \"marketing page\", \"product landing\".": "单页 SaaS 落地页，包含首屏、功能介绍、客户口碑、价格和行动按钮。配色、字体和布局沿用当前 DESIGN.md 的设置。触发关键词：SaaS 落地页、营销页、产品落地页。",
     "Prototype": "交互原型",
     "Slide deck": "演示文稿 (PPT)",
     "Website clone": "网页复刻",

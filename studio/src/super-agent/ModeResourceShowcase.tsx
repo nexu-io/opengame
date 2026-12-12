@@ -1524,7 +1524,7 @@ export function ModeResourceShowcase({
       const needle = designQuery.trim().toLocaleLowerCase();
       if (!needle) return base;
       return base.filter(card =>
-        [card.title, t(card.title), ...(Array.isArray(card.subtitle) ? card.subtitle : [card.subtitle]), card.prompt]
+        [card.title, t(card.title, undefined, 'showcase card'), ...(Array.isArray(card.subtitle) ? card.subtitle : [card.subtitle]), card.prompt]
           .some(text => text.toLocaleLowerCase().includes(needle)),
       );
     }
@@ -2656,7 +2656,7 @@ export function ModeResourceShowcase({
                 type="button"
                 className="om-sa-showcase-card"
                 data-composer-source
-                aria-label={showPromptCue ? `${t('Use this prompt')}: ${t(card.title)}` : undefined}
+                aria-label={showPromptCue ? `${t('Use this prompt')}: ${t(card.title, undefined, 'showcase card')}` : undefined}
                 onClick={() => applyCardPrompt(card)}
               >
                 <div className="om-sa-showcase-thumb" aria-hidden="true">
@@ -2673,7 +2673,7 @@ export function ModeResourceShowcase({
                   <span className="om-sa-showcase-check" aria-hidden="true"><RemixIcon name="arrow-right-up-line" size={13} /></span>
                 )}
                 <div className="om-sa-showcase-meta">
-                  <strong>{t(card.title)}</strong>
+                  <strong>{t(card.title, undefined, 'showcase card')}</strong>
                   <small>{[...card.subtitle.map(label => t(label)), ...(card.seconds ? [t('{count}s', { count: card.seconds })] : [])].join(' · ')}</small>
                 </div>
               </Button>

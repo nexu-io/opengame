@@ -304,7 +304,7 @@ export function DesignScenePage({
 
   const handleCopyBrief = () => {
     if (!scenario) return;
-    const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
+    const text = brief.trim() || t(scenario.examples[placeholderIndex] || scenario.hint);
     const prompt = designBriefPrompt({
       scenario: scenario.id,
       brief: text,
@@ -354,7 +354,7 @@ export function DesignScenePage({
     const nextTemplates = selectedTemplates.some(x => x.id === template.id) ? selectedTemplates : [...selectedTemplates, template];
     setSelectedTemplates(nextTemplates);
     const token = `@template:${template.id}`;
-    const seed = template.examplePrompt || `Adapt the "${template.title}" template for my project.`;
+    const seed = template.examplePrompt || t('Adapt the "{title}" template for my project.', { title: t(template.title) });
     const nextBrief = brief.trim()
       ? (brief.includes(token) ? brief.trim() : `${brief.trim()} ${token}`)
       : `${token} ${seed}`;
@@ -463,15 +463,15 @@ export function DesignScenePage({
                       <ScaledPreviewThumb
                         active={previewTemplate === null}
                         src={tpl.previewUrl}
-                        title={tpl.title}
-                        badge={tpl.category !== tpl.scenario ? tpl.category : undefined}
+                        title={t(tpl.title)}
+                        badge={tpl.category !== tpl.scenario ? t(tpl.category) : undefined}
                       />
                       <div className="om-design-card-body om-design-gallery-body">
                         <div className="om-design-gallery-copy">
                           <Button type="button" variant="plain" className="om-design-card-open" onClick={event => openPreview(tpl, event.currentTarget)}>
-                            <strong className="om-design-card-title">{tpl.title}</strong>
+                            <strong className="om-design-card-title">{t(tpl.title)}</strong>
                           </Button>
-                          <p className="om-design-card-desc">{tpl.description}</p>
+                          <p className="om-design-card-desc">{t(tpl.description)}</p>
                         </div>
                         <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => void handleUseTemplateWithAgent(tpl).then(setManualPrompt)}>
                           {t('Recreate this template')}
@@ -499,11 +499,11 @@ export function DesignScenePage({
                     size="sm"
                     variant="secondary"
                     className="om-design-example-chip"
-                    title={example}
+                    title={t(example)}
                     icon={<RemixIcon name="sparkling-line" size={13} />}
-                    onClick={() => appendExample(example)}
+                    onClick={() => appendExample(t(example))}
                   >
-                    <span className="om-design-example-chip-label">{example}</span>
+                    <span className="om-design-example-chip-label">{t(example)}</span>
                   </Button>
                 ))}
               </div>
@@ -553,7 +553,7 @@ export function DesignScenePage({
                     ref={textareaRef}
                     className="om-design-composer-input om-design-bottom-input"
                     aria-label={t('Design brief')}
-                    placeholder={`${scenario.examples[placeholderIndex] ?? t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
+                    placeholder={`${t(scenario.examples[placeholderIndex] ?? scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
                     value={brief}
                     onChange={e => {
                       setBrief(e.target.value);
