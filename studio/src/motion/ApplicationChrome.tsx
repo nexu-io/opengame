@@ -15,6 +15,7 @@ import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
+import { useUsageRefresh } from './usageSignal';
 import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -73,6 +74,8 @@ export function ApplicationAccountMenu({
     window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
     return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
   }, [trackingPage, accountState, refresh]);
+  // Generations and Agent runs spend credits: read the quota again right after they start and finish.
+  useUsageRefresh(!!trackingPage && accountState === 'signed-in', () => refresh(true));
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   const signedIn = account?.state === 'signed-in';

@@ -28,6 +28,7 @@ import {
   updateSuperAgentChat,
 } from './superAgentClient';
 import { useReadTaskResults } from './useReadTaskResults';
+import { notifyUsageChanged } from '../motion/usageSignal';
 
 export function upsertChatSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
   const next = list.filter(item => item.id !== chat.id);
@@ -163,6 +164,18 @@ export function AgentTasksProvider({
   }, [refresh]);
 
   useBackgroundTasksPolling(conversations, activeChatId, setConversations, true);
+
+  // Agent usage settles when a run ends. This list stays mounted across conversations and keeps polling
+  // background runs, so a run that ends after the visitor switched away still refreshes the header quota.
+  const runStates = useRef(new Map<string, SuperAgentChatSummary['state']>());
+  useEffect(() => {
+    let ended = false;
+    for (const item of conversations) {
+      if (runStates.current.get(item.id) === 'running' && item.state !== 'running') ended = true;
+      runStates.current.set(item.id, item.state);
+    }
+    if (ended) notifyUsageChanged();
+  }, [conversations]);
 
   const upsertConversation = useCallback((chat: SuperAgentChat) => {
     hasLoadedRef.current = true;

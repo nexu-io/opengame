@@ -25,6 +25,7 @@ import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
+import { generationsSettled, notifyUsageChanged, watchGenerationsUntilSettled } from './usageSignal';
 import { captureVideoLastFrame } from './videoLastFrame';
 import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
 import { AssetUploadError } from './assetUploadError';
@@ -335,6 +336,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         setHistoryError(jobResult.status === 'rejected' || chatResult.status === 'rejected' ? 'Could not load task history' : undefined);
         if (jobResult.status === 'rejected') return;
         const next = mergeAssetJobs(knownJobs.current, jobResult.value.jobs);
+        // A generation that settles may change the charge: read the header quota once more.
+        if (generationsSettled(knownJobs.current, next)) notifyUsageChanged();
         if (JSON.stringify(next) !== JSON.stringify(knownJobs.current)) {
           const outputsChanged = JSON.stringify(next.flatMap(job => job.libraryAssets ?? [])) !== JSON.stringify(knownJobs.current.flatMap(job => job.libraryAssets ?? []));
           knownJobs.current = next; setJobs(next);
@@ -352,6 +355,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     },
     { enabled: active, intervalMs: 2500, immediate: true, resetKey: historyRetry },
   );
+  // Leaving the page stops the history poll: keep watching unfinished generations so their charge still refreshes the header quota.
+  useEffect(() => {
+    if (!active) return;
+    return () => {
+      const open = knownJobs.current.filter(job => job.state === 'queued' || job.state === 'running').map(job => job.id);
+      watchGenerationsUntilSettled(open, async () => (await assetRequest<{ jobs: GenerationJob[] }>({ action: 'jobs' })).jobs);
+    };
+  }, [active]);
   useEffect(() => {
     if (!active || !selected) return; let cancelled = false;
     const request = ++assetReadRequest.current;

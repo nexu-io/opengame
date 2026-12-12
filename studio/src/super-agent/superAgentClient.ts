@@ -25,6 +25,7 @@ import {
 } from '../../../shared/super-agent';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
+import { notifyUsageChanged } from '../motion/usageSignal';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 const MAX_CACHED_CHATS = 24;
@@ -363,6 +364,7 @@ export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  notifyUsageChanged();
   return res;
 }
 
@@ -406,6 +408,7 @@ export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string
     {},
   );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  notifyUsageChanged();
   return res;
 }
 
@@ -429,6 +432,8 @@ export async function approveSuperAgentAction(
     ...(alwaysAllow ? { alwaysAllow: true } : {}),
   });
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  // An accepted approval may start a billed generation.
+  if (accepted) notifyUsageChanged();
   return res;
 }
 
@@ -439,9 +444,14 @@ export function subscribeSuperAgentChat(
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
   const source = new EventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
+  let wasRunning: boolean | null = null;
   source.addEventListener('chat', event => {
     try {
       const next = JSON.parse((event as MessageEvent).data) as SuperAgentChat;
+      // Agent usage is settled when a run ends (done, failed, stopped or paused for input): read the quota once then.
+      const running = next.state === 'running';
+      if (wasRunning === true && !running) notifyUsageChanged();
+      wasRunning = running;
       seedCachedSuperAgentChat(next);
       onChat(next);
     } catch {

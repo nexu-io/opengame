@@ -1,4 +1,5 @@
 import { gatewayRequest } from './gatewayClient';
+import { notifyUsageChanged } from './usageSignal';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob } from '../../../shared/gateway';
 import { MAX_ASSET_BYTES } from '../../../shared/asset-limits';
@@ -71,7 +72,10 @@ export async function assetRequest<T>(args: Record<string, unknown>): Promise<T>
     invalidateAssetListCache();
     invalidateAssetHistoryCache();
   }
-  return gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' });
+  const result = await gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' });
+  // Starting or resuming a generation spends credits: let the header read the quota again.
+  if (action === 'generate' || action === 'resume') notifyUsageChanged();
+  return result;
 }
 
 export async function uploadLibraryAsset(file: File, { assetId, parentVersionId, modality }: { assetId?: string; parentVersionId?: string; modality?: 'video' } = {}) {

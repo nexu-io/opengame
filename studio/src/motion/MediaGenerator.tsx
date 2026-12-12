@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
+import { generationsSettled, notifyUsageChanged, watchGenerationsUntilSettled } from './usageSignal';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
 import { useArtifactViewActive } from './ArtifactViewState';
@@ -31,6 +32,9 @@ export function generationParameters(model: Model, ratio: string, duration: numb
   }
   return extra;
 }
+/** Reads a project's generations for the background settle check after the generator closes. */
+const readProjectJobs = (projectId: string) => async () => (await gatewayRequest<{ jobs: GenerationJob[] }>('generations?projectId=' + encodeURIComponent(projectId))).jobs;
+
 function latestJob(current: GenerationJob | undefined, incoming: GenerationJob): GenerationJob {
   if (!current) return incoming;
   const terminal = (job: GenerationJob) => !['queued', 'running'].includes(job.state);
@@ -60,6 +64,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const popover = useMediaPopoverPosition(request.anchor, 640, active);
   const delivered = useRef(new Set<string>());
   const submission = useRef<{ hash: string; id: string } | null>(null);
+  // Last known state of each job, including ones just submitted, so a job that settles between polls is still noticed.
+  const jobStates = useRef(new Map<string, GenerationJob['state']>());
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -88,11 +94,15 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   useEffect(() => {
     if (!projectId) return;
     let active = true, pending = false;
+    const states = jobStates.current;
     const refresh = async () => {
       if (pending) return; pending = true;
       try {
         const value = await gatewayRequest<{ jobs: GenerationJob[] }>('generations?projectId=' + encodeURIComponent(projectId));
         if (active) {
+          // A job that settles (completed, failed or cancelled) may change the charge: read the quota once more.
+          if (generationsSettled([...states].map(([id, state]) => ({ id, state })), value.jobs)) notifyUsageChanged();
+          for (const job of value.jobs) states.set(job.id, job.state);
           setJobs(previous => value.jobs.map(job => latestJob(previous.find(item => item.id === job.id), job)));
           for (const job of value.jobs) if (job.state === 'completed' && job.idempotencyKey?.startsWith(request.id) && !delivered.current.has(job.id)) { delivered.current.add(job.id); request.onComplete?.(job); }
         }
@@ -100,7 +110,12 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       finally { pending = false; }
     };
     void refresh(); const timer = window.setInterval(() => void refresh(), 1500);
-    return () => { active = false; clearInterval(timer); };
+    return () => {
+      active = false; clearInterval(timer);
+      // Jobs still queued or running when this generator closes keep spending: hand them to a background check.
+      const open = [...states].filter(([, state]) => state === 'queued' || state === 'running').map(([id]) => id);
+      if (open.length) watchGenerationsUntilSettled(open, readProjectJobs(projectId));
+    };
   }, [projectId, request]);
   useEffect(() => {
     if (activeProjectId !== openingSession.current.projectId || activeSession !== openingSession.current.epoch) return;
@@ -137,6 +152,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
         const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
+        if (!jobStates.current.has(job.id)) jobStates.current.set(job.id, job.state);
+        // Closed while this submit was in flight: nothing polls it any more, so watch it until it settles.
+        if (!mountedRef.current && projectId && (job.state === 'queued' || job.state === 'running')) watchGenerationsUntilSettled([job.id], readProjectJobs(projectId));
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
