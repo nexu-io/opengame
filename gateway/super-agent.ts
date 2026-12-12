@@ -10932,11 +10932,16 @@ export class SuperAgentConversations {
         if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
           // A free catalog import from chat always lands in the current conversation (the kernel route needs a
           // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          // Project-targeted catalog installs (such as design-system:<id>) bypass this intercept and go straight to callKernel.
           const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
           validateInput(toolDef.inputSchema, catalogArgs);
           const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
-          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
-          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+          const rawCatalogId = catalogArgs.catalogId ?? params.catalogId ?? params.id;
+          const isDesignSystemCatalog = typeof rawCatalogId === 'string' && rawCatalogId.trim().startsWith('design-system:');
+          if (!isDesignSystemCatalog) {
+            if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+            result = await this.acquireModel(active.chat.id, rawCatalogId);
+          }
         }
         if (result === undefined) {
           if (isKernelTool) {
@@ -11775,6 +11780,10 @@ export class SuperAgentConversations {
       || name === 'openmotion_assets'
       || name === 'openmotion_asset_manage'
     ) {
+      if (args.action === 'acquire_catalog' && typeof value.designSystemId === 'string' && typeof value.projectId === 'string') {
+        (active.touchedDesignIds ??= new Set()).add(value.projectId);
+        return undefined;
+      }
       if ((args.action === 'import' || args.action === 'acquire_catalog') && value.asset?.id) {
         const asset = value.asset;
         const versionId = asset.currentVersionId;

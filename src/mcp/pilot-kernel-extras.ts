@@ -1,4 +1,5 @@
 import { assetMediaUrl } from '../../shared/asset-library.ts';
+import { isDesignCatalogId } from '../../shared/design-catalog.ts';
 import { designRoutes } from '../../shared/design-project.ts';
 import { normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
@@ -25,6 +26,7 @@ import type { McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 type Args = Record<string, unknown>;
 
 const BUILTIN_PROP_KIT_RE = /^opengame-kits:[a-z0-9_-]+\/[a-z0-9_-]+$/;
+const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
   'projectId',
@@ -743,8 +745,71 @@ export async function handlePilotAssetWrite(
     return { result: { catalogId, projectId: gameId, ...record }, workId: gameId };
   }
 
+  if (catalogId.startsWith(DESIGN_SYSTEM_CATALOG_PREFIX)) {
+    const designSystemId = catalogId.slice(DESIGN_SYSTEM_CATALOG_PREFIX.length).trim();
+    if (!isDesignCatalogId(designSystemId)) {
+      throw new ToolInputError(
+        `Invalid design system catalogId "${catalogId}". Use "design-system:<id>".`,
+        'catalogId',
+        'invalid_format',
+      );
+    }
+    requireScopes(ctx.auth, ['projects:write']);
+    assertPilotWritable(ctx.auth);
+    const projectId =
+      typeof params.projectId === 'string' && params.projectId.trim()
+        ? params.projectId.trim()
+        : undefined;
+    if (!projectId) {
+      throw new ToolInputError(
+        'Pass the target mounted Design project as params.projectId to apply a design system.',
+        'params',
+        'missing',
+      );
+    }
+    const applyDesignSystem = ports.pilotGames?.applyDesignSystem;
+    if (!applyDesignSystem) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+    }
+    const requestId =
+      typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim()
+        ? rawArgs.requestId.trim()
+        : undefined;
+    let applied: Record<string, unknown>;
+    try {
+      applied = await applyDesignSystem(claims, {
+        projectId,
+        designSystemId,
+        ...(requestId ? { requestId } : {}),
+        revisions: ctx.shelfRevisions ?? {},
+      });
+    } catch (error) {
+      throw mapGameError(error);
+    }
+    const files = Array.isArray(applied.files) ? applied.files : [];
+    const revision =
+      typeof applied.revision === 'string' && applied.revision.trim()
+        ? applied.revision.trim()
+        : undefined;
+    const linkedEntry =
+      typeof applied.linkedEntry === 'string' || applied.linkedEntry === null
+        ? applied.linkedEntry
+        : undefined;
+    return {
+      result: {
+        catalogId: `${DESIGN_SYSTEM_CATALOG_PREFIX}${designSystemId}`,
+        projectId,
+        designSystemId,
+        files,
+        ...(linkedEntry !== undefined ? { linkedEntry } : {}),
+        ...(revision ? { revision } : {}),
+      },
+      workId: projectId,
+    };
+  }
+
   throw new ToolInputError(
-    `Catalog item "${catalogId}" cannot be acquired directly in cloud. Use opengame-kits:<category>/<name> with params.projectId for built-in 3D props, or action="import" with params.url for downloadable public HTTPS assets.`,
+    `Catalog item "${catalogId}" cannot be acquired directly in cloud. Use opengame-kits:<category>/<name> or design-system:<id> with params.projectId, or action="import" with params.url for downloadable public HTTPS assets.`,
     'catalogId',
     'invalid_enum',
   );

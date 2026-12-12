@@ -19,7 +19,15 @@ import type { PilotTurnTokenIssuer } from '../src/auth/pilot-turn-grants.ts';
 import type { PilotTurnStores } from '../src/contracts/pilot-turns.ts';
 import type { ChatProjectStores } from '../src/contracts/agent-chat-projects.ts';
 import { setChatProjectStore, setPilotWriteAccess } from './chat-project-bindings.ts';
-import type { CloudDesignCreateCall, CloudDesignCreated, CloudGameCreateCall, CloudGameCreated, CloudGameToolCall } from './cloud/game-tools.ts';
+import type {
+  CloudDesignAppliedSystem,
+  CloudDesignApplySystemCall,
+  CloudDesignCreateCall,
+  CloudDesignCreated,
+  CloudGameCreateCall,
+  CloudGameCreated,
+  CloudGameToolCall,
+} from './cloud/game-tools.ts';
 import type { ConversationStoresByOwner } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts';
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
@@ -229,6 +237,8 @@ export type CloudBridge = {
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
   indexGameAssets(
     claims: PilotTurnClaims,
@@ -640,6 +650,10 @@ export async function createCloudBridge(
     async getDesign(claims, projectId) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.getDesign(claims, projectId);
+    },
+    async applyDesignSystem(claims, call) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.applyDesignSystem(claims, call);
     },
     async indexGameAssets(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);

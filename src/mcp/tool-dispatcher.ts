@@ -196,6 +196,11 @@ export interface McpDomainPorts {
     ): Promise<Record<string, unknown>>;
     /** Reads metadata for a design project mounted in the current Pilot conversation. */
     getDesign?(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+    /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+    applyDesignSystem?(
+      claims: PilotTurnClaims,
+      call: { projectId: string; designSystemId: string; requestId?: string; revisions: PilotShelfRevisions },
+    ): Promise<Record<string, unknown>>;
     /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
     indexGameAssets?(
       claims: PilotTurnClaims,

@@ -108,6 +108,22 @@ export type CloudDesignCreated = {
   mount: { path: string; writable: boolean };
 };
 
+export type CloudDesignApplySystemCall = {
+  projectId: string;
+  designSystemId: string;
+  requestId?: string;
+  revisions: PilotShelfRevisions;
+};
+
+export type CloudDesignAppliedSystem = {
+  studio: 'design';
+  projectId: string;
+  designSystemId: string;
+  files: string[];
+  linkedEntry: string | null;
+  revision: string;
+};
+
 type ProjectMounter = (
   owner: CloudDataOwner,
   claims: PilotTurnClaims,
@@ -151,6 +167,8 @@ export type CloudGameTools = {
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
   indexGameAssets(
     claims: PilotTurnClaims,
@@ -263,6 +281,21 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
   }
 
+  /** Waits until Shelf shows `revision` for a Shelf project. */
+  async function waitForShelfRevision(shelfProjectId: string, revision: string): Promise<void> {
+    if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
+      throw fail('A valid Shelf revision is required', 400, 'invalid_revision');
+    }
+    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+    try {
+      const visible = await shelf.getRevision({ projectId: shelfProjectId, atLeast: revision, waitMs });
+      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
+      if (visible.revision !== revision) await shelf.list({ projectId: shelfProjectId, revision, limit: 1 });
+    } catch (error) {
+      throw shelfFailure(error, revision);
+    }
+  }
+
   /** Waits until Shelf shows `revision` for the game and returns the game's Shelf project. */
   async function pinRevision(games: GameProjects, gameId: string, revision: string): Promise<string> {
     if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
@@ -270,14 +303,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
     const projectId = await games.getShelfBinding(gameId);
     if (!projectId) throw fail('This game has no Shelf project, so its files cannot be read at a revision', 409, 'game_not_on_shelf');
-    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
-    try {
-      const visible = await shelf.getRevision({ projectId, atLeast: revision, waitMs });
-      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
-      if (visible.revision !== revision) await shelf.list({ projectId, revision, limit: 1 });
-    } catch (error) {
-      throw shelfFailure(error, revision);
-    }
+    await waitForShelfRevision(projectId, revision);
     return projectId;
   }
 
@@ -599,6 +625,43 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
           path: projectMountPath(projectId, mounted.access),
           writable: mounted.access === 'rw',
         },
+      };
+    },
+
+    async applyDesignSystem(claims, call) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId))
+        .find(project => project.studio === 'design' && project.projectId === call.projectId);
+      if (!mounted) throw fail(`Design project ${call.projectId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      if (mounted.access !== 'rw') throw fail(`Design project ${call.projectId} is mounted read-only.`, 403, 'project_read_only');
+      const store = await storeFor(owner);
+      const designs = designProjectsFor(store.directory);
+      const shelfProjectId = mounted.shelfProjectId ?? await designs.shelfProject(call.projectId);
+      if (!shelfProjectId) throw fail('This design project has no Shelf project yet; retry the call.', 409, 'design_not_on_shelf');
+      const incomingRevision = call.revisions.byProject
+        ? call.revisions.byProject[shelfProjectId]
+        : call.revisions.single;
+      if (incomingRevision) {
+        await waitForShelfRevision(shelfProjectId, incomingRevision);
+      }
+      const scopedRequestId = call.requestId
+        ? `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.projectId}\n${call.requestId}`).digest('hex')}`
+        : undefined;
+      const applied = await designs.applyDesignSystem(call.projectId, call.designSystemId, {
+        ...(scopedRequestId ? { requestId: scopedRequestId } : {}),
+        ...(incomingRevision ? { expectedRevision: incomingRevision } : {}),
+        source: 'agent',
+      });
+      return {
+        studio: 'design',
+        projectId: applied.project.id,
+        designSystemId: applied.designSystemId,
+        files: applied.files,
+        linkedEntry: applied.linkedEntry,
+        revision: applied.revision,
       };
     },
 

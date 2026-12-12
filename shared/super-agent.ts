@@ -1614,6 +1614,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
             : 'Explored Design Studio catalog';
     case 'openmotion_design_project':
       if (action === 'create') return 'Created HTML design project';
+      if (action === 'apply_design_system') return 'Applied design system';
       if (action === 'open') return 'Prepared HTML design preview';
       if (action === 'export') return 'Exported HTML design';
       if (action === 'duplicate') return 'Duplicated design project';

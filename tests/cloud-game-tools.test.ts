@@ -12,7 +12,8 @@ import sharp from 'sharp';
 import { analyzeImageFrame, forgetGameProjects, GameError, gameProjectsFor } from '../game-projects.ts';
 import { GAME_RECEIPT_CONFLICT, type GameReceiptRecord, type GameStore, type StoredGameRecord } from '../src/contracts/game-store.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
-import { designProjectsFor } from '../design-projects.ts';
+import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
+import { shelfDesignFiles } from '../gateway/cloud/shelf/design-files.ts';
 import { createCloudGameTools, type CloudGameToolCall, type CloudGameTools } from '../gateway/cloud/game-tools.ts';
 import { checkPilotDelivery } from '../gateway/cloud/pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from '../gateway/cloud/pilot/sessions.ts';
@@ -64,6 +65,7 @@ function gameCall(gameId: string, name: string, args: Record<string, unknown>, r
 function fakeShelf() {
   const { ShelfError } = loadShelfSdk();
   const projects = new Map<string, Array<Map<string, Buffer>>>();
+  const commitRequests = new Map<string, { revision: string; files: [] }>();
   const revisionWaits: Array<{ atLeast?: string; waitMs?: number }> = [];
   let commits = 0;
   const revisionsOf = (projectId: string) => {
@@ -106,6 +108,29 @@ function fakeShelf() {
       const { revision, files } = at(input.projectId, input.revision);
       const body = files.get(input.path);
       return body ? { path: input.path, size: body.length, etag: `${revision}:${input.path}` } : null;
+    },
+    async commit(input: {
+      projectId: string;
+      requestId: string;
+      baseRevision?: string;
+      puts: Array<{ path: string; body: Uint8Array | string }>;
+      deletes?: string[];
+    }) {
+      const seen = commitRequests.get(input.requestId);
+      if (seen) return seen;
+      const revisions = revisionsOf(input.projectId);
+      const current = at(input.projectId);
+      if (input.baseRevision !== undefined && current.revision !== input.baseRevision) {
+        throw new ShelfError('conflict', 'base revision moved', { status: 409 });
+      }
+      const next = new Map(current.files);
+      for (const file of input.puts) next.set(file.path, Buffer.from(file.body));
+      for (const del of input.deletes ?? []) next.delete(del);
+      revisions.push(next);
+      commits += 1;
+      const result = { revision: `r${revisions.length}`, files: [] as [] };
+      commitRequests.set(input.requestId, result);
+      return result;
     },
   } as unknown as ShelfClient;
   /** What the Agent's sandbox does through Pilot: a new revision with these files. */
@@ -1759,6 +1784,116 @@ describe('cloud game tools', () => {
     } finally {
       setLibraryAccess(store.directory, undefined);
     }
+  });
+
+  test('applyDesignSystem writes DESIGN.md + tokens.css + link directly to Cloud Shelf without clobbering user HTML', async () => {
+    const applyChatId = '00000000-0000-4000-8000-0000000000ca';
+    const applyClaims = () => ({ ...claims(), chatId: applyChatId });
+    const store = await storeFor(OWNER);
+    const designs = designProjectsFor(store.directory);
+    designs.setStores({
+      records: diskDesignRecords(path.join(store.directory, 'design')),
+      files: shelfDesignFiles({ client: shelf.client, ownerKey: 'test-cloud-owner' }),
+      local: false,
+    });
+
+    const design = await designs.create({
+      title: 'Cloud Shelf Slide Deck',
+      scenario: 'deck',
+      requestId: 'req-design-apply-shelf-test',
+    });
+    const designShelfId = (await designs.shelfProject(design.id))!;
+    assert.ok(designShelfId, 'cloud design project must be backed by Shelf');
+    await projects.forOwner(OWNER).add(applyChatId, {
+      studio: 'design',
+      projectId: design.id,
+      shelfProjectId: designShelfId,
+      access: 'rw',
+    });
+
+    // Apply a catalog Design System directly onto the Shelf-backed Design project without clobbering user HTML.
+    const customHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Custom Deck</title></head><body><section class="slide active"><h1>Custom Slide Copy</h1></section><script>window.__kept = true;</script></body></html>';
+    const revEdited = shelf.commit(designShelfId, { 'index.html': customHtml });
+    const appliedStripe = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'stripe',
+      requestId: 'req-apply-stripe',
+      revisions: { byProject: { [designShelfId]: revEdited } },
+    });
+    assert.equal(appliedStripe.studio, 'design');
+    assert.equal(appliedStripe.projectId, design.id);
+    assert.equal(appliedStripe.designSystemId, 'stripe');
+    assert.equal(appliedStripe.linkedEntry, 'index.html');
+    assert.deepEqual(appliedStripe.files.sort(), ['DESIGN.md', 'index.html', 'tokens.css']);
+    assert.notEqual(appliedStripe.revision, revEdited);
+    assert.equal('tokensCss' in appliedStripe, false);
+    assert.equal('designMd' in appliedStripe, false);
+
+    const stripeTokensRead = await shelf.client.read({ projectId: designShelfId, path: 'tokens.css', revision: appliedStripe.revision });
+    const stripeMdRead = await shelf.client.read({ projectId: designShelfId, path: 'DESIGN.md', revision: appliedStripe.revision });
+    const linkedHtmlRead = await shelf.client.read({ projectId: designShelfId, path: 'index.html', revision: appliedStripe.revision });
+    assert.equal(stripeTokensRead.status, 'ok');
+    assert.equal(stripeMdRead.status, 'ok');
+    assert.equal(linkedHtmlRead.status, 'ok');
+    assert.ok(Buffer.from(stripeTokensRead.body).toString('utf8').includes('--'));
+    assert.ok(Buffer.from(stripeMdRead.body).toString('utf8').length > 50);
+    const linkedHtmlText = Buffer.from(linkedHtmlRead.body).toString('utf8');
+    assert.ok(linkedHtmlText.includes('<link rel="stylesheet" href="./tokens.css" />'));
+    assert.ok(linkedHtmlText.includes('Custom Slide Copy'));
+    assert.ok(linkedHtmlText.includes('window.__kept = true;'));
+
+    const refreshedDesign = await designs.get(design.id);
+    assert.equal(refreshedDesign.designSystemId, 'stripe');
+    assert.equal(refreshedDesign.versionLabel, 'v2');
+
+    // Switching to a second design system updates DESIGN.md + tokens.css without duplicating the stylesheet link.
+    const appliedApple = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'apple',
+      requestId: 'req-apply-apple',
+      revisions: { byProject: { [designShelfId]: appliedStripe.revision } },
+    });
+    assert.equal(appliedApple.designSystemId, 'apple');
+    assert.deepEqual(appliedApple.files.sort(), ['DESIGN.md', 'tokens.css']);
+    const appleHtmlRead = await shelf.client.read({ projectId: designShelfId, path: 'index.html', revision: appliedApple.revision });
+    assert.equal(appleHtmlRead.status, 'ok');
+    const appleHtmlText = Buffer.from(appleHtmlRead.body).toString('utf8');
+    assert.equal((appleHtmlText.match(/tokens\.css/g) ?? []).length, 1);
+    assert.ok(appleHtmlText.includes('Custom Slide Copy'));
+    assert.equal((await designs.get(design.id)).designSystemId, 'apple');
+
+    // Unmounted, read-only, and unknown design system calls fail cleanly.
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: 'unmounted-design',
+        designSystemId: 'stripe',
+        revisions: {},
+      }),
+      status(403, 'project_not_mounted'),
+    );
+    const roDesign = await designs.create({
+      title: 'Read Only Ref',
+      scenario: 'prototype',
+      requestId: 'req-design-ro-test',
+    });
+    const roShelfId = (await designs.shelfProject(roDesign.id))!;
+    await projects.forOwner(OWNER).add(applyChatId, { studio: 'design', projectId: roDesign.id, shelfProjectId: roShelfId, access: 'ro' });
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: roDesign.id,
+        designSystemId: 'stripe',
+        revisions: {},
+      }),
+      status(403, 'project_read_only'),
+    );
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'nonexistent-system-999',
+        revisions: { byProject: { [designShelfId]: appliedApple.revision } },
+      }),
+      (error: Error & { status?: number }) => error.status === 404,
+    );
   });
 });
 

@@ -13,6 +13,7 @@ import { createSinglePlayerGame, dispatchGameTool, gameProjectsFor } from './gam
 import { DEGRADED_VISUAL_VERIFICATION_INSTRUCTION } from './shared/visual-verification.ts';
 import { GAME_CHANNEL_EXPORT_FORMATS } from './gateway/playable-exporter.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
+import { isDesignCatalogId } from './shared/design-catalog.ts';
 import { DesignDeployService } from './gateway/design-deploy.ts';
 import {
   assetManage,
@@ -1025,6 +1026,52 @@ export async function dispatchKernelTool(
       if (args.action === 'acquire_catalog') {
         const safeParams = rejectControlParams(params, 'opendesign_asset_write(action=acquire_catalog)');
         const catalogId = args.catalogId ?? params.catalogId ?? safeParams.id;
+        if (typeof catalogId === 'string' && catalogId.trim().startsWith('design-system:')) {
+          const trimmed = catalogId.trim();
+          const designSystemId = trimmed.slice('design-system:'.length).trim();
+          if (!isDesignCatalogId(designSystemId)) {
+            throw new ToolInputError(
+              `Invalid design system catalogId "${trimmed}". Use "design-system:<id>".`,
+              'catalogId',
+              'invalid_format',
+            );
+          }
+          const projectId =
+            typeof safeParams.projectId === 'string' && safeParams.projectId.trim()
+              ? safeParams.projectId.trim()
+              : undefined;
+          if (!projectId) {
+            throw new ToolInputError(
+              'Pass the target Design project as params.projectId to apply a design system.',
+              'params',
+              'missing',
+            );
+          }
+          const expectedRevision =
+            typeof safeParams.expectedRevision === 'string' && safeParams.expectedRevision.trim()
+              ? safeParams.expectedRevision.trim()
+              : undefined;
+          return phase1.runSerialized(async () => {
+            const applied = await designProjectsFor(store.directory).applyDesignSystem(
+              projectId,
+              designSystemId,
+              {
+                ...(args.requestId ? { requestId: args.requestId } : {}),
+                ...(expectedRevision ? { expectedRevision } : {}),
+                source: 'agent',
+              },
+              origin,
+            );
+            return {
+              catalogId: `design-system:${applied.designSystemId}`,
+              projectId: applied.project.id,
+              designSystemId: applied.designSystemId,
+              files: applied.files,
+              linkedEntry: applied.linkedEntry,
+              revision: applied.revision,
+            };
+          });
+        }
         return phase1.runSerialized(() => assetManage(
           store,
           {

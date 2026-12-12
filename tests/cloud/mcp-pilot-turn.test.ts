@@ -117,6 +117,10 @@ function setup(options: {
   const motionCalls: Array<{ name: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const assetCalls: Array<{ action: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const indexCalls: Array<{ claims: PilotTurnClaims; call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions } }> = [];
+  const applyDesignSystemCalls: Array<{
+    claims: PilotTurnClaims;
+    call: { projectId: string; designSystemId: string; requestId?: string; revisions: PilotShelfRevisions };
+  }> = [];
   const publicationStatusCalls: Array<{ auth: AuthContext; gameId: string }> = [];
   const SAMPLE_ASSET_ID = '00000000-0000-4000-8000-000000000a01';
   const SAMPLE_VERSION_ID = '00000000-0000-4000-8000-000000000b01';
@@ -309,6 +313,18 @@ function setup(options: {
           mount: { path: `/workspace/projects/${projectId}/`, writable: true },
         };
       },
+      async applyDesignSystem(c, call) {
+        applyDesignSystemCalls.push({ claims: c, call });
+        if (options.bridgeError) throw options.bridgeError;
+        return {
+          studio: 'design',
+          projectId: call.projectId,
+          designSystemId: call.designSystemId,
+          files: ['DESIGN.md', 'tokens.css', 'index.html'],
+          linkedEntry: 'index.html',
+          revision: 'rev-d2',
+        };
+      },
       async indexGameAssets(c, call) {
         indexCalls.push({ claims: c, call });
         return {
@@ -323,7 +339,7 @@ function setup(options: {
   });
   const app = createMcpHttpRoutes({ config, dispatcher, sessionStore: new InMemoryMcpSessionStore(), auth });
   seedGrant(store, claims);
-  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, assetCalls, indexCalls, publicationStatusCalls, stops, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID };
+  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, assetCalls, indexCalls, applyDesignSystemCalls, publicationStatusCalls, stops, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID };
 }
 
 async function rpc(
@@ -1077,7 +1093,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
   });
 
   it('supports opendesign_asset_read (list, get, multimodal read, brand_kit) and opendesign_asset_write with cloud boundaries', async () => {
-    const { app, token, assetCalls, indexCalls, bridgeCalls, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID } = setup();
+    const { app, token, assetCalls, indexCalls, bridgeCalls, applyDesignSystemCalls, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID } = setup();
 
     // Asset read: list, list 3d (clean empty), get, multimodal read, brand_kit
     const listed = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: 'image' }, null);
@@ -1158,6 +1174,50 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_import_game_prop');
     assert.equal(bridgeCalls.at(-1)?.call.write, true);
 
+    const appliedDesignSystem = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      requestId: 'req-ds-1',
+      params: { projectId: 'design-1' },
+    });
+    assert.notEqual(appliedDesignSystem.result.isError, true, JSON.stringify(appliedDesignSystem));
+    const appliedBody = appliedDesignSystem.result.structuredContent as Record<string, unknown>;
+    assert.deepEqual(appliedBody, {
+      catalogId: 'design-system:stripe',
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      files: ['DESIGN.md', 'tokens.css', 'index.html'],
+      linkedEntry: 'index.html',
+      revision: 'rev-d2',
+    });
+    assert.equal('tokensCss' in appliedBody, false);
+    assert.equal('designMd' in appliedBody, false);
+    assert.equal('content' in appliedBody, false);
+    assert.ok(JSON.stringify(appliedBody).length < 1_000);
+    assert.equal(applyDesignSystemCalls.length, 1);
+    assert.deepEqual(applyDesignSystemCalls[0].call, {
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      requestId: 'req-ds-1',
+      revisions: { single: 'rev-42' },
+    });
+
+    const badDesignSystemId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:../evil',
+      params: { projectId: 'design-1' },
+    });
+    assert.equal(badDesignSystemId.result.isError, true);
+    assert.equal(badDesignSystemId.result.structuredContent.error?.status, 400);
+
+    const missingDesignProjectId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      params: {},
+    });
+    assert.equal(missingDesignProjectId.result.isError, true);
+    assert.equal(missingDesignProjectId.result.structuredContent.error?.status, 400);
+
     // Reject local host filesystem paths with LOCAL_PATH_UNSUPPORTED_IN_CLOUD and reject traversal paths
     for (const bad of [
       { action: 'import', sourcePath: '/etc/passwd' },
@@ -1180,7 +1240,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bkWrite.result.isError, true);
     assert.equal(bkWrite.result.structuredContent.error?.status, 501);
 
-    // Viewer cannot mutate workspace assets (zero mutations executed)
+    // Viewer cannot mutate workspace assets or apply design systems (zero mutations executed)
     const viewer = setup({ role: 'viewer' });
     const viewerWrite = await callTool(viewer.app, viewer.token, 'opendesign_asset_write', {
       action: 'update', assetId: SAMPLE_ASSET_ID, name: 'Blocked',
@@ -1188,6 +1248,12 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(viewerWrite.result.isError, true);
     assert.equal(viewerWrite.result.structuredContent.error?.status, 403);
     assert.equal(viewer.assetCalls.length, 0);
+    const viewerDesignSystem = await callTool(viewer.app, viewer.token, 'opendesign_asset_write', {
+      action: 'acquire_catalog', catalogId: 'design-system:stripe', params: { projectId: 'design-1' },
+    }, null);
+    assert.equal(viewerDesignSystem.result.isError, true);
+    assert.equal(viewerDesignSystem.result.structuredContent.error?.status, 403);
+    assert.equal(viewer.applyDesignSystemCalls.length, 0);
     assert.equal(SAMPLE_VERSION_ID.length, 36);
   });
 
