@@ -18,6 +18,7 @@ import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, sub
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
+import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -693,6 +694,11 @@ subscribeRemoteAccountChange(change => {
     markAuthenticatedSession(false);
     markHostedAccountSignedOut();
     resetMotionTrackingIdentity();
+    // The originating tab has already purged origin-wide storage. Leave any
+    // open private route in this tab as well after the synchronous invalidation.
+    if (!isDesktopApp()) queueMicrotask(() => {
+      if (getPrivateSwrIdentity() === null) window.location.replace('/');
+    });
   } else if (change === 'scope-cleared') {
     // A 401 or an identity transition can clear the scope before a verified account
     // summary arrives. Hide the previous account immediately without opting out of sign-in.
@@ -720,6 +726,9 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
+  // The hosted web root is the existing guest landing. Replace the private
+  // page only after the session and client-side account state are retired.
+  if (!isDesktopApp()) window.location.replace('/');
   return DEFAULT_CLOUD_GUEST_ACCOUNT;
 }
 

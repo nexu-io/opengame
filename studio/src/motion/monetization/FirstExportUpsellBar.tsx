@@ -8,6 +8,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useAccountSummary } from '../AccountSettings';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
 import { newCampaignEntryId } from '../campaignAttribution';
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
@@ -17,6 +18,10 @@ import { openBalanceGate } from './monetizationGateBus';
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
 const dismissalListeners = new Set<() => void>();
+subscribePrivateStorageInvalidation(() => {
+  dismissedAccountsInMemory.clear();
+  for (const listener of dismissalListeners) listener();
+});
 
 function accountDismissalKey(account?: AccountSummary | null): string {
   if (!account || account.state !== 'signed-in') return 'anonymous';
@@ -95,6 +100,7 @@ export function FirstExportUpsellBar({
   const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
   const accountKey = accountDismissalKey(account);
+  const storageEpoch = getPrivateStorageEpoch();
   const [dismissed, setDismissed] = useState(() => readDismissed(accountKey));
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const viewedAccountRef = useRef<string | null>(null);
@@ -179,7 +185,7 @@ export function FirstExportUpsellBar({
       },
       { studio: studioId },
     );
-    writeDismissed(accountKey);
+    if (isCurrentPrivateStorageEpoch(storageEpoch)) writeDismissed(accountKey);
   }
 
   return (

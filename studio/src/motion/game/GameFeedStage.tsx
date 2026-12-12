@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from '../swrCache';
 import {
   useCallback,
   useEffect,
@@ -503,6 +504,7 @@ export function GameFeedStage({
     let cancelled = false;
     const targetGameId = game.id;
     const epochAtStart = accountEpochRef.current;
+    const storageEpoch = getPrivateStorageEpoch();
     const scopeAtStart = getGameReactionUserScope();
     const seqAtStart = reactionOpSeqByGameRef.current.get(targetGameId) ?? 0;
     const cardSyncSeqAtStart = cardSyncSeqByGameRef.current.get(targetGameId) ?? 0;
@@ -525,6 +527,7 @@ export function GameFeedStage({
         // a sibling surface started a reaction request, or an authoritative parent card re-seed landed.
         if (
           cancelled ||
+          !isCurrentPrivateStorageEpoch(storageEpoch) ||
           accountEpochRef.current !== epochAtStart ||
           currentGameIdRef.current !== targetGameId ||
           (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== seqAtStart ||
@@ -751,6 +754,7 @@ export function GameFeedStage({
       const previous = reaction;
       const scopeAtStart = getGameReactionUserScope();
       const epochAtStart = accountEpochRef.current;
+      const storageEpoch = getPrivateStorageEpoch();
 
       const next: GameReactionValue = previous === target ? null : target;
       const desiredApiValue = reactionToApiValue(next);
@@ -767,6 +771,7 @@ export function GameFeedStage({
             // and bound the new signed-in identity scope. Capture epoch/scope/opSeq/token BEFORE
             // awaiting the write so a concurrent switch, sibling click, or slower hydration cannot collide.
             const resumeEpoch = accountEpochRef.current;
+            const resumeStorageEpoch = getPrivateStorageEpoch();
             const resumeScope = getGameReactionUserScope();
             const resumeSeq = (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) + 1;
             reactionOpSeqByGameRef.current.set(targetGameId, resumeSeq);
@@ -776,7 +781,7 @@ export function GameFeedStage({
               const updated = await gameApi.react(targetGameId, desiredApiValue, gameSnapshot.source, {
                 suppressAuthRecovery: true,
               });
-              if (!mountedRef.current || accountEpochRef.current !== resumeEpoch) {
+              if (!mountedRef.current || !isCurrentPrivateStorageEpoch(resumeStorageEpoch) || accountEpochRef.current !== resumeEpoch) {
                 return;
               }
               const superseded =
@@ -827,6 +832,7 @@ export function GameFeedStage({
               }
               if (
                 !mountedRef.current ||
+                !isCurrentPrivateStorageEpoch(resumeStorageEpoch) ||
                 accountEpochRef.current !== resumeEpoch ||
                 (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== resumeSeq ||
                 (resumeReactionToken !== undefined &&
@@ -876,7 +882,7 @@ export function GameFeedStage({
             suppressAuthRecovery: canUseSignInModal,
           })
           .then(updated => {
-            if (accountEpochRef.current !== epochAtStart) {
+            if (!isCurrentPrivateStorageEpoch(storageEpoch) || accountEpochRef.current !== epochAtStart) {
               return;
             }
             const superseded =
@@ -916,7 +922,14 @@ export function GameFeedStage({
               /* Offline/local mode keeps best-effort localStorage persistence. */
               return;
             }
+            const status = error && typeof error === 'object' && 'status' in error
+              ? Number((error as { status?: unknown }).status) : 0;
+            const currentStorage = isCurrentPrivateStorageEpoch(storageEpoch);
+            // A 401 can itself retire the local scope. Still offer sign-in for
+            // that click, but never restore its former account's reaction.
+            const expiredHere = status === 401 && getPrivateSwrIdentity() === null;
             if (
+              (!currentStorage && !expiredHere) ||
               accountEpochRef.current !== epochAtStart ||
               (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== opSeq ||
               (reactionToken !== undefined &&
@@ -925,11 +938,11 @@ export function GameFeedStage({
               /* A newer click (on either surface) or account switch already superseded this failed mutation. */
               return;
             }
-            const rollback =
+            const rollback = !currentStorage ? null :
               trustCardViewerState && latestGameRef.current.id === targetGameId
                 ? apiValueToReaction(latestGameRef.current.reaction)
                 : previous;
-            if (scopeAtStart) {
+            if (currentStorage && scopeAtStart) {
               writeStoredGameReaction(targetGameId, rollback, undefined, scopeAtStart);
             }
             if (reactionToken !== undefined) {
@@ -942,10 +955,6 @@ export function GameFeedStage({
               setReaction(rollback);
               setLikeBurst(null);
             }
-            const status =
-              error && typeof error === 'object' && 'status' in error
-                ? Number((error as { status?: unknown }).status)
-                : 0;
             if (status === 401) {
               if (canUseSignInModal) {
                 markHostedAccountSignedOut();
