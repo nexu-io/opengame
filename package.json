@@ -7,7 +7,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "dev": "npm run build:studio && node --env-file=.env.development --experimental-strip-types server.ts",
+    "dev": "node --experimental-strip-types scripts/dev.mjs",
     "studio:dev": "vite --config studio/vite.dev.config.ts",
     "mcp": "node --experimental-strip-types mcp.ts",
     "start": "node --experimental-strip-types preview.ts",
@@ -52,7 +52,7 @@
     "typecheck:template-cards": "tsc -p mcp-ui/tsconfig.json",
     "build:template-cards": "npm run typecheck:template-cards && node --experimental-strip-types scripts/build-template-cards.mjs",
     "design:metrics": "node scripts/ui-metrics.ts",
-    "dev:web": "node scripts/dev-unified.mjs --mode=web",
+    "dev:web": "node --experimental-strip-types scripts/dev.mjs",
     "dev:desktop": "node scripts/dev-unified.mjs --mode=desktop",
     "desktop:build": "node desktop/scripts/build.mjs",
     "desktop:build:hosted": "node desktop/scripts/build-hosted.mjs",
@@ -75,7 +75,7 @@
     "s3:init": "node --experimental-strip-types scripts/init-s3.ts",
     "library:migrate-to-shelf": "node --experimental-strip-types scripts/migrate-library-to-shelf.ts",
     "start:cloud": "node --experimental-strip-types src/entrypoints/api.ts",
-    "dev:cloud": "npm run build:studio && node --env-file=.env.development --experimental-strip-types src/entrypoints/api.ts"
+    "dev:cloud": "node --experimental-strip-types scripts/dev.mjs --local-backend"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1173.0",

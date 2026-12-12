@@ -1,0 +1,163 @@
+// Helpers for running the local Studio Vite dev server against a remote cloud/test backend.
+// Dev-only: never imported by production builds (`studio/vite.config.ts`) or cloud runtime (`src/entrypoints/api.ts`).
+
+const ALLOWED_META_NAMES = new Set([
+  'openmotion-runtime',
+  'openmotion-auth',
+  'cloud-features',
+  'openmotion-preview-origin',
+]);
+
+const ALLOWED_WINDOW_SCRIPT_RE =
+  /^<script>window\.(?:__OM_SOURCE_PRODUCT__|__OM_IP_COUNTRY__|__OPENMOTION_OBSERVABILITY__)=[^<]+<\/script>$/i;
+
+export const DEFAULT_CLOUD_SHELL_TAGS: readonly string[] = [
+  '<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">',
+  '<meta name="openmotion-auth" content="guest" data-one-tap="0" data-embedded-auth="0">',
+  '<meta name="cloud-features" content="gameStudio,designStudio">',
+];
+
+/** Validate and normalize a remote cloud origin (HTTP or HTTPS, no credentials, path, query, or hash). */
+export function parseRemoteOrigin(raw: string): URL {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Remote Studio backend origin is empty.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid remote Studio backend URL: "${raw}"`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Remote Studio backend must use http: or https:, got "${parsed.protocol}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Remote Studio backend URL must not embed credentials.');
+  }
+  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+    throw new Error('Remote Studio backend must be an origin only (e.g. https://staging.example.com).');
+  }
+  return parsed;
+}
+
+/**
+ * Extract only the allow-listed cloud shell `<meta>` and window boot-flag `<script>` tags
+ * injected by `src/entrypoints/api.ts` so local Vite renders the exact cloud UI variant.
+ */
+export function extractCloudShellTags(remoteHtml: string): string[] {
+  const head = remoteHtml.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? remoteHtml;
+  const tags: string[] = [];
+  const seen = new Set<string>();
+
+  const metaMatches = head.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const tag of metaMatches) {
+    const nameMatch = tag.match(/\bname\s*=\s*["']([^"']+)["']/i);
+    if (!nameMatch) continue;
+    const name = nameMatch[1].toLowerCase();
+    if (!ALLOWED_META_NAMES.has(name)) continue;
+    if (!seen.has(name)) {
+      seen.add(name);
+      tags.push(tag);
+    }
+  }
+
+  const scriptMatches = head.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [];
+  for (const tag of scriptMatches) {
+    const compact = tag.trim();
+    if (ALLOWED_WINDOW_SCRIPT_RE.test(compact) && !seen.has(compact)) {
+      seen.add(compact);
+      tags.push(compact);
+    }
+  }
+
+  return tags;
+}
+
+/** True when a raw `Cookie` header carries a cloud browser session cookie (`om_session` or `om_sso_session*`). */
+export function hasCloudSessionCookie(cookieHeader: string | undefined): boolean {
+  if (!cookieHeader) return false;
+  return /(?:^|;\s*)(?:om_session|om_sso_session(?:_[a-f0-9]{32})?)=[^;\s]+/i.test(cookieHeader);
+}
+
+/** Adjust the `<meta name="openmotion-auth">` hint when local proxy auth is active. */
+export function applyRemoteAuthState(tags: readonly string[], hasAuth: boolean): string[] {
+  if (!hasAuth) return [...tags];
+  return tags.map(tag => {
+    if (!/\bname\s*=\s*["']openmotion-auth["']/i.test(tag)) return tag;
+    return tag.replace(/\bcontent\s*=\s*["'][^"']*["']/i, 'content="session"');
+  });
+}
+
+/**
+ * Rewrite upstream `Set-Cookie` headers so cookies issued by an HTTPS remote environment
+ * are accepted and persisted by the browser on `http://127.0.0.1:<port>`.
+ */
+export function rewriteSetCookieForLocalhost(
+  setCookieHeader: string | readonly string[] | undefined,
+): string[] | undefined {
+  if (!setCookieHeader) return undefined;
+  const list = Array.isArray(setCookieHeader) ? setCookieHeader : [setCookieHeader];
+  return list.map(raw =>
+    raw
+      .replace(/;\s*Domain=[^;]*/gi, '')
+      .replace(/;\s*Secure(?=\s*;|\s*$)/gi, '')
+      .replace(/;\s*SameSite=None(?=\s*;|\s*$)/gi, '; SameSite=Lax'),
+  );
+}
+
+/**
+ * Normalize a user-supplied cookie value (either raw `om_session` token value or `name=value; ...`)
+ * and merge it on top of incoming browser cookies without discarding browser-only preferences.
+ */
+export function normalizeExtraCookie(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.includes('=') ? trimmed : `om_session=${trimmed}`;
+}
+
+export function mergeCookieHeader(
+  browserCookie: string | undefined,
+  extraCookie: string | undefined,
+): string | undefined {
+  const normalizedExtra = normalizeExtraCookie(extraCookie);
+  if (!browserCookie?.trim()) return normalizedExtra;
+  if (!normalizedExtra) return browserCookie.trim();
+
+  const merged = new Map<string, string>();
+  const ingest = (header: string) => {
+    for (const part of header.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const key = part.slice(0, idx).trim();
+      const val = part.slice(idx + 1).trim();
+      if (key) merged.set(key, val);
+    }
+  };
+  ingest(browserCookie);
+  ingest(normalizedExtra);
+  return [...merged.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+/** Minimal `.env.local` parser supporting comments, optional `export`, and single/double quotes. */
+export function parseEnvFile(content: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const withoutExport = line.startsWith('export ') ? line.slice(7).trim() : line;
+    const eq = withoutExport.indexOf('=');
+    if (eq <= 0) continue;
+    const key = withoutExport.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let value = withoutExport.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2)
+      || (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    result[key] = value;
+  }
+  return result;
+}
