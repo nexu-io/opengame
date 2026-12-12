@@ -421,6 +421,7 @@ OpenGame 通过本地 stdio MCP 暴露完整的游戏开发与测试工具集（
 | **3C 操控与打击感** | [3C 模块规范](../skills/openmotion-game/references/game-3c-modules.md) · [手感与打磨细节](../skills/openmotion-game/references/game-feel-craft.md) · [完整制作流](../skills/openmotion-game/references/game-flow.md) |
 | **美术、2D/3D 与音频** | [风格化指南](../skills/openmotion-game/references/game-stylization.md) · [贴图规范](../skills/openmotion-game/references/game-textures.md) · [2D 动画](../skills/openmotion-game/references/game-2d-animation.md) · [3D 动画](../skills/openmotion-game/references/game-3d-animation.md) · [程序化动效](../skills/openmotion-game/references/game-procedural-animation.md) · [音频与 Web Audio](../skills/openmotion-game/references/game-audio.md) |
 | **试玩广告与质量门禁** | [试玩广告完整规范](../skills/openmotion-game/references/game-playable-ad.md) · [分级质量门禁](../skills/openmotion-game/references/game-gates.md) · [验收评分标准](../skills/openmotion-game/references/review-rubric.md) |
+| **平台上架** | [微信小游戏移植与上架](../skills/openmotion-game/references/wechat-minigame-port.md) · [微信官方小游戏开发者助手](../skills/openmotion-game/references/wechat-official-helper.md)（借助微信官方 `minigame-helper` CLI 做浏览器预览、读日志、截图与备案提审指引） |
 
 ### 技术栈与源码导航
 

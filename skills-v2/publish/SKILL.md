@@ -32,6 +32,7 @@ Read the exact matching channel guide **before modifying any files**:
 | Target platform | Mandatory channel guide to read first |
 | --- | --- |
 | WeChat Minigame offline export, adapter & review checklist | [WeChat Minigame Port](references/wechat-minigame.md) |
+| WeChat Minigame browser preview, console logs, screenshots or guided filing with WeChat's official `minigame-helper` CLI/Skill, including when it cannot be installed | [WeChat Official Developer Helper](references/wechat-official-helper.md) |
 | Xiaohongshu Mini Tool offline ES2017 build & Builder Hub | [Xiaohongshu Mini Tool](references/xiaohongshu-minitool.md) |
 | TapTap H5 game packaging, store visuals & portal QA | [TapTap H5 Publish](references/taptap-h5.md) |
 | CrazyGames Basic Launch or SDK v3 web portal submission | [CrazyGames Publish](references/crazygames.md) |

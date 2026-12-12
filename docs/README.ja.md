@@ -421,6 +421,7 @@ OpenGame はローカル stdio MCP 経由で完全なゲーム開発ツール群
 | **3C・操作感・ゲームフィール** | [3C Modules](../skills/openmotion-game/references/game-3c-modules.md) · [Game Feel & Craft](../skills/openmotion-game/references/game-feel-craft.md) · [Production Flow](../skills/openmotion-game/references/game-flow.md) |
 | **ビジュアル・2D/3D・オーディオ** | [Stylization](../skills/openmotion-game/references/game-stylization.md) · [Textures](../skills/openmotion-game/references/game-textures.md) · [2D Animation](../skills/openmotion-game/references/game-2d-animation.md) · [3D Animation](../skills/openmotion-game/references/game-3d-animation.md) · [Procedural Motion](../skills/openmotion-game/references/game-procedural-animation.md) · [Audio & Web Audio](../skills/openmotion-game/references/game-audio.md) |
 | **プレイアブル広告 & 品質ゲート** | [Playable Ad Spec](../skills/openmotion-game/references/game-playable-ad.md) · [Quality Gates](../skills/openmotion-game/references/game-gates.md) · [Review Rubric](../skills/openmotion-game/references/review-rubric.md) |
+| **プラットフォーム公開** | [WeChat ミニゲーム移植と公開](../skills/openmotion-game/references/wechat-minigame-port.md) · [WeChat 公式開発者アシスタント](../skills/openmotion-game/references/wechat-official-helper.md)（WeChat 公式 `minigame-helper` CLI によるブラウザプレビュー・ログ・スクリーンショット・届出ガイド） |
 
 ### 技術スタック & ソースコード構成
 

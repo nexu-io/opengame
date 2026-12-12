@@ -350,7 +350,7 @@ test('preview returns a PNG data URL, upload preserves metadata, and temporary P
     png = options.qrcodeOutputDest;
     assert.equal(options.desc, 'OpenDesign preview'); assert.equal(options.robot, 1);
     assert.equal(options.project.options.projectPath, projectDir);
-    assert.deepEqual(options.project.options.ignores, ['node_modules/**/*', 'mock-*.js', 'port-report.json']);
+    assert.deepEqual(options.project.options.ignores, ['node_modules/**/*', 'mock-*.js', 'port-report.json', '.weixin-minigame-helper/**/*']);
     assert.equal(options.project.options.type, 'miniGame');
     assert.deepEqual(options.setting, { es6: true, minify: true });
     await writeFile(png, Buffer.from([137, 80, 78, 71]));

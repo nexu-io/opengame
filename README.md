@@ -421,6 +421,7 @@ Every connected agent can read [`skills/openmotion-game/SKILL.md`](skills/openmo
 | **3C, Controls & Game Feel** | [3C Modules](skills/openmotion-game/references/game-3c-modules.md) · [Game Feel & Craft](skills/openmotion-game/references/game-feel-craft.md) · [Production Flow](skills/openmotion-game/references/game-flow.md) |
 | **Visuals, 2D/3D & Audio** | [Stylization](skills/openmotion-game/references/game-stylization.md) · [Textures](skills/openmotion-game/references/game-textures.md) · [2D Animation](skills/openmotion-game/references/game-2d-animation.md) · [3D Animation](skills/openmotion-game/references/game-3d-animation.md) · [Procedural Motion](skills/openmotion-game/references/game-procedural-animation.md) · [Audio & Web Audio](skills/openmotion-game/references/game-audio.md) |
 | **Playable Ads & Quality Gates** | [Playable Ad Spec](skills/openmotion-game/references/game-playable-ad.md) · [Quality Gates](skills/openmotion-game/references/game-gates.md) · [Review Rubric](skills/openmotion-game/references/review-rubric.md) |
+| **Platform Publishing** | [WeChat Mini Game Port & Publishing](skills/openmotion-game/references/wechat-minigame-port.md) · [WeChat Official Developer Helper](skills/openmotion-game/references/wechat-official-helper.md) (browser preview, logs, screenshots and guided filing with WeChat's `minigame-helper` CLI) |
 
 ### Tech Stack & Source Map
 

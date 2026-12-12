@@ -2,7 +2,7 @@
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolveWechatCiModule, type WechatCiJob, type WechatCiMethod, type WechatCiResult, type WechatCiSdk } from './wechat-ci-worker.ts';
+import { WECHAT_UPLOAD_IGNORES, resolveWechatCiModule, type WechatCiJob, type WechatCiMethod, type WechatCiResult, type WechatCiSdk } from './wechat-ci-worker.ts';
 import type { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
@@ -923,7 +923,7 @@ export class WechatMinigame {
         let result: any;
         if (this.options.loadCi) {
           const ci = await this.loadInjectedCi([kind]);
-          const project = new ci.Project({ appid, type: 'miniGame', projectPath: projectInfo.projectDir, privateKeyPath, ignores: ['node_modules/**/*', 'mock-*.js', 'port-report.json'] });
+          const project = new ci.Project({ appid, type: 'miniGame', projectPath: projectInfo.projectDir, privateKeyPath, ignores: WECHAT_UPLOAD_IGNORES });
           const common = { project, setting: { es6: true, minify: true }, robot: 1, onProgressUpdate: () => {} };
           result = kind === 'preview'
             ? await ci.preview({ ...common, desc: 'OpenDesign preview', qrcodeFormat: 'image', qrcodeOutputDest: png })
