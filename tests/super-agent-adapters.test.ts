@@ -19,7 +19,7 @@ import {
 } from '../shared/super-agent.ts';
 import { SuperAgentConversations, extractActionCardFromTool } from '../gateway/super-agent.ts';
 import { resolveAcpModelAndEffort, runAcpAdapter, runAgyPrintStreamAdapter, type ProviderAdapterCallbacks } from '../gateway/super-agent-adapters.ts';
-import { AgentConnectionClosedError, AssetAgentRpc, classifyAgentCloseError } from '../gateway/asset-chat.ts';
+import { AgentConnectionClosedError, AgentResponseTooLargeError, AssetAgentRpc, classifyAgentCloseError } from '../gateway/asset-chat.ts';
 import { apply as installDeepSeekToolArgumentRecovery } from '../gateway/dsh-tool-argument-recovery.mjs';
 import { superAgentError, superAgentErrorAttribution } from '../tracking/tool-fields.ts';
 import { agentSupportsOpenMotionTools, localAgents } from '../shared/local-agents.ts';
@@ -1215,6 +1215,30 @@ test('AssetAgentRpc classifies spawn failures, exit codes, and private stderr wi
     });
     assert.match(spawnCloseErr.message, /Could not start Agent process \(ENOENT\)/);
     assert.equal(superAgentError(spawnCloseErr), 'SPAWN_FAILED');
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('AssetAgentRpc reports oversized responses instead of a generic connection close', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'openmotion-rpc-overflow-'));
+  try {
+    const { promise: closed, resolve: reportClose } = Promise.withResolvers<Error>();
+    const rpc = new AssetAgentRpc(
+      process.execPath,
+      tempDir,
+      () => {},
+      reportClose,
+      ['-e', "const chunk = 'x'.repeat(1024 * 1024); for (let i = 0; i < 9; i += 1) process.stdout.write(chunk); setTimeout(() => {}, 5000);"],
+    );
+    const pending = rpc.request('thread/resume', {});
+    const closeError = await closed;
+    assert.ok(closeError instanceof AgentResponseTooLargeError);
+    assert.ok(!(closeError instanceof AgentConnectionClosedError), 'oversized responses must not enter the reconnect path for closed connections');
+    assert.equal(closeError.code, 'AGENT_RESPONSE_TOO_LARGE');
+    assert.match(closeError.message, /8,000,000/);
+    assert.equal(superAgentError(closeError), 'PROTOCOL_ERROR');
+    await assert.rejects(pending, error => error === closeError);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
