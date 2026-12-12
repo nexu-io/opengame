@@ -2021,9 +2021,22 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
   await mkdir(options.dataDirectory, { recursive: true });
   const lockPath = path.join(options.dataDirectory, UPDATE_LOCK_FILENAME);
+  const checkoutLockDirectory = path.join(repoRoot, '.artifacts', 'install');
+  const checkoutLockPath = path.join(checkoutLockDirectory, UPDATE_LOCK_FILENAME);
 
   try {
-    return await withProcessLock(lockPath, async () => {
+    await mkdir(checkoutLockDirectory, { recursive: true });
+    const [workspaceDirectory, checkoutDirectory] = await Promise.all([
+      normalizeDirectoryForCompare(options.dataDirectory),
+      normalizeDirectoryForCompare(checkoutLockDirectory),
+    ]);
+    const lockDeadline = Date.now() + 240_000;
+    // Preserve the workspace lock used by busy-state readers while serializing
+    // shared Git/dependency/build mutations across every workspace in this checkout.
+    const withCheckoutLock = <T>(work: () => Promise<T>): Promise<T> => workspaceDirectory === checkoutDirectory
+      ? work()
+      : withProcessLock(checkoutLockPath, work, Math.max(1, lockDeadline - Date.now()));
+    return await withProcessLock(lockPath, () => withCheckoutLock(async () => {
       const readDirtyWorktreeFiles = async () => {
         // Use --untracked-files=normal so huge untracked folders (e.g. user exports or
         // Windows Defender-scanned directories) do not recursively enumerate every file.
@@ -2754,7 +2767,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
       }).catch(() => {});
 
       return finish(applyResult);
-    }, 240_000);
+    }), 240_000);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const errorKind = classifySourceUpdateErrorKind(error, 'lock');
