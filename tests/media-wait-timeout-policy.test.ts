@@ -981,6 +981,78 @@ test('SuperAgent approvalTimeoutMs auto-declines unanswered approval with APPROV
   }
 }));
 
+for (const variant of ['turn ask', 'service ask', 'workspace only'] as const) {
+  test(`turning workspace auto generation on keeps waiting approvals that a ${variant} policy governs correctly`, () => fixture(async store => {
+    let generationCalls = 0;
+    let observedWaiting = false;
+    let toolText = '';
+    let targetChatId = '';
+    const phase1 = {
+      call: async (name: string, args: any) => {
+        if ((name === 'openmotion_assets_use' || name === 'openmotion_media_use') && args.action === 'generate') {
+          generationCalls += 1;
+          return { job: { id: 'paid-job', state: 'queued' } };
+        }
+        return {};
+      },
+    } as unknown as Phase1Service;
+    const service = new SuperAgentConversations(store, {
+      approvalTimeoutMs: 500,
+      ...(variant === 'service ask' ? { paidGenerationPolicy: 'ask' as const } : {}),
+      resolveAgent: async () => '/usr/local/bin/claude',
+      runClaude: async ({ mcpConfigPath, onEvent }) => {
+        const server = JSON.parse(await readFile(mcpConfigPath, 'utf8')).mcpServers.openmotion;
+        const genPromise = fetch(server.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...server.headers },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'openmotion_assets_use',
+              arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'castle sprite' },
+            },
+          }),
+        });
+        const waiting = await waitFor(async () => {
+          const current = await service.get(targetChatId);
+          return current.state === 'waiting' && current.approvals.length > 0 ? current : null;
+        }, 'approval entering waiting state');
+        observedWaiting = waiting.state === 'waiting';
+        await service.updatePreferences({ autoMultimodalGeneration: true });
+        const res = await (await genPromise).json() as any;
+        toolText = String(res.result?.content?.[0]?.text ?? '');
+        await onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } });
+      },
+    });
+
+    try {
+      await service.updatePreferences({ autoMultimodalGeneration: false });
+      const chat = await service.create({ engine: 'claude' });
+      targetChatId = chat.id;
+      assert.equal(chat.permissionMode, 'auto');
+      await service.start(chat.id, {
+        requestId: 'req-ask-policy-toggle-1',
+        text: 'Build a game with sprites',
+        ...(variant === 'turn ask' ? { paidGenerationPolicy: 'ask' as const } : {}),
+      }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+      const done = await service.waitForChat(chat.id, AbortSignal.timeout(10_000));
+      assert.equal(done.state, 'idle', `Unexpected state ${done.state}: ${done.error ?? ''}`);
+      assert.equal(observedWaiting, true);
+      if (variant === 'workspace only') {
+        assert.equal(generationCalls, 1, 'With no stricter policy, turning auto on unblocks the waiting approval');
+      } else {
+        assert.equal(generationCalls, 0, `A ${variant} policy must still wait for an explicit answer`);
+        assert.match(toolText, /APPROVAL_TIMED_OUT/);
+      }
+    } finally {
+      await service.close();
+    }
+  }));
+}
+
 test('paidGenerationPolicy=forbid and failFastOnApproval reject across HTTP/MCP/gateway/script/SuperAgent with 0 paid calls and surface in inspect/discover', t => fixture(async store => {
   const req = transport(store);
   const gateway = gatewayFor(store);
