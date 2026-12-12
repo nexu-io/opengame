@@ -62,7 +62,7 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
-import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstrap.ts';
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
@@ -1764,6 +1764,93 @@ describe('Cloud read ownership', () => {
 // ---------------------------------------------------------------------------
 
 describe('Cloud media generation and library save', () => {
+  async function videoFixture(t: import('node:test').TestContext) {
+    const fixture = createApiFixture();
+    const { app, config: { DEV_WORKSPACE_ID: workspaceId }, pgClient, library, gateway } = fixture;
+    const models = await gateway.listMediaModels({ workspaceId });
+    const single = models.find(m => m.modality === 'video')!;
+    const dual = { ...single, id: 'opendesign:dual', modelId: 'dual', maxInputImages: 2 };
+    t.mock.method(gateway, 'listMediaModels', async () => [...models, dual]);
+    function pin(filename: string) {
+      const assetId = randomUUID();
+      const versionId = randomUUID();
+      const bytes = generateDeterministicPng(filename);
+      const shelf = library.seed('frames', filename, bytes, 'image/png');
+      pgClient.seed('assets', {
+        id: assetId, workspace_id: workspaceId, modality: 'image', current_version_id: randomUUID(), trashed: false,
+      });
+      pgClient.seed('asset_versions', {
+        id: versionId, asset_id: assetId, workspace_id: workspaceId, filename, mime_type: 'image/png',
+        sha256: createHash('sha256').update(bytes).digest('hex'), size_bytes: bytes.length,
+        shelf_project_id: shelf.projectId, shelf_path: shelf.path, shelf_revision: shelf.revision, shelf_etag: shelf.etag,
+      });
+      return { bytes, ref: { assetId, versionId } };
+    }
+    const call = (references: unknown[], overrides: Record<string, unknown> = {}) => app.request('/motion-api/phase1/call', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', channel: 'gui', arguments: {
+        action: 'generate', modality: 'video', model: dual.id, capabilityId: 'image-to-video',
+        requestId: randomUUID(), prompt: 'Move across the sky', references, ...overrides,
+      } }),
+    });
+    return { ...fixture, workspaceId, call, start: pin('start.png'), end: pin('end.png') };
+  }
+
+  for (const roles of [[undefined], ['first_frame'], ['first_frame', 'last_frame'], ['reference'], ['reference', 'reference']]) {
+    it(`OPEND-6828 passes pinned ${roles.join(' + ') || 'legacy'} video inputs through the cloud worker once`, async (t) => {
+      const { call, start, end, workspaceId, gateway, db, pgClient, storage, library, eventBus, enqueued } = await videoFixture(t);
+      const upload = t.mock.method(gateway, 'uploadReference');
+      const submit = t.mock.method(gateway, 'submitTask');
+      const pins = [start, end].slice(0, roles.length);
+      const references = pins.map(({ ref }, i) => ({ ...ref, ...(roles[i] ? { role: roles[i] } : {}) }));
+      const requestId = randomUUID();
+      const response = await call(references, { requestId });
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.job.state, 'queued');
+      const payload = { jobId: body.job.id, workspaceId };
+      assert.equal((await (await call(references, { requestId })).json()).job.id, payload.jobId);
+      if (roles[0] === 'first_frame') {
+        const changed = pins.map(({ ref }) => ({ ...ref, role: 'reference' }));
+        assert.equal((await call(changed, { requestId })).status, 409);
+      }
+      assert.deepEqual(enqueued.filter(entry => entry.queue === 'media-generate'), [{ queue: 'media-generate', payload }]);
+      const input = pgClient.rows('jobs')[0].input_payload as { references: Array<Record<string, unknown>> };
+      assert.deepEqual(input.references.map(({ assetId, versionId, role }) => ({ assetId, versionId, ...(role ? { role } : {}) })), references);
+      const result = await processMediaGenerateJob({
+        db, storage, library, eventBus, gateway, logger: SILENT_LOGGER, workerId: 'video-test',
+        generateThumbnailBuffer: async () => null,
+      }, 'generate_media', payload);
+      assert.equal(result.state, 'completed');
+      assert.deepEqual(pgClient.rows('asset_versions').find(row => row.job_id === payload.jobId)?.references, references);
+      assert.deepEqual(upload.mock.calls.map(c => c.arguments[1].bytes), pins.map(p => p.bytes));
+      assert.equal(submit.mock.callCount(), 1);
+      const uploaded = await Promise.all(upload.mock.calls.map(c => c.result!));
+      assert.deepEqual(submit.mock.calls[0].arguments[1].inputs,
+        uploaded.map((item, i) => ({ ...item, ...(roles[i] ? { role: roles[i] } : {}) })));
+    });
+  }
+
+  it('OPEND-6828 rejects invalid roles, unsupported end frames and mixed inputs before queueing', async (t) => {
+    const { call, start, end, pgClient, enqueued } = await videoFixture(t);
+    const first = { ...start.ref, role: 'first_frame' };
+    const last = { ...end.ref, role: 'last_frame' };
+    for (const refs of [
+      [{ ...first, role: 'middle' }], [{ ...first, extra: true }], [{ ...first, assetId: 'bad' }],
+      [{ ...first, versionId: 'bad' }], [{ assetId: first.assetId, role: 'first_frame' }],
+      [last], [first, first], [last, first], [first, { ...end.ref, role: 'reference' }], [first, end.ref],
+    ]) {
+      assert.equal((await call(refs)).status, 400, JSON.stringify(refs));
+    }
+    assert.equal((await call([first, last], { model: 'opendesign:mock-video-1' })).status, 400);
+    assert.equal((await call([first], { model: 'opendesign:missing' })).status, 400);
+    assert.equal((await call([first], { modality: 'image', capabilityId: 'image-edit' })).status, 400);
+    assert.equal((await call([first], { action: 'jobs' })).status, 400);
+    assert.equal((await call([first], { parameters: { images: ['old-input'] } })).status, 400);
+    assert.equal(pgClient.rows('jobs').length, 0);
+    assert.equal(enqueued.length, 0);
+  });
+
   for (const failFirstSave of [false, true]) {
     it(failFirstSave ? 'OPEND-5749 retries a failed CAS save without resubmitting or duplicating assets' : 'commits one asset for one successful model submission', async (t) => {
       const { app, db, queues, gateway, config, pgClient, storage, library, eventBus } = createApiFixture();

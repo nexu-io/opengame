@@ -87,6 +87,7 @@ import {
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
+import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
@@ -379,7 +380,7 @@ import { AssetLibraryService } from '../services/asset-library-service.ts';
 import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
-import { createPlatformModelGateway, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -1330,6 +1331,7 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
 
 function createCloudMediaJobsPort(deps: {
   db: Database;
+  gateway: PlatformModelGateway;
   queues: Pick<QueueService, 'enqueueMediaGenerate'>;
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
@@ -1544,7 +1546,7 @@ function createCloudMediaJobsPort(deps: {
                 assetId: String(r.assetId ?? ''),
                 versionId: String(r.versionId ?? ''),
                 role:
-                  r.role === 'first_frame' || r.role === 'last_frame' || r.role === 'reference'
+                  modality === 'video' && (r.role === 'first_frame' || r.role === 'last_frame' || r.role === 'reference')
                     ? r.role
                     : undefined,
               })),
@@ -1587,6 +1589,29 @@ function createCloudMediaJobsPort(deps: {
         );
       }
       return { job: serializeJob(existing), replayed: true };
+    }
+
+    if (modality === 'video' && resolvedRefs.some(ref => ref.role)) {
+      const frames = resolvedRefs[0].role === 'first_frame' &&
+        (resolvedRefs.length === 1 || (resolvedRefs.length === 2 && resolvedRefs[1].role === 'last_frame'));
+      if (!frames && !resolvedRefs.every(ref => ref.role === 'reference')) {
+        throw new CloudError('INVALID_ARGUMENT', 'Use a first frame with an optional end frame, or reference images only.', {
+          status: 400, applied: false,
+        });
+      }
+      if (parameters.images !== undefined || resolvedRefs.some(ref => ref.modality !== 'image')) {
+        throw new CloudError('INVALID_ARGUMENT', 'Use pinned images only and omit parameters.images.', {
+          status: 400, applied: false,
+        });
+      }
+      const models = await deps.gateway.listMediaModels(gatewayCallContextFromAuth(auth));
+      const model = models.find(m => m.modality === 'video' && m.modelId === modelId);
+      const video = model && modelCapabilities(model).video;
+      if (!video || resolvedRefs.length > video.maxReferences || (frames && resolvedRefs.length === 2 && !video.lastFrame)) {
+        throw new CloudError('INVALID_ARGUMENT', 'The selected video model does not support these image inputs.', {
+          status: 400, applied: false,
+        });
+      }
     }
 
     const caller: V2Caller =
@@ -3921,7 +3946,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, cloudTracking });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');
