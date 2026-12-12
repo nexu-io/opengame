@@ -1135,9 +1135,12 @@ class CodexAppRpc {
   constructor(bin, cwd, onMessage, onClose, args = ['app-server', '--listen', 'stdio://'], spawnOptions) {
     this.sequence = 0;
     this.pending = new Map();
+    this.terminalError = undefined;
     this.buffer = '';
     this.child = adoptAgentProcess(spawn(bin, args, { ...spawnOptions, env: { ...process.env, ...spawnOptions?.env, OPENGAME_CALLER_SURFACE: 'studio_super_agent' }, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     this.child.stderr.resume();
+    // A child that exits mid-write may raise EPIPE or write-after-end on stdin; never crash the bridge for it.
+    this.child.stdin.on('error', () => {});
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', chunk => {
       this.buffer += chunk;
@@ -1168,6 +1171,7 @@ class CodexAppRpc {
     const settleClose = error => {
       if (closed) return;
       closed = true;
+      this.terminalError = error;
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer);
         pending.reject(error);
@@ -1185,9 +1189,11 @@ class CodexAppRpc {
     ));
   }
   send(value) {
-    if (!this.child.stdin.destroyed) this.child.stdin.write(JSON.stringify(value) + '\\n');
+    if (this.terminalError || this.child.stdin.destroyed || this.child.stdin.writableEnded) return;
+    this.child.stdin.write(JSON.stringify(value) + '\\n');
   }
   request(method, params) {
+    if (this.terminalError) return Promise.reject(this.terminalError);
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1199,6 +1205,7 @@ class CodexAppRpc {
     });
   }
   close() {
+    try { this.child.stdin.end(); } catch {}
     this.child.kill();
     const timer = setTimeout(() => { if (this.child.exitCode === null) this.child.kill('SIGKILL'); }, 2000);
     timer.unref();

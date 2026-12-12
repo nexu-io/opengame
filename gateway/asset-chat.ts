@@ -81,6 +81,8 @@ export class AssetAgentRpc {
     this.child.stderr.on('data', (chunk: string) => {
       this.privateStderr = (this.privateStderr + chunk).slice(-4096);
     });
+    // A child that exits mid-write may raise EPIPE or write-after-end on stdin; never crash the gateway for it.
+    this.child.stdin.on('error', () => {});
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
       this.buffer += chunk;
@@ -119,7 +121,10 @@ export class AssetAgentRpc {
     // Wait for `close` instead of `exit` so private stderr finishes draining before classification.
     this.child.once('close', (exitCode, signal) => settleClose({ exitCode, signal }));
   }
-  send(value: unknown) { if (!this.child.stdin.destroyed) this.child.stdin.write(JSON.stringify(value) + '\n'); }
+  send(value: unknown) {
+    if (this.terminalError || this.child.stdin.destroyed || this.child.stdin.writableEnded) return;
+    this.child.stdin.write(JSON.stringify(value) + '\n');
+  }
   request(method: string, params: unknown): Promise<any> {
     if (this.terminalError) return Promise.reject(this.terminalError);
     const id = ++this.sequence;
