@@ -104,6 +104,14 @@ import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
 import { cloudPrismGameCacheDir, isGamePublicationId, prismGameCover, setPrismPublicationIndex } from '../../shared/prism-game-templates.ts';
+import {
+  isPrismGameObjectStoreEnabled,
+  resolveCloudPrismCover,
+  setPrismGameObjectStore,
+  setPrismGamePublicationObserver,
+  type PrismGameObjectStore,
+} from '../../shared/prism-game-cloud-store.ts';
+import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import {
@@ -1082,6 +1090,7 @@ export interface CreateApiAppDeps {
   readonly fontsDir?: string;
   readonly checkDbHealth?: () => Promise<boolean>;
   readonly checkRedisHealth?: () => Promise<boolean>;
+  readonly prismGameObjectStore?: PrismGameObjectStore;
   readonly checkStorageHealth?: () => Promise<boolean>;
   readonly isShuttingDown?: () => boolean;
   readonly gameInteractionStore?: GameInteractionStore;
@@ -3930,6 +3939,35 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const prismEnvActive = Boolean(
     !prismTemplateDirOverride && runtimeEnv.raw('prismEnv')?.trim(),
   );
+  if (deps.prismGameObjectStore) {
+    setPrismGameObjectStore(deps.prismGameObjectStore);
+  } else if (
+    prismEnvActive &&
+    config.objectStorageConfigured &&
+    typeof storage?.getObjectBuffer === 'function' &&
+    typeof storage?.putObject === 'function' &&
+    typeof storage?.putBlobIfAbsent === 'function' &&
+    typeof storage?.headObject === 'function'
+  ) {
+    setPrismGameObjectStore(createStoragePrismGameObjectStore(storage));
+  }
+  if (
+    prismEnvActive &&
+    isPrismGameObjectStoreEnabled() &&
+    typeof queues?.enqueueMediaIngest === 'function'
+  ) {
+    // Automatically pre-unpack new Prism game publications into S3 CAS via low-priority BullMQ job
+    // deduplicated by publicationId across all API replicas (zero external webhook / manual CLI needed).
+    setPrismGamePublicationObserver(async ({ environment, publicationId }) => {
+      try {
+        await queues.enqueueMediaIngest('sync_prism_game_bundles', { environment, publicationId });
+      } catch (error) {
+        logger.warn('Failed to enqueue Prism game S3 pre-unpack job', { environment, publicationId, error });
+      }
+    });
+  } else {
+    setPrismGamePublicationObserver(undefined);
+  }
   const resolveGameTemplateRoot = createGameTemplateRootResolver({
     fallbackRoot: defaultGameTemplatesRoot,
   });
@@ -4489,9 +4527,29 @@ export function createApiApp(deps: CreateApiAppDeps): {
           requestOrigin,
         );
       }
+      const canonicalPublicPublicationMatch =
+        /^\/(?:motion-api|cloud-api|api)\/games\/[^/]+\/play\/\.publication\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:\/|$)/.exec(
+          pathname,
+        );
       const gameToken = extractGamePreviewToken(c.req.raw);
-      const verifiedGameToken = gamePlay.verifyPreviewToken(gameToken, gameId);
-      if (!verifiedGameToken) {
+      if (gameToken) {
+        const verifiedGameToken = gamePlay.verifyPreviewToken(gameToken, gameId);
+        if (!verifiedGameToken) {
+          return applyIsolatedPreviewHeaders(
+            c.json(
+              {
+                code: 'UNAUTHORIZED',
+                error: 'Valid game preview token is required on the isolated preview origin.',
+                applied: false,
+              },
+              401,
+            ),
+            appOriginUrl.origin,
+            corsAllowedOriginSet,
+            requestOrigin,
+          );
+        }
+      } else if (!canonicalPublicPublicationMatch) {
         return applyIsolatedPreviewHeaders(
           c.json(
             {
@@ -5841,10 +5899,44 @@ export function createApiApp(deps: CreateApiAppDeps): {
   gallery.get('/:id/catalog-cover/:pin', async c => {
     if (!prismEnvActive) return c.notFound();
     const pin = c.req.param('pin').replace(/\.(?:webp|png|jpe?g|avif|gif)$/i, '');
+    const cacheControl = 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
+    if (isPrismGameObjectStoreEnabled()) {
+      const resolved = await resolveCloudPrismCover(runtimeEnv.get('prismEnv')!, c.req.param('id'), pin);
+      if (!resolved) return c.notFound();
+      if ('redirectUrl' in resolved) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: resolved.redirectUrl,
+            'Cache-Control': cacheControl,
+            'Referrer-Policy': 'no-referrer',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      const etag = `"${resolved.digest}"`;
+      if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': cacheControl,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return new Response(new Uint8Array(resolved.data), {
+        headers: {
+          'Content-Type': resolved.mime,
+          ETag: etag,
+          'Cache-Control': cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
     const cover = await prismGameCover(runtimeEnv.get('prismEnv')!, cloudPrismGameCacheDir(), c.req.param('id'), pin);
     if (!cover) return c.notFound();
     const etag = `"${cover.digest}"`;
-    const cacheControl = 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
     if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
       return new Response(null, {
         status: 304,
@@ -6484,6 +6576,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const catalogFilmstripBakeState = new RedisCatalogFilmstripBakeState(redisCmd);
   // Replicas keep separate Prism caches; share how to restore a publication pinned by a peer.
   setPrismPublicationIndex(new RedisPrismPublicationIndex(redisCmd));
+  if (config.objectStorageConfigured) {
+    // Serve Prism game templates directly from S3 CAS + CDN with zero local container disk writes.
+    setPrismGameObjectStore(createStoragePrismGameObjectStore(storage));
+  }
   // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
   set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
   const rateLimiter = new RateLimiter(redisCmd);

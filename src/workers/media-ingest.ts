@@ -25,6 +25,8 @@ import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
+import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
+import { syncPrismGameTemplatesToS3 } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
   libraryCopyName,
@@ -4039,6 +4041,39 @@ export async function handleLibraryCopyJob(
   }
 }
 
+export async function handleSyncPrismGameBundlesJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['sync_prism_game_bundles'],
+) {
+  const store = createStoragePrismGameObjectStore(deps.storage);
+  const summary = await syncPrismGameTemplatesToS3(
+    { store, logger: deps.logger },
+    {
+      environment: payload.environment,
+      publicationId: payload.publicationId,
+      concurrency: 4,
+    },
+  );
+  deps.logger.info('Completed Prism game S3 bundle pre-unpack', {
+    environment: summary.environment,
+    publicationId: summary.publicationId,
+    totalGames: summary.totalGames,
+    alreadyInS3: summary.alreadyInS3,
+    unpacked: summary.unpacked,
+    skippedLegacy: summary.skippedLegacy,
+    filesUploaded: summary.filesUploaded,
+    filesReused: summary.filesReused,
+    failureCount: summary.failures.length,
+  });
+  if (summary.failures.length > 0) {
+    throw new Error(
+      `Prism game S3 sync failed for ${summary.failures.length}/${summary.totalGames} games ` +
+      `(first: ${summary.failures[0]!.gameId}: ${summary.failures[0]!.message})`,
+    );
+  }
+  return summary;
+}
+
 export async function processMediaIngestJob<K extends MediaIngestJobName>(
   deps: MediaIngestDeps,
   name: K,
@@ -4075,6 +4110,8 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleInlineVideoPreviewJob(deps, payload as MediaIngestPayloadMap['inline_video_preview']);
     case 'generate_preview_proxy':
       return handleGeneratePreviewProxyJob(deps, payload as MediaIngestPayloadMap['generate_preview_proxy']);
+    case 'sync_prism_game_bundles':
+      return handleSyncPrismGameBundlesJob(deps, payload as MediaIngestPayloadMap['sync_prism_game_bundles']);
   }
 }
 

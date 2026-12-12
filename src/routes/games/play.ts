@@ -277,6 +277,10 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       });
     };
 
+    const selected = reqUrl.searchParams.get('templatePublicationId');
+    const pin = versioned ? segments[1] : selected;
+    const hasCanonicalPublicTemplatePin = versioned && isGamePublicationId(pin);
+
     const rawToken = extractGamePreviewToken(c.req.raw);
     let verifiedToken: GamePreviewTokenPayload | null = null;
 
@@ -289,7 +293,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
           applied: false,
         });
       }
-    } else if (isolatedPreview) {
+    } else if (isolatedPreview && !hasCanonicalPublicTemplatePin) {
       if (isStudioEntry) return respondStudioStartupFailure(401);
       throw new CloudError(
         'UNAUTHORIZED',
@@ -298,8 +302,6 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       );
     }
 
-    const selected = reqUrl.searchParams.get('templatePublicationId');
-    const pin = versioned ? segments[1] : selected;
     if ((versioned || selected !== null) && (!isGamePublicationId(pin) || (selected !== null && pin !== selected))) {
       if (isStudioEntry) return respondStudioStartupFailure(400);
       throw new CloudError('INVALID_ARGUMENT', 'Invalid templatePublicationId', { status: 400, applied: false });
@@ -334,12 +336,13 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
 
     try {
       if (pin && !versioned && relativePath === 'index.html') {
-        // Keep the frame on its original host. Relative requests inherit both the pin and any preview token.
+        // Keep the frame on its original host and drop per-user preview tokens on the canonical
+        // public publication URL so relative static assets share one CDN cache key across visitors.
         await deps.play.resolvePublishedTemplate(id, pin);
-        const credential = rawToken ? `~t/${encodeURIComponent(rawToken)}/` : '';
-        reqUrl.pathname = `${base}/${credential}.publication/${pin}/index.html`;
+        reqUrl.pathname = `${base}/.publication/${pin}/index.html`;
         reqUrl.searchParams.delete('templatePublicationId');
         reqUrl.searchParams.delete('gpt');
+        reqUrl.searchParams.delete('rev');
         c.header('Cache-Control', 'no-store');
         if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
         c.header('Referrer-Policy', 'no-referrer');

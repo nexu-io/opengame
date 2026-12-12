@@ -238,16 +238,21 @@ export function buildExportArchiveJobId(archiveJobId: string): string {
   return `exportarchive__${archiveJobId}`;
 }
 
+/** One background S3 pre-unpack job per Prism game publication across all API replicas. */
+export function buildPrismGameSyncJobId(environment: string, publicationId: string): string {
+  return `prismsync__${environment}__${publicationId}`;
+}
+
 const DERIVED_DEDUPE_JOB_PREFIXES = ['probe__', 'imgthumb__', 'sprite__', 'waveform__', 'proxy__'] as const;
 
 function isDerivedDedupeJobId(jobId: string | undefined): boolean {
   return Boolean(jobId && DERIVED_DEDUPE_JOB_PREFIXES.some((prefix) => jobId.startsWith(prefix)));
 }
 
-/** Retained states that a re-enqueue clears; a finished asset read keeps its result for the next read. */
+/** Retained states that a re-enqueue clears; a finished asset read or Prism sync keeps its result. */
 function staleRetainedStates(jobId: string | undefined): string[] {
   if (isDerivedDedupeJobId(jobId) || jobId?.startsWith('exportarchive__')) return ['completed', 'failed'];
-  return jobId?.startsWith('read__') ? ['failed'] : [];
+  return jobId?.startsWith('read__') || jobId?.startsWith('prismsync__') ? ['failed'] : [];
 }
 
 function defaultMediaIngestPriority(name: MediaIngestJobName): number {
@@ -275,6 +280,7 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
     case 'library_move':
       return 8;
     case 'generate_preview_proxy':
+    case 'sync_prism_game_bundles':
       return 10;
   }
 }
@@ -326,43 +332,53 @@ export class QueueService {
   ) {
     const validated = validateMediaIngestPayload(name, payload);
     const defaultJobId =
-      name === 'generate_preview_proxy'
-        ? buildPreviewProxyJobId(
-            validated.workspaceId,
-            (validated as MediaIngestPayloadMap['generate_preview_proxy']).sha256,
-          )
+      name === 'sync_prism_game_bundles'
+        ? (() => {
+            const sync = validated as MediaIngestPayloadMap['sync_prism_game_bundles'];
+            return buildPrismGameSyncJobId(sync.environment, sync.publicationId);
+          })()
+        : name === 'generate_preview_proxy'
+        ? (() => {
+            const proxy = validated as MediaIngestPayloadMap['generate_preview_proxy'];
+            return buildPreviewProxyJobId(proxy.workspaceId, proxy.sha256);
+          })()
         : name === 'media_probe'
-          ? buildMediaProbeJobId(
-              validated.workspaceId,
-              (validated as MediaIngestPayloadMap['media_probe']).sha256,
-            )
+          ? (() => {
+              const probe = validated as MediaIngestPayloadMap['media_probe'];
+              return buildMediaProbeJobId(probe.workspaceId, probe.sha256);
+            })()
           : name === 'image_thumbnail'
-            ? buildImageThumbnailJobId(
-                validated.workspaceId,
-                (validated as MediaIngestPayloadMap['image_thumbnail']).sha256,
-                (validated as MediaIngestPayloadMap['image_thumbnail']).spec,
-              )
+            ? (() => {
+                const thumb = validated as MediaIngestPayloadMap['image_thumbnail'];
+                return buildImageThumbnailJobId(thumb.workspaceId, thumb.sha256, thumb.spec);
+              })()
             : name === 'generate_video_sprite'
-              ? buildVideoSpriteJobId(
-                  validated.workspaceId,
-                  (validated as MediaIngestPayloadMap['generate_video_sprite']).sha256,
-                )
+              ? (() => {
+                  const sprite = validated as MediaIngestPayloadMap['generate_video_sprite'];
+                  return buildVideoSpriteJobId(sprite.workspaceId, sprite.sha256);
+                })()
               : name === 'extract_waveform_peaks'
-                ? buildWaveformPeaksJobId(
-                    validated.workspaceId,
-                    (validated as MediaIngestPayloadMap['extract_waveform_peaks']).sha256,
-                  )
+                ? (() => {
+                    const wave = validated as MediaIngestPayloadMap['extract_waveform_peaks'];
+                    return buildWaveformPeaksJobId(wave.workspaceId, wave.sha256);
+                  })()
                 : name === 'shelf_index'
                   ? (() => {
                       const index = validated as MediaIngestPayloadMap['shelf_index'];
                       return buildShelfIndexJobId(index.workspaceId, index.projectId, index.path, index.etag, index.revision);
                     })()
                 : name === 'library_move'
-                  ? buildLibraryMoveJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_move']).versionId)
+                  ? (() => {
+                      const move = validated as MediaIngestPayloadMap['library_move'];
+                      return buildLibraryMoveJobId(move.workspaceId, move.versionId);
+                    })()
                 : name === 'export_archive'
                   ? buildExportArchiveJobId((validated as MediaIngestPayloadMap['export_archive']).jobId)
                 : name === 'library_copy'
-                  ? buildLibraryCopyJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_copy']).sourceId)
+                  ? (() => {
+                      const copy = validated as MediaIngestPayloadMap['library_copy'];
+                      return buildLibraryCopyJobId(copy.workspaceId, copy.sourceId);
+                    })()
                 : 'jobId' in validated && typeof validated.jobId === 'string'
                   ? validated.jobId
                   : undefined;

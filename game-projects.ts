@@ -16,6 +16,16 @@ import { promisify } from 'node:util';
 import { communityGames, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
 import { gameCardUrls, gameGalleryPage, slimGameCardsForLocale } from './shared/game-gallery.ts';
 import { activePrismGameIds, cloudPrismGameCacheDir, getPrismGameRelease, isGamePublicationId, unpreparedPrismCard, withPinnedPrismGame, type PrismGameRelease } from './shared/prism-game-templates.ts';
+import {
+  activeCloudPrismGameIds,
+  getCloudPrismGameCard,
+  getCloudPrismGameRelease,
+  isPrismGameObjectStoreEnabled,
+  listCloudPrismGameFiles,
+  readCloudPrismGameFile,
+  readCloudPrismGameMetadata,
+  readCloudPrismRemixSource,
+} from './shared/prism-game-cloud-store.ts';
 import { foldProjectName, portableNameProblem } from './shared/project-name.ts';
 import { randomUUID, createHash } from 'node:crypto';
 import { link, mkdir, readdir, readFile, writeFile, rename, rm, lstat, realpath, copyFile, access, rmdir } from 'node:fs/promises';
@@ -2674,8 +2684,14 @@ export class GameProjects {
     return game as StoredGame;
   }
   /** The metadata of a located workspace game or template. */
-  private async gameMetadata(location: Pick<GameLocation, 'dir' | 'source' | 'resolvedId'>): Promise<StoredGame> {
-    return location.source === 'mine' ? this.storedGame(location.resolvedId) : jsonFile<StoredGame>(await safeFile(location.dir, 'game.json'));
+  private async gameMetadata(location: Pick<GameLocation, 'dir' | 'source' | 'resolvedId' | 'templatePublicationId'>): Promise<StoredGame> {
+    if (location.source === 'mine') return this.storedGame(location.resolvedId);
+    if (location.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+      const meta = await readCloudPrismGameMetadata(this.prismEnvironment, location.resolvedId, location.templatePublicationId);
+      if (!meta) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
+      return meta as unknown as StoredGame;
+    }
+    return jsonFile<StoredGame>(await safeFile(location.dir, 'game.json'));
   }
   private async installGameIntent(key: string, intent: GameCreationReceipt): Promise<GameCreationReceipt> {
     return await this.games.installIntent(key, intent).catch(error => {
@@ -2739,7 +2755,9 @@ export class GameProjects {
   private async templateRelease(issues?: GameCatalogIssue[]): Promise<PrismGameRelease | undefined> {
     if (!this.prismEnvironment) return;
     try {
-      const release = await getPrismGameRelease(this.prismEnvironment, this.prismRoot);
+      const release = isPrismGameObjectStoreEnabled()
+        ? await getCloudPrismGameRelease(this.prismEnvironment)
+        : await getPrismGameRelease(this.prismEnvironment, this.prismRoot);
       issues?.push(...release.issues);
       return release;
     } catch (error) {
@@ -2838,6 +2856,13 @@ export class GameProjects {
       for (const candidate of source === 'template' ? templateCandidates : [id]) {
         if (source === 'template' && (!isListedGameTemplate(candidate) || release && !release.gameIds.has(candidate))) continue;
         if (release?.cards && this.prismEnvironment) {
+          if (isPrismGameObjectStoreEnabled()) {
+            const active = await activeCloudPrismGameIds(this.prismEnvironment, release);
+            if (active.has(candidate) && release.cards.has(candidate)) {
+              return { dir: '', source, resolvedId: candidate, templatePublicationId: release.publicationId };
+            }
+            continue;
+          }
           const dir = await withPinnedPrismGame(this.prismEnvironment, this.prismRoot, candidate, release.publicationId, async dir => dir);
           if (dir) return { dir, source, resolvedId: candidate, templatePublicationId: release.publicationId };
           continue;
@@ -2864,11 +2889,21 @@ export class GameProjects {
       const release = await this.templateRelease();
       if (release?.cards) {
         const card = release.cards.get(id.toLowerCase());
-        if (!card || !(await activePrismGameIds(release, this.prismRoot)).has(card.id)) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
+        const activeIds = isPrismGameObjectStoreEnabled()
+          ? await activeCloudPrismGameIds(this.prismEnvironment, release)
+          : await activePrismGameIds(release, this.prismRoot);
+        if (!card || !activeIds.has(card.id)) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
         return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
       }
     }
     if (pin !== undefined) {
+      if (this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+        idPart(id);
+        if (!isGamePublicationId(pin)) throw new GameError('Invalid templatePublicationId');
+        const card = await getCloudPrismGameCard(this.prismEnvironment, id, pin, playDetails);
+        if (!card) throw new GameError('Selected template publication is unavailable', 404);
+        return withViewer(card, await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+      }
       const summary = !playDetails && this.prismEnvironment && runtimeEnv.deploymentMode() === 'cloud'
         ? await unpreparedPrismCard(this.prismEnvironment, this.prismRoot, id, pin) : undefined;
       const card = summary ?? await this.withPublication(id, pin, dir => readGalleryCard(dir, id, 'template', pin));
@@ -2877,10 +2912,17 @@ export class GameProjects {
     return this.cardWithViewer(await this.locateCard(id));
   }
   private async cardWithViewer(location: GameLocation): Promise<GameCard> {
-    const card = location.source === 'mine'
-      ? await galleryCard(await this.storedGame(location.resolvedId), location.dir, location.resolvedId, 'mine', undefined,
-        stored => this.verifiedShelfProjectId(location.resolvedId, stored))
-      : await readGalleryCard(location.dir, location.resolvedId, location.source, location.templatePublicationId);
+    let card: GameCard;
+    if (location.source === 'mine') {
+      card = await galleryCard(await this.storedGame(location.resolvedId), location.dir, location.resolvedId, 'mine', undefined,
+        stored => this.verifiedShelfProjectId(location.resolvedId, stored));
+    } else if (location.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+      const cloudCard = await getCloudPrismGameCard(this.prismEnvironment, location.resolvedId, location.templatePublicationId, false);
+      if (!cloudCard) throw new GameError('Game not found', 404, 'GAME_NOT_FOUND', false);
+      card = cloudCard;
+    } else {
+      card = await readGalleryCard(location.dir, location.resolvedId, location.source, location.templatePublicationId);
+    }
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     const trailer = await this.readTrailer(location.resolvedId);
     const shareStats = location.source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', location.resolvedId) : undefined;
@@ -2904,14 +2946,19 @@ export class GameProjects {
     await this.ensureStorage();
     const issues: GameCatalogIssue[] = [];
     const [release, entries, state] = await Promise.all([
-      getPrismGameRelease(this.prismEnvironment, this.prismRoot).catch(error => {
+      (isPrismGameObjectStoreEnabled()
+        ? getCloudPrismGameRelease(this.prismEnvironment)
+        : getPrismGameRelease(this.prismEnvironment, this.prismRoot)
+      ).catch(error => {
         issues.push({ id: 'templates', message: (error as Error).message });
         return undefined;
       }),
       this.games.ids(),
       jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}),
     ]);
-    const active = release?.cards && await activePrismGameIds(release, this.prismRoot);
+    const active = release?.cards && (isPrismGameObjectStoreEnabled()
+      ? await activeCloudPrismGameIds(this.prismEnvironment, release)
+      : await activePrismGameIds(release, this.prismRoot));
     const official = release ? (await publishedGameIndex(release)).filter(card => !active || active.has(card.id)) : [];
     const mine: GameCard[] = [];
     for (const id of entries) {
@@ -2946,7 +2993,9 @@ export class GameProjects {
       issues.push({ id: 'templates', message: (error as Error).message });
     }
     if (release?.cards) {
-      const active = await activePrismGameIds(release, this.prismRoot);
+      const active = isPrismGameObjectStoreEnabled() && this.prismEnvironment
+        ? await activeCloudPrismGameIds(this.prismEnvironment, release)
+        : await activePrismGameIds(release, this.prismRoot);
       const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
       for (const card of release.cards.values()) if (active.has(card.id)) games.push(withViewer(card, state));
       templates = undefined;
@@ -3786,6 +3835,18 @@ export class GameProjects {
     return source;
   }
   async readRemixSource(id: string, templatePublicationId: string): Promise<{ files: Map<string, Buffer>; game: GameCard }> {
+    if (this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+      idPart(id);
+      if (!isGamePublicationId(templatePublicationId)) throw new GameError('Invalid templatePublicationId');
+      const source = await readCloudPrismRemixSource(this.prismEnvironment, id, templatePublicationId);
+      if (!source) throw new GameError('Selected template publication is unavailable', 404);
+      if (!isReadyBuiltInTemplate(source.game)) throw new GameError('Template is unavailable for remix', 404);
+      assertSinglePlayerAuthoring(source.game.multiplayer);
+      const meta = source.files.get('game.json');
+      if (!meta || JSON.parse(meta.toString()).id !== id) throw new GameError('Template identity mismatch', 409);
+      if (!source.files.has('index.html')) throw new GameError('Template entry is unavailable', 404);
+      return source;
+    }
     return this.withPublication(id, templatePublicationId, async dir => {
       const game = await readGalleryCard(dir, id, 'template', templatePublicationId);
       if (!isReadyBuiltInTemplate(game)) throw new GameError('Template is unavailable for remix', 404);
@@ -4375,19 +4436,33 @@ export class GameProjects {
     }
     const bundleReady = bundleError === undefined;
     const shelfSnapshot = game.shelfProjectId ? await this.listShelfFiles(game.shelfProjectId) : null;
-    const allFiles = shelfSnapshot ? shelfSnapshot.files : await inventory(dir);
+    const isCloudPrismTemplate = Boolean(
+      !shelfSnapshot &&
+      location.source === 'template' &&
+      location.templatePublicationId &&
+      this.prismEnvironment &&
+      isPrismGameObjectStoreEnabled(),
+    );
+    const allFiles = shelfSnapshot
+      ? shelfSnapshot.files
+      : isCloudPrismTemplate
+        ? (await listCloudPrismGameFiles(this.prismEnvironment!, location.resolvedId, location.templatePublicationId) ?? [])
+        : await inventory(dir);
     const hasIndexHtml = allFiles.some(file => file.path.toLowerCase() === 'index.html');
     const indexHtmlHead = bundleReady && hasIndexHtml
       ? (shelfSnapshot
         ? await this.readShelfFile(game.shelfProjectId!, 'index.html', shelfSnapshot.revision)
           .then(buf => buf.toString('utf8').slice(0, 16384), () => null)
-        : await readFile(path.join(dir, 'index.html'), 'utf8').then(s => s.slice(0, 16384), () => null))
+        : isCloudPrismTemplate
+          ? await readCloudPrismGameFile(this.prismEnvironment!, location.resolvedId, location.templatePublicationId, 'index.html')
+            .then(file => file ? file.data.toString('utf8').slice(0, 16384) : null, () => null)
+          : await readFile(path.join(dir, 'index.html'), 'utf8').then(s => s.slice(0, 16384), () => null))
       : null;
     const editableKind: GameEditableKind = bundleReady
       ? detectGameEditableKind(allFiles, { indexHtml: indexHtmlHead })
       : (game.editableKind ?? 'source');
     const hasLogicFile = allFiles.some(file => file.path === 'logic.js');
-    const hasLogicModule = hasLogicFile && (Boolean(game.shelfProjectId) || (await this.inspectLogicModule(location.resolvedId, dir, game)).hasLogicModule);
+    const hasLogicModule = hasLogicFile && (Boolean(game.shelfProjectId) || isCloudPrismTemplate || (await this.inspectLogicModule(location.resolvedId, dir, game)).hasLogicModule);
     const shouldFold = options.foldFiles !== false;
     const folded = shouldFold
       ? foldGameFileInventory(allFiles)
@@ -4395,13 +4470,24 @@ export class GameProjects {
     let assetManifest: GameAssetManifest | undefined;
     if (options.includeAssetManifest === true) {
       assetManifest = bundleReady
-        ? await this.collectGameAssetManifest({
-          game,
-          dir,
-          allFiles,
-          editableKind,
-          shelfSnapshot,
-        })
+        ? (isCloudPrismTemplate
+          ? await collectGameAssetManifestFromDir({
+            dir: '',
+            allFiles,
+            editableKind,
+            remixState: game.remixState,
+            readTextFile: async relativePath =>
+              readCloudPrismGameFile(this.prismEnvironment!, location.resolvedId, location.templatePublicationId, relativePath)
+                .then(file => file ? file.data.toString('utf8') : null, () => null),
+            resolveWorkspaceAssetMeta: this.workspaceAssetMetaResolver(),
+          })
+          : await this.collectGameAssetManifest({
+            game,
+            dir,
+            allFiles,
+            editableKind,
+            shelfSnapshot,
+          }))
         : {
           assets: [],
           summary: {
@@ -4424,6 +4510,11 @@ export class GameProjects {
   }
   async files(id: string, revision?: string) {
     const location = await this.locateCard(id);
+    if (location.source === 'template' && location.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+      const list = await listCloudPrismGameFiles(this.prismEnvironment, location.resolvedId, location.templatePublicationId);
+      if (!list) throw new GameError('Selected template publication is unavailable', 404);
+      return list;
+    }
     const dir = location.source === 'template' && !location.templatePublicationId ? await this.hosted.directory(location.resolvedId, location.dir) : location.dir;
     const projectId = location.source === 'mine' ? await this.getShelfBinding(location.resolvedId) : undefined;
     return projectId ? (await this.listShelfFiles(projectId, revision)).files : inventory(dir);
@@ -4736,12 +4827,27 @@ server.listen(port, '127.0.0.1', () => {
     const offlineWinLauncher = `@echo off\r\ncd /d "%~dp0"\r\nwhere node >nul 2>nul\r\nif %errorlevel%==0 (\r\n  node serve.mjs --open\r\n) else (\r\n  start "" "http://127.0.0.1:8765/"\r\n  py -m http.server 8765 --bind 127.0.0.1\r\n)\r\n`;
     const offlinePlayReadme = `Play this game locally\n======================\nBrowsers block ES modules and 3D assets when opening index.html directly via file://.\n\n- macOS: double-click Start-Mac.command (or run: node serve.mjs --open)\n- Windows: double-click Start-Windows.bat (or run: node serve.mjs --open)\n- Any OS: run "node serve.mjs" and open the printed http://127.0.0.1 URL.\n`;
     const game = await this.get(id);
-    const { dir, source } = await this.locate(id);
+    const located = await this.locate(id);
+    const { dir, source } = located;
     const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
     const maxBytes = options.maxBytes ?? maxGameExportBytes;
     const entries = projectId
       ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle, undefined, options.revision)
-      : await this.localArchiveEntries(id, dir, maxBytes, { bundleMode: options.bundle });
+      : (source === 'template' && located.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled())
+        ? await (async () => {
+            const remixSrc = await readCloudPrismRemixSource(this.prismEnvironment!, located.resolvedId, located.templatePublicationId!);
+            if (!remixSrc) throw new GameError('Selected template publication is unavailable', 404);
+            const list: Array<{ name: string; data: Buffer }> = [];
+            let total = 0;
+            for (const [name, data] of remixSrc.files) {
+              if (name === 'game.json' || isPublishRecord(name) || !exportableGamePath(name)) continue;
+              total += data.byteLength;
+              if (total > maxBytes) throw gameExportTooLarge(maxBytes);
+              list.push({ name, data });
+            }
+            return list;
+          })()
+        : await this.localArchiveEntries(id, dir, maxBytes, { bundleMode: options.bundle });
     const existing = new Set(entries.map(e => e.name.split('/')[0].toLowerCase()));
     for (const [name, content] of [
       ['serve.mjs', offlineServeScript],
@@ -4924,13 +5030,20 @@ server.listen(port, '127.0.0.1', () => {
   async read(id: string, relative: string, revision?: string) {
     if (!textExtensions.test(relative) || relative.toLowerCase() === 'game.json' || relative.toLowerCase().startsWith('trailer/')) throw new GameError('Only game text source may be read');
     cleanGamePath(relative);
-    const { dir, source } = await this.locate(id);
+    const located = await this.locate(id);
+    const { dir, source } = located;
     const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
     if (projectId) {
       if (internalShelfPath(relative)) throw new GameError('Private game metadata', 404);
       const data = await this.readShelfFile(projectId, relative, revision);
       if (data.length > LIMIT) throw new GameError('Text file exceeds 8 MiB');
       return { path: relative, content: data.toString('utf8') };
+    }
+    if (source === 'template' && located.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+      const file = await readCloudPrismGameFile(this.prismEnvironment, located.resolvedId, located.templatePublicationId, relative);
+      if (!file) throw new GameError('Game file not found', 404);
+      if (file.data.length > LIMIT) throw new GameError('Text file exceeds 8 MiB');
+      return { path: relative, content: file.data.toString('utf8') };
     }
     const file = await safeFile(dir, relative);
     if ((await lstat(file)).size > LIMIT) throw new GameError('Text file exceeds 8 MiB');
@@ -7104,12 +7217,22 @@ server.listen(port, '127.0.0.1', () => {
   async staticFile(id: string, relative: string, pin?: string, revision?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
     if (relative.toLowerCase() === 'game.json' || relative.toLowerCase()==='trailer/job.json' || isPublishRecord(relative)) throw new GameError('Private game metadata', 404);
     cleanGamePath(relative);
-    if (pin !== undefined) return this.withPublication(id, pin, async dir => {
-      if (/^trailer(?:\/|$)/i.test(relative)) throw new GameError('Private game metadata', 404);
-      const file = await safeFile(dir, relative);
-      if (!(await lstat(file)).isFile()) throw new GameError('Game file not found', 404);
-      return { data: await readFile(file), mime: mime[path.extname(file).toLowerCase()] ?? 'application/octet-stream' };
-    });
+    if (pin !== undefined) {
+      if (this.prismEnvironment && isPrismGameObjectStoreEnabled()) {
+        idPart(id);
+        if (!isGamePublicationId(pin)) throw new GameError('Invalid templatePublicationId');
+        if (/^trailer(?:\/|$)/i.test(relative)) throw new GameError('Private game metadata', 404);
+        const file = await readCloudPrismGameFile(this.prismEnvironment, id, pin, relative);
+        if (!file) throw new GameError('Game file not found', 404);
+        return { data: file.data, mime: file.mime };
+      }
+      return this.withPublication(id, pin, async dir => {
+        if (/^trailer(?:\/|$)/i.test(relative)) throw new GameError('Private game metadata', 404);
+        const file = await safeFile(dir, relative);
+        if (!(await lstat(file)).isFile()) throw new GameError('Game file not found', 404);
+        return { data: await readFile(file), mime: mime[path.extname(file).toLowerCase()] ?? 'application/octet-stream' };
+      });
+    }
     const card = await this.locateCard(id);
     if (card.templatePublicationId && !relative.startsWith('trailer/')) return this.staticFile(card.resolvedId, relative, card.templatePublicationId);
     if (card.source === 'mine' && !relative.startsWith('trailer/') && !/^assets\/playtests\/[^/]+\.png$/i.test(relative)) {

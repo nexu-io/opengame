@@ -48,11 +48,17 @@ export const IMMUTABLE_PRIVATE_CACHE_CONTROL = 'private, max-age=31536000, immut
 const CATALOG_CAS_KEY_REGEX = /^catalog\/blobs\/[a-f0-9]{64}$/;
 const CATALOG_FILMSTRIP_KEY_REGEX =
   /^catalog\/filmstrips\/v[1-9]\d*\/[a-f0-9]{64}\/[a-f0-9]{64}\/strip\.jpg$/;
+const CATALOG_GAME_BUNDLE_MANIFEST_KEY_REGEX =
+  /^catalog\/game-bundles\/v[1-9]\d*\/[a-f0-9]{64}\/manifest\.json$/;
 const WORKSPACE_IMMUTABLE_CAS_KEY_REGEX =
   /^workspaces\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/(?:blobs\/[a-f0-9]{64}|(?:thumbnails|derived)\/[a-f0-9]{64}\/[^/]+)$/;
 
 export function isCatalogCasKey(key: string): boolean {
-  return CATALOG_CAS_KEY_REGEX.test(key) || CATALOG_FILMSTRIP_KEY_REGEX.test(key);
+  return (
+    CATALOG_CAS_KEY_REGEX.test(key) ||
+    CATALOG_FILMSTRIP_KEY_REGEX.test(key) ||
+    CATALOG_GAME_BUNDLE_MANIFEST_KEY_REGEX.test(key)
+  );
 }
 
 /**
@@ -130,6 +136,17 @@ function revisionAddress(key: string): [string, string] | null {
 export function catalogBlobKey(sha256: string): string {
   assertSha256(sha256);
   return `catalog/blobs/${sha256}`;
+}
+
+export function catalogGameBundleManifestKey(sourceSha256: string, version = 1): string {
+  assertSha256(sourceSha256);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new CloudError('INVALID_PATH', 'Game bundle schema version must be a positive integer', {
+      status: 400,
+      applied: false,
+    });
+  }
+  return `catalog/game-bundles/v${version}/${sourceSha256}/manifest.json`;
 }
 
 export function catalogCompFilmstripKey(

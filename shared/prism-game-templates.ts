@@ -28,17 +28,20 @@ const catalogTimeoutMs = 15_000;
 const archiveTimeoutMs = 60_000;
 const pinRetryMs = 5000;
 const copyLock = (releases: string, publicationId: string) => path.join(releases, `.${publicationId}.copy.lock`);
-const resourceId = 'b298833a-6acd-4353-8244-1b9353648f67';
-type Card = Partial<Pick<GameCard, 'createdAt' | 'updatedAt' | 'plays' | 'likes' | 'dislikes' | 'remix'>> & {
+export const PRISM_GAME_RESOURCE_ID = 'b298833a-6acd-4353-8244-1b9353648f67';
+const resourceId = PRISM_GAME_RESOURCE_ID;
+export type PrismGameRawCard = Partial<Pick<GameCard, 'createdAt' | 'updatedAt' | 'plays' | 'likes' | 'dislikes' | 'remix'>> & {
   id: string; name: string; summary: string; controls: string; isVisible?: boolean;
   source?: string; coverImageUrl?: string; creationPrompt?: string;
   url?: string; playerCount?: number; orientation?: GameCard['orientation']; style?: string;
   genreId?: string; tagIds?: string[]; badges?: string[];
 };
-type Publication = {
+type Card = PrismGameRawCard;
+export type PrismGamePublicationDoc = {
   resourceId: string; environment: string; channel: string; publicationId: string;
   defaultLocale: string; content: Record<string, { pageId: string; games: Card[] }>;
 };
+type Publication = PrismGamePublicationDoc;
 async function download(url: string, limit: number, timeoutMs = archiveTimeoutMs) {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   return boundedMediaBody(response, limit);
@@ -57,8 +60,11 @@ let publicationIndex: PrismPublicationIndex | undefined;
 export function setPrismPublicationIndex(index: PrismPublicationIndex | undefined) {
   publicationIndex = index;
 }
+export function getPrismPublicationIndex(): PrismPublicationIndex | undefined {
+  return publicationIndex;
+}
 
-function versionMainUrl(channel: URL, mainUrl: string) {
+export function versionMainUrl(channel: URL, mainUrl: string) {
   const versionUrl = new URL(mainUrl, channel);
   assert(versionUrl.origin === channel.origin && versionUrl.pathname.startsWith(channel.pathname + 'versions/')
     && /^versions\/[A-Za-z0-9._%+-]+\/main\.json$/.test(versionUrl.pathname.slice(channel.pathname.length))
@@ -66,13 +72,13 @@ function versionMainUrl(channel: URL, mainUrl: string) {
   return versionUrl;
 }
 
-function allowedPublicFileOrigins(environment: string): Set<string> {
+export function allowedPublicFileOrigins(environment: string): Set<string> {
   const origins = new Set<string>([prismPublicOrigin('prod')]);
   if (environment === 'dev') origins.add(prismPublicOrigin('dev'));
   return origins;
 }
 
-function parseFileDigest(rawUrl: string, allowedOrigins: Set<string>): string | undefined {
+export function parseFileDigest(rawUrl: string, allowedOrigins: Set<string>): string | undefined {
   let parsed: URL;
   try { parsed = new URL(rawUrl); } catch { return undefined; }
   if (!allowedOrigins.has(parsed.origin) || parsed.username || parsed.password || parsed.search || parsed.hash) return undefined;
@@ -85,7 +91,7 @@ function publishedIds(ids: unknown[]): string[] {
   return [...new Set(ids.filter((id): id is string => typeof id === 'string' && GAME_TAG_ID_PATTERN.test(id)))];
 }
 
-function publishedTaxonomy(card: Card) {
+export function publishedTaxonomy(card: Card) {
   return {
     ...(typeof card.genreId === 'string' && gameGenreTag(card.genreId) ? { genreId: card.genreId } : {}),
     ...(Array.isArray(card.tagIds) ? { tagIds: publishedIds(card.tagIds) } : {}),
@@ -103,7 +109,7 @@ function legacyFileMatches(text: string, environment: string): Array<{ url: stri
   return matches;
 }
 
-function parsePublication(body: Buffer, environment: string) {
+export function parsePrismGamePublication(body: Buffer, environment: string) {
   const pub: Publication = JSON.parse(body.toString());
   assert(matchesPrismPublication(pub, environment, resourceId) && publicationIdPattern.test(pub.publicationId), 'Invalid game publication');
   const locale = catalogLocale(Object.keys(pub.content), 'en', pub.defaultLocale);
@@ -113,8 +119,9 @@ function parsePublication(body: Buffer, environment: string) {
   }
   return { pub, locale };
 }
+const parsePublication = parsePrismGamePublication;
 
-async function materializeCover(files: Map<string, Buffer>, reference: unknown, publishedUrl: string | undefined, environment: string, internalOrigin?: string) {
+export async function materializePrismGameCover(files: Map<string, Buffer>, reference: unknown, publishedUrl: string | undefined, environment: string, internalOrigin?: string) {
   if (!reference && !publishedUrl) return reference;
   assert(typeof reference === 'string', 'Invalid game cover');
   const embedded = files.get(reference);
@@ -145,7 +152,7 @@ async function materializeCover(files: Map<string, Buffer>, reference: unknown, 
   return name;
 }
 
-function publishedSource(translations: Map<string, Card>, environment: string) {
+export function publishedPrismGameSource(translations: Map<string, Card>, environment: string) {
   const hashes = new Set<string>();
   const legacyUrls = new Map<string, string>();
   const i18n: Record<string, { title: string; description: string; controls: string }> = Object.create(null);
@@ -178,6 +185,9 @@ function publishedSource(translations: Map<string, Card>, environment: string) {
   const [hash] = pins.keys();
   return { hash, archiveUrl: origin ? origin + '/files/' + hash : legacyUrls.get(hash)!, i18n };
 }
+
+const publishedSource = publishedPrismGameSource;
+const materializeCover = materializePrismGameCover;
 
 async function materialize(card: Card, translations: Map<string, Card>, archiveCache: string, stage: string, environment: string) {
   const { hash, archiveUrl, i18n } = publishedSource(translations, environment);
@@ -563,7 +573,14 @@ async function localCardDefaults(id: string): Promise<GameCard | undefined> {
   }
 }
 
-async function publishedGalleryCard(id: string, card: Card, rows: Map<string, Card>, environment: string, publicationId: string): Promise<GameCard> {
+export async function publishedGalleryCard(
+  id: string,
+  card: Card,
+  rows: Map<string, Card>,
+  environment: string,
+  publicationId: string,
+  options?: { directPublicCoverUrl?: boolean },
+): Promise<GameCard> {
   const { hash, i18n } = publishedSource(rows, environment);
   const internal = optionalPrismInternalOrigin();
   // Older external records link to the playable HTML rather than an editable archive.
@@ -573,20 +590,22 @@ async function publishedGalleryCard(id: string, card: Card, rows: Map<string, Ca
     throw new Error(missingPublishedArchive);
   }
   const cover = card.coverImageUrl;
-  const origins = allowedPublicFileOrigins(environment);
+  const publicOrigins = allowedPublicFileOrigins(environment);
+  const origins = new Set(publicOrigins);
   if (internal) origins.add(internal);
   if (cover) assert(parseFileDigest(cover, origins), 'Invalid game cover');
   if (i18n['pt-br']) i18n['pt-BR'] ??= i18n['pt-br'];
   // Repository-authored card defaults fill legacy CMS fields only. Publication fields take precedence.
   const fallback = await localCardDefaults(id);
   const base = '/motion-api/games/' + id + '/play/.publication/' + publicationId + '/';
+  const directPublicCover = Boolean(options?.directPublicCoverUrl && cover && parseFileDigest(cover, publicOrigins));
   return {
     id, title: card.name, description: card.summary, controls: card.controls, i18n,
     genre: gameGenres.find(genre => genre === card.genreId) ?? fallback?.genre ?? 'casual',
     style: gameStyles.find(style => style === card.style?.toLowerCase()) ?? styleAliases[card.style ?? ''] ?? fallback?.style ?? null,
     setting: fallback?.setting ?? null, tags: fallback?.tags, playableAd: fallback?.playableAd, remix: card.remix ?? fallback?.remix,
     maxPlayers: card.playerCount ?? 1, multiplayer: (card.playerCount ?? 1) > 1, orientation: card.orientation,
-    cover: cover ? '/motion-api/games/' + id + '/catalog-cover/' + publicationId + '.webp' : null,
+    cover: cover ? (directPublicCover ? cover : '/motion-api/games/' + id + '/catalog-cover/' + publicationId + '.webp') : null,
     playUrl: base + 'index.html', status: 'published', source: 'template', templatePublicationId: publicationId,
     createdAt: card.createdAt ?? fallback?.createdAt ?? '', updatedAt: card.updatedAt ?? fallback?.updatedAt ?? '',
     plays: card.plays ?? fallback?.plays ?? 0, likes: card.likes ?? fallback?.likes ?? 0, dislikes: card.dislikes ?? fallback?.dislikes ?? 0, favorite: false, reaction: 0, remixOf: null,

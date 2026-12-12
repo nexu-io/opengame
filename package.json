@@ -68,6 +68,7 @@
     "worker:render": "WORKER_ROLE=render node --experimental-strip-types src/entrypoints/worker.ts",
     "typecheck:cloud": "tsc -p tsconfig.cloud.json",
     "catalog:sync": "node --experimental-strip-types scripts/sync-catalog-cas.ts",
+    "games:sync-s3": "node --experimental-strip-types scripts/sync-prism-game-templates-s3.ts",
     "templates:filmstrips": "node --experimental-strip-types scripts/generate-template-filmstrips.ts",
     "test:preview-collaboration": "node studio/tests/e2e/preview-receipt-ownership.mjs && node studio/tests/e2e/preview-peer-recovery.mjs && node studio/tests/e2e/ordered-canvas-drags.mjs --lose-first-response",
     "db:generate": "drizzle-kit generate",

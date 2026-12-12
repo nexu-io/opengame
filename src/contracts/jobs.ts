@@ -233,6 +233,11 @@ export const libraryCopyPayloadSchema = z.object({
   name: z.string().min(1).max(LIBRARY_COPY_NAME_MAX),
 });
 
+export const syncPrismGameBundlesPayloadSchema = z.object({
+  environment: z.enum(['dev', 'prod']),
+  publicationId: uuidSchema,
+});
+
 export const mediaIngestJobSchemas = {
   upload_commit: uploadCommitPayloadSchema,
   url_fetch: urlFetchPayloadSchema,
@@ -249,6 +254,7 @@ export const mediaIngestJobSchemas = {
   library_move: libraryMovePayloadSchema,
   export_archive: exportArchivePayloadSchema,
   library_copy: libraryCopyPayloadSchema,
+  sync_prism_game_bundles: syncPrismGameBundlesPayloadSchema,
 } as const;
 
 export type MediaIngestJobName = keyof typeof mediaIngestJobSchemas;
