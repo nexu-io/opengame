@@ -763,7 +763,9 @@
             "explainers",
             "product_ads",
             "brand_covers",
-            "motion_techniques"
+            "motion_techniques",
+            "agent",
+            "agent_described"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",

@@ -133,6 +133,15 @@ export function paramValue(param: GameParam, selection: GameSkinSelection | null
 }
 
 export const AI_THEME_PREFIX = 'ai-';
+
+/** An AI drawing asked from a template trial and handed to the copy's Agent. */
+export type RemixDrawKind = 'theme' | 'hero';
+
+/** The look a copy starts from when it is made for an AI drawing: a new theme starts from the template's own look
+ * (the player's pick and hero would be redrawn anyway); a new hero keeps everything else the player chose. */
+export function agentDrawSelection(template: GameSkinTemplate, selection: GameSkinSelection, draw?: RemixDrawKind | null): GameSkinSelection {
+  return draw === 'theme' ? { skinId: defaultSelection(template).skinId, params: selection.params } : selection;
+}
 export const isAiThemeId = (skinId: string | undefined): skinId is string => Boolean(skinId?.startsWith(AI_THEME_PREFIX));
 
 /**
@@ -236,6 +245,8 @@ type RemixState = {
   pendingMakeMine: string | null;
   /** The request for the new copy's Agent that waits with that click (AI drawing asked from the trial). */
   pendingFirstPrompt?: string | null;
+  /** Which drawing that request is, so a theme starts from the template's own look after sign-in too. */
+  pendingDrawKind?: RemixDrawKind | null;
   /** Heroes the player uploaded or had drawn, per template, so they stay among the options. */
   heroLibrary: Record<string, Array<{ id: string; src: string; kind: 'upload' | 'ai' }>>;
   /** Themes the player had drawn, kept in local storage so a copy made with one still has it after a reload. */
@@ -274,7 +285,43 @@ const initialState = (): RemixState => {
   const aiThemes = typeof window === 'undefined' ? {} : read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {});
   return { ...session, copies, aiThemes, panelOpenRequest: null };
 };
-let state: RemixState = initialState();
+const GUEST_SCOPE = 'cloud:guest';
+type GuestIntent = { templateId: string; firstPrompt: string | null; drawKind: RemixDrawKind | null; selection?: GameSkinSelection };
+/**
+ * Takes the "make it mine" request a guest left waiting for sign-in, once. It is read from the guest's own session
+ * storage too, because cloud sign-in returns with a full page load that may already know the account.
+ */
+function takeGuestIntent(fromMemory: RemixState | null): GuestIntent | null {
+  let stored: Partial<RemixState> | null = null;
+  const guestKey = SESSION_KEY + ':' + GUEST_SCOPE;
+  try {
+    const raw = typeof window === 'undefined' ? null : window.sessionStorage.getItem(guestKey);
+    stored = raw ? JSON.parse(raw) as Partial<RemixState> : null;
+    if (stored?.pendingMakeMine) window.sessionStorage.setItem(guestKey, JSON.stringify({ ...stored, pendingMakeMine: null, pendingFirstPrompt: null, pendingDrawKind: null }));
+  } catch { /* storage unavailable: only what this page remembers can carry */ }
+  const source = fromMemory?.pendingMakeMine ? fromMemory : stored;
+  const templateId = source?.pendingMakeMine;
+  if (!templateId) return null;
+  return { templateId, firstPrompt: source.pendingFirstPrompt ?? null, drawKind: source.pendingDrawKind ?? null, selection: source.selections?.[templateId] };
+}
+function withGuestIntent(next: RemixState, intent: GuestIntent | null): RemixState {
+  // A guest's request is always the newest one: it is taken from the guest only once.
+  if (!intent) return next;
+  // An untouched trial uses its defaults without storing a selection; its request still survives sign-in.
+  return { ...next, pendingMakeMine: intent.templateId, pendingFirstPrompt: intent.firstPrompt, pendingDrawKind: intent.drawKind,
+    selections: { ...next.selections, ...(intent.selection ? { [intent.templateId]: intent.selection } : {}) } };
+}
+const signedInCloudScope = (scope: string) => scope.startsWith('cloud:') && scope !== GUEST_SCOPE;
+let state: RemixState = (() => {
+  const loaded = initialState();
+  if (typeof window === 'undefined' || !signedInCloudScope(activeScope)) return loaded;
+  const next = withGuestIntent(loaded, takeGuestIntent(null));
+  if (next !== loaded) {
+    const { copies: _copies, aiThemes: _aiThemes, panelOpenRequest: _panelOpenRequest, ...session } = next;
+    write('sessionStorage', SESSION_KEY, session);
+  }
+  return next;
+})();
 /**
  * The themes this page knows plus any another tab stored since, so writing never drops another tab's theme
  * (the themes are stored as one entry).
@@ -335,15 +382,10 @@ let keepThemeInMemory: string | null = null;
 function refreshScope() {
   const scope = remixScope();
   if (scope === activeScope) return state;
-  const guestIntent = activeScope === 'cloud:guest' && scope.startsWith('cloud:') ? state.pendingMakeMine : null;
-  const selection = guestIntent ? state.selections[guestIntent] : undefined;
-  const firstPrompt = guestIntent ? state.pendingFirstPrompt : null;
+  const intent = signedInCloudScope(scope) ? takeGuestIntent(activeScope === GUEST_SCOPE ? state : null) : null;
   activeScope = scope;
   keepThemeInMemory = null;
-  state = initialState();
-  if (guestIntent && selection) {
-    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null, selections: { ...state.selections, [guestIntent]: selection } };
-  }
+  state = withGuestIntent(initialState(), intent);
   return state;
 }
 if (typeof window !== 'undefined') window.addEventListener('motion:account-changed', () => { refreshScope(); emit(); });
@@ -358,10 +400,11 @@ export function requestRemixPanelOpen(gameId: string, publicationId?: string) {
   state = { ...refreshScope(), panelOpenRequest: { gameId, publicationId } };
   emit();
 }
-export function setPendingMakeMine(templateId: string | null, firstPrompt?: string) {
+export function setPendingMakeMine(templateId: string | null, firstPrompt?: string, drawKind?: RemixDrawKind) {
   const pendingFirstPrompt = templateId ? firstPrompt ?? null : null;
-  if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt) {
-    setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt });
+  const pendingDrawKind = templateId && pendingFirstPrompt ? drawKind ?? null : null;
+  if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt || (state.pendingDrawKind ?? null) !== pendingDrawKind) {
+    setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt, pendingDrawKind });
   }
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {
