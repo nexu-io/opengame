@@ -299,7 +299,7 @@ test('mounted game HTTP adapters block multiplayer authoring while preserving lo
     const req=Readable.from(body===undefined?[]:[Buffer.from(JSON.stringify(body))]) as any;
     Object.assign(req,{method,url,headers:{host:'localhost',origin:'http://localhost','content-type':'application/json'}});
     let status=0,data:Buffer=Buffer.alloc(0);const headers:Record<string,unknown>={};
-    const res={setHeader(key:string,value:unknown){headers[key.toLowerCase()]=value;},writeHead(code:number,values:Record<string,unknown>){status=code;for(const [key,value] of Object.entries(values??{}))headers[key.toLowerCase()]=value;},end(value?:any){data=Buffer.from(value??'');}} as any;
+    const res=Object.assign(new EventEmitter(),{setHeader(key:string,value:unknown){headers[key.toLowerCase()]=value;},writeHead(code:number,values:Record<string,unknown>){status=code;for(const [key,value] of Object.entries(values??{}))headers[key.toLowerCase()]=value;},end(value?:any){data=Buffer.from(value??'');res.emit('finish');}}) as any;
     await handler(req,res,store,{} as any);return {status,data,headers};
   }
   for (const prefix of ['/api/games','/motion-api/games']) {
