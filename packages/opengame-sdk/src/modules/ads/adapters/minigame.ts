@@ -401,8 +401,11 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
 
       const onShown = (): void => {
         if (settled || ctx.signal.aborted) {
-          // Native ad opened after Core already timed out: wait for its stale close before reusing.
-          entry.phase = 'awaiting_stale_close';
+          // Native ad opened after Core already timed out: wait for its stale close before reusing,
+          // without clobbering a newer flight that already owns this pooled entry.
+          if (entry.phase === 'idle' && entry.activeResolver === null) {
+            entry.phase = 'awaiting_stale_close';
+          }
           return;
         }
         entry.phase = 'showing';
@@ -423,20 +426,11 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
             .then(() => entry.instance.load!())
             .then(() => {
               if (settled || ctx.signal.aborted) return;
-              return entry.instance.show();
+              return Promise.resolve(entry.instance.show()).then(onShown);
             })
-            .then(
-              () => {
-                if (settled || ctx.signal.aborted) {
-                  if (entry.phase !== 'idle') entry.phase = 'awaiting_stale_close';
-                  return;
-                }
-                onShown();
-              },
-              (retryErr: unknown) => {
-                if (!settled) handleFailure(retryErr);
-              },
-            );
+            .catch((retryErr: unknown) => {
+              if (!settled) handleFailure(retryErr);
+            });
         });
     });
   };

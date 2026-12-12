@@ -413,3 +413,110 @@ test('MiniGameAdapter auto platform prefers Douyin `tt` over WeChat `wx` when bo
   assert.equal(ttAd.showCalls, 1);
   assert.equal(wxAd.showCalls, 0);
 });
+
+test('MiniGameAdapter marks awaiting_stale_close when retried show() resolves after timeout', async () => {
+  let showCalls = 0;
+  let resolveRetryShow: (() => void) | null = null;
+  let closeCb: ((res?: MiniGameCloseEvent) => void) | null = null;
+  const hostApi: MiniGameHostApi = {
+    createRewardedVideoAd: () => ({
+      load: () => Promise.resolve(),
+      show: () => {
+        showCalls += 1;
+        if (showCalls === 1) return Promise.reject({ errCode: 1002 });
+        if (showCalls === 2) return new Promise<void>((r) => { resolveRetryShow = r; });
+        return Promise.resolve();
+      },
+      onClose: (cb) => { closeCb = cb; },
+      onError: () => {},
+    }),
+  };
+  const bridge = createGameBridge().use(
+    createAdsModule({
+      adapter: createMiniGameAdAdapter({ platform: 'wechat', hostApi, defaultRewardedUnitId: 'u-retry-stale' }),
+      loadTimeoutMs: 25,
+      maxShowTimeoutMs: 200,
+    }),
+  );
+
+  const f1 = await bridge.ads.showRewarded('revive');
+  assert.equal(f1.code, 'AD_TIMEOUT');
+
+  resolveRetryShow!();
+  await new Promise((r) => setTimeout(r, 15));
+
+  const blocked = await bridge.ads.showRewarded('revive');
+  assert.deepEqual(blocked, { ok: false, rewarded: false, status: 'busy', provider: 'wechat', code: 'AWAITING_CLOSE' });
+
+  closeCb!({ isEnded: true });
+
+  const f3 = bridge.ads.showRewarded('revive');
+  await new Promise((r) => setTimeout(r, 10));
+  closeCb!({ isEnded: true });
+  assert.deepEqual(await f3, { ok: true, rewarded: true, status: 'rewarded', provider: 'wechat' });
+  bridge.dispose();
+});
+
+test('MiniGameAdapter ignores stale load() and show() completions once a newer flight owns the entry', async () => {
+  // Case 1: stale retry load() resolves while Flight 2 is showing.
+  {
+    let showCalls = 0;
+    let resolveSlowLoad: (() => void) | null = null;
+    let closeCb: ((res?: MiniGameCloseEvent) => void) | null = null;
+    const hostApi: MiniGameHostApi = {
+      createRewardedVideoAd: () => ({
+        load: () => new Promise<void>((r) => { resolveSlowLoad = r; }),
+        show: () => (++showCalls === 1 ? Promise.reject({ errCode: 1002 }) : Promise.resolve()),
+        onClose: (cb) => { closeCb = cb; },
+        onError: () => {},
+      }),
+    };
+    const bridge = createGameBridge().use(
+      createAdsModule({
+        adapter: createMiniGameAdAdapter({ platform: 'wechat', hostApi, defaultRewardedUnitId: 'u-stale-load' }),
+        loadTimeoutMs: 25,
+        maxShowTimeoutMs: 100,
+      }),
+    );
+
+    assert.equal((await bridge.ads.showRewarded('revive')).code, 'AD_TIMEOUT');
+    const f2 = bridge.ads.showRewarded('revive');
+    await new Promise((r) => setTimeout(r, 10));
+    resolveSlowLoad!();
+    await new Promise((r) => setTimeout(r, 10));
+    closeCb!({ isEnded: true });
+    assert.deepEqual(await f2, { ok: true, rewarded: true, status: 'rewarded', provider: 'wechat' });
+    bridge.dispose();
+  }
+
+  // Case 2: stale initial show() resolves while Flight 2 is showing.
+  {
+    let showCalls = 0;
+    let resolveFirstShow: (() => void) | null = null;
+    let closeCb: ((res?: MiniGameCloseEvent) => void) | null = null;
+    const hostApi: MiniGameHostApi = {
+      createRewardedVideoAd: () => ({
+        load: () => Promise.resolve(),
+        show: () => (++showCalls === 1 ? new Promise<void>((r) => { resolveFirstShow = r; }) : Promise.resolve()),
+        onClose: (cb) => { closeCb = cb; },
+        onError: () => {},
+      }),
+    };
+    const bridge = createGameBridge().use(
+      createAdsModule({
+        adapter: createMiniGameAdAdapter({ platform: 'wechat', hostApi, defaultRewardedUnitId: 'u-stale-show' }),
+        loadTimeoutMs: 25,
+        maxShowTimeoutMs: 100,
+      }),
+    );
+
+    assert.equal((await bridge.ads.showRewarded('revive')).code, 'AD_TIMEOUT');
+    const f2 = bridge.ads.showRewarded('revive');
+    await new Promise((r) => setTimeout(r, 10));
+    resolveFirstShow!();
+    await new Promise((r) => setTimeout(r, 10));
+    closeCb!({ isEnded: true });
+    assert.deepEqual(await f2, { ok: true, rewarded: true, status: 'rewarded', provider: 'wechat' });
+    bridge.dispose();
+  }
+});
