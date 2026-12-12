@@ -35,6 +35,7 @@ import {
   compressAnnotationPngDataUrl,
   estimateDataUrlDecodedBytes,
 } from './annotationImageCompression';
+import type { SuperAgentStreamExhausted } from './superAgentObservability';
 
 const MAX_CACHED_CHATS = 24;
 const CHAT_CACHE_TTL_MS = 30_000;
@@ -564,10 +565,16 @@ const EVENT_SOURCE_CLOSED = 2;
 const STREAM_REOPEN_BASE_MS = 1_000;
 const STREAM_REOPEN_MAX_MS = 30_000;
 
+/**
+ * Follows a conversation's event stream. `onExhausted` is told once per outage when reopening a closed stream has
+ * backed off to its slowest delay (`retry_budget`), or when the client stops reopening because the conversation is
+ * gone or no longer readable (`access_lost`). It only reports; retrying continues as before (OPEND-6849).
+ */
 export function subscribeSuperAgentChat(
   id: string,
   onChat: (chat: SuperAgentChat) => void,
   onError?: () => void,
+  onExhausted?: (info: SuperAgentStreamExhausted) => void,
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
   const owner = synchronizeCacheOwner();
@@ -578,6 +585,18 @@ export function subscribeSuperAgentChat(
   let closed = false;
   let reopenTimer: ReturnType<typeof setTimeout> | null = null;
   let reopenAttempt = 0;
+  /** Connection attempts that failed since the last delivered event. */
+  let failedAttempts = 0;
+  let exhaustedReported = false;
+  const reportExhausted = (info: SuperAgentStreamExhausted) => {
+    if (exhaustedReported) return;
+    exhaustedReported = true;
+    try {
+      onExhausted?.(info);
+    } catch {
+      /* reporting must not stop the stream */
+    }
+  };
   let unsubscribeOwner = () => {};
   const close = () => {
     if (closed) return;
@@ -605,6 +624,8 @@ export function subscribeSuperAgentChat(
     source.addEventListener('chat', event => {
       if (!isCurrent()) return;
       reopenAttempt = 0;
+      failedAttempts = 0;
+      exhaustedReported = false;
       try {
         show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
         currentEventId = (event as MessageEvent).lastEventId;
@@ -633,6 +654,7 @@ export function subscribeSuperAgentChat(
     });
     source.onerror = () => {
       if (!isCurrent()) return;
+      failedAttempts += 1;
       onError?.();
       // The browser retries a dropped stream by itself, but a stream answered with an error status (a 503
       // during a rolling deploy) stays closed for good.
@@ -643,6 +665,7 @@ export function subscribeSuperAgentChat(
     if (closed || reopenTimer !== null) return;
     const delay = Math.min(STREAM_REOPEN_MAX_MS, STREAM_REOPEN_BASE_MS * 2 ** reopenAttempt);
     reopenAttempt += 1;
+    if (delay >= STREAM_REOPEN_MAX_MS) reportExhausted({ attempts: failedAttempts, reason: 'retry_budget' });
     reopenTimer = setTimeout(() => {
       reopenTimer = null;
       if (!isCurrent()) return;
@@ -655,8 +678,12 @@ export function subscribeSuperAgentChat(
         (error: unknown) => {
           if (!isCurrent()) return;
           const status = (error as { status?: unknown } | null)?.status;
-          if (status === 401 || status === 403 || status === 404) return;
+          if (status === 401 || status === 403 || status === 404) {
+            reportExhausted({ attempts: failedAttempts, httpStatus: status, reason: 'access_lost' });
+            return;
+          }
           if ((error as { name?: unknown } | null)?.name === 'AbortError') return;
+          failedAttempts += 1;
           reopenAfterClose();
         },
       );

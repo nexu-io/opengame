@@ -130,6 +130,7 @@ import {
   uploadSuperAgentAnnotationImage,
   tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
+import { describeSuperAgentError, isSuperAgentAbort, reportSuperAgentFailure } from './superAgentObservability';
 import {
   MotionProjectArtifactView,
   type MotionProjectArtifactHandle,
@@ -476,6 +477,7 @@ function ProjectPreviewCodeView({
   posterUrl,
   awaitingSource = false,
   onRetry,
+  onStartupFailed,
   overlay,
 }: {
   frameKey: string;
@@ -505,6 +507,8 @@ function ProjectPreviewCodeView({
   posterUrl?: string | null;
   awaitingSource?: boolean;
   onRetry?: () => void;
+  /** Told once per frame when the game reports a failed startup or does not start in time. */
+  onStartupFailed?: (reason: 'reported' | 'timeout') => void;
   overlay?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -525,6 +529,7 @@ function ProjectPreviewCodeView({
   const sourceReady = useDeferredIframeSource(effectiveIframeRef, iframeKey, hasFrameSource);
   const [startup, setStartup] = useState<{ frame: string; state: 'loading' | 'ready' | 'failed' } | null>(null);
   const startupState = startup?.frame === frameIdentity ? startup.state : undefined;
+  const startupFailureReasonRef = useRef<'reported' | 'timeout'>('reported');
   useEffect(() => {
     if (
       !hasFrameSource
@@ -554,6 +559,7 @@ function ProjectPreviewCodeView({
         return;
       }
       const state = event.data.state;
+      if (state === 'failed') startupFailureReasonRef.current = 'reported';
       if (state === 'loading' || state === 'ready' || state === 'failed') setStartup({ frame: frameIdentity, state });
     };
     window.addEventListener('message', onStartup);
@@ -561,8 +567,19 @@ function ProjectPreviewCodeView({
   }, [hasFrameSource, frameIdentity, effectiveIframeRef, previewUrl]);
   useEffect(() => {
     if (startupState !== 'loading') return;
-    const timer = window.setTimeout(() => setStartup({ frame: frameIdentity, state: 'failed' }), 120_000);
+    const timer = window.setTimeout(() => {
+      startupFailureReasonRef.current = 'timeout';
+      setStartup({ frame: frameIdentity, state: 'failed' });
+    }, 120_000);
     return () => window.clearTimeout(timer);
+  }, [frameIdentity, startupState]);
+  const onStartupFailedRef = useRef(onStartupFailed);
+  onStartupFailedRef.current = onStartupFailed;
+  const reportedStartupFailureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (startupState !== 'failed' || reportedStartupFailureRef.current === frameIdentity) return;
+    reportedStartupFailureRef.current = frameIdentity;
+    onStartupFailedRef.current?.(startupFailureReasonRef.current);
   }, [frameIdentity, startupState]);
   const frameLoaded = hasFrameSource && sourceReady && loadedFrameIdentity === frameIdentity && startupState !== 'loading' && startupState !== 'failed';
   const frameRevealTimedOut = hasFrameSource && revealedFrameIdentity === frameIdentity;
@@ -1668,6 +1685,22 @@ function GameProjectArtifactView({
   const cloudGuest = useIsKnownCloudGuest();
   const privatePreviewBlocked = cloudPreview && !isTrial && cloudGuest;
   const [previewGrantRetry, setPreviewGrantRetry] = useState(0);
+  // Preview load failures go to Sentry once per preview URL, with IDs only (OPEND-6849).
+  const previewFailureContextRef = useRef({ chatId, artifactId: artifact.id, projectId, isTrial });
+  previewFailureContextRef.current = { chatId, artifactId: artifact.id, projectId, isTrial };
+  const reportedPreviewFailureRef = useRef<string | null>(null);
+  const reportPreviewFailure = useCallback((key: string, details: { stage: string; errorCode: string; httpStatus?: number; errorName?: string }) => {
+    if (reportedPreviewFailureRef.current === key) return;
+    reportedPreviewFailureRef.current = key;
+    const context = previewFailureContextRef.current;
+    reportSuperAgentFailure('preview_load_failed', {
+      conversationId: context.chatId,
+      projectId: context.projectId || null,
+      artifactId: context.artifactId,
+      ...details,
+      stage: `${context.isTrial ? 'trial' : 'project'}_${details.stage}`,
+    });
+  }, []);
   const [storedIsolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; epoch: number; error?: string }>();
   const isolatedPreview = storedIsolatedPreview?.epoch === privatePreviewEpoch ? storedIsolatedPreview : undefined;
   const resolveIsolatedPreview = Boolean(
@@ -1708,6 +1741,9 @@ function GameProjectArtifactView({
         // was retired by account hydration or sign-in.
         setPreviewGrantRetry(value => value + 1);
         return;
+      }
+      if (!isSuperAgentAbort(error)) {
+        reportPreviewFailure(`url\0${defaultPreviewUrl}`, { stage: 'preview_url', ...describeSuperAgentError(error) });
       }
       setIsolatedPreview({ original: defaultPreviewUrl, url: '', epoch: privatePreviewEpoch, error: error.message });
     });
@@ -2066,6 +2102,10 @@ function GameProjectArtifactView({
   return (
     <ProjectPreviewCodeView
       frameKey={frameKey}
+      onStartupFailed={reason => reportPreviewFailure(`startup\0${frameKey}`, {
+        stage: 'game_startup',
+        errorCode: reason === 'timeout' ? 'startup_timeout' : 'startup_failed',
+      })}
       title={artifact.title}
       previewUrl={awaitingTrialPreview ? '' : canUseTuningBridge ? (bridge.bridgedPreviewUrl || previewUrl) : previewUrl}
       sandbox={

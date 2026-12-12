@@ -133,6 +133,12 @@ import {
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
+import {
+  describeSuperAgentError,
+  isSuperAgentAbort,
+  reportSuperAgentFailure,
+  SuperAgentTurnWatch,
+} from './superAgentObservability';
 import './superAgent.css';
 
 type InternalArtifactRoute =
@@ -1602,6 +1608,15 @@ export function SuperAgentWorkspace({
     }
   });
 
+  // Reports a watched turn that fails or streams no change for a minute (OPEND-6849). The stream stays open while a
+  // turn runs in the background, so the conversation is watched whether or not this route is visible.
+  const turnWatchRef = useRef<SuperAgentTurnWatch | null>(null);
+  turnWatchRef.current ??= new SuperAgentTurnWatch();
+  useEffect(() => {
+    turnWatchRef.current?.observe(cloudGuest ? null : activeChat);
+  }, [activeChat, cloudGuest]);
+  useEffect(() => () => turnWatchRef.current?.dispose(), []);
+
   // Load selected chat & keep SSE alive while active or while a task is running in the background
   useEffect(() => {
     // The first account summary after an authenticated cold navigation can establish
@@ -1758,7 +1773,11 @@ export function SuperAgentWorkspace({
         }
         acceptSnapshot(next);
       },
-      scheduleResync,
+      () => {
+        turnWatchRef.current?.noteStreamError(targetId);
+        scheduleResync();
+      },
+      info => turnWatchRef.current?.noteStreamExhausted(targetId, info),
     );
 
     return () => {
@@ -2134,11 +2153,15 @@ export function SuperAgentWorkspace({
     // still clears the attachments it sent (OPEND-6641, OPEND-6676).
     const sendScopeKey = composerScopeRef.current.key;
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
+    // Failure report fields (OPEND-6849): which request and which step failed, never the message itself.
+    let sentRequestId: string | undefined;
+    let sendStage: 'prepare' | 'queue' | 'steer' | 'turn' | 'create' = 'prepare';
     beginSending();
     try {
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      sentRequestId = requestId;
       const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
       const turnPayload: SuperAgentTurnInput = {
         requestId,
@@ -2168,6 +2191,7 @@ export function SuperAgentWorkspace({
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
         if (effectiveBehavior === 'queue') {
           const { model: _queuedModel, ...cloudQueuePayload } = turnPayload;
+          sendStage = 'queue';
           const result = await enqueueSuperAgentMessage(
             activeChat.id,
             selection.runtimeId === PILOT_RUNTIME_ID ? cloudQueuePayload : turnPayload,
@@ -2179,6 +2203,7 @@ export function SuperAgentWorkspace({
           }
           return true;
         }
+        sendStage = 'steer';
         const result = await startSuperAgentTurn(activeChat.id, {
           ...turnPayload,
           followUpBehavior: 'steer',
@@ -2195,11 +2220,13 @@ export function SuperAgentWorkspace({
         ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
       };
       if (activeChat) {
+        sendStage = 'turn';
         const target = await ensureChatCreated(init);
         meta?.onTargetChat?.(target.id);
         const result = await startSuperAgentTurn(target.id, turnPayload);
         applyChatSnapshot(result.conversation, false);
       } else {
+        sendStage = 'create';
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
@@ -2207,6 +2234,20 @@ export function SuperAgentWorkspace({
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
+      if (!isSuperAgentAbort(error)) {
+        const failure = describeSuperAgentError(error);
+        reportSuperAgentFailure('send_failed', {
+          conversationId: activeChat?.id,
+          // The turn being sent has no server ID yet; its request ID is what the server derives the turn from.
+          turnId: sentRequestId,
+          requestId: sentRequestId,
+          stage: sendStage,
+          engine: meta?.engine ?? selection.engine,
+          ...failure,
+          // A refused send (4xx) is expected product behavior more often than a fault.
+          level: failure.httpStatus !== undefined && failure.httpStatus < 500 ? 'warning' : 'error',
+        });
+      }
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
       const activeRunning = conversations.filter(item => item.state === 'running').length;
       const gateHandled = handleMonetizationGateError(error, {
@@ -2333,6 +2374,19 @@ export function SuperAgentWorkspace({
       const res = await sendSuperAgentQueuedMessageNow(activeChat.id, queueId);
       applyChatSnapshot(res.conversation, false);
     } catch (error) {
+      if (!isSuperAgentAbort(error)) {
+        const failure = describeSuperAgentError(error);
+        const queuedRequestId = activeChat.queuedMessages?.find(item => item.id === queueId)?.requestId ?? queueId;
+        reportSuperAgentFailure('send_failed', {
+          conversationId: activeChat.id,
+          turnId: queuedRequestId,
+          requestId: queuedRequestId,
+          stage: 'send_queued_now',
+          engine: activeChat.engine,
+          ...failure,
+          level: failure.httpStatus !== undefined && failure.httpStatus < 500 ? 'warning' : 'error',
+        });
+      }
       showToast(error instanceof Error ? error.message : t('Could not send queued message'));
     } finally {
       endSending();

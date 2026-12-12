@@ -15,7 +15,7 @@ OpenMotion cloud deployments provide opt-in Web error monitoring and browser per
   - Sentry v11 automatic PII collection (`userInfo`, `cookies`, `httpHeaders`, `httpBodies`, `urlQueryParams`) is explicitly disabled.
   - Only opaque IDs (`user.id`, `workspace_id`, `project_id`) are attached — never emails, display names, or session cookies.
   - `beforeSend` / `beforeSendTransaction` / `beforeBreadcrumb` redact `preview_token`, S3 `X-Amz-*` signatures, OAuth `code`/`state`, tokens, and emails, and strip `request.cookies` / `request.data`.
-  - By default, Studio propagates trace headers on same-origin `/api/` and `/motion-api/` business requests. Asset delivery routes that can redirect to presigned storage are excluded even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket.
+  - By default, Studio propagates trace headers on same-origin `/api/`, `/motion-api/` and `/cloud-api/` business requests (`/cloud-api/` carries Super Agent and the other migrated API groups). Asset delivery routes that can redirect to presigned storage are excluded under all three prefixes, even with custom propagation targets, so audio, thumbnails, and downloads do not send trace headers to the bucket. This covers the render and export `view`, `download` and `file` routes. The Super Agent conversation stream uses `EventSource`, which carries no trace header.
   - Untrusted project previews on `PREVIEW_PUBLIC_ORIGIN` never receive the Studio bootstrap script and errors originating from `PREVIEW_PUBLIC_ORIGIN` or `/api/projects/*/preview` are dropped.
 
 ---
@@ -153,8 +153,37 @@ find studio/build -type f -name '*.map' -delete
 ### Errors & Crash Boundaries
 - Unhandled `window` errors and unhandled Promise rejections (including early-boot errors buffered while the lazy Sentry chunk downloads).
 - React ErrorBoundary crashes via `StudioErrorBoundary` (`error_boundary: StudioErrorBoundary` + `componentStack`).
+- Page and Settings render failures caught by `RouteErrorBoundary` and `SettingsSurfaceBoundary`, which recover in place. Their events carry `error_boundary` and a `route` tag on that event only, so later events are not attributed to a boundary that already recovered. They are sent with strict privacy (below), because a render error can quote what the person typed.
+- Their browser diagnostics (`route_error`, `settings_error`) name the error type only, such as `TypeError`, with the React component stack; a type that is not a known class (see below) is named `Error`. The diagnostic ZIP therefore shows no error text for these two crashes; the recovery page still shows it. Known gap: the recovery page's shared `ErrorNotice` still records an `operation_error` diagnostic with the message, as other diagnostic kinds do; removing message text from all diagnostics sent to the server is a follow-up.
 - React 19 root `onUncaughtError` / `onRecoverableError` (intentionally omitting `onCaughtError` to prevent duplicate ErrorBoundary reports).
 - Per-session cap of **50** error events to prevent runaway render loops from exhausting quota.
+
+### Strict Privacy Events
+Reports passed with `strictPrivacy` (the two boundaries above and every Super Agent failure report) are redacted in `beforeSend`, after the Lens sanitization:
+- `route` tag, `transaction` and `request.url`: the route pattern of the page, such as `/agent/:chatId` or `/settings/:section`, resolved from Studio's route table at the moment of the error; `(unresolved)` if no pattern matches. The page path and query are never sent; request headers keep `User-Agent` only.
+- Thrown values that are not an `Error` (a string, number or plain object) are reported as an `Error` whose message names only the kind, such as `Non-Error value thrown (string)`, live and when replayed from the boot buffer.
+- Exception types: kept only for known classes (the ECMAScript and DOM error names, `ChunkLoadError`, `UnhandledRejection`, `SuperAgentFailure`, and Sentry's `React ErrorBoundary <type>` wrapper of these); any other type becomes `Error`, because `Error.name` can be set from data.
+- Exception values: replaced by `[redacted]`, except engine messages reduced to their fixed wording with every name replaced, such as `Cannot read properties of undefined (reading [property])`, `[expression] is not a function`, `Can't find variable: [name]` or `Maximum call stack size exceeded` (a property name can be what the person typed); the number of a minified React error; and the fixed wording of a lazy chunk load failure without its URL.
+- Stack frames: only the file, `lineno`, `colno` and `in_app`; function names (a method name can come from data), source lines and other frame fields are dropped, as is the wrapped handler named in `mechanism.data`. The file is named as follows, query removed: a built Studio asset (`/editor-assets/<name>-<8-character hash>.js` or `.css`, on the page origin or a CDN) keeps its URL, so source maps still resolve by file, line and column; any other same-origin script becomes `<origin>/*`, because its path may be dynamic; any other same-origin file (an inline script names the page) becomes the route pattern; a file on another origin becomes `<external>`; `blob:`, `data:` and other non-HTTP files keep only the scheme; engine markers such as `<anonymous>` stay; anything else becomes `<redacted>`. Debug ID images (`debug_meta.images[].code_file`) follow the same rules.
+- Breadcrumbs: only `type`, `category`, `level`, `timestamp` and `event_id`, plus the HTTP method and status of requests, and the route patterns a navigation went from and to. A same-origin request URL under `/api`, `/cloud-api` or `/motion-api` is matched against the known route templates (listed in `packages/observability/browser.ts`) and sent as the template with every parameter as `*`, for example `/cloud-api/super-agent/chats/*/queue/*/send`; everything after `/files/`, `/preview/` or another file-path route is one `*`, so a file named `draft` or `preview` reads `/api/projects/*/files/*`. A path that matches no template keeps only its prefix and a known first word, such as `/motion-api/games/*`, or only its prefix, such as `/motion-api/*`. `/editor-assets/…` and the telemetry endpoint `/t/…` become `/editor-assets/*` and `/t/*`; other same-origin paths and requests to other origins carry no URL. Breadcrumb messages (console lines, earlier events, clicked elements) and other data are dropped.
+- Tags and extras set by the caller are kept as given.
+
+### Super Agent Failure Reports
+The Super Agent page reports failures the server cannot see as handled `SuperAgentFailure` events (`area: super_agent`), grouped by `['super-agent', <failure>, <error code>]`:
+
+| `super_agent_failure` | When | Level |
+| --- | --- | --- |
+| `send_failed` | A send, steer, queue or send-queued-now request fails (`AbortError` excluded). | `warning` for 4xx, otherwise `error` |
+| `stream_reconnect_exhausted` | Reopening the conversation stream backs off to its 30-second cap (`retry_budget`), or stops on 401/403/404 (`access_lost`). Once per outage; retrying continues. | `error` |
+| `turn_failed` | The conversation on screen changes to `failed` while it is open. Conversations already failed when opened are not reported. | `error` |
+| `preview_load_failed` | The signed game preview URL cannot be resolved, or the game reports a failed startup or does not start within 120 seconds. Once per preview URL or frame. | `error` |
+| `stream_stalled` | A running turn (not waiting for approval) streams no change for 60 seconds. Once per turn; never after the turn ends. | `warning` |
+
+- Tags: `super_agent_failure`, `super_agent_error_code`, `super_agent_stage`, `super_agent_engine`, `http_status`, `conversation_id`, `turn_id`, `route`. For a failed send, `turn_id` is the send's request ID, from which the server derives the turn.
+- `super_agent_error_code` is one of a fixed list: the turn codes such as `TIMEOUT` or `MODEL_ERROR`, the Super Agent API codes such as `MODEL_LOCKED` or `PILOT_UNAVAILABLE`, `http_<status>`, `network_error`, `turn_limit`, `no_progress`, `retry_budget`, `access_lost`, `startup_failed`, `startup_timeout` or `unknown`. Any other code becomes `unrecognized`, in the tag and in the grouping key; add new API codes to the list in `studio/src/super-agent/superAgentObservability.ts`.
+- Extras: `request_id`, `thread_id`, `project_id`, `artifact_id`, `error_name` (known error classes only), `waited_seconds`, `reconnects`.
+- These events never contain user input, the error message or server response text, URLs, headers, cookies or tokens. The message is fixed per failure; IDs must match a strict pattern and must not look like a credential (such as `amr-…`, `sk-…`, or a `token` or `secret` segment), or they are dropped; stages and engines that fail their pattern become `invalid`; and the event is sent with strict privacy. The details stay on the server; correlate through `conversation_id`, `turn_id` and the event's trace context.
+- `turn_failed`, `stream_reconnect_exhausted` and `stream_stalled` are sent at most once per conversation turn, also after switching to another conversation and back, or after the page remounts. The record of what was sent is added only when a report is sent (a conversation already failed when opened adds none) and keeps up to 512 conversations, least recently seen dropped first. Two kinds of record are never dropped: the conversation on screen, and a conversation last seen with a running turn within the last 24 hours (the longest a turn can run: the upper bound of the server's `PILOT_TURN_TIMEOUT_MINUTES`). So a turn still running is never reported twice, however many conversations report; only records of turns that have certainly ended count against the limit.
 
 ### Filtered Noise (Dropped Automatically)
 - `ResizeObserver loop` browser warnings.
@@ -164,7 +193,7 @@ find studio/build -type f -name '*.map' -delete
 - Errors originating from `PREVIEW_PUBLIC_ORIGIN` or `/api/projects/*/preview`.
 
 ### Performance Tracing & Editor Metrics
-- Automatic `browserTracingIntegration`: Page load, SPA navigations, Web Vitals (LCP / INP / CLS / TTFB / FCP), Long Tasks, Long Animation Frames, and `/api/*` + `/motion-api/*` fetch spans.
+- Automatic `browserTracingIntegration`: Page load, SPA navigations, Web Vitals (LCP / INP / CLS / TTFB / FCP), Long Tasks, Long Animation Frames, and `/api/*`, `/motion-api/*` and `/cloud-api/*` fetch spans.
 - Custom distribution metrics (`Sentry.metrics.distribution`):
   - `openmotion.studio.load_ms` — Studio editor initial mount duration (`embedded`, `project_scope`).
   - `openmotion.preview.first_frame_ms` — Composition preview first-frame paint latency (`clip_count`, `media_clip_count`).

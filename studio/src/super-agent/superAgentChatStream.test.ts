@@ -151,6 +151,57 @@ describe('conversation stream', () => {
       }
     });
 
+    // OPEND-6849: reopening keeps going; the subscriber is only told once per outage.
+    it('signals exhaustion once when reopening backs off to its slowest delay, and again after a recovery', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(conversationResponse(503));
+      vi.stubGlobal('fetch', fetchMock);
+      const onExhausted = vi.fn();
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), vi.fn(), onExhausted);
+
+      failClosed(FakeEventSource.instances[0]);
+      // Delays 1, 2, 4, 8 and 16 seconds stay under the 30-second cap.
+      await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000 + 8_000);
+      expect(onExhausted).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(onExhausted).toHaveBeenCalledTimes(1);
+      expect(onExhausted).toHaveBeenCalledWith({ attempts: 6, reason: 'retry_budget' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(onExhausted).toHaveBeenCalledTimes(1);
+      // Retrying did not stop.
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(6);
+
+      // A delivered event ends the outage; the next outage is told again.
+      fetchMock.mockResolvedValue(conversationResponse(200));
+      await vi.advanceTimersByTimeAsync(30_000);
+      const reopened = FakeEventSource.instances.at(-1)!;
+      reopened.emit('chat', chatStreamUpdate(undefined, chat('Building', 1), '1').update.data, '1');
+      fetchMock.mockResolvedValue(conversationResponse(503));
+      failClosed(reopened);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(onExhausted).toHaveBeenCalledTimes(2);
+      unsubscribe();
+    });
+
+    it('signals exhaustion with the status when it stops reopening a conversation that is gone', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(conversationResponse(404));
+      vi.stubGlobal('fetch', fetchMock);
+      const onExhausted = vi.fn();
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), vi.fn(), onExhausted);
+      failClosed(FakeEventSource.instances[0]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(onExhausted).toHaveBeenCalledExactlyOnceWith({ attempts: 1, httpStatus: 404, reason: 'access_lost' });
+      unsubscribe();
+    });
+
+    it('does not signal exhaustion for a stream the browser retries by itself', async () => {
+      const onExhausted = vi.fn();
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), vi.fn(), onExhausted);
+      for (let index = 0; index < 20; index += 1) FakeEventSource.instances[0].onerror?.();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(onExhausted).not.toHaveBeenCalled();
+      unsubscribe();
+    });
+
     it('leaves a stream the browser is still retrying alone, and stops retrying after unsubscribe', async () => {
       const fetchMock = vi.fn().mockResolvedValue(conversationResponse(200));
       vi.stubGlobal('fetch', fetchMock);

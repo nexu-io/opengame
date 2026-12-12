@@ -11,6 +11,12 @@ import {
   type GameFeedPaneBridge,
 } from './ArtifactBrowserPane';
 import { bundledGames } from '../motion/game/gameCatalog';
+import {
+  initBrowserObservability,
+  resetBrowserObservabilityForTests,
+  type SentryBrowserSdkLike,
+} from '@openmotion/observability/browser';
+import { rememberSuperAgentTurn, resetSuperAgentObservabilityForTests } from './superAgentObservability';
 import { FEED_HIGH_INTENT_PLAY_MS } from '../motion/game/GameFeedStage';
 import { setMotionSignedIn } from '../motion/trackingContext';
 import { GAME_STUDIO_TAB_REGISTRY } from './GameStudioTopbar';
@@ -673,6 +679,79 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
     expect(container.querySelector('[data-game-failed]')).toBeNull();
     act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); signal('ready'); });
     expect(container.querySelector('[data-game-loading]')).toBeNull();
+  });
+
+  // OPEND-6849: a game that fails to start, or never starts, is reported once per frame with IDs only.
+  it('reports a failed or timed-out game startup to Sentry once per frame', async () => {
+    const sdk = {
+      init: vi.fn(), browserTracingIntegration: vi.fn(() => ({ name: 'BrowserTracing' })),
+      captureException: vi.fn(() => 'evt'), captureReactException: vi.fn(), reactErrorHandler: vi.fn(),
+      setUser: vi.fn(), setTag: vi.fn(), setContext: vi.fn(), addBreadcrumb: vi.fn(), flush: vi.fn(async () => true),
+      metrics: { count: vi.fn(), gauge: vi.fn(), distribution: vi.fn() },
+    } as unknown as SentryBrowserSdkLike;
+    initBrowserObservability({ sdk, config: { dsn: 'https://key@sentry.example.invalid/1', environment: 'test', tracesSampleRate: 0 } });
+    rememberSuperAgentTurn('chat-game-1', 'turn-game-1');
+    try {
+      await renderViewer([LOCAL_GAME]);
+      const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
+      const frameOrigin = new URL(iframe.src, window.location.href).origin;
+      const signal = (state: string) => window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow, origin: frameOrigin, data: { type: 'opengame:startup', state },
+      }));
+      act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); });
+      act(() => { signal('failed'); });
+      expect(container.querySelector('[data-game-failed]')).not.toBeNull();
+      expect(sdk.captureException).toHaveBeenCalledTimes(1);
+      const calls = vi.mocked(sdk.captureException).mock.calls as unknown as Array<[Error, { tags: Record<string, string>; extra: Record<string, unknown> }]>;
+      expect(calls[0]![0].message).toBe('Super Agent preview failed to load');
+      expect(calls[0]![1].tags).toMatchObject({
+        super_agent_failure: 'preview_load_failed',
+        super_agent_stage: 'trial_game_startup',
+        super_agent_error_code: 'startup_failed',
+        conversation_id: 'chat-game-1',
+        turn_id: 'turn-game-1',
+      });
+      expect(calls[0]![1].extra).toMatchObject({ project_id: 'ball-match', artifact_id: 'game:ball-match' });
+
+      // Retrying the same frame and failing again does not report twice.
+      act(() => { container.querySelector<HTMLButtonElement>('[data-game-failed] button')!.click(); });
+      act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); });
+      act(() => { signal('failed'); });
+      expect(sdk.captureException).toHaveBeenCalledTimes(1);
+    } finally {
+      resetBrowserObservabilityForTests();
+      resetSuperAgentObservabilityForTests();
+    }
+  });
+
+  it('reports a game that never finishes starting as a startup timeout', async () => {
+    const sdk = {
+      init: vi.fn(), browserTracingIntegration: vi.fn(() => ({ name: 'BrowserTracing' })),
+      captureException: vi.fn(() => 'evt'), captureReactException: vi.fn(), reactErrorHandler: vi.fn(),
+      setUser: vi.fn(), setTag: vi.fn(), setContext: vi.fn(), addBreadcrumb: vi.fn(), flush: vi.fn(async () => true),
+      metrics: { count: vi.fn(), gauge: vi.fn(), distribution: vi.fn() },
+    } as unknown as SentryBrowserSdkLike;
+    initBrowserObservability({ sdk, config: { dsn: 'https://key@sentry.example.invalid/1', environment: 'test', tracesSampleRate: 0 } });
+    try {
+      await renderViewer([LOCAL_GAME]);
+      const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
+      const frameOrigin = new URL(iframe.src, window.location.href).origin;
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          source: iframe.contentWindow, origin: frameOrigin, data: { type: 'opengame:startup', state: 'loading' },
+        }));
+        iframe.dispatchEvent(new Event('load'));
+      });
+      act(() => { vi.advanceTimersByTime(119_000); });
+      expect(sdk.captureException).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(sdk.captureException).toHaveBeenCalledTimes(1);
+      const calls = vi.mocked(sdk.captureException).mock.calls as unknown as Array<[Error, { tags: Record<string, string> }]>;
+      expect(calls[0]![1].tags).toMatchObject({ super_agent_error_code: 'startup_timeout', conversation_id: 'chat-game-1' });
+    } finally {
+      resetBrowserObservabilityForTests();
+      resetSuperAgentObservabilityForTests();
+    }
   });
 
   it('keeps Surprise me in the game trial navigation rail and the new tab quick launch', async () => {
