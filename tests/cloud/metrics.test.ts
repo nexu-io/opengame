@@ -29,6 +29,7 @@ import {
   normalizeMcpToolLabel,
   observePilotRequest,
   recordMcpToolCall,
+  recordSuperAgentTurn,
   renderPrometheusMetrics,
   resetMetricsForTests,
   runWithBullMqJobDuration,
@@ -96,6 +97,24 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
 
   after(async () => {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it('exposes a zero baseline and bounds all Super Agent turn labels even for unexpected codes', async () => {
+    const name = 'opengame_super_agent_turns_total';
+    const before = await renderPrometheusMetrics();
+    assert.ok(before.includes(`${name}{studio="game",outcome="timeout",reason="timeout"} 0\n`));
+    const marker = 'synthetic-private-marker';
+    const text = `Cookie: ${marker}\n/private/${'x'.repeat(50_000)}`;
+    for (const value of [text, 'constructor', '__proto__']) recordSuperAgentTurn(value, value);
+    for (const studio of ['game', 'design', 'motion', 'super_agent']) recordSuperAgentTurn(studio, 'COMPLETED');
+    const after = await renderPrometheusMetrics();
+    assert.ok(!after.includes(marker));
+    const series = (body: string) => body.split('\n').filter(line => line.startsWith(name + '{'));
+    assert.equal(series(after).length, series(before).length);
+    assert.ok(after.includes(`${name}{studio="none",outcome="failed",reason="other"} 3\n`));
+    for (const studio of ['game', 'design', 'motion', 'super_agent']) {
+      assert.ok(after.includes(`${name}{studio="${studio}",outcome="completed",reason="none"} 1\n`));
+    }
   });
 
   it('validates WORKER_METRICS_PORT config defaulting to 9090 and allowing 0 to disable', () => {

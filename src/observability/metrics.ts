@@ -37,6 +37,29 @@ const PILOT_REQUEST_OPS = new Set<string>([
 
 const PILOT_GRANT_OPS = new Set<string>(['issue', 'refresh']);
 
+const TURN_STUDIOS = new Set(['game', 'motion', 'design', 'super_agent', 'none']);
+// Only these pairs can be emitted. Neither the Pilot reason nor error text is a label.
+const TURN_RESULTS = {
+  COMPLETED: ['completed', 'none'],
+  CANCELLED: ['cancelled', 'none'],
+  TURN_LIMIT: ['timeout', 'turn_limit'],
+  QUEUE_TIMEOUT: ['timeout', 'queue_timeout'],
+  TIMEOUT: ['timeout', 'timeout'],
+  TURN_LOST: ['lost', 'turn_lost'],
+  INTERRUPTED: ['lost', 'interrupted'],
+  ABORTED: ['failed', 'aborted'],
+  AUTH_ERROR: ['failed', 'auth_error'],
+  RATE_LIMITED: ['failed', 'rate_limited'],
+  RUNTIME_UNAVAILABLE: ['failed', 'runtime_unavailable'],
+  SPAWN_FAILED: ['failed', 'spawn_failed'],
+  PROCESS_EXITED: ['failed', 'process_exited'],
+  NETWORK_ERROR: ['failed', 'network_error'],
+  MODEL_ERROR: ['failed', 'model_error'],
+  PROTOCOL_ERROR: ['failed', 'protocol_error'],
+  TURN_FAILED: ['failed', 'turn_failed'],
+  OTHER: ['failed', 'other'],
+} as const;
+
 const KNOWN_MCP_TOOL_NAMES = new Set<string>([
   ...cloudPhase1Tools('https://opengame.invalid', true, true).map((tool) => publicToolName(tool.name)),
   ...externalGameTools.map((tool) => publicToolName(tool.name)),
@@ -229,6 +252,23 @@ export const pilotGrantTokensTotal = new Counter({
   registers: [metricsRegistry],
 });
 
+const superAgentTurnsTotal = new Counter({
+  name: 'opengame_super_agent_turns_total',
+  help: 'Total Super Agent turns ended by studio, outcome and reason.',
+  labelNames: ['studio', 'outcome', 'reason'] as const,
+  registers: [metricsRegistry],
+});
+
+// Give the first failure of each kind a zero baseline for Prometheus increase().
+function initializeTurnCounters(): void {
+  for (const studio of TURN_STUDIOS) {
+    for (const [outcome, reason] of Object.values(TURN_RESULTS)) {
+      superAgentTurnsTotal.inc({ studio, outcome, reason }, 0);
+    }
+  }
+}
+initializeTurnCounters();
+
 export const mcpToolCallsTotal = new Counter({
   name: 'opengame_mcp_tool_calls_total',
   help: 'Total MCP tool callback invocations by tool name and outcome.',
@@ -393,6 +433,13 @@ export async function observePilotRequest<T>(op: PilotRequestOp, fn: () => Promi
 
 export function recordPilotGrantToken(op: PilotGrantTokenOp, outcome: BinaryOutcome): void {
   pilotGrantTokensTotal.inc({ op: normalizePilotGrantOp(op), outcome });
+}
+
+export function recordSuperAgentTurn(studio: string, result: string | undefined): void {
+  const [outcome, reason] = typeof result === 'string' && Object.hasOwn(TURN_RESULTS, result)
+    ? TURN_RESULTS[result as keyof typeof TURN_RESULTS]
+    : TURN_RESULTS.OTHER;
+  superAgentTurnsTotal.inc({ studio: TURN_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
 }
 
 export function recordMcpToolCall(params: {
@@ -740,4 +787,5 @@ export function isMetricsScrapeAuthorized(options: {
 
 export function resetMetricsForTests(): void {
   metricsRegistry.resetMetrics();
+  initializeTurnCounters();
 }

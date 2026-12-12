@@ -51,8 +51,10 @@ import {
 } from '../gateway/cloud-tracking-context.ts';
 import type { CloudTrackingBridgeActor, CloudTrackingBridgeHooks } from '../shared/cloud-tracking-bridge.ts';
 import { readWorkspacePaidGenerationPolicy } from '../gateway/settings-storage.ts';
+import { CHAT_SAVE_CONFLICT, CHAT_TURN_HELD_ELSEWHERE } from '../src/contracts/agent-conversations.ts';
 import { PILOT_TURN_HOLD_TTL_MS, type PilotTurnStore, type StoredPilotGrant } from '../src/contracts/pilot-turns.ts';
 import { turnHolderValue } from '../src/services/agent-turns.ts';
+import { metricsRegistry, renderPrometheusMetrics, resetMetricsForTests } from '../src/observability/metrics.ts';
 import {
   DEFAULT_CLUSTER_CONTROL_TIMEOUT_MS,
   createMemorySuperAgentClusterHub,
@@ -62,6 +64,7 @@ import type { SuperAgentChat, SuperAgentPilotInput, SuperAgentResourceAttachment
 import { applyChatPatch, type SuperAgentChatPatch } from '../shared/super-agent-stream.ts';
 import { fixture } from './fixtures.ts';
 import { sharedConversations } from './shared-conversations.ts';
+import { serveTurnMetrics } from './turn-metrics.ts';
 
 const sdkError = (code: string) => Object.assign(new Error(code), { code });
 const usage = { input: 1, output: 1, total: 2, cost: 0 };
@@ -300,7 +303,7 @@ test('pilot turn: a stuck queued input fails with recovery guidance, not a fabri
   pilot.obeysCancel = false;
   deps.queueDeadlineMs = 20;
   const outcome = await runPilotTurn({ chat }, input, deps);
-  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' });
   assert.equal(pilot.cancels, 1);
   assert.equal(chat.remote?.activeInput?.requestId, sendId);
   assert.equal(chat.remote?.activeInput?.stopRequested, true, 'cancel acceptance does not establish cancellation');
@@ -509,7 +512,7 @@ test('pilot resumed turn: the startup deadline is measured from the recorded inp
   const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
   pilot.inputs.set(record.requestId, { state: 'queued', reason: null, finalCursor: null });
   pilot.obeysCancel = false;
-  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' });
   assert.equal(chat.remote?.activeInput?.stopRequested, true);
   assert.equal(pilot.cancels, 1);
   assert.deepEqual(pilot.sent, []);
@@ -577,7 +580,7 @@ test('pilot resumed turn: an expired accepted input is not given a fresh queue b
   pilot.initialInputState = 'queued';
   pilot.inputs.set(record.requestId, { state: 'queued', reason: null, finalCursor: null });
   pilot.obeysCancel = false;
-  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout });
+  assert.deepEqual(await resumePilotTurn({ chat }, deps), { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' });
   assert.equal(pilot.cancels, 1);
   assert.equal(chat.remote?.activeInput?.acceptedAt, record.acceptedAt);
 });
@@ -904,7 +907,7 @@ test('picking a turn up: no answer from Pilot concludes nothing; an input Pilot 
   assert.equal(unreachable.chat.remote?.activeInput?.requestId, sendId);
 
   const lost = turnSetup(chatRecord({ remote: { activeInput: { ...record } } }));
-  assert.deepEqual(await resumePilotTurn({ chat: lost.chat }, lost.deps), { state: 'failed', error: PILOT_MESSAGES.turnLost });
+  assert.deepEqual(await resumePilotTurn({ chat: lost.chat }, lost.deps), { state: 'failed', error: PILOT_MESSAGES.turnLost, terminalCode: 'TURN_LOST' });
   assert.equal(lost.chat.remote?.activeInput, undefined);
 
   const stopped = turnSetup(chatRecord({ remote: { activeInput: { ...record, stopRequested: true } } }));
@@ -982,7 +985,163 @@ async function cloudService(store: any, pilot: FakePilot, run: (ctx: {
 
 const onDisk = async (service: SuperAgentConversations, id: string) => JSON.parse(await readFile(await service.file(id), 'utf8')) as SuperAgentChat;
 
+async function turnSamples(readMetrics = renderPrometheusMetrics) {
+  const body = await readMetrics();
+  return [...body.matchAll(/^opengame_super_agent_turns_total\{studio="\w+",outcome="(\w+)",reason="(\w+)"\} ([1-9]\d*)$/gm)]
+    .map(([, outcome, reason, count]) => [outcome, reason, Number(count)]).sort();
+}
+
+test('a resumed Pilot turn counts one lost input or expired queue entry, even after repeated stops', () => fixture(async store => {
+  resetMetricsForTests();
+  const pilot = new FakePilot();
+  pilot.initialInputState = 'queued';
+  await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+    for (const requestId of ['lost', 'expired']) {
+      const { id } = await service().create({ intent: 'game' });
+      await service().start(id, { requestId, text: 'Make a game' }, runtime);
+      const inputId = pilotInputRequestId(id, requestId);
+      await until(() => pilot.inputs.has(inputId), 'Pilot holds the queued input');
+      await restart();
+      if (requestId === 'lost') {
+        pilot.inputs.delete(inputId);
+      } else {
+        const stored = await onDisk(service(), id);
+        stored.remote!.activeInput!.acceptedAt = Date.now() - 90_000;
+        await writeFile(await service().file(id), JSON.stringify(stored));
+      }
+      await Promise.all([service().resumePilot(id, runtime), service().resumePilot(id, runtime)]);
+      const done = await service().waitForChat(id);
+      assert.equal(done.error, requestId === 'lost' ? PILOT_MESSAGES.turnLost : PILOT_MESSAGES.queueTimeout);
+      await service().stop(id);
+      await service().resumePilot(id, runtime);
+    }
+    assert.deepEqual(await turnSamples(), [['lost', 'turn_lost', 1], ['timeout', 'queue_timeout', 1]]);
+  });
+}));
+
+test('automatic dequeue retries leave the same queued message out of the alert denominator until it ends', t => fixture(async store => {
+  resetMetricsForTests();
+  const { readMetrics } = await serveTurnMetrics(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const { id } = await service().create({ intent: 'game' });
+    const error = 'Unable to authorize the cloud Agent.';
+    let attempts = 0;
+    await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+    await until(() => pilot.sent.length === 1, 'Pilot holds A');
+    const queued = await service().enqueueMessage(id, { requestId: 'B', text: 'Add a stage' }, {
+      ...runtime.pilotAccess, open: async () => { attempts++; throw new Error(error); },
+    });
+    const queueId = queued.queuedMessages![0].id;
+    assert.deepEqual(await turnSamples(readMetrics), []);
+    for (const [i, requestId] of ['A', 'C', 'D'].entries()) {
+      if (i) await service().start(id, { requestId, text: 'Change the background' }, runtime);
+      await until(() => pilot.sent.length === i + 1, 'Pilot holds the new input');
+      assert.equal(pilot.sent[i], pilotInputRequestId(id, requestId));
+      pilot.emit(reply(String(i + 1), 'Done.'));
+      pilot.finish(pilot.sent[i], 'completed');
+      await until(async () => (await service().get(id)).state === 'failed', 'the queued message fails to start');
+      const chat = await service().get(id);
+      assert.equal(chat.error, error);
+      assert.equal(attempts, i + 1);
+      assert.deepEqual(chat.queuedMessages?.map(item => [item.id, item.requestId]), [[queueId, 'B']]);
+      assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', i + 1]]);
+    }
+    await service().sendQueuedMessageNow(id, queueId, runtime);
+    await until(() => pilot.sent.length === 4, 'Pilot receives B');
+    assert.equal(pilot.sent[3], pilotInputRequestId(id, 'B'));
+    pilot.emit(reply('4', 'Done.'));
+    pilot.finish(pilot.sent[3], 'completed');
+    const done = await service().waitForChat(id);
+    assert.equal(done.state, 'idle');
+    assert.equal(done.queuedMessages?.length ?? 0, 0);
+    assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 4]]);
+  });
+}));
+
+test('stopping automatic dequeue during authorization leaves the queued input uncounted', t => fixture(async store => {
+  resetMetricsForTests();
+  const { readMetrics } = await serveTurnMetrics(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const { id } = await service().create({ intent: 'game' });
+    const grant = Promise.withResolvers<void>();
+    let authorizing = false;
+    await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+    await until(() => pilot.sent.length === 1, 'Pilot holds A');
+    const queued = await service().enqueueMessage(id, { requestId: 'B', text: 'Add a stage' }, {
+      ...runtime.pilotAccess,
+      open: async () => {
+        authorizing = true;
+        await grant.promise;
+        return runtime.pilotAccess.open();
+      },
+    });
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(pilot.sent[0], 'completed');
+    try {
+      await until(() => authorizing, 'B is waiting for authorization');
+      assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 1]]);
+      assert.equal((await service().stop(id)).state, 'idle');
+    } finally {
+      grant.resolve();
+    }
+    await until(async () => (await service().get(id)).state === 'failed', 'the aborted start is shown');
+    const chat = await service().get(id);
+    assert.match(chat.error ?? '', /aborted/);
+    assert.deepEqual(pilot.sent, [pilotInputRequestId(id, 'A')]);
+    assert.deepEqual(chat.queuedMessages, queued.queuedMessages);
+    assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 1]]);
+    await service().sendQueuedMessageNow(id, queued.queuedMessages![0].id, runtime);
+    await until(() => pilot.sent.length === 2, 'Pilot receives B');
+    pilot.emit(reply('2', 'Done.'));
+    pilot.finish(pilot.sent[1], 'completed');
+    assert.equal((await service().waitForChat(id)).state, 'idle');
+    assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 2]]);
+  });
+}));
+
+test('automatic dequeue counts a real failure once Pilot has accepted the queued input', t => fixture(async store => {
+  resetMetricsForTests();
+  const { readMetrics } = await serveTurnMetrics(t, store.directory);
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const { id } = await service().create({ intent: 'game' });
+    await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+    await until(() => pilot.sent.length === 1, 'Pilot holds A');
+    await service().enqueueMessage(id, { requestId: 'B', text: 'Add a stage' }, runtime.pilotAccess);
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(pilot.sent[0], 'completed');
+    await until(() => pilot.sent.length === 2, 'Pilot receives B');
+    assert.equal(pilot.sent[1], pilotInputRequestId(id, 'B'));
+    assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 1]]);
+    pilot.finish(pilot.sent[1], 'failed', 'network');
+    const done = await service().waitForChat(id);
+    assert.equal(done.state, 'failed');
+    assert.equal(done.queuedMessages?.length ?? 0, 0);
+    assert.deepEqual(await turnSamples(readMetrics), [['completed', 'none', 1], ['failed', 'network_error', 1]]);
+  });
+}));
+
+test('a broken turn counter cannot change the saved result or prevent release', t => fixture(async store => {
+  const counter = metricsRegistry.getSingleMetric('opengame_super_agent_turns_total')!;
+  const increment = t.mock.method(counter, 'inc', () => { throw new Error('counter unavailable'); });
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const { id } = await service().create({});
+    await service().start(id, { requestId: 'first', text: 'Make a game' }, runtime);
+    await until(() => pilot.sent.length === 1, 'Pilot holds the first input');
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(pilot.sent[0], 'completed');
+    assert.equal((await service().waitForChat(id)).state, 'idle');
+    assert.equal((await onDisk(service(), id)).state, 'idle');
+    assert.equal(service().active.has(id), false);
+    assert.equal(increment.mock.callCount(), 1);
+  });
+}));
+
 test('cloud turn: Stop cancels the input on Pilot and the conversation can send again', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
@@ -998,6 +1157,8 @@ test('cloud turn: Stop cancels the input on Pilot and the conversation can send 
 
     const stopped = await service().stop(chat.id);
     assert.equal(stopped.state, 'cancelled');
+    await service().stop(chat.id);
+    assert.deepEqual(await turnSamples(), [['cancelled', 'none', 1]]);
     assert.equal(stopped.error, undefined);
     assert.equal(pilot.inputs.get(first)?.state, 'cancelled', 'Pilot stopped running the input');
     assert.equal(stopped.remote?.activeInput, undefined);
@@ -1440,6 +1601,7 @@ test('queued media policy: dequeuing an on-request item tightens only that turn 
 }));
 
 test('cloud turn: a turn whose end could not be saved is picked up by the next request, which stores its result (OPEND-6664)', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
     const internals = service() as unknown as {
@@ -1477,6 +1639,7 @@ test('cloud turn: a turn whose end could not be saved is picked up by the next r
     const stored = await service().get(chat.id);
     assert.equal(stored.state, 'running');
     assert.equal(stored.remote?.activeInput?.requestId, first);
+    assert.deepEqual(await turnSamples(), []);
 
     // The next request picks the turn up with a new grant, and Pilot's answer gives it the result that was lost.
     await service().resumePilot(chat.id, runtime);
@@ -1485,6 +1648,7 @@ test('cloud turn: a turn whose end could not be saved is picked up by the next r
     assert.equal(done.state, 'idle', done.error);
     const saved = await onDisk(service(), chat.id);
     assert.equal(saved.state, 'idle');
+    assert.deepEqual(await turnSamples(), [['completed', 'none', 1]]);
     assert.deepEqual(
       saved.messages.filter(message => message.role === 'assistant').map(message => message.text),
       ['Building the runner.', 'The runner is ready.'],
@@ -1494,6 +1658,7 @@ test('cloud turn: a turn whose end could not be saved is picked up by the next r
 }));
 
 test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and Stop still ends it', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime }) => {
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
@@ -1506,15 +1671,19 @@ test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and
     await until(() => !service().active.has(chat.id), 'the turn is let go again');
     const waiting = await onDisk(service(), chat.id);
     assert.equal(waiting.state, 'running', 'no answer from Pilot concludes nothing');
+    assert.deepEqual(await turnSamples(), []);
     assert.equal(service().active.has(chat.id), false);
 
     const stopped = await service().stop(chat.id);
     assert.equal(stopped.state, 'cancelled');
     assert.equal(stopped.remote?.activeInput?.stopRequested, true);
+    await service().stop(chat.id);
+    assert.deepEqual(await turnSamples(), [['cancelled', 'none', 1]]);
   });
 }));
 
 test('cloud turn: a send that stays uncertain keeps the turn running with its grant, and the scan reconciles it (OPEND-6671)', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
@@ -1539,6 +1708,7 @@ test('cloud turn: a send that stays uncertain keeps the turn running with its gr
     await until(() => !service().active.has(chat.id), 'the turn is let go');
     const waiting = await onDisk(service(), chat.id);
     assert.equal(waiting.state, 'running', 'an uncertain send concludes nothing');
+    assert.deepEqual(await turnSamples(), []);
     assert.equal(waiting.error, undefined);
     assert.equal(waiting.remote?.activeInput?.requestId, first);
     assert.deepEqual(waiting.remote?.activeInput?.mediaPolicy, { version: 1, mode: 'ask' });
@@ -1574,10 +1744,225 @@ test('cloud turn: a send that stays uncertain keeps the turn running with its gr
     const done = await service().waitForChat(chat.id);
     assert.equal(done.state, 'idle', done.error);
     assert.deepEqual(done.messages.filter(message => message.role === 'assistant').map(message => message.text), ['The runner is ready.', 'Boss wave added.']);
+    assert.deepEqual(await turnSamples(), [['completed', 'none', 2]]);
   });
 }));
 
+for (const state of ['processing', 'unreachable', 'completed', 'failed'] as const) {
+  test(`steering a detached input respects Pilot's actual answer (${state})`, t => fixture(async store => {
+    resetMetricsForTests();
+    const { readMetrics } = await serveTurnMetrics(t, store.directory);
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+      const { id } = await service().create({ intent: 'game' });
+      await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+      const previous = pilotInputRequestId(id, 'A');
+      await until(() => pilot.inputs.has(previous), 'Pilot holds A');
+      await restart();
+      pilot.obeysCancel = false;
+      const cancel = pilot.cancel;
+      if (state === 'unreachable') pilot.cancel = () => { throw sdkError('network'); };
+      if (state === 'completed') pilot.finish(previous, 'completed');
+      if (state === 'failed') pilot.finish(previous, 'failed', 'timeout');
+      await service().start(id, { requestId: 'B', text: 'Change the game', followUpBehavior: 'steer' }, runtime);
+      if (state === 'processing' || state === 'unreachable') {
+        const done = await service().waitForChat(id);
+        assert.equal(done.error, state === 'processing' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable);
+        assert.deepEqual(pilot.sent, [previous]);
+        assert.equal(done.remote?.activeInput?.requestId, previous);
+        // Only B failed. A is still running and has no terminal outcome.
+        const failure = ['failed', state === 'processing' ? 'turn_failed' : 'runtime_unavailable', 1];
+        assert.deepEqual(await turnSamples(readMetrics), [failure]);
+        await restart();
+        await service().start(id, { requestId: 'retry', text: 'Try again' }, runtime);
+        assert.equal((await service().waitForChat(id)).state, 'failed');
+        await restart();
+        pilot.cancel = cancel;
+        pilot.finish(previous, 'failed', 'timeout');
+        await service().start(id, { requestId: 'C', text: 'Finish the game' }, runtime);
+        await until(() => pilot.sent.length === 2, 'Pilot receives C');
+        pilot.emit(reply('1', 'Done.'));
+        pilot.finish(pilot.sent[1], 'completed');
+        assert.equal((await service().waitForChat(id)).state, 'idle');
+        assert.deepEqual(await turnSamples(readMetrics), [
+          ['completed', 'none', 1], ['failed', failure[1], 2], ['timeout', 'timeout', 1],
+        ]);
+        return;
+      }
+      await until(() => pilot.sent.length === 2, 'Pilot receives B');
+      assert.deepEqual(await turnSamples(readMetrics), state === 'completed'
+        ? [['completed', 'none', 1]] : [['timeout', 'timeout', 1]]);
+      pilot.emit(reply('1', 'Done.'));
+      pilot.finish(pilot.sent[1], 'completed');
+      assert.equal((await service().waitForChat(id)).state, 'idle');
+    });
+  }));
+}
+
+for (const stopped of [false, true]) {
+  for (const result of ['completed', 'timeout', 'cancelled', 'write failure', 'ownership loss', 'legacy'] as const) {
+    test(`late Pilot settlement after a failed steer (${stopped ? 'already stopped' : 'detached'}, ${result})`, t => fixture(async store => {
+      resetMetricsForTests();
+      const { readMetrics } = await serveTurnMetrics(t, store.directory);
+      const pilot = new FakePilot();
+      await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+        const { id } = await service().create({ intent: 'game' });
+        const previous = pilotInputRequestId(id, 'A');
+        await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+        await until(() => pilot.inputs.has(previous), 'Pilot holds A');
+        await restart();
+        pilot.obeysCancel = false;
+        if (stopped) assert.equal((await service().stop(id)).state, 'cancelled');
+        const b = { requestId: 'B', text: 'Change the game', followUpBehavior: 'steer' } as const;
+        await service().start(id, b, runtime);
+        assert.equal((await service().waitForChat(id)).error, PILOT_MESSAGES.previousTurnRunning);
+        const before = [['failed', 'turn_failed', 1]];
+        if (stopped) before.unshift(['cancelled', 'none', 1]);
+        assert.deepEqual(await turnSamples(readMetrics), before);
+        const stored = await onDisk(service(), id);
+        const input = stored.remote!.activeInput!;
+        assert.equal(input.requestId, previous);
+        assert.equal(input.stopRequested, true);
+        assert.equal('turnMetricPending' in input, !stopped);
+        if (result === 'legacy') {
+          if ('turnMetricPending' in input) delete input.turnMetricPending;
+          await writeFile(await service().file(id), JSON.stringify(stored));
+        }
+        await restart();
+        assert.doesNotMatch(JSON.stringify(await service().start(id, b, runtime)), /turnMetricPending/);
+        const stream = closeableStreamRecorder();
+        await service().subscribe(id, stream.res as any);
+        await service().update(id, { pinned: true });
+        assert.ok(stream.frames.length > 0);
+        assert.doesNotMatch(JSON.stringify(stream.frames), /turnMetricPending/);
+        stream.res.end();
+        await restart();
+        assert.deepEqual(pilot.sent, [previous]);
+        assert.deepEqual(await turnSamples(readMetrics), before);
+
+        const { options, stores } = service() as unknown as {
+          options: { turnSaveRetryMs?: number };
+          stores: { chats: { save: (chat: SuperAgentChat, ...args: unknown[]) => Promise<unknown> } };
+        };
+        options.turnSaveRetryMs = 1;
+        const save = stores.chats.save.bind(stores.chats);
+        let removals = 0;
+        stores.chats.save = async (chat, ...args) => {
+          if (chat.remote?.activeInput?.requestId !== previous) {
+            removals++;
+            if (result === 'write failure') throw new Error('synthetic write outage');
+            if (result === 'ownership loss') throw new Error(CHAT_TURN_HELD_ELSEWHERE);
+            if (removals === 1) throw new Error(CHAT_SAVE_CONFLICT);
+          }
+          return save(chat, ...args);
+        };
+        pilot.obeysCancel = true;
+        if (result === 'completed') pilot.finish(previous, 'completed');
+        else if (result !== 'cancelled') pilot.finish(previous, 'failed', 'timeout');
+        const c = { requestId: 'C', text: 'Finish the game' };
+        await service().start(id, c, runtime);
+        if (result === 'write failure' || result === 'ownership loss') {
+          await service().waitForChat(id);
+          assert.ok(removals > 0);
+          assert.deepEqual(pilot.sent, [previous]);
+          const retained = (await onDisk(service(), id)).remote!.activeInput!;
+          assert.equal(retained.requestId, previous);
+          assert.equal('turnMetricPending' in retained, !stopped);
+          assert.deepEqual(await turnSamples(readMetrics), before);
+          await restart();
+          if (result === 'write failure') {
+            await service().resumePilot(id, runtime);
+            await service().waitForChat(id);
+            if (!stopped) before.push(['timeout', 'timeout', 1]);
+          } else {
+            await service().stop(id);
+            if (!stopped) before.unshift(['cancelled', 'none', 1]);
+          }
+          await restart();
+          await service().stop(id);
+          assert.doesNotMatch(JSON.stringify(await onDisk(service(), id)), /turnMetricPending/);
+          assert.deepEqual(await turnSamples(readMetrics), before);
+          return;
+        }
+        await until(() => pilot.sent.length === 2, 'Pilot receives C');
+        assert.deepEqual(pilot.sent, [previous, pilotInputRequestId(id, 'C')]);
+        assert.ok(removals > 1);
+        assert.doesNotMatch(JSON.stringify(await onDisk(service(), id)), /turnMetricPending/);
+        pilot.emit(reply('1', 'Done.'));
+        pilot.finish(pilot.sent[1], 'completed');
+        assert.equal((await service().waitForChat(id)).state, 'idle');
+        await restart();
+        await service().start(id, c, runtime);
+        await service().resumePilot(id, runtime);
+        const final = await service().get(id);
+        assert.equal(final.remote?.activeInput, undefined);
+        assert.equal(final.messages.filter(m => m.role === 'user').length, 3);
+        assert.equal(pilot.sent.length, 2);
+        const expected = [...before, ['completed', 'none', !stopped && result === 'completed' ? 2 : 1]];
+        if (!stopped && result === 'timeout') expected.push(['timeout', 'timeout', 1]);
+        if (!stopped && result === 'cancelled') expected.push(['cancelled', 'none', 1]);
+        assert.deepEqual(await turnSamples(readMetrics), expected.sort());
+        assert.doesNotMatch(await readMetrics(), /turnMetricPending/);
+      });
+    }));
+  }
+}
+
+for (const { scenario, first, last, released } of [
+  { scenario: 'healthy store', first: 0, last: 0 },
+  { scenario: 'writes 2-5 fail', first: 2, last: 5 },
+  { scenario: 'writes 1-8 fail', first: 1, last: 8 },
+  { scenario: 'all writes fail', first: 1, last: Infinity },
+  { scenario: 'ownership lost after the first write', first: 2, last: Infinity, released: true },
+]) {
+  test(`steering a detached input counts cancellation only after saving its replacement (${scenario})`, t => fixture(async store => {
+    resetMetricsForTests();
+    const { readMetrics } = await serveTurnMetrics(t, store.directory);
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, restart, runtime }) => {
+      const { id } = await service().create({ intent: 'game' });
+      await service().start(id, { requestId: 'A', text: 'Make a game' }, runtime);
+      const previous = pilotInputRequestId(id, 'A');
+      await until(() => pilot.inputs.has(previous), 'Pilot holds A');
+      await restart();
+      assert.deepEqual(await turnSamples(readMetrics), []);
+
+      const { options, stores } = service() as unknown as {
+        options: { turnSaveRetryMs?: number };
+        stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      };
+      options.turnSaveRetryMs = 1;
+      const save = stores.chats.save.bind(stores.chats);
+      let writes = 0;
+      stores.chats.save = async (...args) => {
+        writes++;
+        if (writes >= first && writes <= last) throw new Error(released ? CHAT_TURN_HELD_ELSEWHERE : 'synthetic write outage');
+        return save(...args);
+      };
+      await service().start(id, { requestId: 'B', text: 'Make a puzzle instead', followUpBehavior: 'steer' }, runtime);
+      if (last === Infinity) {
+        await service().waitForChat(id);
+        assert.ok(writes >= first);
+        assert.deepEqual(pilot.sent, [previous]);
+        assert.equal((await onDisk(service(), id)).remote?.activeInput?.requestId, previous);
+        assert.deepEqual(await turnSamples(readMetrics), []);
+        return;
+      }
+      await until(() => pilot.sent.length === 2, 'Pilot receives B');
+      assert.ok(writes > last);
+      assert.equal(pilot.inputs.get(previous)?.state, 'cancelled');
+      assert.equal(pilot.sent[1], pilotInputRequestId(id, 'B'));
+      pilot.emit(reply('1', 'Done.'));
+      pilot.finish(pilot.sent[1], 'completed');
+      assert.equal((await service().waitForChat(id)).state, 'idle');
+      assert.equal((await onDisk(service(), id)).state, 'idle');
+      assert.deepEqual(await turnSamples(readMetrics), [['cancelled', 'none', 1], ['completed', 'none', 1]]);
+    });
+  }));
+}
+
 test('cloud turn: steering a turn released after an uncertain send cancels its input and sends the new message (OPEND-6671)', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime }) => {
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
@@ -1611,6 +1996,7 @@ test('cloud turn: steering a turn released after an uncertain send cancels its i
     pilot.emit(reply('1', 'Puzzle ready.'));
     pilot.finish(second, 'completed');
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    assert.deepEqual(await turnSamples(), [['cancelled', 'none', 1], ['completed', 'none', 1]]);
   });
 }));
 
@@ -2342,6 +2728,7 @@ test('cloud turn: a turn whose hold cannot be renewed is let go before the hold 
 }));
 
 test('cloud turn: the configured turn limit stops the turn and the conversation records that limit', () => fixture(async store => {
+  resetMetricsForTests();
   const pilot = new FakePilot();
   setPilotTurnLimitMs(200);
   try {
@@ -2352,6 +2739,7 @@ test('cloud turn: the configured turn limit stops the turn and the conversation 
       assert.equal(done.errorCode, 'TIMEOUT', done.error);
       assert.equal(done.turnLimitReached, true);
       assert.equal(done.turnLimitMs, 200);
+      assert.deepEqual(await turnSamples(), [['timeout', 'turn_limit', 1]]);
       assert.equal(pilot.inputs.get(pilotInputRequestId(chat.id, 'req-1'))?.state, 'cancelled');
     });
   } finally {

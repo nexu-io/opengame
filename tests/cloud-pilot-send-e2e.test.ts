@@ -18,6 +18,7 @@ import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
 import { applyChatPatch } from '../shared/super-agent-stream.ts';
 import { fixture } from './fixtures.ts';
+import { serveTurnMetrics } from './turn-metrics.ts';
 
 /** A Pilot authorization that hands every turn the same client and a grant that needs no AMR. */
 const testPilotAccess = (client: unknown) => {
@@ -141,6 +142,63 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   });
   return { server, sessions, created, received, requests };
 }
+
+test('the API scrape counts each settled Pilot turn once across retries and alert thresholds', t => fixture(async store => {
+  const marker = 'synthetic-private-marker';
+  const pilot = startPilot(async () => null, undefined, undefined, undefined, id =>
+    id.endsWith('-timeout') ? 'timeout' : id.endsWith('-failure') ? 'network' : undefined);
+  const { origin, readMetrics } = await serveTurnMetrics(t, store.directory);
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  try {
+    await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = { origin, phase1: () => { throw new Error('not used'); }, pilotAccess: testPilotAccess(createPilotClient()!) };
+    const { id } = await service.create({ intent: 'game' });
+    const scrape = async () => {
+      const body = await readMetrics({ cookie: marker });
+      assert.ok(!body.includes(marker) && !body.includes(id));
+      const counts = { completed: 0, failed: 0, timeout: 0, cancelled: 0, lost: 0 };
+      const reasons = { completed: 'none', timeout: 'timeout', failed: 'network_error' };
+      for (const line of body.split('\n').filter(line => line.startsWith('opengame_super_agent_turns_total{'))) {
+        const match = /^opengame_super_agent_turns_total\{studio="(\w+)",outcome="(\w+)",reason="(\w+)"\} (\d+)$/.exec(line);
+        assert.ok(match, line);
+        const [, studio, outcome, reason, value] = match;
+        assert.ok(Object.hasOwn(counts, outcome));
+        if (Number(value)) {
+          assert.equal(studio, 'game');
+          assert.equal(reason, reasons[outcome as keyof typeof reasons]);
+        }
+        counts[outcome as keyof typeof counts] += Number(value);
+      }
+      return counts;
+    };
+    let before = await scrape();
+    for (const [successes, last] of [[4, 'timeout'], [9, 'failure']] as const) {
+      for (let i = 0; i <= successes; i++) {
+        const requestId = `${marker}-${successes}-${i === successes ? last : i}`;
+        const input = { text: `Make a game ${marker}`, requestId };
+        await service.start(id, input, runtime);
+        const done = await service.waitForChat(id);
+        assert.equal(done.state, i === successes ? 'failed' : 'idle', done.error);
+        await service.start(id, input, runtime);
+      }
+      const after = await scrape();
+      assert.deepEqual(after, {
+        ...before, completed: before.completed + successes,
+        timeout: before.timeout + Number(last === 'timeout'), failed: before.failed + Number(last === 'failure'),
+      });
+      before = after;
+    }
+    assert.equal(pilot.received.length, 15);
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
 
 test('cloud turn: the message reaches Pilot once, with the turn context, after the send ID is on disk', () => fixture(async store => {
   const saved = { ...process.env };

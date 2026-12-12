@@ -152,6 +152,8 @@ export type PilotTurnDeps = {
   signal: AbortSignal;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
+  /** A steer may discover that the detached turn already finished before the cancel arrived. */
+  onEarlierInputSettled?: (outcome: Exclude<PilotTurnOutcome, { state: 'stopped' }>) => void;
   /** Receives structured live media job creation, progress, and completion updates from Pilot. */
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
@@ -200,7 +202,13 @@ export type PilotTurnInput = {
   failFastOnApproval?: boolean;
 };
 
-type PilotTurnFailure = { state: 'failed'; error: string; pilotFailure?: SuperAgentPilotFailure };
+type PilotTurnFailure = {
+  state: 'failed';
+  error: string;
+  pilotFailure?: SuperAgentPilotFailure;
+  /** Internal only. Several Pilot reasons share the same user-facing message. */
+  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR';
+};
 
 export type PilotTurnOutcome =
   /**
@@ -275,6 +283,12 @@ function isUncertain(error: unknown): boolean {
 
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
   switch (code) {
+    case 'timeout':
+      return { state: 'failed', error, terminalCode: 'TIMEOUT' };
+    case 'interrupted':
+      return { state: 'failed', error, terminalCode: 'INTERRUPTED' };
+    case 'network':
+      return { state: 'failed', error, terminalCode: 'NETWORK_ERROR' };
     case 'quota_exceeded':
       return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'top_up' } };
     case 'model_not_entitled':
@@ -771,7 +785,7 @@ async function followToEnd(input: {
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
       await clearActiveInput(record.requestId);
-      return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost };
+      return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost, terminalCode: 'TURN_LOST' };
     }
     // The stream has drained. Keep its last applied cursor and reply count with the recoverable input.
     if (cursorAdvanced && chat.remote?.activeInput === record) await deps.persist();
@@ -789,7 +803,7 @@ async function followToEnd(input: {
       checkStopped();
       if (cancel === 'gone') await clearActiveInput(record.requestId);
       log('Pilot input did not leave the queue before the deadline', { chatId: chat.id, requestId: record.requestId, cancel });
-      return { state: 'failed', error: PILOT_MESSAGES.queueTimeout };
+      return { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' };
     }
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
@@ -1024,6 +1038,9 @@ export async function runPilotTurn(
       checkStopped();
       if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
+      deps.onEarlierInputSettled?.(settled.kind === 'failed'
+        ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
+        : { state: settled.kind === 'completed' ? 'idle' : 'cancelled' });
       // An input Pilot does not hold has no events to step over.
       await clearActiveInput(earlier.requestId, settled.kind === 'absent'
         ? undefined
@@ -1341,7 +1358,7 @@ export async function runPilotTurn(
 export async function resumePilotTurn(turn: PilotTurn, deps: PilotTurnDeps): Promise<PilotResumeOutcome> {
   const { chat } = turn;
   const record = chat.remote?.activeInput;
-  if (!record) return { state: 'failed', error: PILOT_MESSAGES.turnLost };
+  if (!record) return { state: 'failed', error: PILOT_MESSAGES.turnLost, terminalCode: 'TURN_LOST' };
   const { checkStopped } = turnGuards(chat, deps);
   try {
     let client: PilotInputClient;
