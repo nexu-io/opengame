@@ -547,7 +547,6 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const homeTemplatesRoot = useRef<HTMLDivElement>(null);
   const footer = (
     <SiteFooter
-      active={props.active}
       onNavigate={props.onNavigate}
       onChooseStudio={props.onChooseStudio}
       onModelHub={props.onModelHub}
