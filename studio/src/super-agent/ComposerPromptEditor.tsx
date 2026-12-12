@@ -50,6 +50,7 @@ import {
   type SuperAgentResourceAttachment,
 } from '../../../shared/super-agent';
 import { $createMentionNode, $isMentionNode, MentionEditorContext, MentionNode } from './MentionNode';
+import { useI18n } from '../i18n/I18n';
 
 export const COMPOSER_FRAGMENT_MIME = 'application/x-openmotion-mention-fragment+json';
 
@@ -226,6 +227,20 @@ function appendLinesToParagraphs(root: ReturnType<typeof $getRoot>, text: string
   });
 }
 
+function $isComposerEmpty(): boolean {
+  const root = $getRoot();
+  for (const child of root.getChildren()) {
+    if ($isElementNode(child)) {
+      for (const leaf of child.getChildren()) {
+        if ($isMentionNode(leaf) || leaf.getTextContent().length > 0) return false;
+      }
+    } else if (child.getTextContent().length > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function detectTriggerInSelection(): ComposerMentionTrigger {
   const selection = $getSelection();
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) return null;
@@ -304,6 +319,8 @@ function EditorPlugins({
   editorRef,
   disabled,
   mentionMenuOpen,
+  tabAcceptPlaceholder,
+  onAcceptPlaceholderExample,
   onMenuKey,
   onChange,
   onTriggerChange,
@@ -316,6 +333,8 @@ function EditorPlugins({
   editorRef: React.MutableRefObject<LexicalEditor | null>;
   disabled: boolean;
   mentionMenuOpen: boolean;
+  tabAcceptPlaceholder?: string | null;
+  onAcceptPlaceholderExample?: (example: string) => void;
   onMenuKey?: (action: MenuKeyAction) => void;
   onChange: (snapshot: ComposerSnapshot) => void;
   onTriggerChange: (trigger: ComposerMentionTrigger) => void;
@@ -330,6 +349,10 @@ function EditorPlugins({
 
   const mentionMenuOpenRef = useRef(mentionMenuOpen);
   mentionMenuOpenRef.current = mentionMenuOpen;
+  const tabAcceptPlaceholderRef = useRef(tabAcceptPlaceholder);
+  tabAcceptPlaceholderRef.current = tabAcceptPlaceholder;
+  const onAcceptPlaceholderExampleRef = useRef(onAcceptPlaceholderExample);
+  onAcceptPlaceholderExampleRef.current = onAcceptPlaceholderExample;
   const onMenuKeyRef = useRef(onMenuKey);
   onMenuKeyRef.current = onMenuKey;
   const onChangeRef = useRef(onChange);
@@ -404,9 +427,30 @@ function EditorPlugins({
       editor.registerCommand(
         KEY_TAB_COMMAND,
         event => {
-          if (!mentionMenuOpenRef.current) return false;
+          if (event?.isComposing || event?.keyCode === 229 || editor.isComposing()) return false;
+          if (mentionMenuOpenRef.current) {
+            event?.preventDefault();
+            onMenuKeyRef.current?.('confirm');
+            return true;
+          }
+          const example = tabAcceptPlaceholderRef.current?.trim() ? tabAcceptPlaceholderRef.current : null;
+          if (
+            !example
+            || !editor.isEditable()
+            || event?.shiftKey
+            || event?.ctrlKey
+            || event?.altKey
+            || event?.metaKey
+          ) {
+            return false;
+          }
+          if (!$isComposerEmpty()) return false;
           event?.preventDefault();
-          onMenuKeyRef.current?.('confirm');
+          const root = $getRoot();
+          root.clear();
+          appendLinesToParagraphs(root, example);
+          root.selectEnd();
+          onAcceptPlaceholderExampleRef.current?.(example);
           return true;
         },
         COMMAND_PRIORITY_HIGH,
@@ -577,6 +621,8 @@ export const ComposerPromptEditor = forwardRef<
   {
     ariaLabel: string;
     placeholder: string;
+    tabAcceptPlaceholder?: string | null;
+    onAcceptPlaceholderExample?: (example: string) => void;
     disabled?: boolean;
     mentionMenuOpen?: boolean;
     onMenuKey?: (action: MenuKeyAction) => void;
@@ -592,6 +638,8 @@ export const ComposerPromptEditor = forwardRef<
   {
     ariaLabel,
     placeholder,
+    tabAcceptPlaceholder,
+    onAcceptPlaceholderExample,
     disabled = false,
     mentionMenuOpen = false,
     onMenuKey,
@@ -605,8 +653,15 @@ export const ComposerPromptEditor = forwardRef<
   },
   ref,
 ) {
+  const { t } = useI18n();
   const editorRef = useRef<LexicalEditor | null>(null);
   const [isEmpty, setIsEmpty] = useState(true);
+  const adoptableExample = tabAcceptPlaceholder?.trim() ? tabAcceptPlaceholder : null;
+  const showTabHint = Boolean(adoptableExample && !disabled && !mentionMenuOpen);
+  const tabHintTemplate = showTabHint ? t('{key} to use') : '';
+  const [tabHintBefore, tabHintAfter] = showTabHint
+    ? (tabHintTemplate.includes('{key}') ? tabHintTemplate.split('{key}', 2) : ['', ` ${tabHintTemplate}`])
+    : ['', ''];
 
   const initialConfig = useMemo(
     () => ({
@@ -838,13 +893,25 @@ export const ComposerPromptEditor = forwardRef<
                 aria-label={ariaLabel}
                 aria-multiline="true"
                 aria-disabled={disabled ? 'true' : undefined}
+                aria-keyshortcuts={showTabHint && isEmpty ? 'Tab' : undefined}
                 data-placeholder={placeholder}
                 spellCheck
               />
             }
             placeholder={
-              <div className="om-sa-composer-placeholder" aria-hidden="true">
-                {placeholder}
+              <div
+                className="om-sa-composer-placeholder"
+                data-has-tab-hint={showTabHint || undefined}
+                aria-hidden="true"
+              >
+                <span className="om-sa-composer-placeholder-text">{placeholder}</span>
+                {showTabHint && (
+                  <span className="om-sa-composer-tab-hint">
+                    {tabHintBefore}
+                    <kbd className="om-sa-composer-tab-kbd">Tab</kbd>
+                    {tabHintAfter}
+                  </span>
+                )}
               </div>
             }
             ErrorBoundary={LexicalErrorBoundary}
@@ -854,6 +921,8 @@ export const ComposerPromptEditor = forwardRef<
             editorRef={editorRef}
             disabled={disabled}
             mentionMenuOpen={mentionMenuOpen}
+            tabAcceptPlaceholder={adoptableExample}
+            onAcceptPlaceholderExample={onAcceptPlaceholderExample}
             onMenuKey={onMenuKey}
             onChange={onChange}
             onTriggerChange={onTriggerChange}

@@ -1,20 +1,27 @@
 import type { GalleryTemplate } from '../../../shared/catalog';
+import { apiUrl } from '../../../shared/api-paths';
+import {
+  GITHUB_STARS_API_ROUTE,
+  OPENGAME_GITHUB_REPOSITORY,
+  OPENGAME_REPOSITORY_SLUG,
+  OPENGAME_STARS_SNAPSHOT,
+} from '../../../shared/github-stars';
+import {
+  getCachedCloudDisklessMode,
+  isCloudDisklessModeProbePending,
+  resolvePendingCloudDisklessMode,
+} from '../utils/cloudRuntime';
+
+export { OPENGAME_GITHUB_REPOSITORY, OPENGAME_STARS_SNAPSHOT };
 export const GITHUB_REPOSITORY = 'https://github.com/nexu-io/openmotion';
 export const repositorySupportLinks = [
   { label: "What's new", href: `${GITHUB_REPOSITORY}/releases`, icon: 'history-line' },
   { label: 'Feedback', href: `${GITHUB_REPOSITORY}/issues/new/choose`, icon: 'chat-1-line' },
 ] as const;
-const OPENGAME_REPOSITORY_SLUG = 'nexu-io/opengame';
-export const OPENGAME_GITHUB_REPOSITORY = `https://github.com/${OPENGAME_REPOSITORY_SLUG}`;
 const STARS_API = `https://api.github.com/repos/${OPENGAME_REPOSITORY_SLUG}`;
 const CACHE_KEY = 'opengame.github-stars';
 const CACHE_TTL = 5 * 60 * 1000;
 type StarsCache = { count: number; at: number };
-/**
- * Last verified count, shown while GitHub cannot answer. Anonymous api.github.com calls share 60 per hour per IP,
- * so offices and NATs behind one address often get 403; the count must not disappear from the header then.
- */
-export const OPENGAME_STARS_SNAPSHOT = { count: 6144, verifiedAt: '2026-12-08T08:55:00Z' } as const;
 
 export function templateRepositoryUrl(template: GalleryTemplate): string {
   if (['product-promo', 'nyt-graph', 'decision-tree'].includes(template.id)) return `${GITHUB_REPOSITORY}/tree/main/template-library/${template.id}`;
@@ -41,13 +48,24 @@ export function createRepositoryStarsReader(): () => Promise<number> {
     if (pending) return pending;
     pending = (async () => {
       try {
-        const response = await fetch(STARS_API, { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) });
+        const cloud = getCachedCloudDisklessMode()
+          || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+        // In cloud mode, read from the server-cached same-origin endpoint so browsers never hit
+        // api.github.com directly and trigger anonymous 60 req/h IP 403 errors.
+        const response = cloud
+          ? await fetch(apiUrl(GITHUB_STARS_API_ROUTE), { credentials: 'omit', signal: AbortSignal.timeout(5000) })
+          : await fetch(STARS_API, { credentials: 'omit', headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) });
         if (!response.ok) throw new Error('GitHub unavailable');
-        const { stargazers_count: count } = await response.json();
-        if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid star count');
+        const payload = (await response.json()) as { stargazers_count?: unknown; count?: unknown; source?: unknown };
+        const count = payload.stargazers_count ?? payload.count;
+        if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw new Error('Invalid star count');
+        if (payload.source === 'snapshot') {
+          retryAt = Date.now() + 60_000;
+          return cached?.count ?? count;
+        }
         cached = { count, at: Date.now() };
         try { localStorage.setItem(CACHE_KEY, JSON.stringify(cached)); } catch { /* Memory cache remains available. */ }
-        return count as number;
+        return count;
       } catch {
         retryAt = Date.now() + 60_000;
         return fallback();

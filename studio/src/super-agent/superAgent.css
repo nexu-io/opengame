@@ -14144,6 +14144,44 @@
   white-space: nowrap;
 }
 
+.om-sa-composer-placeholder[data-has-tab-hint] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--motion-space-8);
+}
+
+.om-sa-composer-placeholder-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-sa-composer-tab-hint {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  height: 20px;
+  margin-top: 1px;
+  padding: 0 var(--motion-space-6);
+  border: 0;
+  border-radius: var(--motion-radius-xs);
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-dim);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.om-sa-composer-tab-kbd {
+  font-family: var(--motion-font-mono);
+  font-size: var(--motion-text-xs);
+  line-height: 1;
+  color: var(--motion-muted);
+}
+
 .om-sa-mention-slot {
   display: inline-flex;
   align-items: center;

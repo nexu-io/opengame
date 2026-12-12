@@ -3879,10 +3879,12 @@ export function ConversationStream({
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
           )}
-          <ComposerPromptEditor
-            ref={composerRef}
-            ariaLabel={t('Message Super Agent')}
-            placeholder={(() => {
+          {(() => {
+            const activeExamplePlaceholder =
+              showPromptStarters && !remixBorderGlow && starterPlaceholderIndex >= 0 && randomInspirations.length > 0
+                ? (randomInspirations[starterPlaceholderIndex % randomInspirations.length] ?? null)
+                : null;
+            const composerPlaceholder = (() => {
               if (hasPendingApproval) return t('Confirm or decline the pending action above to continue…');
               if (editingQueuedId) return t('Edit queued message…');
               if (modeOptions.gameTemplate || remixBorderGlow) return t('Describe what to change, or send as is.');
@@ -3903,12 +3905,22 @@ export function ConversationStream({
                   }
                 }
               }
-              if (showPromptStarters && starterPlaceholderIndex >= 0 && randomInspirations.length > 0) {
-                return randomInspirations[starterPlaceholderIndex % randomInspirations.length]
-                  ?? getModeComposerPlaceholder(activeMode, modeOptions, t);
+              if (activeExamplePlaceholder) {
+                return activeExamplePlaceholder;
               }
               return getModeComposerPlaceholder(activeMode, modeOptions, t);
-            })()}
+            })();
+            return (
+          <ComposerPromptEditor
+            ref={composerRef}
+            ariaLabel={t('Message Super Agent')}
+            placeholder={composerPlaceholder}
+            tabAcceptPlaceholder={activeExamplePlaceholder}
+            onAcceptPlaceholderExample={() => {
+              setStarterHandDismissed(true);
+              setSelectedStarterId(null);
+              gameExampleDraftRef.current = null;
+            }}
             disabled={loading || hasPendingApproval}
             mentionMenuOpen={mentionMenuOpen}
             onMenuKey={handleMenuKey}
@@ -3940,6 +3952,8 @@ export function ConversationStream({
             }}
             onOpenMention={item => onPreviewAttachment(item)}
           />
+            );
+          })()}
 
           <input
             ref={uploadInputRef}

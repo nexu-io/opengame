@@ -2,6 +2,7 @@ import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
+import { createGithubStarsRoutes, GITHUB_STARS_API_PATH } from '../routes/github-stars.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
 import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
@@ -4719,6 +4720,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
   app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+  app.route(
+    GITHUB_STARS_API_PATH,
+    createGithubStarsRoutes({ githubToken: config.GITHUB_TOKEN }),
+  );
 
   // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
   app.get('/super-agent', (c) => {

@@ -59,8 +59,13 @@ beforeEach(() => {
       gatewayRequests.push('status');
       return statusResponse();
     }
-    if (path.endsWith('/settings/account')) {
+    if (path.endsWith('/account/summary')) {
       gatewayRequests.push('billing');
+      billingRead = true;
+      return Response.json({ authenticated: true, user: { id: 'u1' }, billing: { plan: 'plus', mediaEntitlement: 'included' } });
+    }
+    if (path.endsWith('/settings/account')) {
+      gatewayRequests.push('local-billing');
       billingRead = true;
       return Response.json({ state: 'signed-in', plan: 'plus', billing: { plan: 'plus', mediaEntitlement: 'included' } });
     }
@@ -179,6 +184,7 @@ it('resolves the new account billing before publishing its available account mod
   await flush(80);
 
   expect(gatewayRequests).toContain('billing');
+  expect(gatewayRequests).not.toContain('local-billing');
   expect(gatewayRequests.indexOf('billing')).toBeLessThan(gatewayRequests.lastIndexOf('status'));
   expect((host.firstElementChild as HTMLElement).dataset.accountEntitlement).toBe('included');
   expect(published).toContain('available:included');
@@ -287,11 +293,12 @@ it('falls back to the loaded catalog if account plan refresh stalls (OPEND-6700)
   vi.useFakeTimers();
   try {
     signedIn = true;
+    setCloudAuthHint('authenticated');
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), location.origin).pathname;
       if (path.endsWith('/models/catalog')) return Promise.resolve(catalogResponse());
       if (path.endsWith('/models/status')) return Promise.resolve(statusResponse());
-      if (path.endsWith('/settings/account')) return new Promise(() => {});
+      if (path.endsWith('/account/summary')) return new Promise(() => {});
       throw new Error(`Unexpected fetch: ${path}`);
     });
 
@@ -311,4 +318,51 @@ it('falls back to the loaded catalog if account plan refresh stalls (OPEND-6700)
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('skips account summary refresh for known cloud guests and keeps settings/account in local mode', async () => {
+  signedIn = true;
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  function CatalogProbe() {
+    const { catalog } = useMediaCatalog(true, true);
+    return <div data-models={String(catalog?.models.length ?? 0)} />;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<CatalogProbe />));
+  await flush();
+  expect(gatewayRequests).not.toContain('billing');
+  expect(gatewayRequests).not.toContain('local-billing');
+
+  act(() => root!.unmount());
+  gatewayRequests.length = 0;
+  billingRead = false;
+  invalidateGatewayCache();
+  setCachedCloudDisklessMode(false);
+  setCloudAuthHint(null);
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), location.origin).pathname;
+    if (path.endsWith('/models/capabilities')) {
+      gatewayRequests.push('status');
+      return statusResponse();
+    }
+    if (path.endsWith('/models')) {
+      gatewayRequests.push('catalog');
+      return catalogResponse();
+    }
+    if (path.endsWith('/capabilities')) return Response.json({ capabilities: [] });
+    if (path.endsWith('/settings/account')) {
+      gatewayRequests.push('local-billing');
+      billingRead = true;
+      return Response.json({ state: 'signed-in', plan: 'plus' });
+    }
+    throw new Error(`Unexpected local fetch: ${path}`);
+  });
+  root = createRoot(host);
+  await act(async () => root!.render(<CatalogProbe />));
+  await flush();
+  expect(gatewayRequests).toContain('local-billing');
+  expect(gatewayRequests).not.toContain('billing');
 });

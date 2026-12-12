@@ -4,8 +4,7 @@
 import { lazy, Suspense } from 'react';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { heroDrawSetup, type HeroDrawModel } from '../motion/game/heroDrawing';
-import { gatewayRequest } from '../motion/gatewayClient';
-import type { AccountSummary } from '../../../shared/provider-directory';
+import { captureCurrentPlan } from '../motion/entitlementAttribution';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 
@@ -30,7 +29,7 @@ export async function remixDrawGate(): Promise<{ gate: RemixGate | null; model?:
   const account = forced?.has('remixSignedOut') ? 'sign-in' : forced?.get('remixPlan') ? 'upgrade' : setup.account;
   if (account === 'sign-in') return { gate: 'sign_in' };
   if (account === 'upgrade') {
-    const plan = forced?.get('remixPlan') ?? (await gatewayRequest<AccountSummary>('settings/account').catch(() => null))?.plan;
+    const plan = forced?.get('remixPlan') ?? await captureCurrentPlan();
     return { gate: (plan ?? '').toLowerCase() === 'go' ? 'upgrade_go' : 'upgrade_free' };
   }
   return { gate: null, model: setup.model };
