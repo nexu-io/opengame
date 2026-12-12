@@ -281,6 +281,7 @@ interface ActiveSuperAgentChat {
   deleted?: boolean;
   timer: NodeJS.Timeout;
   writes: Promise<unknown>;
+  persistQueued?: boolean;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
   inFlightTools: Set<Promise<unknown>>;
@@ -3607,18 +3608,21 @@ export class SuperAgentConversations {
   private enqueuePersistWrite(active: ActiveSuperAgentChat): Promise<unknown> {
     if (active.deleted) return active.writes;
     trimChatArtifacts(active.chat);
-    const snapshot = structuredClone(active.chat);
-    const next = active.writes
+    if (active.persistQueued) return active.writes;
+    // A checkpoint contains the full chat, so one pending write can cover later updates.
+    active.persistQueued = true;
+    active.writes = active.writes
       .catch(() => {})
       .then(async () => {
+        active.persistQueued = false;
         if (active.deleted) return;
+        const snapshot = structuredClone(active.chat);
         await atomicAssetJson(path.join(this.root, 'chats', `${snapshot.id}.json`), snapshot);
       })
       .catch(error => {
-        console.error(`[super-agent] Failed to persist chat ${snapshot.id}:`, error instanceof Error ? error.message : error);
+        console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, error instanceof Error ? error.message : error);
       });
-    active.writes = next;
-    return next;
+    return active.writes;
   }
 
   private persist(active: ActiveSuperAgentChat, immediate = false) {

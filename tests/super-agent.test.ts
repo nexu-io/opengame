@@ -1,6 +1,8 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { designHttp, designProjectsFor } from '../design-projects.ts';
 import { GameProjects, gameHttp, gameProjectsFor } from '../game-projects.ts';
@@ -44,6 +46,7 @@ import { designScenarios } from '../shared/design-project.ts';
 import { execute } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { AgentConnectionClosedError, AssetAgentRpc } from '../gateway/asset-chat.ts';
+import type { ProviderAdapterCallbacks } from '../gateway/super-agent-adapters.ts';
 import { buildSuperAgentHandoff } from '../shared/capability-hub.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
@@ -1949,6 +1952,89 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
     assert.ok(badRes.status >= 400);
   }
   await superAgentConversations(store).close();
+}));
+
+test('Super Agent coalesces checkpoints while a conversation write is blocked', { timeout: 20_000 }, t => fixture(async store => {
+  const ready = Promise.withResolvers<ProviderAdapterCallbacks>();
+  const finishTurn = Promise.withResolvers<void>();
+  const service = new SuperAgentConversations(store, {
+    resolve: async () => '/usr/local/bin/agy',
+    runAcp: async ({ callbacks }) => {
+      ready.resolve(callbacks);
+      await finishTurn.promise;
+    },
+  });
+  const chat = await service.create({ engine: 'antigravity', intent: 'game', permissionMode: 'auto' });
+  const file = path.join(store.directory, 'super-agent', 'chats', chat.id + '.json');
+  const firstWrite = Promise.withResolvers<void>();
+  const secondWrite = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const releaseSecond = Promise.withResolvers<void>();
+  const rename = fs.promises.rename;
+  let writes = 0;
+  const renameMock = t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (to === file) {
+      writes++;
+      if (writes === 1) {
+        firstWrite.resolve();
+        await releaseFirst.promise;
+      } else if (writes === 2) {
+        secondWrite.resolve();
+        await releaseSecond.promise;
+      }
+    }
+    return rename(from, to);
+  });
+  try {
+    await service.start(chat.id, { requestId: 'checkpoint-test', text: 'Build a game' }, {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => new Phase1Service(store, pluginRoot, {
+        origin: () => 'http://127.0.0.1:4173',
+        nativeUrl: () => undefined,
+        openProject: async () => {},
+        mutation: async fn => fn(),
+        cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+      }),
+    });
+    const { onMessageComplete } = await ready.promise;
+    const active = service.active.get(chat.id)!;
+    await active.writes;
+    syncBuiltinESMExports();
+
+    onMessageComplete('reply-0', 'First reply');
+    const firstCheckpoint = active.writes;
+    await firstWrite.promise;
+    for (let i = 1; i <= 20; i++) onMessageComplete('reply-' + i, 'Reply ' + i);
+    const latestWrite = active.writes;
+    releaseFirst.resolve();
+    await secondWrite.promise;
+    await firstCheckpoint;
+    const firstPersisted: SuperAgentChat = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(firstPersisted.messages.map(message => message.text), ['Build a game', 'First reply']);
+    releaseSecond.resolve();
+    await latestWrite;
+
+    assert.equal(writes, 2);
+    const persisted: SuperAgentChat = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(persisted.messages.map(message => message.text), [
+      'Build a game', 'First reply', ...Array.from({ length: 20 }, (_, i) => 'Reply ' + (i + 1)),
+    ]);
+    finishTurn.resolve();
+    await active.done;
+    const recovered = await service.get(chat.id);
+    assert.equal(recovered.state, 'idle');
+    assert.deepEqual(recovered.messages, persisted.messages);
+  } finally {
+    releaseFirst.resolve();
+    releaseSecond.resolve();
+    finishTurn.resolve();
+    try {
+      await service.close();
+    } finally {
+      renameMock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
 }));
 
 test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', () => fixture(async store => {
