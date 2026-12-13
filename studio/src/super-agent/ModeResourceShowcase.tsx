@@ -2427,6 +2427,7 @@ export function ModeResourceShowcase({
   function renderGameNews() {
     return (
       <GameCommunityFeed
+        suppressed={!active || routeCtx.suppressed}
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
         onRequireSignIn={() => {
           trackV2ElementClicked({

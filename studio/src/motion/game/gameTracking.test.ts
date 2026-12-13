@@ -393,6 +393,50 @@ describe('Game Studio tracking v2', () => {
       properties: { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post', position: 2 },
     });
   });
+
+  it('prefers explicit CommunityV2RouteContext over global active context and skips suppressed slots', async () => {
+    const communityItem = { id: 'post-slot', type: 'earnings' as const, sourceType: 'reported' as const };
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+
+    // Hidden KeepAlive slot (`suppressed: true`) emits neither legacy surface_view nor v2 element_viewed.
+    tracking.reportCommunityShown(5, 1, {
+      page: 'studio',
+      studio: 'game',
+      workType: 'game',
+      suppressed: true,
+    });
+    expect(of('surface_view')).toHaveLength(0);
+
+    // Active slot context overrides foreign global active page context.
+    tracking.reportCommunityShown(5, 1, {
+      page: 'studio',
+      studio: 'game',
+      workType: 'game',
+      suppressed: false,
+    });
+    tracking.reportCommunityPostOpen(communityItem, 1, {
+      page: 'studio',
+      studio: 'game',
+      workType: 'game',
+      suppressed: false,
+    });
+
+    expect(await flushTrackingV2()).toBe('accepted');
+    const communityEvents = events.filter(event => event.properties.area === 'game_community');
+    expect(communityEvents).toHaveLength(2);
+    expect(communityEvents[0]).toMatchObject({
+      event_name: 'element_viewed',
+      studio: 'game',
+      work_type: 'game',
+      properties: { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post' },
+    });
+    expect(communityEvents[1]).toMatchObject({
+      event_name: 'element_clicked',
+      studio: 'game',
+      work_type: 'game',
+      properties: { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post', position: 1 },
+    });
+  });
 });
 
 it('reports same-tab preview auto-refresh and manual refresh actions under game_action_result', () => {

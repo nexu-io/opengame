@@ -62,6 +62,8 @@ import { McpTemplateShowcase } from './McpTemplateShowcase';
 import { findSuperAgentMode, ModeResourceShowcase } from '../super-agent/ModeResourceShowcase';
 import { ConversationStream } from '../super-agent/ConversationStream';
 import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommunityFeedData';
+import { GameCommunityFeed } from './game/GameCommunityFeed';
+import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
@@ -2690,5 +2692,57 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     const retriedViews = retryEvents.filter(e => e.event_name === 'page_viewed');
     expect(retriedViews).toHaveLength(1);
     expect(retriedViews[0]!.properties).toMatchObject({ page: 'explore' });
+  });
+
+  it('R1+R2: GameCommunityFeed uses slot V2RouteContext and suppresses ghost views on background store updates while hidden in KeepAliveSlot', async () => {
+    const { events } = stubTrackingFetch();
+    configureTrackingV2(v2RuntimeConfig());
+    resetCommunityServerForTests();
+
+    const agentVisited = new Set<'agent'>(['agent']);
+    const gameSlotCtx: V2RouteContextValue = {
+      arrival: { arrivalKey: 'studio:game', page: 'studio', scene: 'game', studio: 'game', workType: 'game' },
+      suppressed: false,
+    };
+    const exploreCtx: V2RouteContextValue = {
+      arrival: { arrivalKey: 'explore', page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' },
+      suppressed: false,
+    };
+
+    const renderCommunityInAgentSlot = (active: boolean, ctx: V2RouteContextValue) =>
+      createElement(
+        V2RouteContext.Provider,
+        { value: ctx },
+        createElement(
+          KeepAliveSlot,
+          { routeId: 'agent', active, visited: agentVisited, className: '' },
+          createElement(GameCommunityFeed, { items: [] }),
+        ),
+      );
+
+    // 1. Active in agent KeepAliveSlot -> emits with slot's studio/game context even if global context differs.
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+    await act(async () => { root!.render(renderCommunityInAgentSlot(true, gameSlotCtx)); });
+    await flushTrackingV2();
+
+    const initialCommunityViews = events.filter(
+      e => e.event_name === 'element_viewed' && e.properties.area === 'game_community',
+    );
+    expect(initialCommunityViews).toHaveLength(1);
+    expect(initialCommunityViews[0]).toMatchObject({
+      studio: 'game',
+      work_type: 'game',
+      properties: { page: 'studio', scene: 'community', area: 'game_community', element: 'community_post' },
+    });
+
+    // 2. Hide agent KeepAliveSlot as user navigates to Explore, then trigger a background useCommunityServer() update.
+    await act(async () => { root!.render(renderCommunityInAgentSlot(false, exploreCtx)); });
+    await act(async () => { resetCommunityServerForTests(); });
+    await flushTrackingV2();
+
+    const postHideCommunityViews = events.filter(
+      e => e.event_name === 'element_viewed' && e.properties.area === 'game_community',
+    );
+    expect(postHideCommunityViews).toHaveLength(1);
   });
 });
