@@ -45,6 +45,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   private readonly retire?: (projectId: string) => Promise<void>;
   private readonly cloudTracking?: CloudTrackingHandle;
   private readonly analytics?: WebFallbackAnalyticsOptions;
+  private readonly runtimeOrigin?: string;
+  private readonly shellOrigin?: string;
   private readonly assetCache = new Map<string, { data: Buffer; etag: string }>();
   private assetCacheBytes = 0;
   private readonly inFlightAssetReads = new Map<string, Promise<{ data: Buffer; etag: string }>>();
@@ -53,6 +55,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     origin: string; retire?: (projectId: string) => Promise<void>;
     cloudTracking?: CloudTrackingHandle;
     analytics?: WebFallbackAnalyticsOptions;
+    runtimeOrigin?: string;
+    shellOrigin?: string;
   }) {
     this.files = options.files;
     this.projects = options.projects;
@@ -61,6 +65,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     this.retire = options.retire;
     this.cloudTracking = options.cloudTracking;
     this.analytics = options.analytics;
+    this.runtimeOrigin = options.runtimeOrigin ? new URL(options.runtimeOrigin).origin : undefined;
+    this.shellOrigin = options.shellOrigin ? new URL(options.shellOrigin).origin : undefined;
   }
 
   async project(auth: AuthContext | null | undefined, id: string, write = false) {
@@ -283,12 +289,18 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const data = shouldInjectFallback
       ? injectWebFallbackSdkHtml(rawData, {
           gameId: snapshot.gameId,
-          ...(this.analytics
+          publicationId: snapshot.slug,
+          publishVersion: `v${snapshot.version}`,
+          channel: 'web_publish',
+          ...(this.analytics ? { analytics: this.analytics } : {}),
+          ...(this.runtimeOrigin
             ? {
-                publicationId: snapshot.slug,
-                publishVersion: `v${snapshot.version}`,
-                channel: 'web_publish',
-                analytics: this.analytics,
+                runtime: {
+                  runtimeOrigin: this.runtimeOrigin,
+                  shellOrigin: this.shellOrigin ?? this.origin,
+                  slug: snapshot.slug,
+                  mode: 'official',
+                },
               }
             : {}),
         })

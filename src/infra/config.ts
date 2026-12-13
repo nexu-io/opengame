@@ -69,6 +69,8 @@ const rawConfigSchema = z.object({
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
+  // Optional standalone opengame-runtime API origin for Phase 1 official-share cloud auth/saves (OPEND-6750).
+  GAME_RUNTIME_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),

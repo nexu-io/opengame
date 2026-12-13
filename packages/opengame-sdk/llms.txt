@@ -1,0 +1,111 @@
+# @opendesignai/game-sdk/cloud — Agent Integration Reference (llms.txt)
+
+> Compact, machine-readable contract for AI coding agents integrating OpenGame Phase 1 Full-Stack capabilities (OPEND-6750): Account Sign-In, Cross-Device Cloud Save, and Conversational Custom Analytics.
+
+## Hard Rules (NEVER Violate)
+1. **Guest-First Boot**: NEVER block the title screen or first gameplay frame behind a login wall. Call `await cloud.auth.ready()` and start gameplay immediately; offer sign-in on demand (e.g., after Level 1 or via an optional "Sync Progress" button).
+2. **Wait for Hydration**: ALWAYS await `cloud.auth.ready()` (or `cloud.storage.hydrate()`) before reading or writing saves so an empty initial state can never overwrite existing cloud saves.
+3. **Fixed Slot Keys Only (<= 32 keys)**: ALWAYS use literal static slot keys like `'progress'`, `'inventory'`, `'settings'`. NEVER generate dynamic keys like `` `frame_${tick}` `` or `` `level_${n}` ``.
+4. **No Loop Writes**: NEVER call `cloud.storage.setJson()` inside `requestAnimationFrame`, `setInterval`, `update()`, `tick()`, or `render()`. Save only at discrete checkpoints (level complete, purchase, round end, pause).
+5. **Private by Default**: Omit `visibility` (defaults to `'private'`). Only set `visibility: 'public'` for intentionally public player cards/ghosts.
+6. **Zero Credential Forms**: NEVER render `<input type="password">` or custom email/password forms inside game HTML/JS. Always delegate authentication to `cloud.auth.signIn()`.
+7. **Plain-Text Summaries**: Keep `summary` plain text (`<= 120` chars, zero HTML tags), e.g. `"Level 5 · 420 coins"`.
+8. **Silent Degradation**: When exported to third-party portals (Playgama, Poki, WeChat/Douyin) or when offline/quota-limited, `createCloudClient()` automatically falls back to local storage with zero external HTTP calls and zero thrown errors.
+
+---
+
+## Paradigm 1: Guest-First Boot, On-Demand Sign-In & Shared-Device Sign-Out
+
+```ts
+import { createCloudClient } from '@opendesignai/game-sdk/cloud';
+
+const cloud = createCloudClient({
+  // Automatically reads window.__OPENGAME_RUNTIME_CONFIG__ in OpenDesign share & preview
+  analytics: sdk.analytics, // Auto-binds identity.user_id on login/logout without resetting anonymous_id
+});
+
+const player = await cloud.auth.ready(); // Zero server writes for bounce traffic (Lazy Guest)
+const save = await cloud.storage.getJson('progress', { level: 1, coins: 0, bestScore: 0 });
+
+cloud.auth.onAuthChange((nextPlayer) => {
+  updateAccountBadge(nextPlayer);
+});
+
+// Wire to an optional in-game "Save to Cloud" button (NEVER block boot)
+async function onClickSyncButton() {
+  const res = await cloud.auth.signIn();
+  if (res.ok && res.data) {
+    const latest = await cloud.storage.getJson('progress', save);
+    applyLoadedState(latest);
+  }
+}
+
+// Wire to optional sign-out button (keeps cloud save intact, clears local shared-device state)
+async function onClickSignOut() {
+  await cloud.auth.signOut();
+  resetToFreshGuestSession();
+}
+```
+
+---
+
+## Paradigm 2: Cross-Device Cloud Save + Smart Conflict Auto-Merge
+
+```ts
+// Handle both guest->registered merge and multi-device 409 CAS conflicts cleanly
+cloud.auth.onMergeConflict(({ cloud: cloudSnap, guest: localSnap }) => {
+  const c = (cloudSnap.progress?.value as { level?: number; coins?: number; unlocked?: string[] }) ?? {};
+  const g = (localSnap.progress?.value as { level?: number; coins?: number; unlocked?: string[] }) ?? {};
+
+  // Auto-merge when progress is strictly comparable (highest level/coins, union of unlocks)
+  return {
+    strategy: 'custom_merge',
+    entries: {
+      progress: {
+        level: Math.max(c.level ?? 1, g.level ?? 1),
+        coins: Math.max(c.coins ?? 0, g.coins ?? 0),
+        unlocked: Array.from(new Set([...(c.unlocked ?? []), ...(g.unlocked ?? [])])),
+      },
+    },
+  };
+  // Return null/undefined ONLY for mutually exclusive story branches so platform shows the 2-slot picker
+});
+
+// Save at discrete checkpoints (1.5s built-in debounce + automatic pagehide flush)
+async function onLevelComplete(state: { level: number; coins: number; unlocked: string[] }) {
+  await cloud.storage.setJson('progress', state, {
+    summary: `Level ${state.level} · ${state.coins} coins`,
+  });
+}
+```
+
+---
+
+## Paradigm 3: Conversational Custom Analytics (<= 10 Declared Metrics)
+
+```ts
+// 1. Emit flat primitive custom events (snake_case <= 48 chars, <= 16 primitive keys)
+sdk.analytics.track('weapon_selected', { weapon_id: 'plasma_bow', stage: 3 });
+
+// 2. Emit genre-agnostic funnel steps (stepIndex: integer 1..100)
+sdk.analytics.trackFunnel('level_progression', 1, 'stage_1_clear', { attempts: 2 });
+
+// 3. Declarative metric JSON stored in game metadata (hard cap: <= 10 metrics per game)
+// Allowed chartType: 'line' | 'funnel' | 'pie'
+export const CUSTOM_METRICS = [
+  {
+    metricKey: 'level_funnel',
+    title: 'Level Clear Funnel',
+    eventName: 'funnel_step',
+    chartType: 'funnel',
+    steps: ['stage_1_clear', 'stage_2_clear', 'stage_3_clear'],
+  },
+  {
+    metricKey: 'weapon_distribution',
+    title: 'Weapon Pick Share',
+    eventName: 'weapon_selected',
+    chartType: 'pie',
+    groupByField: 'weapon_id',
+  },
+] as const;
+```

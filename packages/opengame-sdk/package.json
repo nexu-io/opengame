@@ -26,6 +26,7 @@
   "files": [
     "dist",
     "AGENT.md",
+    "llms.txt",
     "README.md"
   ],
   "scripts": {
@@ -80,6 +81,11 @@
       "types": "./dist/modules/analytics/index.d.ts",
       "import": "./dist/analytics.mjs",
       "require": "./dist/analytics.cjs"
+    },
+    "./cloud": {
+      "types": "./dist/cloud/index.d.ts",
+      "import": "./dist/cloud.mjs",
+      "require": "./dist/cloud.cjs"
     },
     "./bridges": {
       "types": "./dist/bridges/index.d.ts",

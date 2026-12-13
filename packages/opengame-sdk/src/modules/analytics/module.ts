@@ -200,11 +200,18 @@ export function createAnalyticsModule(
       let disposed = false;
 
       let resolvedAnonymousId: string | null = null;
+      let currentUserId: string | null = null;
       const sessionId = generateUuidV4(ctx.host);
       const environment = options.environment ?? (ctx.env.mode === 'preview' ? 'test' : 'prod');
       const channel = options.channel ?? (ctx.env.mode === 'preview' ? 'preview' : String(ctx.env.host));
       const viewportBucket = detectViewportBucket(ctx.host);
       const locale = detectLocale(ctx.host);
+
+      function sanitizeUserId(raw: unknown): string | null {
+        if (typeof raw !== 'string') return null;
+        const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+        return cleaned ? cleaned.slice(0, 128) : null;
+      }
 
       function getBatchMeta(): AnalyticsBatchMeta {
         if (resolvedAnonymousId === null) {
@@ -214,6 +221,7 @@ export function createAnalyticsModule(
         }
         return {
           anonymousId: resolvedAnonymousId,
+          userId: currentUserId,
           sessionId,
           environment,
           sdkName: 'opengame-sdk',
@@ -752,6 +760,16 @@ export function createAnalyticsModule(
         },
         isEnabled() {
           return enabled;
+        },
+        setIdentity(identity: { userId?: string | null }) {
+          try {
+            currentUserId = sanitizeUserId(identity?.userId);
+          } catch {
+            // Never throw into game code.
+          }
+        },
+        getUserId() {
+          return currentUserId;
         },
         recordApiUsage,
       };
