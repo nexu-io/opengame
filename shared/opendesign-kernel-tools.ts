@@ -92,7 +92,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_discover',
     title: 'OpenDesign · Discover',
     description:
-      'Read-only discovery for Studios, multimodal capabilities, providers, models, automation, and workspace status. Use target=studios for specs; target=capabilities (list|describe|quote) before paid runs; target=providers|models for setup; target=workspace for dataDirectory/counts.',
+      'Read-only discovery for Studios, capabilities (list|describe|quote before paid runs), providers, models, automation, and workspace status/counts.',
     inputSchema: obj(
       {
         target: { enum: ['studios', 'capabilities', 'providers', 'models', 'automation', 'workspace'] },
@@ -440,7 +440,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only job list/status polling for multimodal & Motion exports, plus batch wait_all for multimodal jobs (<=20 jobIds, waitMs<=180000, mode all|any; use status for Motion). Use opendesign_job_write to cancel/retry_save/resume.',
+      'Read-only async job listing and status polling across multimodal and Motion export jobs, plus batch wait_all for multimodal generation jobs only (<=20 jobIds, waitMs default 120000 max 180000, mode all|any; use status for Motion exports). readOnlyHint=true; use opendesign_job_write for cancel/retry_save/resume.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
