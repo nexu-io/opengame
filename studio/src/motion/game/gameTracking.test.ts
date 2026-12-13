@@ -5,6 +5,7 @@ import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-r
 import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
+import { V2_OPTION_VALUES } from '../../../../tracking/v2/enums.ts';
 
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sent.push({ event, properties }); return 'queued'; }) }));
@@ -225,6 +226,19 @@ describe('Game Studio tracking v2', () => {
       { page: 'studio', area: 'game_remix', element: 'skin_option', work_id: game.id },
     ]);
     expect(events.every(event => event.event_name === 'element_viewed' || event.event_name === 'element_clicked')).toBe(true);
+  });
+
+  it('records a trial AI request handed to the Agent with a registered option value', async () => {
+    const game = card();
+    tracking.reportGameRemixClick('theme_ai_generate', game, 'agent_described');
+    tracking.reportGameRemixClick('hero_ai_generate', game, 'agent');
+
+    expect(await flushTrackingV2()).toBe('accepted');
+    expect(properties('element_clicked')).toEqual([
+      { page: 'studio', area: 'game_remix', element: 'theme_ai_generate', work_id: game.id, option_value: 'agent_described' },
+      { page: 'studio', area: 'game_remix', element: 'hero_ai_generate', work_id: game.id, option_value: 'agent' },
+    ]);
+    expect(V2_OPTION_VALUES).toEqual(expect.arrayContaining(['agent', 'agent_described']));
   });
 
   it('deduplicates board exposures independently and records board, region and rank on interactions', async () => {

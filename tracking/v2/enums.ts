@@ -527,6 +527,8 @@ export const V2_OPTION_VALUES = [
   'product_ads',
   'brand_covers',
   'motion_techniques',
+  'agent',
+  'agent_described',
 ] as const;
 export type V2OptionValue = string;
 

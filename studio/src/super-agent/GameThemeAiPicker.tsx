@@ -270,15 +270,18 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 className="om-button h-auto om-remix-primary"
                 data-primary
                 data-testid="remix-theme-generate"
-                disabled={!prompt.trim() || drawing !== 'idle'}
+                // Handed to the Agent, the description is optional: without one the Agent picks the new look itself.
+                disabled={(!onAskAgent && !prompt.trim()) || drawing !== 'idle'}
                 onClick={() => {
-                  reportGameRemixClick('theme_ai_generate', game ?? gameId);
                   if (onAskAgent) {
-                    onAskAgent(prompt.trim());
+                    const description = prompt.trim();
+                    reportGameRemixClick('theme_ai_generate', game ?? gameId, description ? 'agent_described' : 'agent');
+                    onAskAgent(description);
                     setPrompt('');
                     setOpen(false);
                     return;
                   }
+                  reportGameRemixClick('theme_ai_generate', game ?? gameId);
                   void start(prompt.trim());
                 }}
               >

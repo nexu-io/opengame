@@ -262,7 +262,9 @@
     "Simulate broken rule": "模拟改坏体验",
     "Gameplay may be broken. Restore safe defaults before continuing.": "检测到玩法可能被改坏，请先恢复安全参数后再继续",
     "Sales goal": "营业额目标",
-    "Oven cooldown": "烤炉冷却"
+    "Oven cooldown": "烤炉冷却",
+    "Draw a new theme for this game with AI.": "用 AI 给这个游戏画一套新主题。",
+    "Draw a new hero for this game with AI.": "用 AI 给这个游戏画一个新主角。"
   },
   "ja": {
     "Describe what to change, or send as is.": "変更したい内容を入力するか、そのまま送信してください。",
@@ -527,7 +529,9 @@
     "Simulate broken rule": "ルールの異常を再現",
     "Gameplay may be broken. Restore safe defaults before continuing.": "ゲームの進行に問題がある可能性があります。安全な初期値に戻してから続けてください。",
     "Sales goal": "売上目標",
-    "Oven cooldown": "オーブンの待ち時間"
+    "Oven cooldown": "オーブンの待ち時間",
+    "Draw a new theme for this game with AI.": "AIでこのゲームの新しいテーマを描いて。",
+    "Draw a new hero for this game with AI.": "AIでこのゲームの新しい主人公を描いて。"
   },
   "ko": {
     "Describe what to change, or send as is.": "바꾸고 싶은 내용을 입력하거나 그대로 전송하세요.",
@@ -792,7 +796,9 @@
     "Simulate broken rule": "규칙 오류 시뮬레이션",
     "Gameplay may be broken. Restore safe defaults before continuing.": "플레이에 문제가 있을 수 있습니다. 안전한 기본값을 복원한 뒤 계속하세요.",
     "Sales goal": "매출 목표",
-    "Oven cooldown": "오븐 대기 시간"
+    "Oven cooldown": "오븐 대기 시간",
+    "Draw a new theme for this game with AI.": "AI로 이 게임의 새 테마를 그려 줘.",
+    "Draw a new hero for this game with AI.": "AI로 이 게임의 새 주인공을 그려 줘."
   },
   "de": {
     "Describe what to change, or send as is.": "Beschreibe, was geändert werden soll, oder sende direkt ab.",
@@ -1057,7 +1063,9 @@
     "Simulate broken rule": "Regelfehler simulieren",
     "Gameplay may be broken. Restore safe defaults before continuing.": "Das Spiel könnte fehlerhaft sein. Stelle die sicheren Standardwerte wieder her, um fortzufahren.",
     "Sales goal": "Umsatzziel",
-    "Oven cooldown": "Ofenwartezeit"
+    "Oven cooldown": "Ofenwartezeit",
+    "Draw a new theme for this game with AI.": "Zeichne mit KI ein neues Thema für dieses Spiel.",
+    "Draw a new hero for this game with AI.": "Zeichne mit KI einen neuen Helden für dieses Spiel."
   },
   "fr": {
     "Describe what to change, or send as is.": "Décrivez ce que vous voulez changer, ou envoyez tel quel.",
@@ -1322,7 +1330,9 @@
     "Simulate broken rule": "Simuler une règle défaillante",
     "Gameplay may be broken. Restore safe defaults before continuing.": "Le jeu pourrait être bloqué. Rétablissez les réglages sûrs avant de continuer.",
     "Sales goal": "Objectif de ventes",
-    "Oven cooldown": "Attente du four"
+    "Oven cooldown": "Attente du four",
+    "Draw a new theme for this game with AI.": "Dessine avec l’IA un nouveau thème pour ce jeu.",
+    "Draw a new hero for this game with AI.": "Dessine avec l’IA un nouveau héros pour ce jeu."
   },
   "ru": {
     "Describe what to change, or send as is.": "Опишите, что изменить, или отправьте как есть.",
@@ -1587,7 +1597,9 @@
     "Simulate broken rule": "Сымитировать ошибку правила",
     "Gameplay may be broken. Restore safe defaults before continuing.": "Игровой процесс может быть нарушен. Перед продолжением восстановите безопасные настройки.",
     "Sales goal": "Цель по выручке",
-    "Oven cooldown": "Пауза между выпечками"
+    "Oven cooldown": "Пауза между выпечками",
+    "Draw a new theme for this game with AI.": "Нарисуй с помощью ИИ новую тему для этой игры.",
+    "Draw a new hero for this game with AI.": "Нарисуй с помощью ИИ нового героя для этой игры."
   },
   "es": {
     "Describe what to change, or send as is.": "Describe qué quieres cambiar o envíalo tal cual.",
@@ -1852,7 +1864,9 @@
     "Simulate broken rule": "Simular un fallo de regla",
     "Gameplay may be broken. Restore safe defaults before continuing.": "Puede haber un problema de jugabilidad. Restaura los ajustes seguros antes de continuar.",
     "Sales goal": "Objetivo de ventas",
-    "Oven cooldown": "Espera del horno"
+    "Oven cooldown": "Espera del horno",
+    "Draw a new theme for this game with AI.": "Dibuja con IA un nuevo tema para este juego.",
+    "Draw a new hero for this game with AI.": "Dibuja con IA un nuevo protagonista para este juego."
   },
   "pt-BR": {
     "Describe what to change, or send as is.": "Descreva o que deseja mudar ou envie como está.",
@@ -2117,7 +2131,9 @@
     "Simulate broken rule": "Simular falha em uma regra",
     "Gameplay may be broken. Restore safe defaults before continuing.": "O jogo pode estar com problemas. Restaure os ajustes seguros antes de continuar.",
     "Sales goal": "Meta de vendas",
-    "Oven cooldown": "Espera do forno"
+    "Oven cooldown": "Espera do forno",
+    "Draw a new theme for this game with AI.": "Desenhe com IA um novo tema para este jogo.",
+    "Draw a new hero for this game with AI.": "Desenhe com IA um novo herói para este jogo."
   },
   "it": {
     "Describe what to change, or send as is.": "Descrivi cosa vuoi cambiare oppure invia così com'è.",
@@ -2382,7 +2398,9 @@
     "Simulate broken rule": "Simula un errore di regola",
     "Gameplay may be broken. Restore safe defaults before continuing.": "La giocabilità potrebbe essere compromessa. Ripristina i valori sicuri prima di continuare.",
     "Sales goal": "Obiettivo di vendita",
-    "Oven cooldown": "Attesa del forno"
+    "Oven cooldown": "Attesa del forno",
+    "Draw a new theme for this game with AI.": "Disegna con l’IA un nuovo tema per questo gioco.",
+    "Draw a new hero for this game with AI.": "Disegna con l’IA un nuovo eroe per questo gioco."
   },
   "tr": {
     "Describe what to change, or send as is.": "Ne değiştirmek istediğini yaz veya olduğu gibi gönder.",
@@ -2647,6 +2665,8 @@
     "Simulate broken rule": "Kural hatasını simüle et",
     "Gameplay may be broken. Restore safe defaults before continuing.": "Oynanışta bir sorun olabilir. Devam etmeden önce güvenli ayarları geri yükleyin.",
     "Sales goal": "Satış hedefi",
-    "Oven cooldown": "Fırın bekleme süresi"
+    "Oven cooldown": "Fırın bekleme süresi",
+    "Draw a new theme for this game with AI.": "Bu oyun için yapay zekâyla yeni bir tema çiz.",
+    "Draw a new hero for this game with AI.": "Bu oyun için yapay zekâyla yeni bir kahraman çiz."
   }
 }

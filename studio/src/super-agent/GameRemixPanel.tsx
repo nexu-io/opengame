@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import {
   aiThemesFor, allParams, changedParams, clearAgentEdit, defaultSelection, formatParamValue, gamePlayFileUrl, lookFor, paramValue,
   startAgentEdit, useRemixState, type AiTheme, type GameAgentEdit, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
+  type RemixDrawKind,
 } from '../motion/game/gameSkins';
 import { reportGameRemixClick } from '../motion/game/gameTracking';
 import type { MechanicMetadata } from '../../../shared/game-mechanic-contract';
@@ -289,7 +290,7 @@ export type GameRemixPanelProps = {
   resumedAfterSignIn?: boolean;
   makeMineState?: 'idle' | 'busy' | 'error' | 'needs-sign-in';
   /** Keeps the trial as the player's own copy; `firstPrompt` is then sent to the copy's Agent. */
-  onMakeMine?: (firstPrompt?: string) => void;
+  onMakeMine?: (firstPrompt?: string, draw?: RemixDrawKind) => void;
   /** AI drawing is done by the conversation's Agent (the cloud) instead of in the browser. */
   drawWithAgent?: boolean;
   // copy
@@ -322,10 +323,11 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
     void Promise.resolve(props.onSendPrompt(prompt)).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
   };
   // A trial has no conversation yet: drawing first keeps it as the player's copy, then asks that copy's Agent.
-  const ask = (prompt: string) => (mode === 'trial' ? props.onMakeMine?.(prompt) : send(prompt, 'draw'));
+  const ask = (prompt: string, draw: RemixDrawKind) => (mode === 'trial' ? props.onMakeMine?.(prompt, draw) : send(prompt, 'draw'));
   const askAgent: DrawRequests | undefined = props.drawWithAgent && (mode === 'trial' ? props.onMakeMine : props.onSendPrompt) ? {
-    theme: description => ask(t('Draw a new theme for this game with AI: {theme}', { theme: description })),
-    hero: description => ask(t('Draw a new hero for this game with AI: {hero}', { hero: description })),
+    // Without a description the Agent chooses the new look (or hero) itself.
+    theme: description => ask(description ? t('Draw a new theme for this game with AI: {theme}', { theme: description }) : t('Draw a new theme for this game with AI.'), 'theme'),
+    hero: description => ask(description ? t('Draw a new hero for this game with AI: {hero}', { hero: description }) : t('Draw a new hero for this game with AI.'), 'hero'),
   } : undefined;
 
   const hasScoreGoal = Boolean(

@@ -14,6 +14,8 @@ import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
+import * as handoffStore from '../motion/superAgentHandoff';
+import { claimAgentEdit, getRemixState, resetGameSkinsForTest, startAgentEdit } from '../motion/game/gameSkins';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -2417,6 +2419,43 @@ it('dispatches existing-chat handoffs only to the matching loaded conversation',
   await flush();
   expect(postToChat).toHaveBeenCalledTimes(1);
   expect(onChatIdChange).not.toHaveBeenCalled();
+});
+
+it('only toasts on a non-drawing existing-chat send failure, preserving the draft and edits', async () => {
+  clearSuperAgentCache();
+  resetGameSkinsForTest();
+  onTestFinished(() => resetGameSkinsForTest());
+  const chat: SuperAgentChat = { ...sampleChat, state: 'idle', intent: 'game', artifacts: [], approvals: [], messages: [] };
+  const post = vi.fn();
+  const fallback = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === `${SUPER_AGENT_API}/chats/${CHAT_ID}/turn` && init?.method === 'POST') {
+      post(JSON.parse(String(init.body)));
+      return Response.json({ error: 'Could not start Super Agent' }, { status: 503 });
+    }
+    if (url === `${SUPER_AGENT_API}/chats/${CHAT_ID}`) return Response.json({ conversation: chat });
+    return fallback(input, init);
+  };
+  await act(async () => root.render(<I18nProvider initialLocale="en">
+    <SuperAgentWorkspace active chatId={CHAT_ID} onChatIdChange={vi.fn()}
+      onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+      onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+  </I18nProvider>));
+  await flush();
+  await typeInComposer(getComposerEditor(container), 'Keep my unsent draft');
+  const prompt = 'Add a moving platform';
+  await act(async () => {
+    startAgentEdit('gameplay-copy', { kind: 'gameplay', prompt });
+    claimAgentEdit('gameplay-copy', CHAT_ID);
+  });
+  const before = getRemixState().agentEdits;
+  await act(async () => queueSuperAgentHandoff({ existingChatId: CHAT_ID, autoSend: true, mode: 'game', prompt }));
+  await flush();
+  expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: prompt }));
+  expect(getRemixState().agentEdits).toEqual(before);
+  expect(getComposerEditor(container).textContent).toBe('Keep my unsent draft');
+  expect(document.querySelector('[data-toast-tone="error"]')?.textContent).toContain('Could not start Super Agent');
 });
 
 /** Shared harness for a pending auto-send handoff whose chat creation resolves after a scope switch. */
@@ -5651,72 +5690,116 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
   expect(chat.artifacts[0].projectId).toBe('second-trial-copy');
 });
 
-it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s first turn', async () => {
-  setCachedCloudDisklessMode(true);
-  setCloudAuthHint('authenticated');
-  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
-  const settings = window.happyDOM.settings;
-  const loadFrames = settings.enableIframePageLoading;
-  settings.enableIframePageLoading = false;
-  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
-  const card = { ...communityGames[0], id: 'trial-hero', title: 'Trial Hero', genre: 'platformer' as const,
-    source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: firstGamePublication,
-    remix: { skins: [{ id: 'original', name: 'Original', thumb: 'assets/original.png', hero: 'assets/hero.png' }], params: [],
-      heroAsset: 'hero', heroAi: { enabled: true } },
-    playUrl: '/api/games/trial-hero/play/index.html' };
-  const copy = { ...card, id: 'my-hero-copy', title: 'My Trial Hero', status: 'draft', source: 'mine', templatePublicationId: undefined,
-    remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234568', shelfRevision: '1' };
-  const turns: Array<{ prompt?: string; message?: string; attachments: { kind: string; id: string }[] }> = [];
-  let chat: SuperAgentChat = { ...sampleChat, id: '5ae7bcbc-ae79-40bd-97d9-563f71df4795', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
-  const fallback = globalThis.fetch;
-  globalThis.fetch = vi.fn(async (input, init) => {
-    const url = String(input);
-    if (url === '/cloud-api/games') return Response.json({ games: [card, copy], templateSource: 'prism' });
-    if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [card], counts: { all: 1 }, total: 1, nextOffset: null });
-    if (url.startsWith(`/cloud-api/games/${card.id}/card`)) return Response.json(card);
-    if (url === `/cloud-api/games/${copy.id}/card`) return Response.json(copy);
-    if (url === `/cloud-api/games/${copy.id}/remix-state`) return Response.json(copy);
-    if (url === `/cloud-api/games/${card.id}/remix`) return Response.json({ game: copy, agentInstruction: 'Edit the independent game.' });
-    if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
-      const { initialArtifact } = JSON.parse(String(init.body));
-      chat = { ...chat, artifacts: [{ ...initialArtifact, createdAt: 1, updatedAt: 1 }] };
-      return Response.json({ conversation: chat });
+it.each([['hero', false], ['theme', false], ['hero', true], ['theme', true]] as const)(
+  'copies a cloud trial once for AI %s drawing and recovers its first turn on failure=%s', async (kind, failSend) => {
+    resetGameSkinsForTest();
+    onTestFinished(() => resetGameSkinsForTest());
+    const hold = vi.spyOn(handoffStore, 'holdSuperAgentHandoff');
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+    const settings = window.happyDOM.settings;
+    const loadFrames = settings.enableIframePageLoading;
+    settings.enableIframePageLoading = false;
+    onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+    const card = { ...communityGames[0], id: 'trial-hero', title: 'Trial Hero', genre: 'platformer' as const,
+      source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: firstGamePublication,
+      remix: { skins: [{ id: 'original', name: 'Original', thumb: 'assets/original.png', hero: 'assets/hero.png' }], params: [],
+        heroAsset: 'hero', heroAi: { enabled: true }, themeAi: { enabled: true, parts: [{ asset: 'bg', role: 'scene' as const }] } },
+      playUrl: '/api/games/trial-hero/play/index.html' };
+    const copy = { ...card, id: 'my-hero-copy', title: 'My Trial Hero', status: 'draft', source: 'mine', templatePublicationId: undefined,
+      remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234568', shelfRevision: '1' };
+    const turns: Array<{ text: string; attachments: { kind: string; id: string }[] }> = [];
+    const copies: unknown[] = [];
+    const creates: unknown[] = [];
+    let settleTurn!: () => void;
+    const turnGate = new Promise<void>(resolve => { settleTurn = resolve; });
+    let chat: SuperAgentChat = { ...sampleChat, id: '5ae7bcbc-ae79-40bd-97d9-563f71df4795', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
+    const fallback = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url === '/cloud-api/games') return Response.json({ games: [card, copy], templateSource: 'prism' });
+      if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [card], counts: { all: 1 }, total: 1, nextOffset: null });
+      if (url.startsWith(`/cloud-api/games/${card.id}/card`)) return Response.json(card);
+      if (url === `/cloud-api/games/${copy.id}/card`) return Response.json(copy);
+      if (url === `/cloud-api/games/${copy.id}/remix-state`) return Response.json(copy);
+      if (url === `/cloud-api/games/${card.id}/remix`) {
+        copies.push(JSON.parse(String(init?.body)));
+        return Response.json({ game: copy, agentInstruction: 'Edit the independent game.' });
+      }
+      if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        creates.push(body);
+        const { initialArtifact } = body;
+        chat = { ...chat, artifacts: [{ ...initialArtifact, createdAt: 1, updatedAt: 1 }] };
+        return Response.json({ conversation: chat });
+      }
+      if (url === `${SUPER_AGENT_API}/chats/${chat.id}`) return Response.json({ conversation: chat });
+      if (url.endsWith('/turn') && init?.method === 'POST') {
+        turns.push(JSON.parse(String(init.body)));
+        await turnGate;
+        return failSend
+          ? Response.json({ error: 'First drawing send failed' }, { status: 503 })
+          : Response.json({ conversation: { ...chat, state: 'running' } });
+      }
+      return fallback(input, init);
+    });
+    onTestFinished(() => { globalThis.fetch = fallback; });
+    // The route follows the conversation the workspace opens, as the app shell does.
+    function Routed() {
+      const [chatId, setChatId] = useState<string | null>(null);
+      return (
+        <SuperAgentWorkspace active chatId={chatId} requestedMode="game" requestedGameId={chatId ? undefined : card.id}
+          onChatIdChange={id => setChatId(id)} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+      );
     }
-    if (url === `${SUPER_AGENT_API}/chats/${chat.id}`) return Response.json({ conversation: chat });
-    if (url.endsWith('/turn') && init?.method === 'POST') {
-      turns.push(JSON.parse(String(init.body)));
-      return Response.json({ conversation: chat });
+    await act(async () => root.render(<I18nProvider initialLocale="en"><Routed /></I18nProvider>));
+    await flush();
+    await flush();
+    const aiButton = await vi.waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>(`[data-testid="game-remix-panel"] [data-testid="remix-${kind}-ai"]`);
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    await act(async () => aiButton.click());
+    await act(async () => document.querySelectorAll<HTMLButtonElement>(`[data-testid="remix-${kind}-example"]`)[0]!.click());
+    const description = (document.querySelector(`[data-testid="remix-${kind}-prompt"]`) as HTMLTextAreaElement).value;
+    const prompt = `Draw a new ${kind} for this game with AI: ${description}`;
+    expect(description).not.toBe('');
+    await act(async () => document.querySelector<HTMLButtonElement>(`[data-testid="remix-${kind}-generate"]`)!.click());
+    await flush();
+    await flush();
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    expect(turns[0].text).toBe(prompt);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({ ready: true, customization: { skinId: 'original' } });
+    expect(creates).toHaveLength(1);
+    expect(hold).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      prompt, existingChatId: chat.id, openExistingChat: true, autoSend: true,
+    }));
+    expect(getRemixState().agentEdits[copy.id]).toMatchObject({ kind: 'draw', chatId: chat.id, prompt });
+    // An unrelated drawing must never be cleared by this conversation's failed send.
+    await act(async () => {
+      startAgentEdit('unrelated-copy', { kind: 'draw', prompt });
+      claimAgentEdit('unrelated-copy', 'another-chat');
+    });
+    await act(async () => settleTurn());
+    await flush();
+    if (failSend) {
+      expect(getRemixState().agentEdits[copy.id]).toBeUndefined();
+      // Inspect the real composer's applied draftSeed, rather than mirroring the recovery logic.
+      expect(getComposerEditor(container).textContent).toBe(prompt);
+      expect(document.querySelector('[data-toast-tone="error"]')?.textContent).toContain('Action not completed. Please try again.');
     }
-    return fallback(input, init);
+    expect(getRemixState().agentEdits['unrelated-copy']).toMatchObject({ kind: 'draw', chatId: 'another-chat' });
+    expect(copies).toHaveLength(1);
+    expect(creates).toHaveLength(1);
+    expect(hold).toHaveBeenCalledTimes(1);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].attachments).toEqual([expect.objectContaining({ kind: 'game-project', id: copy.id })]);
+    expect(chat.artifacts[0].projectId).toBe(copy.id);
   });
-  onTestFinished(() => { globalThis.fetch = fallback; });
-  // The route follows the conversation the workspace opens, as the app shell does.
-  function Routed() {
-    const [chatId, setChatId] = useState<string | null>(null);
-    return (
-      <SuperAgentWorkspace active chatId={chatId} requestedMode="game" requestedGameId={chatId ? undefined : card.id}
-        onChatIdChange={id => setChatId(id)} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
-        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
-    );
-  }
-  await act(async () => root.render(<I18nProvider initialLocale="en"><Routed /></I18nProvider>));
-  await flush();
-  await flush();
-  const heroAi = await vi.waitFor(() => {
-    const button = container.querySelector<HTMLButtonElement>('[data-testid="game-remix-panel"] [data-testid="remix-hero-ai"]');
-    expect(button).toBeTruthy();
-    return button!;
-  });
-  await act(async () => heroAi.click());
-  await act(async () => document.querySelectorAll<HTMLButtonElement>('[data-testid="remix-hero-example"]')[0]!.click());
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="remix-hero-generate"]')!.click());
-  await flush();
-  await flush();
-  await vi.waitFor(() => expect(turns).toHaveLength(1));
-  expect(JSON.stringify(turns[0])).toContain('Draw a new hero for this game with AI: ');
-  expect(turns[0].attachments).toEqual([expect.objectContaining({ kind: 'game-project', id: copy.id })]);
-  expect(chat.artifacts[0].projectId).toBe(copy.id);
-});
 
 it('sends a blank-template brief to the cloud Agent without creating a game first (OPEND-6489)', async () => {
   setCachedCloudDisklessMode(true);

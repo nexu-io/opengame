@@ -349,15 +349,18 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     className="om-button h-auto om-remix-primary"
                     data-primary
                     data-testid="remix-hero-generate"
-                    disabled={!prompt.trim() || drawing !== 'idle'}
+                    // Handed to the Agent, the description is optional: without one the Agent picks the new hero itself.
+                    disabled={(!onAskAgent && !prompt.trim()) || drawing !== 'idle'}
                     onClick={() => {
-                      reportGameRemixClick('hero_ai_generate', game ?? gameId);
                       if (onAskAgent) {
-                        onAskAgent(prompt.trim());
+                        const description = prompt.trim();
+                        reportGameRemixClick('hero_ai_generate', game ?? gameId, description ? 'agent_described' : 'agent');
+                        onAskAgent(description);
                         setPrompt('');
                         changeOpen(false);
                         return;
                       }
+                      reportGameRemixClick('hero_ai_generate', game ?? gameId);
                       void start(prompt.trim());
                     }}
                   >

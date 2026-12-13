@@ -3837,6 +3837,15 @@ export function SuperAgentWorkspace({
         // A stale failure must not inject the old handoff prompt/attachments into a newer conversation.
         if (!scopeStillOwned()) return;
         if (existingChatId) {
+          // An AI drawing asked from a template trial waits on this first turn: when it cannot be sent, give the
+          // copy its game back (no waiting edit) and put the request in the composer so one press resends it.
+          const waiting = Object.entries(getRemixState().agentEdits)
+            .find(([, edit]) => edit.kind === 'draw' && !edit.finishedAt && edit.chatId === existingChatId && edit.prompt === payload.prompt);
+          if (waiting && routedChatIdRef.current === existingChatId) {
+            clearAgentEdit(waiting[0]);
+            setAttachments(handoffAttachments);
+            setDraftSeed({ id: ++handoffSeqRef.current, text: payload.prompt, mode: payload.mode });
+          }
           showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
           return;
         }
