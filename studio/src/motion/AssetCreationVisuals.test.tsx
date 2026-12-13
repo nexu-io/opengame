@@ -55,6 +55,32 @@ it('shows a provider failure without a success result or automatic retry', async
   expect(container.querySelector('button')).toBeNull();
   expect(cancel).not.toHaveBeenCalled(); expect(view).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['insufficient_balance', 'Your OpenDesign balance is too low for this request.', 'Top up credits'],
+  ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
+  ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
+  ['rate_limited', 'Too many requests to OpenDesign.', undefined],
+  ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
+  ['provider_error', 'The upstream model failed while checking quota.', undefined],
+] as const)('shows the image failure and the recovery action for %s', async (code, message, label) => {
+  const openBilling = vi.fn();
+  const job: GenerationJob = {
+    ...initial, state: 'failed', phase: 'failed', error: message,
+    model: { ...initial.model, provider: 'opendesign' },
+    result: { error: { code, outcomeUnknown: false } },
+  };
+  await act(async () => root.render(
+    <AssetGenerationPlaceholder job={job} onCancel={cancel} onView={view} onOpenBilling={openBilling} />,
+  ));
+  expect(container.querySelector('.om-placeholder-error')?.textContent).toBe(message);
+  const action = container.querySelector<HTMLButtonElement>('[data-monetization-gate]');
+  expect(action?.textContent).toBe(label);
+  if (code === 'billing_past_due') {
+    await act(async () => action?.click());
+    expect(openBilling).toHaveBeenCalledOnce();
+  }
+});
 it('distinguishes missing proxy credentials from general Codex authorization failures', async () => {
   await render({ ...initial, state: 'failed', error: 'CODEX_IMAGE_PROXY_AUTH_REQUIRED: upstream detail' });
   expect(container.textContent).toContain('select the configured proxy provider');
@@ -156,7 +182,7 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const topUpBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up or upgrade'))!;
+  const topUpBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
   expect(topUpBtn).toBeTruthy();
   await act(async () => topUpBtn.click());
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
@@ -174,7 +200,7 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const cardTopUp = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up or upgrade'))!;
+  const cardTopUp = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
   expect(cardTopUp).toBeTruthy();
   await act(async () => cardTopUp.click());
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });

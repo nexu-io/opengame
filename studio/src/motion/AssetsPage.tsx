@@ -18,6 +18,7 @@ import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, hasSavedGeneration, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
@@ -910,9 +911,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     modelName={studioModels?.selected && imageModelLabel(studioModels.selected)} /> : <p className="om-muted">{t('No assets yet')}</p>);
   const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
-  const selectedJobInGallery = showGalleryPlaceholders
+  const selectedJobInGallery = !selected && showGalleryPlaceholders
     && placeholderJobs.some(job => job.id === taskIds.direct);
-  const composer = <AssetComposer studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} promptAppliedToken={promptAppliedToken} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={!mediaGenerations && !selectedJobInGallery} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
+  const inImageDock = isImageDockStudio && !selected;
+  const composer = <AssetComposer studio={studioForm} composerLayout={inImageDock ? 'dock' : 'sidebar'} dockHeader={inImageDock ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} promptAppliedToken={promptAppliedToken} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={Boolean(selected) || (!mediaGenerations && !selectedJobInGallery)} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
     onNew={() => {
       if (!studio) { clearGuestStudioAutoSubmit('assets/create'); clearPersistedStudioDraft('assets/create'); }
       startDraft(mode === 'agent' ? draft : { modality: draft.modality, prompt: '', references: [] }, mode);
@@ -966,8 +968,47 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setMobileView('create');
     toast.showToast(t('Prompt and settings loaded'), 'info');
   };
-  return <div ref={pageRef} className="om-assets-page" data-scene-layout={layout} data-image-dock={isImageDockStudio && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
-    {selected ? <AssetDetailWorkspace asset={selected} versionId={versionId} active={active} uploading={uploading} saving={updatingAssets.has(selected.id)} editor={creating ? composer : undefined} taskControls={mediaGenerations || soundWorkbench ? undefined : taskMenu}
+  const detailActivityJob = useMemo(() => {
+    if (!selected) return undefined;
+    const sessionSet = new Set(sessionJobIds);
+    const targetsSelected = (job: GenerationJob) => (
+      job.library?.assetId === selected.id
+      || Boolean(job.libraryAssets?.some(output => output.assetId === selected.id))
+    );
+    const isAlreadyViewingResult = (job: GenerationJob) => (
+      job.state === 'completed'
+      && Boolean(job.libraryAssets?.some(output => output.assetId === selected.id && output.versionId === versionId))
+    );
+    const directJob = taskIds.direct ? jobs.find(job => job.id === taskIds.direct) : undefined;
+    if (directJob && targetsSelected(directJob) && !isAlreadyViewingResult(directJob)) return directJob;
+    const candidates = jobs.filter(job => {
+      if (!targetsSelected(job) || isAlreadyViewingResult(job)) return false;
+      if (job.state === 'queued' || job.state === 'running' || job.savePending || resumableJob(job)) return true;
+      return sessionSet.has(job.id);
+    }).sort((a, b) => {
+      const aWorking = a.state === 'queued' || a.state === 'running';
+      const bWorking = b.state === 'queued' || b.state === 'running';
+      if (aWorking !== bWorking) return aWorking ? -1 : 1;
+      return b.createdAt - a.createdAt;
+    });
+    return candidates[0];
+  }, [selected, versionId, jobs, taskIds.direct, sessionJobIds]);
+  const detailActivity = detailActivityJob ? (
+    <div className="om-asset-current-job">
+      <AssetGenerationCard
+        job={detailActivityJob}
+        pageName={studio ? 'creative_studio' : 'assets'}
+        studioId={studio?.destination.studio.id ?? 'assets'}
+        onCancel={cancelJob}
+        onView={viewJob}
+        onRetrySave={retrySave}
+        onResume={resumeJob}
+        onRetryJob={retryFailedJob}
+      />
+    </div>
+  ) : undefined;
+  return <div ref={pageRef} className="om-assets-page" data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
+    {selected ? <AssetDetailWorkspace asset={selected} versionId={versionId} active={active} uploading={uploading} saving={updatingAssets.has(selected.id)} editor={creating ? composer : undefined} activity={!creating ? detailActivity : undefined} taskControls={soundWorkbench ? undefined : taskMenu}
       backLabel={soundWorkbench ? t('Audio') : backLabel}
       modelDisplayName={detailModelLabel}
       voiceName={detailVoiceName}

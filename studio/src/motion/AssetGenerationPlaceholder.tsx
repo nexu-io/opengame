@@ -9,7 +9,7 @@ import { WorkingIndicator } from './AssetCreationVisuals';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
-import { formatGenerationJobError, jobBillingAction } from './jobErrors';
+import { formatGenerationJobError } from './jobErrors';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 
 function useElapsedMs(startedAt: number, active: boolean): number {
@@ -67,7 +67,6 @@ export function AssetGenerationPlaceholder({
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const openBilling = onOpenBilling ?? chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings;
-  const billingAction = jobBillingAction(job);
   const working = job.state === 'queued' || job.state === 'running';
   const done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
@@ -219,6 +218,7 @@ export function AssetGenerationPlaceholder({
                 studioId={studioId}
                 className="om-gen-action-pill"
                 onRetryJob={onRetryJob}
+                onOpenBilling={openBilling}
               />
               {resumable && onResume && (
                 <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void resume()}>

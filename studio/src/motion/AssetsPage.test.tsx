@@ -8,27 +8,29 @@ import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { AssetUploadError } from './assetUploadError';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
-import { gameApi } from './game/gameCatalog';
+import { gameApi } from './game/gameCatalogRuntime';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearPersistedStudioDraft, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match)), formatDate: () => 'Nov 15' }) }));
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 let lastComposerOnCreated: ((job: import('../../../shared/gateway').GenerationJob) => void) | undefined;
+let lastComposerOnClose: (() => void) | undefined;
 let lastShowCurrentJob: boolean | undefined;
+let lastComposerLayout: 'sidebar' | 'dock' | undefined;
 let lastComposerOnUploadFiles: ((files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void) | undefined;
 let lastComposerUploadingReferences: boolean | undefined;
 let lastComposerDockCollapsed: boolean | undefined;
 let lastComposerCanCollapseDock: boolean | undefined;
 let lastComposerOnDockCollapsedChange: ((collapsed: boolean) => void) | undefined;
-vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob, dockCollapsed, canCollapseDock, onDockCollapsedChange }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; lastComposerDockCollapsed = dockCollapsed; lastComposerCanCollapseDock = canCollapseDock; lastComposerOnDockCollapsedChange = onDockCollapsedChange; return <><input aria-label="Creation draft" data-prompt={draft.prompt} data-reference-count={draft.references.length} data-dock-collapsed={dockCollapsed ? 'true' : 'false'} /><button onClick={onReference}>References</button></>; } }));
+vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, composerLayout, onReference, onUploadFiles, uploadingReferences, onCreated, onClose, showCurrentJob, dockCollapsed, canCollapseDock, onDockCollapsedChange }: { draft: AssetDraft; composerLayout?: 'sidebar' | 'dock'; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; onClose: () => void; showCurrentJob?: boolean; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void }) => { lastComposerOnCreated = onCreated; lastComposerOnClose = onClose; lastShowCurrentJob = showCurrentJob; lastComposerLayout = composerLayout; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; lastComposerDockCollapsed = dockCollapsed; lastComposerCanCollapseDock = canCollapseDock; lastComposerOnDockCollapsedChange = onDockCollapsedChange; return <><input aria-label="Creation draft" data-prompt={draft.prompt} data-reference-count={draft.references.length} data-dock-collapsed={dockCollapsed ? 'true' : 'false'} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
-vi.mock('./game/gameCatalog', async importOriginal => {
-  const actual = await importOriginal<typeof import('./game/gameCatalog')>();
+vi.mock('./game/gameCatalogRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
 });
 
@@ -2463,4 +2465,106 @@ it('still refreshes a stale cached library after a failed search when initial jo
     invalidateAssetListCache();
     setClientCacheOverrideForTest(null);
   }
+});
+
+it('keeps sidebar composer layout and visible edit job tracking inside Image Studio asset detail', async () => {
+  const { findMediaStudio } = await import('../../../shared/studio-catalog');
+  const { studioDestination } = await import('./creativeStudios');
+  const puppy = fixture('puppy');
+  puppy.name = 'Generate a puppy';
+  puppy.versions[0].source = 'generation';
+  puppy.versions[0].prompt = 'Generate a puppy';
+  records.clear();
+  records.set(puppy.id, puppy);
+
+  let polledJobs: import('../../../shared/gateway').GenerationJob[] = [];
+  const baseImpl = vi.mocked(assetRequest).getMockImplementation()!;
+  vi.mocked(assetRequest).mockImplementation(async args => {
+    if (args.action === 'jobs') return { jobs: structuredClone(polledJobs) };
+    return baseImpl(args);
+  });
+
+  const studio = {
+    destination: studioDestination(findMediaStudio('design')!, 'text-to-image'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />));
+  await flush();
+  await act(async () => { container.querySelector<HTMLButtonElement>('.om-gen-open')!.click(); });
+  await flush();
+  await click('Asset details');
+  await click('Edit as new version');
+
+  // Inside AssetDetailWorkspace, Image Studio must use the sidebar composer layout and keep live job tracking visible.
+  expect(lastComposerLayout).toBe('sidebar');
+  expect(lastShowCurrentJob).toBe(true);
+
+  const editJob: import('../../../shared/gateway').GenerationJob = {
+    id: 'job-husky',
+    requestId: 'req-husky',
+    modality: 'image',
+    prompt: 'Generate a husky',
+    state: 'running',
+    model: { id: 'opendesign:gpt-image-2', label: 'GPT Image 2', provider: 'opendesign' },
+    library: { assetId: puppy.id, parentVersionId: puppy.currentVersionId, createNew: false, references: [{ assetId: puppy.id, versionId: puppy.currentVersionId }] },
+    createdAt: 500,
+    updatedAt: 500,
+  };
+  polledJobs = [editJob];
+  await act(async () => {
+    lastComposerOnCreated?.(editJob);
+  });
+  await flush();
+  expect(lastShowCurrentJob).toBe(true);
+
+  // Closing the right-side editor keeps the edit job status card visible in the Asset Detail inspector.
+  await act(async () => {
+    lastComposerOnClose?.();
+  });
+  await flush();
+  const activity = container.querySelector('.om-asset-inspector .om-creation-job');
+  expect(activity).not.toBeNull();
+  expect(activity?.textContent).toContain('Generate a husky');
+
+  // Once the edit completes as V2, clicking View asset switches the detail viewer from V1 to V2.
+  const v2Id = 'puppy-v2';
+  const updatedPuppy: LibraryAsset = {
+    ...structuredClone(puppy),
+    updatedAt: 600,
+    currentVersionId: v2Id,
+    versions: [
+      ...structuredClone(puppy.versions),
+      {
+        id: v2Id,
+        createdAt: 600,
+        source: 'generated',
+        parentVersionId: puppy.currentVersionId,
+        prompt: 'Generate a husky',
+        filename: 'husky.png',
+        mimeType: 'image/png',
+        bytes: 2048,
+        sha256: 'husky',
+        references: [{ assetId: puppy.id, versionId: puppy.currentVersionId }],
+      },
+    ],
+  };
+  records.set(puppy.id, updatedPuppy);
+  polledJobs = [{
+    ...editJob,
+    state: 'completed',
+    updatedAt: 600,
+    libraryAssets: [{ assetId: puppy.id, versionId: v2Id }],
+  }];
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+  await flush();
+
+  const viewResultBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-asset-inspector button')].find(node => node.textContent?.includes('View asset'));
+  expect(viewResultBtn).toBeDefined();
+  await act(async () => viewResultBtn!.click());
+  await flush();
+  expect(container.querySelector('.om-asset-workspace-header .om-badge')?.textContent).toBe('V2');
+  expect(container.querySelector('.om-asset-inspector .om-creation-job')).toBeNull();
 });

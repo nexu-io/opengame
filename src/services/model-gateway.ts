@@ -1,5 +1,6 @@
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
+import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -161,12 +162,18 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
+  quota_exceeded:
+    'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.',
+  billing_past_due:
+    'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.',
   signup_grant_exhausted: 'No active signup gift remains.',
   signup_grant_expired: 'Your signup gift has expired.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   rate_limited:
-    'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+    'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.',
+  upstream_timeout:
+    'The OpenDesign media request timed out.',
   invalid_request:
     'OpenDesign rejected this request for the selected model. Choose another model or adjust parameters.',
   asset_too_large:
@@ -216,9 +223,39 @@ export class GatewayError extends Error {
 
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();
-  if (normalized === 'insufficient_credits' || normalized === 'balance_low') return 'insufficient_balance';
+  if (['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required'].includes(normalized)) return 'insufficient_balance';
+  if (BILLING_ATTENTION_ERROR_CODES.has(normalized)) return 'billing_past_due';
+  if (['rate_limit_exceeded', 'upstream_rate_limited', 'too_many_requests'].includes(normalized)) return 'rate_limited';
   if (normalized === 'plan_not_entitled') return 'tier_model_not_entitled';
+  if (['timeout', 'request_timeout', 'provider_timeout', 'gateway_timeout'].includes(normalized)) return 'upstream_timeout';
   return normalized;
+}
+
+export function classifyGatewayError(
+  { rawCode, status, retryable }: { rawCode?: string; status?: number; retryable?: boolean },
+  fallbackCode?: string,
+): GatewayTaskError {
+  const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
+  let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
+  if (status === 408 || status === 504) code = 'upstream_timeout';
+  if (status === 429 && !(code && CONCURRENCY_GATE_ERROR_CODES.has(code))) {
+    code = 'rate_limited';
+  }
+  code ??= defaultGatewayErrorCode(status);
+  return {
+    code,
+    message: normalizeGatewayErrorMessage(code, status),
+    retryable: retryable ?? false,
+    outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
+    ...(upstreamCode ? { upstreamCode } : {}),
+  };
+}
+
+function defaultGatewayErrorCode(status?: number): string {
+  if (status === 401) return 'unauthorized';
+  if (status === 402) return 'insufficient_balance';
+  if (status === 403) return 'forbidden_api_key';
+  return status === undefined || status >= 500 ? 'provider_error' : 'invalid_request';
 }
 
 export function normalizeGatewayErrorMessage(code?: string, status?: number): string {
@@ -228,7 +265,8 @@ export function normalizeGatewayErrorMessage(code?: string, status?: number): st
   }
   if (status === 401) return GATEWAY_ERROR_MESSAGES.unauthorized;
   if (status === 403) return code ? 'This workspace or model is not authorized for the request. Sync models or contact support.' : GATEWAY_ERROR_MESSAGES.forbidden_api_key;
-  if (status === 402) return GATEWAY_ERROR_MESSAGES.insufficient_balance;
+  if (status === 402 && !code) return GATEWAY_ERROR_MESSAGES.insufficient_balance;
+  if (status === 408 || status === 504) return GATEWAY_ERROR_MESSAGES.upstream_timeout;
   if (status === 400 || status === 422) return GATEWAY_ERROR_MESSAGES.invalid_request;
   if (status === 429) return GATEWAY_ERROR_MESSAGES.rate_limited;
   return GATEWAY_ERROR_MESSAGES.provider_error;

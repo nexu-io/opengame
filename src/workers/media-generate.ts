@@ -19,7 +19,7 @@ import {
   sanitizeV2EntityId,
   sanitizeV2UpstreamErrorCode,
 } from '../../tracking/v2/contract.ts';
-import { GatewayError } from '../services/model-gateway.ts';
+import { GatewayError, normalizeGatewayErrorCode } from '../services/model-gateway.ts';
 import type {
   V2BillingRoute,
   V2Caller,
@@ -415,7 +415,7 @@ export function classifyMediaGenerationFailure(
   failureCode: V2GenerationFailureCode;
   failureCategory: V2FailureCategory;
 } {
-  const code = (rawCode ?? '').toUpperCase();
+  const code = normalizeGatewayErrorCode(rawCode ?? '').toUpperCase();
   const upstreamUpper = (options?.upstreamCode ?? '').toUpperCase();
   const explicitStage: V2GenerationFailureStage | null =
     stage === 'saving' || stage === 'save'
@@ -434,7 +434,7 @@ export function classifyMediaGenerationFailure(
   if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
     return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
   }
-  if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+  if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
   }
   if (

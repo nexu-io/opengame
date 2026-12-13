@@ -154,7 +154,7 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     // 2. Clicking failure_card_topup emits entry_id + studio_id='motion' + modality='video' and shares entryId with the gate.
     closeMonetizationGate();
     mocks.trackMotion.mockClear();
-    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up or upgrade'))!;
+    const topupBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
     await act(async () => { topupBtn.click(); });
 
     const clickCall = mocks.trackMotion.mock.calls.find(([event, props]) => event === 'ui_click' && (props as Record<string, unknown>).hook_id === 'failure_card_topup');

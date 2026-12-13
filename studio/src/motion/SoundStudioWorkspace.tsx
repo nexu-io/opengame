@@ -14,7 +14,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { formatTime } from '../player/lib/time';
+import { formatTime } from '../utils/formatTime';
 import type { useAssetBrowser } from './AssetBrowser';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 import { openEntitlementModal } from './entitlementModalBus';
@@ -23,7 +23,7 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
 import { assetRequest } from './assetClient';
-import { FailureCardGateButton } from './monetization/FailureCardGateButton';
+import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -49,7 +49,7 @@ import {
 } from './soundTabs';
 import { ComingSoonGuide } from './ComingSoonGuide';
 import { dayKey } from './generationLabels';
-import { formatGenerationJobError, jobBillingAction } from './jobErrors';
+import { formatGenerationJobError, jobErrorCode } from './jobErrors';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { GeneratingWaveform, InteractiveWaveform } from './SoundWaveforms';
 import { useAudioWaveforms } from './useAudioWaveforms';
@@ -234,7 +234,9 @@ function SoundFailedRow({
   const { t } = useI18n();
   const { openSubscriptionSettings, openAccountSettings, openModelSettings } = useWorkspaceChrome();
   const openBilling = openSubscriptionSettings ?? openAccountSettings ?? openModelSettings;
-  const billingAction = jobBillingAction(job);
+  const errorCode = jobErrorCode(job);
+  const showDiagnostic = errorCode === 'rate_limited' || errorCode === 'upstream_timeout'
+    || resolveFailureCardGate(job, { pageName: 'creative_studio', studioId }) !== null;
   const [retrying, setRetrying] = useState(false);
   const [showError, setShowError] = useState(false);
   const resumable = resumableJob(job);
@@ -275,6 +277,7 @@ function SoundFailedRow({
             variant="ghost"
             className="om-button h-auto om-sound-row-pill-btn"
             onRetryJob={onRetryJob}
+            onOpenBilling={openBilling}
           />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
@@ -307,7 +310,7 @@ function SoundFailedRow({
             <strong className="om-sound-row-title">
               {cancelled
                 ? t('Generation cancelled')
-                : billingAction && diagnostic
+                : showDiagnostic && diagnostic
                   ? diagnostic
                   : t('Try again, or adjust your prompt and settings.')}
             </strong>
@@ -1184,7 +1187,7 @@ export function SoundStudioWorkspace({
   };
 
   return (
-    <div className="om-sound-studio" data-mobile-view={mobileView} data-sound-tab={activeTab}>
+    <div className="om-sound-studio" data-mobile-view={isSoonTab ? 'library' : mobileView} data-sound-tab={activeTab} data-soon-tab={isSoonTab || undefined}>
       {!isSoonTab && (
         <div className="om-assets-view-switch" role="group" aria-label={t('Sound Studio views')}>
           <div className="om-choice-tabs">

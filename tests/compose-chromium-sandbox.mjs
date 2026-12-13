@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
 const mode = process.argv[2];
 assert.ok(['enabled', 'unavailable', 'disabled', 'legacy'].includes(mode));
@@ -37,6 +39,22 @@ assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0, 2).toString(), 'PK
 const gameCreated = await request('/api/games', { prompt: 'Chromium sandbox smoke test', multiplayer: false });
 assert.equal(gameCreated.status, 201, await gameCreated.clone().text());
 const { game } = await gameCreated.json();
+await writeFile(
+  path.join(process.env.APP_DATA_DIR, 'games', game.id, 'index.html'),
+  `<!doctype html>
+<canvas id="game" width="320" height="180" style="width:90vw;height:90vh"></canvas>
+<script>
+  const ctx = document.querySelector('canvas').getContext('2d');
+  function draw(time) {
+    ctx.fillStyle = '#123';
+    ctx.fillRect(0, 0, 320, 180);
+    ctx.fillStyle = '#fc6';
+    ctx.fillRect(Math.floor(time / 8) % 240, 50, 80, 80);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>`,
+);
 const playtest = await request(`/api/games/${game.id}/playtest`, { clients: 1, durationMs: 500, scripts: [] });
 const result = await playtest.json();
 if (mode === 'enabled') {

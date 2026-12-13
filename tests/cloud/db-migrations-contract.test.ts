@@ -91,6 +91,10 @@ describe('Database migrations contract', () => {
     try {
       assert.equal(defaultMigrationPool.options.statement_timeout, 0);
       assert.equal(overriddenMigrationPool.options.statement_timeout, 300_000);
+      assert.ok(
+        defaultMigrationPool.listenerCount('error') >= 1,
+        'Expected createDbPool to attach a default error listener for idle-client disconnects',
+      );
     } finally {
       await Promise.all([defaultMigrationPool.end(), overriddenMigrationPool.end()]);
     }
@@ -135,7 +139,14 @@ describe('Database migrations contract', () => {
         }
       } finally {
         if (createdTempDb) {
-          await adminPool.query(`DROP DATABASE IF EXISTS "${tempDbName}" WITH (FORCE)`).catch(() => undefined);
+          // Prefer a graceful DROP DATABASE first so recently closed backends are not raced
+          // with 57P01; fall back to WITH (FORCE) only if a session is still lingering.
+          const droppedCleanly = await adminPool
+            .query(`DROP DATABASE IF EXISTS "${tempDbName}"`)
+            .then(() => true, () => false);
+          if (!droppedCleanly) {
+            await adminPool.query(`DROP DATABASE IF EXISTS "${tempDbName}" WITH (FORCE)`).catch(() => undefined);
+          }
         }
         await adminPool.end();
       }

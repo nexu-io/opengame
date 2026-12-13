@@ -1312,7 +1312,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   await click(picker('Generation model'));
   expect(optionNames()).toContain('GPT Image 2.6 Flare');
   expect([...document.querySelectorAll('[role="option"]')].every(el =>
-    el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
+    el.querySelector('.om-picker-lock-badge') !== null && el.querySelector('.om-picker-free-badge') === null,
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
   expect(container.querySelector('[data-generation-offer]')).toBeNull();
@@ -2273,8 +2273,71 @@ it('unlocks live AMR-entitled account models like Magi-2 on Go in Cinema Studio 
       destination: mediaEditorDestination('text-to-image'),
     }}
   />));
-  expect(container.querySelector('button[aria-label="Generation model"]')!.textContent).toContain('Free');
+  const imageTrigger = container.querySelector('button[aria-label="Generation model"]')!;
+  expect(imageTrigger.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
+  expect(imageTrigger.querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
   expect(container.querySelector('.om-creation-submit-button')!.hasAttribute('disabled')).toBe(true);
+});
+
+it('keeps submission blocked when a Free unified-cloud account pins un-entitled Flare alongside entitled NB3 Lite', async () => {
+  const { sceneDestination, studioScenes } = await import('./creativeStudios');
+  gatewayRequest.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10', billingUnavailable: false });
+  const lite: Model = {
+    id: 'opendesign:nano-banana-3-lite',
+    provider: 'opendesign',
+    modelId: 'nano-banana-3-lite',
+    label: 'Nano Banana 3 Lite',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  const unifiedFreeCatalog = {
+    models: [lite, flare],
+    status: {
+      routes: {},
+      providers: [{
+        id: 'opendesign',
+        label: 'OpenDesign',
+        available: true,
+        configured: true,
+        credentialSource: 'environment' as const,
+        plan: 'free',
+        mediaEntitlement: 'not-included' as const,
+        signupGrantState: 'active' as const,
+        signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        entitledModelIds: [lite.id],
+      }],
+    },
+  };
+
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    draft={{ modality: 'image', prompt: 'Porcelain cup', model: flare.id, references: [] }}
+    studio={{
+      catalog: { catalog: unifiedFreeCatalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: sceneDestination(studioScenes.find(item => item.id === 'text-to-image')!, undefined, flare.id),
+    }}
+  />));
+
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+  expect(trigger.textContent).toContain('GPT Image 2.6 Flare');
+  expect(trigger.querySelector('[data-testid="picker-free-badge"]')).toBeNull();
+  expect(trigger.querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
+  const submitButton = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(submitButton.disabled).toBe(true);
+  await act(async () => submitButton.click());
+  expect(gatewayRequest.mock.calls.filter(([path]) => String(path).includes('/generate'))).toHaveLength(0);
 });
 
 it.each(['guest', 'free'] as const)('shows interactive image and video generation parameters for %s users while keeping submission gated', async state => {
@@ -3693,6 +3756,56 @@ it('keeps NB3 hub model unpinned and single-image when a cloud guest signs in di
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();
   }
+});
+
+it('shows an inline error banner with retry when generation submission is rejected', async () => {
+  const imageModel: Model = {
+    id: 'opendesign:gpt-image-2',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    supportsImageReference: true,
+    maxInputImages: 4,
+  };
+  loadGateway.mockResolvedValue({
+    models: [imageModel],
+    status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] },
+  });
+  generate.mockRejectedValueOnce(new Error('Prompt violates safety policy'));
+  const onError = vi.fn();
+  const onCreated = vi.fn();
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    onError={onError}
+    onCreated={onCreated}
+    draft={{ modality: 'image', prompt: 'Generate a husky', model: imageModel.id, references: [] }}
+  />));
+
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  await act(async () => submitBtn.click());
+  const alert = container.querySelector('.om-composer-submit-error[role="alert"]');
+  expect(alert?.textContent).toContain('Prompt violates safety policy');
+  expect(onError).toHaveBeenCalledWith('Prompt violates safety policy');
+
+  generate.mockResolvedValueOnce({ job: { id: 'retry-ok' } });
+  const retryBtn = [...alert!.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Retry')!;
+  await act(async () => retryBtn.click());
+  expect(onCreated).toHaveBeenCalledWith({ id: 'retry-ok' });
+  expect(container.querySelector('.om-composer-submit-error')).toBeNull();
+});
+
+it('keeps dock control rows wrappable so batch stepper cannot collide with the submit CTA at narrow widths', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const css = fs.readFileSync(path.resolve(__dirname, './assets.css'), 'utf8');
+  const controlsRule = css.match(/\.om-dock-controls-row\s*\{[^}]*\}/)?.[0] ?? '';
+  const paramsRule = css.match(/\.om-dock-params\s*\{[^}]*\}/)?.[0] ?? '';
+  expect(controlsRule).toContain('flex-wrap: wrap');
+  expect(controlsRule).toContain('flex: 1 1 auto');
+  expect(paramsRule).toContain('flex-wrap: wrap');
 });
 
 it('falls back cleanly with an inline notice when a paid user opens Nano Banana 3 or Happywan hub without that model in the live catalog', async () => {

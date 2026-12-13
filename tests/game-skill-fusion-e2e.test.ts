@@ -40,9 +40,21 @@ async function createIsolatedKernel(t: test.TestContext) {
   return { dir, store, phase1 };
 }
 
+async function readRuntimeKits(phase1: Phase1Service, names: string[]) {
+  return Promise.all(names.map(async name => {
+    const path = `kits/${name}.js`;
+    const result = await phase1.callKernel('opendesign_catalog', {
+      studio: 'game', kind: 'skills', action: 'get', id: 'game', referencePath: path,
+    }) as { content: string };
+    assert.ok(result.content, path);
+    return { path, content: result.content };
+  }));
+}
+
 /** Shared source files for a real 9:16 WeChat/Douyin IAA portrait mini-game using OneHandInput + SafeAudioKit. */
-function buildPortraitMiniGameFiles() {
+async function buildPortraitMiniGameFiles(phase1: Phase1Service) {
   return [
+    ...await readRuntimeKits(phase1, ['OneHandInput', 'SafeAudioKit']),
     {
       path: 'index.html',
       content: `<!doctype html>
@@ -232,8 +244,9 @@ window.__omGame = {
 }
 
 /** Shared source files for a real single-master playable ad using PlayableShell + SafeAudioKit + OneHandInput + deterministic logic.js. */
-function buildPlayableAdFiles() {
+async function buildPlayableAdFiles(phase1: Phase1Service) {
   return [
+    ...await readRuntimeKits(phase1, ['OneHandInput', 'SafeAudioKit', 'PlayableShell']),
     {
       path: 'assets/badge.svg',
       content: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#ffb703"/><path d="M22 32l8 8 14-16" stroke="#111827" stroke-width="6" fill="none"/></svg>`,
@@ -666,7 +679,7 @@ test('Static playable-ad compliance, revision contract, and normalizePlaytestQue
     studio: 'game',
     projectId,
     files: [
-      ...buildPlayableAdFiles(),
+      ...await buildPlayableAdFiles(phase1),
       { path: 'design/contract.json', content: JSON.stringify({ coreVerb: 'drag through math gates', frozen: true }) },
     ],
   });
@@ -691,7 +704,7 @@ test('Zero-rebuild backend unified exporter passes all 11 ad networks (including
     action: 'write',
     studio: 'game',
     projectId,
-    files: buildPlayableAdFiles(),
+    files: await buildPlayableAdFiles(phase1),
   });
   await phase1.callKernel('opendesign_project_write', {
     action: 'set_status',
@@ -785,7 +798,7 @@ test('LIVE headless Chrome E2E: portrait IAA mini-game + single-master playable 
     action: 'write',
     studio: 'game',
     projectId: miniId,
-    files: buildPortraitMiniGameFiles(),
+    files: await buildPortraitMiniGameFiles(phase1),
   });
   const miniVal: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: miniId, verifier: 'validate' });
   assert.equal(miniVal.passed, true, JSON.stringify(miniVal.diagnostics));
@@ -858,7 +871,7 @@ test('LIVE headless Chrome E2E: portrait IAA mini-game + single-master playable 
     action: 'write',
     studio: 'game',
     projectId: adId,
-    files: buildPlayableAdFiles(),
+    files: await buildPlayableAdFiles(phase1),
   });
   const adVal: any = await phase1.callKernel('opendesign_verify', { studio: 'game', projectId: adId, verifier: 'validate' });
   assert.equal(adVal.passed, true, JSON.stringify(adVal.diagnostics));

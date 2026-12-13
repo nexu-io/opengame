@@ -1,3 +1,4 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -352,6 +353,7 @@ test('detail/validate report hasLogicModule and simulate/locateCard emit structu
     const created = await service.create({ prompt: 'Simple single-player canvas dodge game', multiplayer: false });
     const id = created.game.id;
 
+    await installLegacyArcade(service, id);
     // Solo modular ESM game leaving the untouched starter logic.js unused must report hasLogicModule=false in BOTH detail() and validate()
     await service.write(id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./main.js"></script>' },

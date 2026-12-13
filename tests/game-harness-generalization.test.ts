@@ -1,3 +1,4 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -160,6 +161,7 @@ test('H1: adaptive validation supports modular solo ESM games without logic.js a
       setting: 'fantasy',
       multiplayer: false,
     });
+    await installLegacyArcade(service, game.id);
     // Replace entry with modular ESM under src/ without importing logic.js.
     await service.write(game.id, [
       {
@@ -718,6 +720,7 @@ test('H6: validate detects 3D kinematics anti-patterns, scaffolds HumanoidRigCon
     // Broken manual IK actor (rest-pose reset without slerp + raw frame-delta walking on 30Hz logic) triggers warnings.
     await service.write(game.id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./client.js"></script>' },
+      { path: 'logic.js', content: await readFile(path.join(service.kits, 'arcade-2d', 'logic.js'), 'utf8') },
       { path: 'client.js', content: 'import { animateActor } from "./actors.js"; import * as L from "./logic.js"; export { animateActor, L };' },
       {
         path: 'actors.js',

@@ -354,6 +354,10 @@
     "Generating audio waveform in the background — ready to edit now": "正在后台生成音频波形，当前可直接剪辑",
     "Top up balance": "前往充值",
     "Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.": "OpenDesign 余额不足，请前往控制台充值后重试。",
+    "You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.": "OpenDesign 套餐额度已用完。请查看用量或升级套餐。",
+    "Your OpenDesign payment is overdue. Open billing to resolve it before generating again.": "OpenDesign 账单已逾期。请前往账单页处理后再试。",
+    "Too many requests to OpenDesign. Wait for running tasks to finish, then try again.": "请求 OpenDesign 过于频繁。请等待进行中的任务结束后再试。",
+    "The OpenDesign media request timed out.": "OpenDesign 媒体生成请求超时。",
     "OpenDesign rejected this request for the selected model. Choose another model or adjust parameters.": "OpenDesign 拒绝了当前模型的这次请求。请换一个模型或调整参数后重试。",
     "OpenDesign could not confirm whether this request ran, so it was not resubmitted. Inspect the original task before retrying.": "OpenDesign 无法确认该请求是否已执行，因此未自动重提。重试前请先查询原任务。",
     "OpenDesign could not confirm the audio task outcome, so it was not resubmitted. Inspect the original task before retrying.": "OpenDesign 无法确认该音频任务的执行结果，因此未自动重提。重试前请先查询原任务。",
@@ -504,7 +508,9 @@
     "Rendered video": "渲染成片",
     "Untitled project": "未命名工程",
     "{project} · project V{version}": "{project} · 工程 V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} 当前暂未对该工作空间开放，已自动切换为 {fallback}。"
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} 当前暂未对该工作空间开放，已自动切换为 {fallback}。",
+    "Rendered export": "渲染导出",
+    "Rendered GIF": "渲染动图"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -681,7 +687,9 @@
     "Rendered video": "レンダリング動画",
     "Untitled project": "無題のプロジェクト",
     "{project} · project V{version}": "{project} · プロジェクト V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} は現在このワークスペースでは利用できません。代わりに {fallback} を選択しています。"
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} は現在このワークスペースでは利用できません。代わりに {fallback} を選択しています。",
+    "Rendered export": "レンダリング書き出し",
+    "Rendered GIF": "レンダリングGIF"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -858,7 +866,9 @@
     "Rendered video": "렌더링 영상",
     "Untitled project": "제목 없는 프로젝트",
     "{project} · project V{version}": "{project} · 프로젝트 V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} 모델은 현재 이 워크스페이스에서 사용할 수 없어 대신 {fallback} 모델을 선택했습니다."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} 모델은 현재 이 워크스페이스에서 사용할 수 없어 대신 {fallback} 모델을 선택했습니다.",
+    "Rendered export": "렌더링 내보내기",
+    "Rendered GIF": "렌더링 GIF"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -1035,7 +1045,9 @@
     "Rendered video": "Gerendertes Video",
     "Untitled project": "Unbenanntes Projekt",
     "{project} · project V{version}": "{project} · Projekt V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} ist für diesen Workspace derzeit nicht verfügbar. Stattdessen wird {fallback} verwendet."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} ist für diesen Workspace derzeit nicht verfügbar. Stattdessen wird {fallback} verwendet.",
+    "Rendered export": "Gerenderter Export",
+    "Rendered GIF": "Gerendertes GIF"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1212,7 +1224,9 @@
     "Rendered video": "Vidéo rendue",
     "Untitled project": "Projet sans titre",
     "{project} · project V{version}": "{project} · projet V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} n'est pas disponible actuellement pour cet espace de travail. {fallback} est utilisé à la place."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} n'est pas disponible actuellement pour cet espace de travail. {fallback} est utilisé à la place.",
+    "Rendered export": "Export rendu",
+    "Rendered GIF": "GIF rendu"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1389,7 +1403,9 @@
     "Rendered video": "Готовое видео",
     "Untitled project": "Проект без названия",
     "{project} · project V{version}": "{project} · проект V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "Модель {requested} сейчас недоступна для этого рабочего пространства. Вместо неё выбрана {fallback}."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "Модель {requested} сейчас недоступна для этого рабочего пространства. Вместо неё выбрана {fallback}.",
+    "Rendered export": "Готовый экспорт",
+    "Rendered GIF": "Готовый GIF"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1566,7 +1582,9 @@
     "Rendered video": "Video renderizado",
     "Untitled project": "Proyecto sin título",
     "{project} · project V{version}": "{project} · proyecto V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} no está disponible actualmente para este espacio de trabajo. Se está usando {fallback} en su lugar."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} no está disponible actualmente para este espacio de trabajo. Se está usando {fallback} en su lugar.",
+    "Rendered export": "Exportación renderizada",
+    "Rendered GIF": "GIF renderizado"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1755,7 +1773,9 @@
     "Rendered video": "Vídeo renderizado",
     "Untitled project": "Projeto sem título",
     "{project} · project V{version}": "{project} · projeto V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} não está disponível no momento para este workspace. Usando {fallback} no lugar."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} não está disponível no momento para este workspace. Usando {fallback} no lugar.",
+    "Rendered export": "Exportação renderizada",
+    "Rendered GIF": "GIF renderizado"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1932,7 +1952,9 @@
     "Rendered video": "Video renderizzato",
     "Untitled project": "Progetto senza titolo",
     "{project} · project V{version}": "{project} · progetto V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} non è attualmente disponibile per questo workspace. Viene usato {fallback}."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} non è attualmente disponibile per questo workspace. Viene usato {fallback}.",
+    "Rendered export": "Esportazione renderizzata",
+    "Rendered GIF": "GIF renderizzata"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -2109,6 +2131,8 @@
     "Rendered video": "İşlenmiş video",
     "Untitled project": "Adsız proje",
     "{project} · project V{version}": "{project} · proje V{version}",
-    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} şu anda bu çalışma alanı için kullanılamıyor. Bunun yerine {fallback} kullanılıyor."
+    "{requested} is not currently available for this workspace. Using {fallback} instead.": "{requested} şu anda bu çalışma alanı için kullanılamıyor. Bunun yerine {fallback} kullanılıyor.",
+    "Rendered export": "İşlenmiş dışa aktarım",
+    "Rendered GIF": "İşlenmiş GIF"
   }
 }

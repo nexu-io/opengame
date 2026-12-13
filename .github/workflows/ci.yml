@@ -625,41 +625,48 @@ jobs:
         shell: bash
         env: *ci-install-env
         run: *ci-install
-      - name: Build regression inputs
-        run: |
-          npm run build:studio &
-          studio_pid=$!
-          npm run build:tracking &
-          tracking_pid=$!
-          status=0
-          wait "$studio_pid" || status=1
-          wait "$tracking_pid" || status=1
-          exit "$status"
       - name: Cache apt archives for FFmpeg
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/cloud-ffmpeg-apt
           key: ${{ runner.os }}-cloud-ffmpeg-apt-v1
-      - name: Install FFmpeg for media worker tests
+      - name: Build regression inputs and install FFmpeg
+        shell: bash
         run: |
-          if dpkg-query -W -f='${Status}\n' ffmpeg 2>/dev/null | grep -qx 'install ok installed'; then
+          install_ffmpeg() {
+            if dpkg-query -W -f='${Status}\n' ffmpeg 2>/dev/null | grep -qx 'install ok installed'; then
+              ffmpeg -version | head -n 1
+              ffprobe -version | head -n 1
+              return 0
+            fi
+            local apt_cache_dir="$RUNNER_TEMP/cloud-ffmpeg-apt"
+            mkdir -p "$apt_cache_dir/partial"
+            local apt_opts=(
+              -o Acquire::Retries=2
+              -o Acquire::http::Timeout=30
+              -o Acquire::https::Timeout=30
+              -o "Dir::Cache::archives=$apt_cache_dir"
+              -o APT::Keep-Downloaded-Packages=true
+            )
+            if ! sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends ffmpeg; then
+              sudo apt-get "${apt_opts[@]}" update
+              sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends ffmpeg
+            fi
+            sudo rm -f "$apt_cache_dir"/lock "$apt_cache_dir"/partial/* 2>/dev/null || true
             ffmpeg -version | head -n 1
             ffprobe -version | head -n 1
-            exit 0
-          fi
-          APT_CACHE_DIR="$RUNNER_TEMP/cloud-ffmpeg-apt"
-          mkdir -p "$APT_CACHE_DIR/partial"
-          if compgen -G "$APT_CACHE_DIR/*.deb" > /dev/null; then
-            sudo dpkg -i "$APT_CACHE_DIR"/*.deb || sudo apt-get install -f -y --no-install-recommends
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends \
-              -o Dir::Cache::archives="$APT_CACHE_DIR" \
-              ffmpeg
-            sudo rm -f "$APT_CACHE_DIR"/lock "$APT_CACHE_DIR"/partial/* 2>/dev/null || true
-          fi
-          ffmpeg -version | head -n 1
-          ffprobe -version | head -n 1
+          }
+          npm run build:studio &
+          studio_pid=$!
+          npm run build:tracking &
+          tracking_pid=$!
+          install_ffmpeg &
+          ffmpeg_pid=$!
+          status=0
+          wait "$studio_pid" || status=1
+          wait "$tracking_pid" || status=1
+          wait "$ffmpeg_pid" || status=1
+          exit "$status"
       - name: Run PostgreSQL migrations & cloud suite
         env:
           APP_TELEMETRY: '0'
@@ -670,26 +677,18 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
         run: |
           npm run db:migrate
-          npm run test:cloud
-      - name: Run cloud unit and pilot regressions
+          npm run test:cloud -- --test-concurrency=4
+      - name: Run studio-build and FFmpeg-backed cloud regressions
         env:
           APP_TELEMETRY: '0'
+          HYPERFRAMES_BROWSER_PATH: /usr/bin/google-chrome
           HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
           HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
-            tests/original-remake.test.ts tests/game-template-catalog-search.test.ts tests/design-verify-and-export.test.ts \
-            tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/opendesign-kernel-e2e.test.ts tests/kernel-v2-game-parity.test.ts \
-            tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
-            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
-            tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/cloud/cloud-tracking.test.ts \
-            tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts \
-            tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
-            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
-            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
-            tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
-            tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
-            tests/cloud/prism-pinned-cache.test.ts tests/cloud/metrics.test.ts
+            tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
+            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/template-attribution.test.ts tests/tracking.test.ts \
+            tests/mcp-tracking-host.test.ts tests/strategy-tracking-enrichment.test.ts
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:
@@ -698,10 +697,60 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  cloud-unit:
+    name: Cloud unit & pilot regressions
+    needs: policy
+    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
+    environment: *ci-environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
+    steps:
+      - name: Record job start
+        id: timing
+        run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *warp-tarballs
+      - name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          # Keep internal npm tarballs on the ephemeral runner.
+          package-manager-cache: false
+      - name: Install locked dependencies
+        shell: bash
+        env: *ci-install-env
+        run: *ci-install
+      - name: Run cloud unit and pilot regressions
+        env:
+          APP_TELEMETRY: '0'
+        run: |
+          node --experimental-strip-types --test --test-concurrency=4 \
+            tests/original-remake.test.ts tests/game-template-catalog-search.test.ts \
+            tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/kernel-v2-game-parity.test.ts \
+            tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
+            tests/design-catalog.test.ts tests/design-skill-cover.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
+            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
+            tests/cloud-remix-roundtrip.test.ts \
+            tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
+            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
+            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
+            tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts
+      - name: Write CI timing summary and enforce PR budget
+        if: always()
+        env:
+          JOB_LABEL: Cloud unit & pilot regressions
+          JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
+          PR_BUDGET_SECONDS: '600'
+        run: node .github/scripts/ci-timing.mjs
+
   # Keep the existing required check while every independent lane runs in parallel.
   standalone:
     if: ${{ always() }}
-    needs: [policy, checks, cloud, platform-reliability, studio, distribution]
+    needs: [policy, checks, cloud, cloud-unit, platform-reliability, studio, distribution]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -718,13 +767,13 @@ jobs:
           const cloudTarget =
             (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/cloud/main') ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'cloud/main');
-          for (const job of ['policy', 'checks', 'cloud', 'platform-reliability', 'studio', 'distribution']) {
+          for (const job of ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const prPlatform = job === 'platform-reliability' && process.env.GITHUB_EVENT_NAME === 'pull_request';
             const required =
               job === 'policy' ||
               (job === 'checks' && gameRules === 'true') ||
-              (job === 'cloud' ? full === 'true' && cloudTarget : full === 'true' && !prPlatform);
+              (job === 'cloud' || job === 'cloud-unit' ? full === 'true' && cloudTarget : full === 'true' && !prPlatform);
             const expected = required ? 'success' : 'skipped';
             if (result !== expected) {
               console.error(`${job}: expected ${expected}, received ${result ?? 'missing'}`);

@@ -1018,6 +1018,10 @@ describe('SoundStudioWorkspace', () => {
 
       // No dead/disabled left composer form.
       expect(host.querySelector('.om-sound-composer')).toBeNull();
+      // Narrow screens (<800px) must keep the stage visible on Soon tabs even when mobileView defaults to "create".
+      const rootEl = host.querySelector<HTMLElement>('.om-sound-studio')!;
+      expect(rootEl.dataset.soonTab).toBe('true');
+      expect(rootEl.dataset.mobileView).toBe('library');
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
@@ -1028,6 +1032,11 @@ describe('SoundStudioWorkspace', () => {
       await act(async () => { pivotBtn.click(); });
       expect(studio.selectSoundTab).toHaveBeenCalledWith(tab.pivotTab);
     }
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, './soundStudio.css'), 'utf8');
+    expect(css).toContain('.om-sound-studio[data-mobile-view="create"]:not([data-soon-tab="true"]) .om-sound-stage');
   });
 
   it('hides redundant Advanced JSON panels for built-in audio models and keeps Custom voice ID inline inside the Voice card', async () => {
@@ -1762,7 +1771,7 @@ describe('SoundStudioWorkspace', () => {
     const failedRow = host.querySelector('.om-sound-failed-row')!;
     expect(failedRow).not.toBeNull();
     expect(failedRow.textContent).toContain('Your OpenDesign balance is too low');
-    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up or upgrade'))!;
+    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
     expect(topUpBtn).toBeTruthy();
     closeMonetizationGate();
     await act(async () => { topUpBtn.click(); });
@@ -1772,6 +1781,50 @@ describe('SoundStudioWorkspace', () => {
       modality: 'audio',
     });
     closeMonetizationGate();
+  });
+
+  it.each([
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
+    ['rate_limited', 'Too many requests to OpenDesign.', undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
+  ] as const)('shows the audio failure and the recovery action for %s', async (code, message, label) => {
+    const job: GenerationJob = {
+      id: 'failed-audio', state: 'failed', phase: 'failed', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(), errorCode: code, error: message,
+    };
+    const { updateState } = await renderSound(makeStudio('music'), {
+      jobs: [{ ...job, state: 'running', phase: 'generating', errorCode: undefined, error: undefined }],
+    });
+    await updateState({ jobs: [job] });
+    const row = host.querySelector('.om-sound-failed-row')!;
+    expect(row.querySelector('.om-sound-row-title')?.textContent).toBe(message);
+    const action = row.querySelector<HTMLButtonElement>('[data-monetization-gate]');
+    expect(action?.textContent).toBe(label);
+    if (code === 'billing_past_due') {
+      await act(async () => action?.click());
+      expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([
+    ['insufficient_balance', 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.', /余额不足/, '去充值'],
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.', /套餐额度已用完/, '升级套餐'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.', /账单已逾期/, '查看账单'],
+    ['rate_limited', 'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.', /过于频繁/, undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', /请求超时/, undefined],
+  ] as const)('localizes the audio failure and recovery action for %s in Chinese', async (errorCode, error, localized, action) => {
+    const job: GenerationJob = {
+      id: 'localized-audio-failure', state: 'running', phase: 'generating', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const { updateState } = await renderSound(makeStudio('music'), { jobs: [job], locale: 'zh-CN' });
+    await updateState({ jobs: [{ ...job, state: 'failed', phase: 'failed', errorCode, error }] });
+    const row = host.querySelector('.om-sound-failed-row');
+    expect(row?.querySelector('.om-sound-row-title')?.textContent).toMatch(localized);
+    expect(row?.querySelector('[data-monetization-gate]')?.textContent).toBe(action);
   });
 
   it('hides Custom voice ID in Cloud P1 mode for speech models, sanitizes recreated custom voices, and restores when re-enabled', async () => {

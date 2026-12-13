@@ -125,6 +125,9 @@ export function createDbPool(options: DbPoolOptions): pg.Pool {
     statement_timeout: options.statementTimeoutMs ?? DEFAULT_PG_STATEMENT_TIMEOUT_MS,
     allowExitOnIdle: options.allowExitOnIdle ?? false,
   });
+  // Attach a default error listener so idle-client disconnects (e.g. RDS failover,
+  // admin termination, or temp-database teardown) do not throw unhandled 'error' events.
+  pool.on('error', () => undefined);
   pool.on('connect', (client) => {
     instrumentPgClient(client);
   });

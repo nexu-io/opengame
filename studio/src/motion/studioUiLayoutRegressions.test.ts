@@ -44,6 +44,16 @@ describe('Studio UI layout regressions', () => {
     expect(superAgentCss).toContain(':root .om-chip-rail-arrow');
   });
 
+  it('keeps the video sidebar hero model preview sharp without default blur (OPEND-6743)', () => {
+    const css = readStudioCss('./assets.css');
+    const heroArtBlock = css.match(/^\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtBlock?.[1]).toBeTruthy();
+    expect(heroArtBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+    const heroArtHoverBlock = css.match(/^\.om-hero-model-card:hover\s+\.om-hero-model-art\s*\{([\s\S]*?)\}/m);
+    expect(heroArtHoverBlock?.[1]).toBeTruthy();
+    expect(heroArtHoverBlock?.[1]).not.toMatch(/\bblur\s*\(/);
+  });
+
   it('stacks and wraps the image dock composer inside narrow containers like the asset inspector pane', () => {
     const assetsCss = readStudioCss('./assets.css');
     const cardBlock = assetsCss.match(/\.om-image-dock-card\s*\{([\s\S]*?)\}/);
@@ -67,5 +77,11 @@ describe('Studio UI layout regressions', () => {
     expect(narrowDockBlock?.[1]).toContain('flex-direction: column;');
     expect(narrowDockBlock?.[1]).toContain('.om-dock-actions');
     expect(narrowDockBlock?.[1]).toContain('width: 100%;');
+  });
+
+  it('compensates the Explore arcade hero height when the campaign banner is mounted inside .om-app-shell (#986)', () => {
+    const heroCss = readStudioCss('./ExploreYearEndArcadeHero.module.css');
+    expect(heroCss).toContain(':global(.om-app-shell:has(> [data-bf-top-banner="true"])) .hero');
+    expect(heroCss).toContain('min-height: 390px;');
   });
 });

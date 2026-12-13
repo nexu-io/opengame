@@ -1556,7 +1556,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         ),
       (err: unknown) =>
         err instanceof GatewayError &&
-        err.code === 'provider_error' &&
+        err.code === 'upstream_timeout' &&
         err.status === 408 &&
         err.retryable === true,
     );
@@ -1582,7 +1582,7 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
         ),
       (err: unknown) =>
         err instanceof GatewayError &&
-        err.code === 'provider_error' &&
+        err.code === 'upstream_timeout' &&
         err.status === 408 &&
         err.retryable === true,
     );
@@ -2165,6 +2165,91 @@ it('retains actionable upstream failure categories when NB3 task admission is re
       assert.equal(error.status, httpStatus);
       assert.match(error.message, message);
       return true;
+    });
+  }
+});
+
+describe('OpenDesign media submission and terminal task failures (OPEND-6675)', () => {
+  const cases = [
+    [402, undefined, 'insufficient_balance', /balance is too low/],
+    [402, 'insufficient_credits', 'insufficient_balance', /balance is too low/],
+    [402, 'payment_required', 'insufficient_balance', /balance is too low/],
+    [undefined, 'credits_exhausted', 'insufficient_balance', /balance is too low/],
+    [undefined, 'insufficient_credits', 'insufficient_balance', /balance is too low/],
+    [undefined, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/],
+    [402, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/],
+    [403, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/],
+    [undefined, 'billing_past_due', 'billing_past_due', /payment is overdue/],
+    [402, 'billing_past_due', 'billing_past_due', /payment is overdue/],
+    [undefined, 'subscription_past_due', 'billing_past_due', /payment is overdue/],
+    [undefined, 'payment_method_required', 'billing_past_due', /payment is overdue/],
+    [402, 'quota_exceeded', 'quota_exceeded', /used up your OpenDesign plan quota/, 'nested_error_code'],
+    [undefined, 'billing_past_due', 'billing_past_due', /payment is overdue/, 'root_error_code'],
+    [429, undefined, 'rate_limited', /Too many requests/],
+    [429, 'too_many_requests', 'rate_limited', /Too many requests/],
+    [undefined, 'rate_limit_exceeded', 'rate_limited', /Too many requests/],
+    [undefined, 'upstream_rate_limited', 'rate_limited', /Too many requests/],
+    [undefined, 'too_many_requests', 'rate_limited', /Too many requests/],
+    [408, undefined, 'upstream_timeout', /timed out/],
+    [undefined, 'provider_timeout', 'upstream_timeout', /timed out/],
+    [504, undefined, 'upstream_timeout', /timed out/],
+    [503, undefined, 'provider_error', /model provider could not complete/],
+    [402, 'provider_error', 'provider_error', /model provider could not complete/],
+  ] as const;
+
+  for (const modality of ['image', 'audio'] as const) {
+    const input = {
+      jobId: 'media-job', modality, modelId: 'fixture-model',
+      mode: modality === 'image' ? 'text-to-image' as const : 'text-to-audio' as const,
+      prompt: 'A test prompt', parameters: {}, inputs: [],
+    };
+    const model = { ...input, id: 'opendesign:fixture-model', label: 'Fixture', provider: 'opendesign', source: 'live' as const };
+    const ctx = { workspaceId: 'test-workspace' };
+
+    for (const [status, upstreamCode, code, message, field = 'code'] of cases) {
+      it(`classifies ${modality} ${status ?? 'no status'} ${upstreamCode ?? 'no code'} (${field}) on submit and poll`, async () => {
+        const error = {
+          code: field === 'code' ? upstreamCode : undefined,
+          error_code: field === 'nested_error_code' ? upstreamCode : undefined,
+          message: 'Untrusted upstream error detail',
+        };
+        const errorCode = field === 'root_error_code' ? upstreamCode : undefined;
+        const gateway = new OpenDesignModelGateway({
+          apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+          fetcher: async (_url, init) => init?.method === 'POST'
+            ? Response.json({ error, error_code: errorCode }, { status: status ?? 200 })
+            : Response.json({ status: 'failed', error: { ...error, status }, error_code: errorCode }),
+        });
+        const rawCode = upstreamCode ?? `http_${status}`;
+        await assert.rejects(gateway.submitTask(ctx, { ...input, model }), (error: unknown) => {
+          assert.ok(error instanceof GatewayError);
+          assert.equal(error.code, code);
+          assert.equal(error.upstreamCode, rawCode);
+          assert.equal(error.status, status);
+          assert.match(error.message, message);
+          return true;
+        });
+        const task = await gateway.pollTask(ctx, { modality, remoteTaskId: 'fixture-task' });
+        assert.equal(task.status, 'failed');
+        assert.equal(task.error?.code, code);
+        assert.equal(task.error?.upstreamCode, rawCode);
+        assert.match(task.error?.message ?? '', message);
+      });
+    }
+
+    it(`reports a ${modality} submission transport timeout without resubmitting`, async () => {
+      let submissions = 0;
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
+        fetcher: async () => {
+          submissions++;
+          throw new DOMException('Fixture request timeout', 'TimeoutError');
+        },
+      });
+      await assert.rejects(gateway.submitTask(ctx, { ...input, model }), {
+        code: 'upstream_timeout', outcomeUnknown: true, retryable: false,
+      });
+      assert.equal(submissions, 1);
     });
   }
 });

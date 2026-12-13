@@ -7210,6 +7210,17 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(genEvent.properties.client_app, 'codex');
   });
 
+  it('tracks OpenDesign media billing refusals as user failures', () => {
+    for (const code of [
+      'quota_exceeded', 'billing_past_due', 'insufficient_credits', 'credits_exhausted', 'payment_required',
+      'subscription_past_due', 'payment_method_required',
+    ]) {
+      assert.deepEqual(classifyMediaGenerationFailure(code, 'generating'), {
+        failureStage: 'upstream', failureCode: 'insufficient_balance', failureCategory: 'user',
+      }, code);
+    }
+  });
+
   it('classifies AMR entitlement, user vs upstream concurrency, invalid_input, and auth codes accurately', () => {
     for (const rateCode of [
       'tier_limit_exceeded',

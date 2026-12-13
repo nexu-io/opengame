@@ -1,13 +1,5 @@
 import type { GenerationJob } from '../../../shared/gateway';
 
-export type JobBillingAction = 'topup' | 'upgrade';
-
-const PLAN_ENTITLEMENT_ERROR_CODES = new Set([
-  'tier_model_not_entitled',
-  'tier_request_kind_not_entitled',
-  'model_access_denied',
-]);
-
 export function formatGenerationJobError(
   error: string | undefined,
   t: (key: string) => string,
@@ -28,25 +20,14 @@ export function formatGenerationJobError(
   return t(error);
 }
 
-export function jobErrorCode(job: GenerationJob): string | undefined {
-  if (typeof job.errorCode === 'string' && job.errorCode) return job.errorCode;
+export function jobErrorCode(job: Pick<GenerationJob, 'errorCode' | 'result'>): string | undefined {
+  if (typeof job.errorCode === 'string' && job.errorCode.trim()) return job.errorCode.trim().toLowerCase();
   const err = job.result && typeof job.result === 'object' && !Array.isArray(job.result)
     ? (job.result as { error?: unknown }).error
     : undefined;
   if (err && typeof err === 'object' && !Array.isArray(err)) {
     const code = (err as { code?: unknown }).code;
-    if (typeof code === 'string' && code) return code;
+    if (typeof code === 'string' && code.trim()) return code.trim().toLowerCase();
   }
   return undefined;
-}
-
-export function jobBillingAction(job: GenerationJob): JobBillingAction | null {
-  if (job.state !== 'failed') return null;
-  const code = jobErrorCode(job);
-  if (code === 'insufficient_balance') return 'topup';
-  if (code && PLAN_ENTITLEMENT_ERROR_CODES.has(code)) return 'upgrade';
-  const error = job.error ?? '';
-  if (error.startsWith('Your OpenDesign balance is too low')) return 'topup';
-  if (error.startsWith('Your OpenDesign plan does not include this model.')) return 'upgrade';
-  return null;
 }

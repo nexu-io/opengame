@@ -39,7 +39,7 @@ When the user has no fixed idea yet ("what should I make", "what earns on WeChat
 
 Every borrowed technique must execute cleanly inside OpenMotion's zero-CDN static bundle and deterministic `logic.js` VM (no `import`/`require`):
 
-1. **P0 — Built-in OpenMotion primitives:** Reuse shipped starter kits (`arcade-2d`, `coop-3d`), vendored Three.js, and bundled CC0 models first.
+1. **P0 — Built-in OpenMotion primitives:** Use the libraries and CC0 models that fit the brief. Check the project inventory for available files.
 2. **P1 — Reference game breakdowns & mechanics/parameter baselines (preferred):** Distill the reference game's spatial layout, visibility grammar, state machines, and tested parameter ranges; implement cleanly in original pure JS/CSS/art.
 3. **P2 — Minimal same-stack JS/TS references:** Inspect only isolated algorithm snippets from lightweight Web/Canvas/Three.js examples. Never port heavy Unity/Godot scaffolds blindly or copy external asset URLs.
 4. **P3 — Author from scratch:** Core game rules, UI, balance curves, and synthesized audio.

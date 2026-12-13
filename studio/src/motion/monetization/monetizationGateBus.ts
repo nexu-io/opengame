@@ -29,6 +29,8 @@ export interface MonetizationGateRequest {
   hookId?: EntitlementHookId;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
   reason?: MonetizationGateReason;
+  /** Uses media-job recovery actions for balance and plan quota errors. */
+  mediaFailure?: boolean;
   activeCount?: number;
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */

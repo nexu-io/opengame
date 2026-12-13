@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { designRoutes } from '../../../shared/design-project';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -273,6 +274,11 @@ it('loads paginated public design catalog and official brand kits in Cloud Desig
   await act(async () => filterButton('Design Skills')!.click());
   await flush();
   expect(container.textContent).toContain('Guest Design Skill');
+  const expectedCoverUrl = designRoutes.catalogSkillCover('skill-ui-1');
+  const skillCoverImg = container.querySelector<HTMLImageElement>(
+    `.om-sa-showcase-thumb img[src="${expectedCoverUrl}"]`,
+  );
+  expect(skillCoverImg).toBeTruthy();
   expect(resourceRequests).toEqual([]);
 });
 
@@ -331,4 +337,40 @@ it('recovers and displays templates when cold-start account summary hydrates cac
   expect(templateCall).toBeGreaterThanOrEqual(2);
   expect(filterButton('All templates')?.textContent).toContain('1');
   expect(container.textContent).toContain(DESIGN_TEMPLATE_TITLE);
+});
+
+it('shows the Design Skills tab count immediately on initial Design Studio load without requiring a click', async () => {
+  signedIn = true;
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint('authenticated');
+  const originalImpl = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-skill') {
+      return Response.json(resourceCatalog([
+        { id: 'skill-1', kind: 'design-skill', title: 'Poster Grid', subtitle: 'layout' },
+        { id: 'skill-2', kind: 'design-skill', title: 'Deck Motion', subtitle: 'slides' },
+      ], url.searchParams));
+    }
+    return originalImpl(input, init);
+  });
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <ModeResourceShowcase
+        mode={SUPER_AGENT_MODES.find(mode => mode.id === 'design')!}
+        modeOptions={{ designFormat: 'html', designScenario: 'prototype' }}
+        attachments={[]}
+        composer={null}
+        onToggleAttachment={vi.fn()}
+        onApplyTemplate={vi.fn()}
+        onPickPrompt={vi.fn()}
+        onOpenAllResources={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush(80);
+
+  expect(filterButton('Design Skills')?.textContent).toContain('2');
 });

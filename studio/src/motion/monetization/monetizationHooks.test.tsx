@@ -7,6 +7,8 @@ import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 import { I18nProvider } from '../../i18n/I18n';
 import { campaignPricingUrl } from '../campaignAttribution';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
+import { resolveFailureCardGate } from './FailureCardGateButton';
 import {
   closeMonetizationGate,
   detectMonetizationGateFromError,
@@ -508,6 +510,62 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(dialog.querySelector('[data-testid="monetization-gate-promo"]')).toBeNull();
   });
 
+  it('directs media balance to recharge and media quota to plans', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    const cta = () => document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+    expect(cta().textContent).toBe('Top up credits');
+    expect(new URL(cta().href).searchParams.get('billing')).toBe('recharge');
+    await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
+    expect(cta().textContent).toBe('Upgrade plan');
+    expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
+  it('opens subscription usage for an Ultra media quota failure', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    vi.mocked(gatewayRequest).mockResolvedValueOnce({
+      state: 'signed-in', plan: 'ultra', balance: '10.00', quota: { remainingPercent: 0 },
+    });
+    const openSubscriptionSettings = vi.fn();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+          <MonetizationGateModal />
+        </WorkspaceChromeContext.Provider>
+      </I18nProvider>);
+      openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true });
+    });
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const action = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    expect(dialog.textContent).toContain('Ultra plan');
+    expect(dialog.textContent).toContain('0%');
+    expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Weekly quota');
+    expect(dialog.textContent).not.toContain('Upgrade plan');
+    expect(dialog.textContent).not.toContain('Current balance');
+    expect(dialog.querySelector('.om-mg-secondary')?.textContent).toBe('Close');
+    expect(action.textContent?.trim()).toBe('Subscription & usage');
+    expect(new URL(action.href).pathname).toBe('/settings/subscription');
+    await act(async () => action.click());
+    expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+    expect(getMonetizationGateSnapshot()).toBeNull();
+  });
+
+  it('keeps the concurrency gate for saved rate-limit jobs that explicitly report a concurrency limit', () => {
+    const job = {
+      state: 'failed' as const,
+      modality: 'image' as const,
+      model: { id: 'opendesign:nano-3', modelId: 'nano-3', provider: 'opendesign', label: 'Nano 3', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const },
+      errorCode: 'RATE_LIMITED',
+      error: 'The provider concurrency limit was reached.',
+    };
+    const context = { pageName: 'assets' as const };
+    expect(resolveFailureCardGate(job, context)?.gate.kind).toBe('concurrency');
+    expect(resolveFailureCardGate({ ...job, error: 'Too many requests to OpenDesign.' }, context)).toBeNull();
+    expect(resolveFailureCardGate({ ...job, errorCode: 'provider_error' }, context)).toBeNull();
+  });
+
   it('adapts perks and CTA for Plus, Max, and Ultra subscribers and denoises non-balance KV rows', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     const mockGateway = vi.mocked(gatewayRequest);
@@ -650,7 +708,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     const btn = container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]');
     expect(btn).not.toBeNull();
-    expect(btn!.textContent).toBe('Top up or upgrade');
+    expect(btn!.textContent).toBe('Top up credits');
     await act(async () => { btn!.click(); });
 
     const snap = getMonetizationGateSnapshot();
@@ -716,7 +774,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
       expect(dialog).not.toBeNull();
       expect(dialog.textContent).toContain('Upgrade to Pro');
-      expect(dialog.textContent).toContain('Pro or above');
+      expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe('Pro or above');
       expect(dialog.textContent).not.toContain('Upgrade to Plus');
       expect(dialog.textContent).not.toContain('Plus or above');
       const link = dialog.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;

@@ -103,8 +103,11 @@ test('the game routes advertise isolated previews through the local Studio proxy
   const ownedAsset = await send(ownedPath + '/play/index.html', { headers: documentHeaders });
   assert.equal(ownedAsset.status, 200);
   assert.equal(ownedAsset.headers.get('cache-control'), 'no-store');
-  const ownedScript = await send(ownedPath + '/play/logic.js');
+  const script = 'export const title = "Private game";';
+  await projects.write(game.id, [{ path: 'client.js', content: script }]);
+  const ownedScript = await send(ownedPath + '/play/client.js');
   assert.equal(ownedScript.status, 200);
+  assert.equal(await ownedScript.text(), script);
   assert.equal(ownedScript.headers.get('cache-control'), 'no-store');
   assert.equal(ownedScript.headers.get('etag'), null);
 

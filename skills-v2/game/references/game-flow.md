@@ -10,7 +10,7 @@ Create a new game project with a concise `prompt`, a supported `genre`, an optio
 
 - Supported `genre` values: `shooter`, `platformer`, `story` (visual novel), `casual`, `racing`, `horror` (defaults to `casual`). Preserve the exact sub-genre and concept in `prompt`.
 - Leave `style` omitted or `null` unless the user requested one of `pixel`, `minimal`, `ascii`, `voxel`, `anime`, `3d`. **Always pass `style: "3d"` on 3D briefs** so vendored Three.js and the five shared 3D runtime kits (`vendor/HumanoidRigController.js`, `vendor/VisualKit.js`, `vendor/VfxKit.js`, `vendor/CollisionProbe.js`, `vendor/GameFeel.js`) are scaffolded.
-- Replace the neutral starter scaffold's palette, copy, and rules completely.
+- A new single-player project starts with a blank `index.html`. Implement the requested rules, controls, and presentation in this project.
 
 | Path | Responsibility | Editable directly in mounted workspace? |
 |---|---|---|
@@ -50,7 +50,7 @@ window.__omGame = {
 - When `phase === 'loading'` (or `#start` is disabled during async GLB/media loading), wait for ready state before interacting or capturing frames; `capture_cover` likewise waits for the playable stage to settle before capturing.
 - **Consolidated sandbox headless Chromium verification:** Drive real keyboard, pointer, or touch inputs matching the game's actual controls (or `window.__omGame.sendAction` to reach key gameplay states), check zero `console.error` / `pageerror` / HTTP 404 responses, verify zero horizontal overflow at `390×844` portrait under peak HUD density, inspect `getStats()` (including `kinematics` on rigged 3D humanoids), and capture at most 3 diagnostic JPEGs (`<= 800 px` wide) covering entry, active gameplay, and end/peak states.
 - **Self-test binding via `validate`:** Await `window.__omGame.runSelfTests()` in headless Chromium and submit the named results to the `validate` verifier via `params.selfTestReport` (`{ outcome: "verified", checks: [{ name, pass, detail? }] }`) so the server binds the playable-source fingerprint. Fix every missing, empty, malformed, throwing, or failing check and rerun before marking the game `"ready"`. If the sandbox browser is genuinely unavailable, report degraded status (`unverified_env`) with the real reason — never claim unrun checks passed.
-- **Cover capture & metadata:** Capture a clean gameplay cover (`1280×720` landscape or `720×1280` portrait) into `assets/cover.png` and register it with the `capture_cover` studio action. Metadata updates enforce `>= 960×540` (16:9 ±5%) covers for landscape games and `>= 540×960` (9:16 ±5%) or `>= 960×540` (16:9 ±5%) covers for portrait games, plus concise `title`, `description`, `controls`, and `zh-CN` `i18n`.
+- **Cover capture & metadata:** Capture a clean gameplay cover (`1280×720` landscape or `720×1280` portrait) into `assets/cover.png` directly from the live rendered game (never run paid image generation solely for the cover) and register it with the `capture_cover` studio action. Metadata updates enforce `>= 960×540` (16:9 ±5%) covers for landscape games and `>= 540×960` (9:16 ±5%) or `>= 960×540` (16:9 ±5%) covers for portrait games, plus concise `title`, `description`, `controls`, and optional `i18n` keyed by BCP-47 locale objects such as `{"zh-CN": {"title": "...", "description": "...", "controls": "..."}}` (never include a `"default"` string key).
 
 ## 4. Workspace Publish, Public Share Status & Bundled Exclusions
 

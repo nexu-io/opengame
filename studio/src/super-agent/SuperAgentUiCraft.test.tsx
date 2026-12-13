@@ -363,4 +363,17 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     expect(errorCard.textContent).toContain('Agent 会话已中断，发送消息即可继续。');
     expect(errorCard.textContent).not.toContain('Agent session was interrupted');
   });
+
+  it('visually separates the left chat header and right viewer tab bar in split-pane Studio view', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, './superAgent.css'), 'utf8');
+    const leftHeadRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-center-slot\s+\.om-sa-stream-head\s*\{[^}]*\}/)?.[0] ?? '';
+    const rightBarRule = css.match(/\.om-super-agent\[data-viewer-open\]:not\(\[data-viewer-expanded\]\)\s*>\s*\.om-sa-viewer-slot\s+\.om-sa-viewer-tabs-bar\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(leftHeadRule).toContain('min-height: 44px');
+    expect(leftHeadRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
+    expect(rightBarRule).toContain('min-height: 44px');
+    expect(rightBarRule).toContain('background: var(--motion-panel)');
+    expect(rightBarRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
+  });
 });

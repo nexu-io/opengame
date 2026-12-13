@@ -3596,6 +3596,29 @@
   overflow: hidden;
 }
 
+/* Split-pane top bar visual separation: align left chat header and right viewer bar to a shared
+   44px rail with distinct surface contrast and hairlines across the divider. */
+.om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-center-slot .om-sa-stream-head {
+  min-height: 44px;
+  background: var(--motion-bg);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
+.om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-resizer {
+  background: var(--motion-border);
+}
+
+.om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-tabs-bar {
+  min-height: 44px;
+  padding: var(--motion-space-6) var(--motion-space-10);
+  background: var(--motion-panel);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
+.om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-toolbar {
+  background: var(--motion-panel);
+}
+
 .om-sa-viewer-tabs-group {
   display: flex;
   align-items: center;
@@ -6509,11 +6532,13 @@
   padding: var(--motion-space-12) var(--motion-space-24) var(--motion-space-4);
 }
 
-.om-sa-mode-hero-close {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 8;
+.om-sa-mode-breadcrumb {
+  align-self: stretch;
+  text-align: start;
+}
+
+.om-sa-mode-breadcrumb > button {
+  min-height: var(--motion-control-sm);
 }
 
 .om-sa-mode-hero-icon {

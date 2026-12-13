@@ -455,12 +455,12 @@ const motionStudioSpec: StudioSpec = {
   actions: {
     export: {
       id: 'export',
-      summary: 'Queue a background MP4 render, record playback review, or save a completed export to the asset library for a Motion project version.',
+      summary: 'Queue a background MP4 render or record playback review for a Motion project version.',
       readOnly: false,
       schemaMode: 'inline',
       asyncJob: true,
       inputSchema: obj({
-        subAction: { enum: ['request', 'record_review', 'save_to_library'] },
+        subAction: { enum: ['request', 'record_review'] },
         expectedRevision: revision,
         versionId: shortId,
         workId: uuid,

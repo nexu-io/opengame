@@ -12,7 +12,7 @@ A game is a local HTML/ESM project under workspace `games/<id>/`. HTTP and MCP o
 
 - Supported `genre` values (`shared/game-contract.ts`): `shooter`, `platformer`, `story` (visual novel), `casual`, `racing`, `horror` (defaults to `casual`). Preserve the exact sub-genre/concept in `prompt`.
 - Leave `style` omitted or `null` unless the user requested one of `pixel`, `minimal`, `ascii`, `voxel`, `anime`, `3d`. **Always pass `style: "3d"` on 3D briefs** so vendored Three.js and the five shared 3D runtime kits (`vendor/HumanoidRigController.js`, `vendor/VisualKit.js`, `vendor/VfxKit.js`, `vendor/CollisionProbe.js`, `vendor/GameFeel.js`) are scaffolded.
-- Replace the neutral starter (`templates/game-kits/arcade-2d/`) palette, copy, and rules completely.
+- A new single-player project starts with a blank `index.html`. Implement the requested rules, controls, and presentation in this project.
 
 | Path | Responsibility | Editable via `write_files`? |
 |---|---|---|

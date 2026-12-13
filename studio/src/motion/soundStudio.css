@@ -429,7 +429,7 @@
 }
 
 @container asset-workspace (max-width: 799px) {
-  .om-sound-studio[data-mobile-view="create"] .om-sound-stage,
+  .om-sound-studio[data-mobile-view="create"]:not([data-soon-tab="true"]) .om-sound-stage,
   .om-sound-studio[data-mobile-view="library"] .om-sound-composer-pane { display: none; }
   .om-sound-composer-pane { border-inline-end: 0; }
 }
