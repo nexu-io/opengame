@@ -111,6 +111,7 @@ export type CloudDesignApplySystemCall = {
   projectId: string;
   designSystemId: string;
   requestId?: string;
+  expectedRevision?: string;
   revisions: PilotShelfRevisions;
 };
 
@@ -599,15 +600,27 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const incomingRevision = call.revisions.byProject
         ? call.revisions.byProject[shelfProjectId]
         : call.revisions.single;
+      const explicitExpectedRevision =
+        typeof call.expectedRevision === 'string' && call.expectedRevision.trim()
+          ? call.expectedRevision.trim()
+          : undefined;
       if (incomingRevision) {
         await waitForShelfRevision(shelfProjectId, incomingRevision);
       }
+      if (explicitExpectedRevision && incomingRevision && explicitExpectedRevision !== incomingRevision) {
+        throw fail(
+          `Expected revision ${explicitExpectedRevision}, current revision is ${incomingRevision}`,
+          409,
+          'VERSION_CONFLICT',
+        );
+      }
+      const expectedRevision = explicitExpectedRevision ?? incomingRevision;
       const scopedRequestId = call.requestId
         ? `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.projectId}\n${call.requestId}`).digest('hex')}`
         : undefined;
       const applied = await designs.applyDesignSystem(call.projectId, call.designSystemId, {
         ...(scopedRequestId ? { requestId: scopedRequestId } : {}),
-        ...(incomingRevision ? { expectedRevision: incomingRevision } : {}),
+        ...(expectedRevision ? { expectedRevision } : {}),
         source: 'agent',
       });
       return {

@@ -119,7 +119,13 @@ function setup(options: {
   const indexCalls: Array<{ claims: PilotTurnClaims; call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions } }> = [];
   const applyDesignSystemCalls: Array<{
     claims: PilotTurnClaims;
-    call: { projectId: string; designSystemId: string; requestId?: string; revisions: PilotShelfRevisions };
+    call: {
+      projectId: string;
+      designSystemId: string;
+      requestId?: string;
+      expectedRevision?: string;
+      revisions: PilotShelfRevisions;
+    };
   }> = [];
   const publicationStatusCalls: Array<{ auth: AuthContext; gameId: string }> = [];
   const SAMPLE_ASSET_ID = '00000000-0000-4000-8000-000000000a01';
@@ -1201,6 +1207,31 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       requestId: 'req-ds-1',
       revisions: { single: 'rev-42' },
     });
+
+    const appliedDesignSystemWithRevision = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      requestId: 'req-ds-2',
+      params: { projectId: 'design-1', expectedRevision: 'rev-d1' },
+    });
+    assert.notEqual(appliedDesignSystemWithRevision.result.isError, true, JSON.stringify(appliedDesignSystemWithRevision));
+    assert.equal(applyDesignSystemCalls.length, 2);
+    assert.deepEqual(applyDesignSystemCalls[1].call, {
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      requestId: 'req-ds-2',
+      expectedRevision: 'rev-d1',
+      revisions: { single: 'rev-42' },
+    });
+
+    const badExpectedRevision = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      params: { projectId: 'design-1', expectedRevision: '   ' },
+    });
+    assert.equal(badExpectedRevision.result.isError, true);
+    assert.equal(badExpectedRevision.result.structuredContent.error?.status, 400);
+    assert.equal(applyDesignSystemCalls.length, 2);
 
     const badDesignSystemId = await callTool(app, token, 'opendesign_asset_write', {
       action: 'acquire_catalog',

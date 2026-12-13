@@ -1811,6 +1811,41 @@ describe('cloud game tools', () => {
     assert.ok(appleHtmlText.includes('Custom Slide Copy'));
     assert.equal((await designs.get(design.id)).designSystemId, 'apple');
 
+    // Explicit expectedRevision guards against stale writes both without a Shelf header and when it disagrees with the header.
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'stripe',
+        requestId: 'req-apply-stale-no-header',
+        expectedRevision: revEdited,
+        revisions: {},
+      }),
+      status(409, 'VERSION_CONFLICT'),
+    );
+    await assert.rejects(
+      tools.applyDesignSystem(applyClaims(), {
+        projectId: design.id,
+        designSystemId: 'stripe',
+        requestId: 'req-apply-disagree-header',
+        expectedRevision: revEdited,
+        revisions: { byProject: { [designShelfId]: appliedApple.revision } },
+      }),
+      status(409, 'VERSION_CONFLICT'),
+    );
+    assert.equal((await designs.get(design.id)).designSystemId, 'apple');
+
+    // Matching explicit expectedRevision succeeds even when no Shelf header revision is provided.
+    const appliedWithExplicitRev = await tools.applyDesignSystem(applyClaims(), {
+      projectId: design.id,
+      designSystemId: 'stripe',
+      requestId: 'req-apply-explicit-match',
+      expectedRevision: appliedApple.revision,
+      revisions: {},
+    });
+    assert.equal(appliedWithExplicitRev.designSystemId, 'stripe');
+    assert.notEqual(appliedWithExplicitRev.revision, appliedApple.revision);
+    assert.equal((await designs.get(design.id)).designSystemId, 'stripe');
+
     // Unmounted, read-only, and unknown design system calls fail cleanly.
     await assert.rejects(
       tools.applyDesignSystem(applyClaims(), {

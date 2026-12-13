@@ -199,7 +199,13 @@ export interface McpDomainPorts {
     /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
     applyDesignSystem?(
       claims: PilotTurnClaims,
-      call: { projectId: string; designSystemId: string; requestId?: string; revisions: PilotShelfRevisions },
+      call: {
+        projectId: string;
+        designSystemId: string;
+        requestId?: string;
+        expectedRevision?: string;
+        revisions: PilotShelfRevisions;
+      },
     ): Promise<Record<string, unknown>>;
     /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
     indexGameAssets?(

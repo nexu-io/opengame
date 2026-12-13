@@ -775,12 +775,27 @@ export async function handlePilotAssetWrite(
       typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim()
         ? rawArgs.requestId.trim()
         : undefined;
+    if (
+      params.expectedRevision !== undefined
+      && (typeof params.expectedRevision !== 'string' || !params.expectedRevision.trim())
+    ) {
+      throw new ToolInputError(
+        'params.expectedRevision must be a non-empty string when provided.',
+        'params',
+        'invalid_format',
+      );
+    }
+    const expectedRevision =
+      typeof params.expectedRevision === 'string' && params.expectedRevision.trim()
+        ? params.expectedRevision.trim()
+        : undefined;
     let applied: Record<string, unknown>;
     try {
       applied = await applyDesignSystem(claims, {
         projectId,
         designSystemId,
         ...(requestId ? { requestId } : {}),
+        ...(expectedRevision ? { expectedRevision } : {}),
         revisions: ctx.shelfRevisions ?? {},
       });
     } catch (error) {
