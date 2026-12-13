@@ -171,7 +171,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_file_read',
     title: 'OpenDesign · File Read',
     description:
-      'Read UTF-8 source files or list file inventory inside a Game, Design, or Motion project under safe path containment. Requires explicit studio and projectId; pass relative path (with optional offset/length) to read, or omit path to list files.',
+      'Read UTF-8 files or list inventory in a Game, Design, or Motion project (requires studio, projectId). Pass relative path (optional offset/length) to read, or omit path to list.',
     inputSchema: obj(
       {
         studio: studioEnum,
@@ -371,7 +371,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_studio_action',
     title: 'OpenDesign · Studio Action',
     description:
-      'Execute in-workspace studio actions requiring explicit studio: Game (capture_cover, trailer, tune, customize, export), Design (comments, export, import, open_in), Motion (export, canvas, captions, work_round, archive). External releases including WeChat Mini Game belong to opendesign_publish. Hot parameters are flat optional fields; errors return expectedSchema.',
+      'In-workspace studio actions (explicit studio required): Game (capture_cover, trailer, tune, customize, export), Design (comments, export, import, open_in), Motion (export, canvas, captions, work_round, archive). External/WeChat releases use opendesign_publish. Errors return expectedSchema.',
     inputSchema: obj(
       {
         studio: studioEnum,
@@ -440,7 +440,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only async job listing and status polling across multimodal and Motion export jobs, plus batch wait_all for multimodal generation jobs only (<=20 jobIds, waitMs default 120000 max 180000, mode all|any; use status for Motion exports). readOnlyHint=true; use opendesign_job_write for cancel/retry_save/resume.',
+      'Read-only job list/status polling for multimodal & Motion exports, plus batch wait_all for multimodal jobs (<=20 jobIds, waitMs<=180000, mode all|any; use status for Motion). Use opendesign_job_write to cancel/retry_save/resume.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
