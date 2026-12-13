@@ -264,7 +264,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
-import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
+import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
@@ -10938,12 +10938,13 @@ export class SuperAgentConversations {
         if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
           // A free catalog import from chat always lands in the current conversation (the kernel route needs a
           // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
-          // Project-targeted runtime kit installs (`game-kit:*`) bypass this intercept and route to `callKernel`.
+          // Project-targeted catalog installs (`game-kit:*`, `design-system:<id>`) bypass this intercept and route to `callKernel`.
           const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
           validateInput(toolDef.inputSchema, catalogArgs);
           const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
           const rawCatalogId = catalogArgs.catalogId ?? params.catalogId ?? params.id;
-          if (!resolveAcquireGameKitRequest(rawCatalogId, params)) {
+          const isDesignSystemCatalog = typeof rawCatalogId === 'string' && rawCatalogId.trim().startsWith('design-system:');
+          if (!resolveAcquireGameKitRequest(rawCatalogId, params) && !isDesignSystemCatalog) {
             if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
             result = await this.acquireModel(active.chat.id, rawCatalogId);
           }
@@ -11802,6 +11803,10 @@ export class SuperAgentConversations {
         }
         return null;
       }
+      if (args.action === 'acquire_catalog' && typeof value.designSystemId === 'string' && typeof value.projectId === 'string') {
+        (active.touchedDesignIds ??= new Set()).add(value.projectId);
+        return undefined;
+      }
       if ((args.action === 'import' || args.action === 'acquire_catalog') && value.asset?.id) {
         const asset = value.asset;
         const versionId = asset.currentVersionId;
@@ -12464,6 +12469,30 @@ export class SuperAgentConversations {
         active.chat.messages.push({
           id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
         });
+      }
+      if (active.runtimeId === PILOT_RUNTIME_ID) {
+        const turnStartIdx = active.turnUserMessageId
+          ? active.chat.messages.findIndex(message => message.id === active.turnUserMessageId)
+          : -1;
+        const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : active.chat.messages;
+        const turnDesignCardIds = new Set<string>(
+          [...(active.turnArtifactIds ?? []), ...(active.presentedArtifactIds ?? [])]
+            .filter(id => id.startsWith('design:')),
+        );
+        if (shouldNotifyPilotPresentFailure({
+          turnMessages,
+          deliveredGameCount: gameReadyAfterTurn ? 1 : 0,
+          deliveredDesignCount: turnDesignCardIds.size,
+          presentedArtifactIds: active.presentedArtifactIds,
+        })) {
+          active.chat.messages.push({
+            id: randomUUID(),
+            role: 'assistant',
+            text: PILOT_DELIVERY_NOTICES.presentFailed,
+            createdAt: Date.now(),
+            status: 'completed',
+          });
+        }
       }
     } else if (!active.deleted) {
       // A turn the user stopped or that failed does not check its deliveries, so a game it leaves not ready keeps this

@@ -2861,7 +2861,10 @@ export function ExecutionTimeline({
               return (
                 <>
                   {turn.assistantItems.map(msg => {
-                    const withoutChoiceFence = stripStreamingChoiceCardFence(msg.text);
+                    const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
+                      ? t(msg.text)
+                      : msg.text;
+                    const withoutChoiceFence = stripStreamingChoiceCardFence(translatedNotice);
                     const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
                       withoutChoiceFence, [...deliverableArtifacts, ...presentations],
                     );

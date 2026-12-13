@@ -2502,6 +2502,153 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
+const creationBreadcrumb = () => container.querySelector<HTMLElement>('.om-sa-mode-breadcrumb');
+const returnToCreationHome = async () => {
+  const parent = creationBreadcrumb()?.querySelector('button');
+  expect(parent?.textContent).toBe('New task');
+  await act(async () => parent!.click());
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
+};
+
+it.each(['/motion', '/explore?medium=video', '/assets'])('returns to neutral New task after feature-menu navigation from %s without changing browser Back', async source => {
+  history.replaceState(null, '', source);
+  await mount();
+  const sourceIndex = workspaceHistoryIndex()!;
+  // The unified rail no longer exposes the legacy feature flyout. Its mode selection is tested
+  // separately in ScenarioNavigation; reproduce the same history transition with its explicit mode.
+  await act(async () => writeWorkspaceHistory('/agent?mode=image', false, {
+    page: null, settings: null, selectedAgentMode: 'image',
+  }));
+  await waitForMount(() => creationBreadcrumb(), 'creation breadcrumb');
+  expect(location.pathname + location.search).toBe('/agent?mode=image');
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  const modeIndex = workspaceHistoryIndex();
+  expect(modeIndex).toBe(sourceIndex + 1);
+
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(modeIndex);
+  await traverse(-1);
+  expect(location.pathname + location.search).toBe(source);
+  await traverse(1);
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+});
+
+it('returns home from a local audio mode without adding a history entry', async () => {
+  history.replaceState(null, '', '/agent');
+  await mount();
+  const index = workspaceHistoryIndex();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  await click('Create audio');
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Create audio');
+  expect(location.pathname + location.search).toBe('/agent');
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it.each([
+  ['image', 'Image design'],
+  ['motion', 'Motion Video'],
+  ['audio', 'Create audio'],
+  ['media', 'Cinema Video'],
+  ['deck', 'Slide deck'],
+  ['website', 'Prototype'],
+  ['coding', 'Coding'],
+  ['research', 'Research'],
+  ['visualization', 'Visualization'],
+  ['document', 'Document'],
+  ['design&scene=prototype', 'Prototype'],
+  ['design&scene=mobile-app', 'Mobile App'],
+  ['design&scene=web-clone', 'Website clone'],
+  ['design&scene=live-artifact', 'Live artifact'],
+  ['design&scene=poster', 'Poster'],
+  ['design&scene=webgl', 'WebGL'],
+])('returns home from a direct and refreshed %s deep link with the sidebar collapsed', async (mode, label) => {
+  history.replaceState(null, '', `/agent?mode=${mode}`);
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  await mount();
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
+  await mount(1);
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe(label);
+  const index = workspaceHistoryIndex();
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it('returns home from Image design selected inside New task and reflects module changes', async () => {
+  history.replaceState(null, '', '/agent');
+  await mount();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-starter-card-more')!.click());
+  await click('Generate image');
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Image design');
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
+    .find(card => card.textContent?.trim() === 'Slide deck')!.click());
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Slide deck');
+  const index = workspaceHistoryIndex();
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it('names the video mode selected by the creation home and returns without adding a history entry', async () => {
+  history.replaceState(null, '', '/agent');
+  await mount();
+  const index = workspaceHistoryIndex();
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
+    .find(card => card.textContent?.includes('Make a video'))!.click());
+  expect(creationBreadcrumb()?.querySelector('[aria-current="page"]')?.textContent).toBe('Cinema Video');
+  expect(location.pathname + location.search).toBe('/agent');
+  await returnToCreationHome();
+  expect(workspaceHistoryIndex()).toBe(index);
+});
+
+it.each(['breadcrumb', 'Clear mode'])('preserves an unsent draft, attachment and composer focus when exiting via %s', async action => {
+  history.replaceState(null, '', '/agent?mode=audio');
+  const baseFetcher = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+    if (new URL(input, location.origin).pathname.endsWith('/super-agent/uploads') && init?.method === 'POST') {
+      return Response.json({ attachment: {
+        id: 'draft-upload', kind: 'file', title: 'notes.txt', subtitle: 'Uploaded file',
+        rootKey: 'upload', filePath: 'notes.txt', sizeBytes: 5, mimeType: 'text/plain',
+      } });
+    }
+    return baseFetcher(input, init);
+  });
+  await mount();
+  await click('Product launch soundtrack');
+  const editor = () => container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const draft = editor().textContent;
+  expect(draft).toContain('Compose an upbeat');
+  const fileInput = container.querySelector<HTMLInputElement>('.om-sa-stream input[type="file"]')!;
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await waitForMount(() => editor().querySelector('.om-sa-inline-mention'), 'uploaded attachment');
+  expect(editor().textContent).toContain('notes.txt');
+  const attachedDraft = editor().textContent;
+  const index = workspaceHistoryIndex();
+  if (action === 'breadcrumb') {
+    await returnToCreationHome();
+  } else {
+    await click('Clear mode');
+    expect(location.pathname + location.search).toBe('/agent');
+    expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  }
+  expect(workspaceHistoryIndex()).toBe(index);
+  expect(editor().textContent).toBe(attachedDraft);
+  expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
+  await waitForMount(() => document.activeElement === editor(), 'composer focus');
+});
+
+it('does not put a creation breadcrumb on the Game Studio landing', async () => {
+  history.replaceState(null, '', '/studios/game');
+  await mount();
+  expect(container.querySelector('.om-sa-stream[data-mode="game"]')).not.toBeNull();
+  expect(creationBreadcrumb()).toBeNull();
+});
+
 it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
@@ -2590,6 +2737,7 @@ it('returns to the originating Super Agent conversation from Assets back action 
   await mount();
   // `ConversationStream` lazy-loads `ExecutionTimeline`, so wait for the rendered card instead of a fixed delay.
   await waitForMount(() => container.querySelector('button[aria-label="Open in Assets"]'), 'Open in Assets');
+  expect(creationBreadcrumb()).toBeNull();
 
   // Open an asset directly from the supporting assets card in the Super Agent conversation.
   const openInAssetsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open in Assets"]');

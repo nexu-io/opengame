@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
-import { designCatalog } from '../../shared/design-catalog.ts';
+import {
+  buildDesignSystemMcpDetail,
+  buildDesignTemplateMcpDetail,
+  designCatalog,
+} from '../../shared/design-catalog.ts';
 import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
@@ -12,6 +15,7 @@ import { isGameAssetCatalogKind } from '../../shared/registries/types.ts';
 import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism-game-assets.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { describeGameRuntimeKitReference, listGameRuntimeKits } from '../../shared/game-runtime-kit.ts';
+import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -20,7 +24,6 @@ import type { McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
 
-const TEXT_TEMPLATE_FILE = /\.(md|markdown|txt|json|html?|css|js|mjs|svg|py|ts|ya?ml)$/i;
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
 const MOTION_PROJECT_TYPES = new Set(['natural_language', 'template', 'reference_video']);
 const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel']);
@@ -131,24 +134,36 @@ function adaptMotionCatalogHintsForKernelV2(record: Args): Args {
   return out;
 }
 
-async function readSafeDesignTemplateDetail(id: string, referencePath?: string): Promise<Args | null> {
-  const catalog = designCatalog();
-  const detail = catalog.template(id);
-  if (!detail) return null;
-  const { dir, ...safeTemplate } = detail;
-  const entryContent = await readFile(path.join(dir, detail.entry), 'utf8').catch(() => null);
-  if (referencePath !== undefined) {
-    const resolved = TEXT_TEMPLATE_FILE.test(referencePath) ? catalog.templateFile(id, referencePath) : null;
-    const referenceContent = resolved ? await readFile(resolved, 'utf8').catch(() => null) : null;
-    if (referenceContent === null) {
-      throw new CloudError('NOT_FOUND', `Design template file '${id}/${referencePath}' not found`, {
-        status: 404,
-        applied: false,
-      });
-    }
-    return { template: safeTemplate, entryContent, referencePath, referenceContent };
+function readSafeDesignTemplateDetail(
+  id: string,
+  referencePath?: string,
+  hintStyle: 'kernel' | 'phase1' = 'kernel',
+): Args | null {
+  const lookup = buildDesignTemplateMcpDetail(designCatalog(), id, referencePath, { hintStyle });
+  if (lookup.kind === 'not_found') return null;
+  if (lookup.kind === 'reference_not_found') {
+    throw new CloudError('NOT_FOUND', `Design template file '${id}/${lookup.referencePath}' not found`, {
+      status: 404,
+      applied: false,
+    });
   }
-  return { template: safeTemplate, entryContent };
+  return lookup.payload;
+}
+
+function readSafeDesignSystemDetail(
+  id: string,
+  referencePath?: string,
+  hintStyle: 'kernel' | 'phase1' = 'kernel',
+): Args | null {
+  const lookup = buildDesignSystemMcpDetail(designCatalog(), id, referencePath, { hintStyle });
+  if (lookup.kind === 'not_found') return null;
+  if (lookup.kind === 'reference_not_found') {
+    throw new CloudError('NOT_FOUND', `Design system file '${id}/${lookup.referencePath}' not found`, {
+      status: 404,
+      applied: false,
+    });
+  }
+  return lookup.payload;
 }
 
 /**
@@ -184,7 +199,7 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
 
     case 'get_template': {
       if (!id) throw new ToolInputError('id is required for get_template.', 'id', 'missing');
-      const detail = await readSafeDesignTemplateDetail(id, referencePath);
+      const detail = readSafeDesignTemplateDetail(id, referencePath, 'phase1');
       if (!detail) {
         throw new CloudError('NOT_FOUND', `Design template '${id}' not found`, { status: 404, applied: false });
       }
@@ -232,11 +247,11 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
 
     case 'get_design_system': {
       if (!id) throw new ToolInputError('id is required for get_design_system.', 'id', 'missing');
-      const system = catalog.system(id);
-      if (!system) {
+      const detail = readSafeDesignSystemDetail(id, referencePath, 'phase1');
+      if (!detail) {
         throw new CloudError('NOT_FOUND', `Design system '${id}' not found`, { status: 404, applied: false });
       }
-      return { system };
+      return detail;
     }
 
     case 'get_craft': {
@@ -431,11 +446,11 @@ export async function dispatchCloudCatalog(
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for design_systems get.', 'id', 'missing');
-      const system = design.system(id);
-      if (!system) {
+      const detail = readSafeDesignSystemDetail(id, referencePath);
+      if (!detail) {
         throw new CloudError('NOT_FOUND', `Design system '${id}' not found`, { status: 404, applied: false });
       }
-      return { studio: 'design', system };
+      return { studio: 'design', ...detail };
     }
     const systems = design.systems({ q: query, category });
     const page = sliceCatalogItems(systems, limit, cursor);
@@ -562,7 +577,7 @@ export async function dispatchCloudCatalog(
     if (studio === 'design') {
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for design template get.', 'id', 'missing');
-        const detail = await readSafeDesignTemplateDetail(id, referencePath);
+        const detail = readSafeDesignTemplateDetail(id, referencePath);
         if (!detail) {
           throw new CloudError('NOT_FOUND', `Design template '${id}' not found`, { status: 404, applied: false });
         }
@@ -615,7 +630,7 @@ export async function dispatchCloudCatalog(
     // studio omitted: auto-detect on get (design -> game -> motion), or aggregate on list/search.
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
-      const designDetail = await readSafeDesignTemplateDetail(id, referencePath);
+      const designDetail = readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
       const gameCard = await getGameTemplateCard(id).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameCard };
@@ -980,6 +995,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
 
     case 'opendesign_project_write': {
       const action = String(input.action ?? '');
+      assertProjectWriteMetaFieldScope(input);
       const safeParams = assertNoNestedIdentityOrControls(params, {
         context: `opendesign_project_write(studio="motion", action="${action}")`,
       });

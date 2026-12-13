@@ -5479,7 +5479,9 @@ server.listen(port, '127.0.0.1', () => {
       if (!patch.i18n || typeof patch.i18n !== 'object' || Array.isArray(patch.i18n) || Object.keys(patch.i18n).length > 50) throw new GameError('Invalid metadata i18n');
       changes.i18n = {};
       for (const [locale, translation] of Object.entries(patch.i18n)) {
-        if (!/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(locale) || !translation || typeof translation !== 'object' || Array.isArray(translation) || Object.keys(translation).some(key => !['title','description','controls'].includes(key))) throw new GameError('Invalid metadata locale or translation');
+        if (locale.toLowerCase() === 'default' || !/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(locale) || !translation || typeof translation !== 'object' || Array.isArray(translation) || Object.keys(translation).some(key => !['title','description','controls'].includes(key))) {
+          throw new GameError('Invalid metadata locale or translation (use BCP-47 locale keys like "zh-CN" mapping to { title, description, controls })');
+        }
         const result: { title?: string; description?: string; controls?: string } = {};
         for (const key of ['title','description','controls'] as const) if (Object.hasOwn(translation,key)) result[key] = text(key,translation[key]);
         changes.i18n[locale] = result;

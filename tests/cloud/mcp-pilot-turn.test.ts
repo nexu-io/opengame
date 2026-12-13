@@ -117,6 +117,16 @@ function setup(options: {
   const motionCalls: Array<{ name: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const assetCalls: Array<{ action: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const indexCalls: Array<{ claims: PilotTurnClaims; call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions } }> = [];
+  const applyDesignSystemCalls: Array<{
+    claims: PilotTurnClaims;
+    call: {
+      projectId: string;
+      designSystemId: string;
+      requestId?: string;
+      expectedRevision?: string;
+      revisions: PilotShelfRevisions;
+    };
+  }> = [];
   const publicationStatusCalls: Array<{ auth: AuthContext; gameId: string }> = [];
   const SAMPLE_ASSET_ID = '00000000-0000-4000-8000-000000000a01';
   const SAMPLE_VERSION_ID = '00000000-0000-4000-8000-000000000b01';
@@ -309,6 +319,18 @@ function setup(options: {
           mount: { path: `/workspace/projects/${projectId}/`, writable: true },
         };
       },
+      async applyDesignSystem(c, call) {
+        applyDesignSystemCalls.push({ claims: c, call });
+        if (options.bridgeError) throw options.bridgeError;
+        return {
+          studio: 'design',
+          projectId: call.projectId,
+          designSystemId: call.designSystemId,
+          files: ['DESIGN.md', 'tokens.css', 'index.html'],
+          linkedEntry: 'index.html',
+          revision: 'rev-d2',
+        };
+      },
       async indexGameAssets(c, call) {
         indexCalls.push({ claims: c, call });
         return {
@@ -323,7 +345,7 @@ function setup(options: {
   });
   const app = createMcpHttpRoutes({ config, dispatcher, sessionStore: new InMemoryMcpSessionStore(), auth });
   seedGrant(store, claims);
-  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, assetCalls, indexCalls, publicationStatusCalls, stops, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID };
+  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, assetCalls, indexCalls, applyDesignSystemCalls, publicationStatusCalls, stops, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID };
 }
 
 async function rpc(
@@ -1077,7 +1099,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
   });
 
   it('supports opendesign_asset_read (list, get, multimodal read, brand_kit) and opendesign_asset_write with cloud boundaries', async () => {
-    const { app, token, assetCalls, indexCalls, bridgeCalls, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID } = setup();
+    const { app, token, assetCalls, indexCalls, bridgeCalls, applyDesignSystemCalls, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID } = setup();
 
     // Asset read: list, list 3d (clean empty), get, multimodal read, brand_kit
     const listed = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: 'image' }, null);
@@ -1199,6 +1221,75 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(missingProject.result.isError, true);
     assert.equal(missingProject.result.structuredContent.error?.status, 400);
 
+    const appliedDesignSystem = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      requestId: 'req-ds-1',
+      params: { projectId: 'design-1' },
+    });
+    assert.notEqual(appliedDesignSystem.result.isError, true, JSON.stringify(appliedDesignSystem));
+    const appliedBody = appliedDesignSystem.result.structuredContent as Record<string, unknown>;
+    assert.deepEqual(appliedBody, {
+      catalogId: 'design-system:stripe',
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      files: ['DESIGN.md', 'tokens.css', 'index.html'],
+      linkedEntry: 'index.html',
+      revision: 'rev-d2',
+    });
+    assert.equal('tokensCss' in appliedBody, false);
+    assert.equal('designMd' in appliedBody, false);
+    assert.equal('content' in appliedBody, false);
+    assert.ok(JSON.stringify(appliedBody).length < 1_000);
+    assert.equal(applyDesignSystemCalls.length, 1);
+    assert.deepEqual(applyDesignSystemCalls[0].call, {
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      requestId: 'req-ds-1',
+      revisions: { single: 'rev-42' },
+    });
+
+    const appliedDesignSystemWithRevision = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      requestId: 'req-ds-2',
+      params: { projectId: 'design-1', expectedRevision: 'rev-d1' },
+    });
+    assert.notEqual(appliedDesignSystemWithRevision.result.isError, true, JSON.stringify(appliedDesignSystemWithRevision));
+    assert.equal(applyDesignSystemCalls.length, 2);
+    assert.deepEqual(applyDesignSystemCalls[1].call, {
+      projectId: 'design-1',
+      designSystemId: 'stripe',
+      requestId: 'req-ds-2',
+      expectedRevision: 'rev-d1',
+      revisions: { single: 'rev-42' },
+    });
+
+    const badExpectedRevision = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      params: { projectId: 'design-1', expectedRevision: '   ' },
+    });
+    assert.equal(badExpectedRevision.result.isError, true);
+    assert.equal(badExpectedRevision.result.structuredContent.error?.status, 400);
+    assert.equal(applyDesignSystemCalls.length, 2);
+
+    const badDesignSystemId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:../evil',
+      params: { projectId: 'design-1' },
+    });
+    assert.equal(badDesignSystemId.result.isError, true);
+    assert.equal(badDesignSystemId.result.structuredContent.error?.status, 400);
+
+    const missingDesignProjectId = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      params: {},
+    });
+    assert.equal(missingDesignProjectId.result.isError, true);
+    assert.equal(missingDesignProjectId.result.structuredContent.error?.status, 400);
+
     // Reject local host filesystem paths with LOCAL_PATH_UNSUPPORTED_IN_CLOUD and reject traversal paths
     for (const bad of [
       { action: 'import', sourcePath: '/etc/passwd' },
@@ -1221,7 +1312,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bkWrite.result.isError, true);
     assert.equal(bkWrite.result.structuredContent.error?.status, 501);
 
-    // Viewer cannot mutate workspace assets (zero mutations executed)
+    // Viewer cannot mutate workspace assets or apply design systems (zero mutations executed)
     const viewer = setup({ role: 'viewer' });
     const viewerWrite = await callTool(viewer.app, viewer.token, 'opendesign_asset_write', {
       action: 'update', assetId: SAMPLE_ASSET_ID, name: 'Blocked',
@@ -1229,6 +1320,12 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(viewerWrite.result.isError, true);
     assert.equal(viewerWrite.result.structuredContent.error?.status, 403);
     assert.equal(viewer.assetCalls.length, 0);
+    const viewerDesignSystem = await callTool(viewer.app, viewer.token, 'opendesign_asset_write', {
+      action: 'acquire_catalog', catalogId: 'design-system:stripe', params: { projectId: 'design-1' },
+    }, null);
+    assert.equal(viewerDesignSystem.result.isError, true);
+    assert.equal(viewerDesignSystem.result.structuredContent.error?.status, 403);
+    assert.equal(viewer.applyDesignSystemCalls.length, 0);
     assert.equal(SAMPLE_VERSION_ID.length, 36);
   });
 
@@ -1293,5 +1390,162 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     }, null);
     assert.notEqual(created.result.isError, true, JSON.stringify(created));
     assert.deepEqual((creations.at(-1)?.call as any)?.fields?.runtimeKits, ['three-3d', 'safe-audio']);
+  });
+
+  it('exposes update_meta description/controls in Pilot schema, normalizes i18n.default hints, and gives actionable errors (OPEND-6887)', async () => {
+    const { app, token, bridgeCalls, creations, motionCalls } = setup();
+
+    // tools/list schema advertises top-level description/controls and documents i18n locale-map shape.
+    const listedRes = await rpc(app, { jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
+    assert.equal(listedRes.status, 200);
+    const listedBody = (await listedRes.json()) as { result: { tools: Array<Record<string, any>> } };
+    const projectWrite = listedBody.result.tools.find(t => t.name === 'opendesign_project_write')!;
+    assert.ok(projectWrite);
+    assert.ok(projectWrite.inputSchema.properties.description);
+    assert.ok(projectWrite.inputSchema.properties.controls);
+    assert.match(projectWrite.description, /i18n: \{"zh-CN"/);
+
+    // Flat description/controls + gameplayScreenshots + i18n with stray string `default` succeeds in one hop.
+    const metaWithDefault = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      description: 'Minimal neon circle tapper.',
+      controls: 'Click or tap glowing circles.',
+      gameplayScreenshots: ['assets/play.jpg'],
+      i18n: {
+        default: 'en',
+        'zh-CN': { title: '霓虹点点', description: '极简霓虹点圆小游戏。', controls: '点击发光圆圈。' },
+      },
+    }, null);
+    assert.notEqual(metaWithDefault.result.isError, true, JSON.stringify(metaWithDefault));
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].call.name, 'openmotion_game_update_meta');
+    assert.deepEqual(bridgeCalls[0].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Minimal neon circle tapper.',
+      controls: 'Click or tap glowing circles.',
+      gameplayScreenshots: ['assets/play.jpg'],
+      i18n: {
+        'zh-CN': { title: '霓虹点点', description: '极简霓虹点圆小游戏。', controls: '点击发光圆圈。' },
+      },
+    });
+
+    // i18n containing only a string `default` hint (including mixed-case `Default`) is stripped cleanly without failing.
+    const metaDefaultOnly = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      params: { description: 'Tap circles fast.', i18n: { Default: 'en' } },
+    }, null);
+    assert.notEqual(metaDefaultOnly.result.isError, true, JSON.stringify(metaDefaultOnly));
+    assert.equal(bridgeCalls.length, 2);
+    assert.deepEqual(bridgeCalls[1].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Tap circles fast.',
+    });
+
+    // Explicit `params: null` alongside top-level description/controls hoists cleanly instead of failing.
+    const metaNullParams = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      title: 'Neon Tap',
+      description: 'Tap circles with null params.',
+      controls: 'Click or tap.',
+      params: null,
+    }, null);
+    assert.notEqual(metaNullParams.result.isError, true, JSON.stringify(metaNullParams));
+    assert.equal(bridgeCalls.length, 3);
+    assert.deepEqual(bridgeCalls[2].call.args, {
+      id: GAME_ID,
+      title: 'Neon Tap',
+      description: 'Tap circles with null params.',
+      controls: 'Click or tap.',
+    });
+
+    // Malformed i18n value still fails with an explicit BCP-47 locale-map example.
+    const badI18n = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      params: { i18n: { 'zh-CN': '霓虹点点' } },
+    }, null);
+    assert.equal(badI18n.result.isError, true);
+    assert.equal(badI18n.result.structuredContent.error?.status, 400);
+    assert.match(JSON.stringify(badI18n.result.structuredContent), /BCP-47 locale map/);
+
+    // Conflicting top-level and params description fails with an explicit conflict message (not unknown field).
+    const conflict = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      description: 'Top description',
+      params: { description: 'Nested description' },
+    }, null);
+    assert.equal(conflict.result.isError, true);
+    assert.equal(conflict.result.structuredContent.error?.status, 400);
+    assert.match(String((conflict.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /Conflicting top-level and params values/i);
+
+    // Non-object params alongside top-level description reports `arguments.params must be an object` (not unknown description).
+    const badParamsWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'update_meta',
+      description: 'Top description',
+      params: 'not-an-object',
+    }, null);
+    assert.equal(badParamsWithDesc.result.isError, true);
+    assert.equal(badParamsWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((badParamsWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /arguments\.params must be an object/);
+
+    // Passing description/controls to set_status or duplicate rejects with accurate scope guidance.
+    const setStatusWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'set_status',
+      status: 'ready',
+      description: 'Invalid on set_status',
+    }, null);
+    assert.equal(setStatusWithDesc.result.isError, true);
+    assert.equal(setStatusWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((setStatusWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /only supported on studio="game" action="update_meta"/);
+
+    const dupWithControls = await callTool(app, token, 'opendesign_project_write', {
+      ...project,
+      action: 'duplicate',
+      requestId: 'req-dup-controls',
+      controls: 'Invalid on duplicate',
+    }, null);
+    assert.equal(dupWithControls.result.isError, true);
+    assert.equal(dupWithControls.result.structuredContent.error?.status, 400);
+    const dupMsg = String((dupWithControls.result.structuredContent.error as { message?: string } | undefined)?.message ?? '');
+    assert.match(dupMsg, /action="duplicate"/);
+    assert.match(dupMsg, /duplicate the game/i);
+    assert.doesNotMatch(dupMsg, /create the game/i);
+
+    // Passing description/controls to create rejects with actionable guidance pointing to update_meta.
+    const createWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'game',
+      action: 'create',
+      requestId: 'req-create-desc',
+      prompt: 'Neon circle tapper',
+      description: 'Should be rejected on create',
+    }, null);
+    assert.equal(createWithDesc.result.isError, true);
+    assert.equal(createWithDesc.result.structuredContent.error?.status, 400);
+    assert.match(String((createWithDesc.result.structuredContent.error as { message?: string } | undefined)?.message ?? ''), /action="update_meta"/);
+    assert.equal(creations.length, 0);
+
+    // Motion studio rejects game-only description/controls fields instead of silently dropping them.
+    const motionWithDesc = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'motion',
+      action: 'create',
+      requestId: 'req-motion-desc',
+      projectType: 'natural_language',
+      title: 'Promo',
+      requirements: '10s teaser',
+      description: 'Not valid on motion',
+    }, null);
+    assert.equal(motionWithDesc.result.isError, true);
+    assert.equal(motionWithDesc.result.structuredContent.error?.status, 400);
+    assert.equal(motionCalls.length, 0);
   });
 });
