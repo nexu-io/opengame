@@ -31,7 +31,7 @@ export class SplashController {
     this.onRetry = options.onRetry;
   }
 
-  open(distDir: string, preloadPath: string, theme: 'light' | 'dark' = 'dark'): BrowserWindow {
+  open(distDir: string, preloadPath: string, theme: 'light' | 'dark' = 'dark', locale = 'en'): BrowserWindow {
     if (this.window && !this.window.isDestroyed()) {
       return this.window;
     }
@@ -70,7 +70,7 @@ export class SplashController {
       if (!win.isDestroyed()) win.show();
     });
     void win.loadFile(path.join(distDir, 'splash.html'), {
-      query: { theme },
+      query: { theme, locale },
     });
     win.on('closed', () => {
       if (this.window === win) this.window = null;

@@ -212,7 +212,7 @@ export function CreationHome({ active, onEnterMode }: {
                 <span className="om-sa-starter-icon" data-tone={card.tone} aria-hidden="true">
                   <RemixIcon name={card.icon} size={16} />
                 </span>
-                <span>{t(card.title)}</span>
+                <span>{t(card.title, undefined, 'creation shortcut')}</span>
               </Button>
             ))}
           </div>

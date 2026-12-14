@@ -425,8 +425,8 @@
       <section class="om-panel om-panel-signin" id="view-signin" aria-label="Sign in to OpenDesign">
         <div class="om-panel-head">
           <div>
-            <h1 class="om-panel-title" id="signin-title">Sign in to OpenDesign</h1>
-            <p class="om-panel-sub" id="signin-subtitle">
+            <h1 class="om-panel-title" id="signin-title" data-i18n>Sign in to OpenDesign</h1>
+            <p class="om-panel-sub" id="signin-subtitle" data-i18n>
               Connect your account for cloud AI models, live web deployment, and MCP sharing.
             </p>
           </div>
@@ -435,8 +435,8 @@
 
         <div class="om-auth-pending" id="signin-pending-box" data-visible="false">
           <div>
-            <strong id="signin-pending-label">Complete sign-in in your browser…</strong>
-            <div class="om-panel-sub" style="margin-top: 2px;">Waiting for OAuth confirmation</div>
+            <strong id="signin-pending-label" data-i18n>Complete sign-in in your browser…</strong>
+            <div class="om-panel-sub" style="margin-top: 2px;" data-i18n>Waiting for OAuth confirmation</div>
           </div>
           <span class="om-auth-code" id="signin-user-code" hidden></span>
         </div>
@@ -444,16 +444,16 @@
         <p class="om-signin-error" id="signin-error" data-visible="false"></p>
 
         <div class="om-btn-row">
-          <button type="button" class="om-btn om-btn-primary" id="signin-start-btn">
+          <button type="button" class="om-btn om-btn-primary" id="signin-start-btn" data-i18n>
             Sign in with OpenDesign
           </button>
-          <a class="om-btn" id="signin-browser-link" href="#" target="_blank" rel="noreferrer" hidden>
+          <a class="om-btn" id="signin-browser-link" href="#" target="_blank" rel="noreferrer" hidden data-i18n>
             Open browser
           </a>
-          <button type="button" class="om-btn" id="signin-cancel-btn" hidden>
+          <button type="button" class="om-btn" id="signin-cancel-btn" hidden data-i18n>
             Cancel
           </button>
-          <button type="button" class="om-btn" id="continue-local-btn">
+          <button type="button" class="om-btn" id="continue-local-btn" data-i18n>
             Continue locally
           </button>
         </div>
@@ -461,13 +461,13 @@
 
       <!-- Startup Recovery Panel -->
       <section class="om-panel om-panel-error" id="error-panel" aria-label="Startup error">
-        <h1 class="om-panel-title">Could not start OpenDesign</h1>
-        <p class="om-error-detail" id="error-detail">OpenDesign local engine did not respond.</p>
+        <h1 class="om-panel-title" data-i18n>Could not start OpenDesign</h1>
+        <p class="om-error-detail" id="error-detail" data-i18n>OpenDesign local engine did not respond.</p>
         <div class="om-btn-row">
-          <button type="button" class="om-btn om-btn-primary" id="retry-btn">
+          <button type="button" class="om-btn om-btn-primary" id="retry-btn" data-i18n>
             Retry startup
           </button>
-          <button type="button" class="om-btn" id="export-logs-btn">
+          <button type="button" class="om-btn" id="export-logs-btn" data-i18n>
             Export logs
           </button>
         </div>
@@ -479,13 +479,55 @@
         <div class="boot-progress-fill" id="boot-progress-fill" data-pct="25" style="width: 25%;"></div>
       </div>
       <div class="boot-stage" id="boot-stage">
-        <span class="boot-stage-step" id="boot-stage-step">1/4</span><span id="boot-stage-text">Starting the local engine</span><span class="boot-dots" aria-hidden="true"><span class="dot">.</span><span class="dot">.</span><span class="dot">.</span></span>
+        <span class="boot-stage-step" id="boot-stage-step">1/4</span><span id="boot-stage-text" data-i18n>Starting the local engine</span><span class="boot-dots" aria-hidden="true"><span class="dot">.</span><span class="dot">.</span><span class="dot">.</span></span>
       </div>
     </div>
 
     <script>
       (function () {
         const params = new URLSearchParams(window.location.search);
+        const language = params.get('locale') || navigator.languages?.[0] || navigator.language || 'en';
+        const chinese = /^zh(?:[-_]|$)/i.test(language);
+        document.documentElement.lang = chinese ? 'zh-CN' : 'en';
+        const messages = {
+          'Close window': '关闭窗口',
+          'Sign in to OpenDesign': '登录 OpenDesign',
+          'Connect your account for cloud AI models, live web deployment, and MCP sharing.': '登录后即可使用云端 AI 模型、部署网站并通过 MCP 共享。',
+          'Complete sign-in in your browser…': '请在浏览器中完成登录……',
+          'Waiting for OAuth confirmation': '正在等待授权确认',
+          'Sign in with OpenDesign': '使用 OpenDesign 登录',
+          'Open browser': '打开浏览器',
+          'Cancel': '取消',
+          'Continue locally': '在本地继续',
+          'Startup error': '启动错误',
+          'Could not start OpenDesign': '无法启动 OpenDesign',
+          'OpenDesign local engine did not respond.': 'OpenDesign 本地引擎未响应。',
+          'Retry startup': '重新启动',
+          'Export logs': '导出日志',
+          'Starting the local engine': '正在启动本地引擎',
+          'OpenDesign sign-in expired': 'OpenDesign 登录已过期',
+          'Authorizing OpenDesign…': '正在授权 OpenDesign……',
+          'Authorized — syncing your workspace…': '已授权，正在同步工作区……',
+          'Sign in again': '重新登录',
+          'Opening browser…': '正在打开浏览器……',
+          'Discovering local AI agents & account': '正在查找本地 AI Agent 和账号',
+          'Opening OpenDesign Studio': '正在打开 OpenDesign Studio',
+          'Connect your OpenDesign account': '请连接你的 OpenDesign 账号',
+          'Startup paused — check logs or retry': '启动已暂停，请查看日志或重试',
+          'Checking OpenDesign account': '正在检查 OpenDesign 账号',
+          'Authorizing OpenDesign': '正在授权 OpenDesign',
+          'Startup paused': '启动已暂停',
+          'OpenDesign backend process exited before becoming healthy.': 'OpenDesign 后台进程在就绪前已退出。',
+        };
+        const t = message => chinese && Object.hasOwn(messages, message) ? messages[message] : message;
+        if (chinese) {
+          for (const element of document.querySelectorAll('[data-i18n]')) {
+            element.textContent = t(element.textContent.trim());
+          }
+          for (const element of document.querySelectorAll('[aria-label]')) {
+            element.setAttribute('aria-label', t(element.getAttribute('aria-label')));
+          }
+        }
         const requestedTheme = params.get('theme');
         const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         const activeTheme = requestedTheme === 'light' || requestedTheme === 'dark'
@@ -939,18 +981,18 @@ void main() {
           const isExpired = account.state === 'reauth-required';
 
           if (titleEl) {
-            titleEl.textContent = isExpired
+            titleEl.textContent = t(isExpired
               ? 'OpenDesign sign-in expired'
               : isAuth
                 ? 'Authorizing OpenDesign…'
-                : 'Sign in to OpenDesign';
+                : 'Sign in to OpenDesign');
           }
 
           if (pendingBox) pendingBox.dataset.visible = isAuth ? 'true' : 'false';
           if (pendingLabel) {
-            pendingLabel.textContent = account.syncing
+            pendingLabel.textContent = t(account.syncing
               ? 'Authorized — syncing your workspace…'
-              : 'Complete sign-in in your browser…';
+              : 'Complete sign-in in your browser…');
           }
 
           if (codeEl) {
@@ -965,7 +1007,7 @@ void main() {
           if (startBtn) {
             startBtn.hidden = isAuth;
             startBtn.disabled = false;
-            startBtn.textContent = isExpired ? 'Sign in again' : 'Sign in with OpenDesign';
+            startBtn.textContent = t(isExpired ? 'Sign in again' : 'Sign in with OpenDesign');
           }
           if (cancelBtn) cancelBtn.hidden = !isAuth || Boolean(account.syncing);
           if (browserLink) {
@@ -978,7 +1020,7 @@ void main() {
           }
           if (errEl) {
             if (!isAuth && account.error) {
-              errEl.textContent = account.error;
+              errEl.textContent = t(account.error);
               errEl.dataset.visible = 'true';
             } else {
               errEl.dataset.visible = 'false';
@@ -1052,15 +1094,16 @@ void main() {
             let cleanLabel = String(progress.status || 'Starting the local engine').replace(/[.…]+$/, '');
             if (mode === 'welcome' && progress.account) {
               const who = progress.account.name || progress.account.email || '';
-              if (who) cleanLabel = 'Welcome back, ' + who;
+              if (who) cleanLabel = (chinese ? '欢迎回来，' : 'Welcome back, ') + who;
             }
-            textEl.textContent = cleanLabel;
+            textEl.textContent = t(cleanLabel);
           }
 
           if (mode === 'signin') {
             const pill = document.getElementById('signin-agents-pill');
             if (pill && typeof progress.agentsCount === 'number' && progress.agentsCount > 0) {
-              pill.textContent = progress.agentsCount + ' local AI agent' + (progress.agentsCount === 1 ? '' : 's') + ' ready';
+              pill.textContent = chinese ? progress.agentsCount + ' 个本地 AI Agent 已就绪'
+                : progress.agentsCount + ' local AI agent' + (progress.agentsCount === 1 ? '' : 's') + ' ready';
               pill.hidden = false;
             }
             renderAccountState(progress.account || { state: 'signed-out' });
@@ -1069,7 +1112,7 @@ void main() {
           if (mode === 'error') {
             const detail = document.getElementById('error-detail');
             if (detail && progress.errorMessage) {
-              detail.textContent = progress.errorMessage;
+              detail.textContent = t(progress.errorMessage);
             }
           }
         };
@@ -1117,7 +1160,7 @@ void main() {
           if (!api?.splashStartSignIn) return;
           if (btn) {
             btn.disabled = true;
-            btn.textContent = 'Opening browser…';
+            btn.textContent = t('Opening browser…');
           }
           try {
             const account = await api.splashStartSignIn();

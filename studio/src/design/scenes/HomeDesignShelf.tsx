@@ -80,7 +80,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const useWithAgent = async (template: DesignTemplateSummary) => {
     const prompt = designBriefPrompt({
       scenario: template.scenario,
-      brief: template.examplePrompt || `Adapt the "${template.title}" template for my project.`,
+      brief: template.examplePrompt || t('Adapt the "{title}" template for my project.', { title: t(template.title) }),
       templateIds: [template.id],
       language: locale !== 'en' ? locale : null,
       integration: integrationInfo,
@@ -112,11 +112,11 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
         return <article key={template.id} className="om-gallery-card" data-design-template={template.id}>
           <div className="om-gallery-card-media om-home-design-cover">
             <ScaledPreviewThumb key={template.previewUrl} active={active && previewIdx === null} brandedFallback playOnHover={false}
-              src={template.previewUrl} title={template.title} />
-            <Button variant="plain" type="button" className="om-home-design-open" aria-label={template.title}
+              src={template.previewUrl} title={t(template.title)} />
+            <Button variant="plain" type="button" className="om-home-design-open" aria-label={t(template.title)}
               onClick={event => openPreview(index, event.currentTarget, template)} />
           </div>
-          <strong className="om-home-design-title">{template.title}</strong>
+          <strong className="om-home-design-title">{t(template.title)}</strong>
           {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
         </article>;
       })}

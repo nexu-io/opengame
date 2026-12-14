@@ -8,6 +8,7 @@ import { localPublishIdentity } from '../gateway/publish-approval.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { webPublishFor } from '../gateway/web-publish.ts';
+import { publishApprovalPage } from '../shared/publish-approval-page.ts';
 import { startServer } from '../server.ts';
 import { LocalPublishApprovalStore, PublishApprovals, type PublishIntent } from '../shared/publish-approval.ts';
 import { fixture } from './fixtures.ts';
@@ -17,6 +18,16 @@ const intent: PublishIntent = {
   user: 'owner', workspace: 'workspace', action: 'deploy', kind: 'game', project: 'project',
   parameters: { filePath: 'index.html', mode: 'new_link' },
 };
+
+test('localizes the unpublish confirmation without changing project names or action values', () => {
+  const html = publishApprovalPage('pending', {
+    ...intent, action: 'unpublish', project: 'Project title', approved: false, digest: '', expiresAt: 0,
+  }, false, 'zh-CN');
+  assert.match(html, /<h1>批准下线请求<\/h1>/);
+  assert.match(html, /此操作将停用公开链接。/);
+  assert.match(html, /value="approve">批准下线</);
+  assert.match(html, /<bdi>Project title<\/bdi>/);
+});
 
 test('Publish approvals are scoped, expire, and can be consumed by only one caller', async t => {
   t.mock.timers.enable({ apis: ['Date'] });
@@ -97,6 +108,17 @@ test('Modern MCP elicits a Studio decision before dispatching public link change
     assert.equal(pending.resultType, 'input_required');
     const url = pending.inputRequests.publish_approval.params.url;
     assert.equal(pending.inputRequests.publish_approval.params.mode, 'url');
+    const chinesePage = await fetch(url, { headers: { 'Accept-Language': 'en', Cookie: 'motion.studio.locale=zh-CN' } });
+    assert.equal(chinesePage.status, 200);
+    const html = await chinesePage.text();
+    assert.match(html, /lang="zh-CN"/);
+    assert.match(html, /批准发布请求/);
+    assert.match(html, /此操作将创建或更新公开链接。/);
+    assert.match(html, /value="decline">拒绝</);
+    for (const [language, expected] of [['zh-CN, en;q=0.8', 'zh-CN'], ['en;q=1, zh;q=0', 'en']]) {
+      const page = await fetch(url, { headers: { 'Accept-Language': language } });
+      assert.match(await page.text(), new RegExp(`lang="${expected}"`));
+    }
     assert.equal(changes, 0);
     const legacy = await call({}, false);
     assert.equal(legacy.isError, true);

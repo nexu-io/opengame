@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,7 @@ import {
   resolveDesktopChrome,
 } from './platform.ts';
 import { DesktopSidecarManager } from './sidecar.ts';
+import { studioLocaleKey } from '../../shared/studio-locale.ts';
 import { SplashController } from './splash.ts';
 import { DesktopUpdaterController } from './updater.ts';
 
@@ -270,7 +271,11 @@ async function bootDesktop(): Promise<void> {
         void startBackendAndOpenWindow();
       },
     });
-    const splashWin = splash.open(distDir, preloadPath, currentTheme);
+    const [preference] = await session.defaultSession.cookies.get({
+      url: 'http://127.0.0.1', name: studioLocaleKey,
+    }).catch(() => []);
+    const locale = preference?.value || app.getPreferredSystemLanguages()[0] || app.getLocale();
+    const splashWin = splash.open(distDir, preloadPath, currentTheme, locale);
     splashWin.once('closed', () => {
       if (splashDeferredRelease) {
         const release = splashDeferredRelease;

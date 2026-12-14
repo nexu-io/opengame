@@ -75,7 +75,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
   const useWithAgent = async (tpl: DesignTemplateSummary) => {
     const prompt = designBriefPrompt({
       scenario: tpl.scenario,
-      brief: tpl.examplePrompt || `Adapt the "${tpl.title}" template for my project.`,
+      brief: tpl.examplePrompt || t('Adapt the "{title}" template for my project.', { title: t(tpl.title) }),
       templateIds: [tpl.id],
       language: locale !== 'en' ? locale : null,
       integration: integrationInfo,
@@ -140,7 +140,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                       brandedFallback
                       playOnHover={false}
                       src={tpl.previewUrl}
-                      title={tpl.title}
+                      title={t(tpl.title)}
                       badge={scen ? t(scen.label) : tpl.scenario}
                     />
                     <Button
@@ -157,9 +157,9 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                   </div>
                   <div className="om-design-card-body">
                     <Button type="button" variant="plain" className="om-design-card-open" onClick={event => openPreview(idx, event.currentTarget)}>
-                      <strong className="om-design-card-title">{tpl.title}</strong>
+                      <strong className="om-design-card-title">{t(tpl.title)}</strong>
                     </Button>
-                    <p className="om-design-card-desc">{tpl.description}</p>
+                    <p className="om-design-card-desc">{t(tpl.description)}</p>
                   </div>
                 </article>
               );

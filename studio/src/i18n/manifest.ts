@@ -383,6 +383,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Timed segments and words',
   'Transcription response',
   'Try an idea',
+  'Transcription',
   'Try now',
   'Try {model} now',
   'Turn one prompt into a playable 3D or web game — play live or remix in one click.',
