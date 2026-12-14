@@ -35,21 +35,25 @@ OpenGame is **the first open-source Super Game Agent** — turning **DeepSeek (D
 - 🚀 **Build AAA-Grade 3D Games with Your Agent.** Drive full-stack 3D gameplay, art, music, and voice straight from **DeepSeek (DSH)**, **Claude**, **Codex**, or **Gemini** — from one prompt to playable 3D action, racing, and open-world games.
 - 🎮 **One-Click Remix & Re-style Any Game.** Start from **25 built-in playable templates** (3D, voxel, anime, pixel & 9:16 hits) with full editable source — keep proven mechanics while swapping characters, worlds, and art styles in minutes.
 - 💰 **Ship Your First $100K Game: Create → Verify → Monetize.** Automated logic checks, balance simulation, headless playtesting, covers, and gameplay trailers — publish to **9 game platforms** (including **TapTap** Agent-guided via official CLI, **CrazyGames** Basic & SDK v3 Full Launch, **WeChat / Douyin / QQ Mini Games**, **Xiaohongshu**, **Telegram**, and **itch.io**) or export **9:16 Playable Ads** for **9 ad networks** (AppLovin, Google Ads, Unity, Meta, TikTok / Pangle, Mintegral, Moloco, Liftoff & MRAID).
-- 🔓 **Full-Stack Open Source (BYOA + BYOK).** Code, art, video, music, voice, SFX, and Three.js 3D are all open source — plug in your favorite [local agent](#agent-wall) and own API keys, or connect [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en) (Black Friday lowest-ever discount, with free access to **DeepSeek V4.1 Flash**, **Seedream**, and more).
+- ☁️ **Start Instantly in the Cloud — Zero Local Setup.** Open **[OpenDesign Cloud](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en)** to run the hosted Super Agent (Game, Motion, Design, Image, Video & Audio) straight in your browser — or plug in your favorite [local agent](#agent-wall) and connect [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en).
 
 <a id="quick-start"></a> <a id="快速开始"></a>
 
 ## ⚡ Quick Start
 
-### 1. Give one prompt to your local Agent
+### 1. Start Instantly in OpenDesign Cloud (Recommended)
 
-Paste this instruction into **DeepSeek TUI / Harness**, **Claude Code**, **Codex**, **WorkBuddy**, **Cursor**, **Gemini CLI**, or any of the [22 supported local agents](#agent-wall):
+No local Node.js, Playwright, or API-key setup required — open **[https://apps.open-design.ai](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en)** to create, remix, playtest, and publish games and media directly with the hosted **Super Agent** in your browser.
+
+### 2. Local Development & Coding Agent Setup (Contributors / Self-Hosted)
+
+If you want to contribute or run Studio locally against the cloud-parity codebase, start the unified local dev server with `npm run dev`, or paste this instruction into **DeepSeek TUI / Harness**, **Claude Code**, **Codex**, **WorkBuddy**, **Cursor**, **Gemini CLI**, or any of the [22 supported local agents](#agent-wall):
 
 ```text
 Follow https://github.com/nexu-io/opengame/blob/main/docs/opengame-setup.md to connect OpenGame to this agent and open the Game Studio template gallery.
 ```
 
-### 2. Install the Main OpenGame Skill with Skills CLI
+### 3. Install the Main OpenGame Skill with Skills CLI
 
 Install the main `opengame` entry Skill (which guides local setup and routes into `openmotion-game` + 18 game craft, 3C, animation, playable-ad, and QA reference handbooks) with the [Skills CLI](https://github.com/vercel-labs/skills):
 

@@ -35,21 +35,25 @@ OpenGame 是**首个开源全栈 Super Game Agent**——把 **DeepSeek（DSH）
 - 🚀 **用你的 Agent 打造 3A 级大作。** 直接用 **DeepSeek（DSH）**、**Claude**、**Codex**、**Gemini** 驱动代码、3D 场景、美术、配乐与配音全栈生产——从一句话想法到可玩的 3D 动作、竞速与大世界体验。
 - 🎮 **一键复刻 & 风格化任何游戏。** 内置 **25 款可玩游戏模板**（3D、体素、像素、动漫及 9:16 爆款小游戏 / 试玩广告），源码与设计文档全开放；保留成熟核心玩法，几分钟完成换皮与画风重构。
 - 💰 **做出你的第一款 10 万美金游戏：制作 → 验证 → 上架变现。** 自动完成规则校验、数值仿真、无头试玩、封面截图与实机预告片；一键对接 **9 大游戏平台**（含 **TapTap 官方 CLI Agent 自动上架**、**CrazyGames Basic & SDK v3 Full Launch**、**微信 / 抖音 / QQ 小游戏**、**小红书**、**Telegram**、**itch.io**）以及 **9 大试玩广告网络**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）。
-- 🔓 **全栈开源（BYOA + BYOK）。** 代码、美术、视频、音乐、配音与 Three.js 3D 全部开源，支持接入你常用的 [本地 Agent](#agent-wall) 与自有 API Key，也可一键连接 [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh)（黑五期间享最低折扣，**DeepSeek V4.1 Flash**、**Seedream** 等模型免费用）。
+- ☁️ **直接在线使用云端 Super Agent，免本地安装。** 打开 **[OpenDesign 云端工作台](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh)** 即可在浏览器里直接用云端 Super Agent 创作、复刻、试玩并发布游戏、动效与设计作品；也保留本地开源开发与 [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh) 接入方式。
 
 <a id="quick-start"></a> <a id="快速开始"></a>
 
 ## ⚡ 快速开始
 
-### 1. 一句话交给你的本地 Agent
+### 1. 直接使用云端 Super Agent（推荐，免安装）
 
-把下面这段指令发给 **DeepSeek TUI / Harness**、**Claude Code**、**Codex**、**WorkBuddy**、**Cursor**、**Gemini CLI** 或任意 [22 个本地 Agent](#agent-wall)：
+无需配置本地 Node.js、Playwright 或第三方密钥，直接访问 **[https://apps.open-design.ai](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh)**，在浏览器里即可使用云端 **Super Agent** 完成游戏、动效、设计与多模态创作及发布。
+
+### 2. 本地开发与连接本地编程 Agent（贡献者 / 自部署）
+
+如需参与开发或在本地调试云端同源 Studio，运行 `npm run dev` 即可一键启动；或把下面这段指令发给 **DeepSeek TUI / Harness**、**Claude Code**、**Codex**、**WorkBuddy**、**Cursor**、**Gemini CLI** 或任意 [22 个本地 Agent](#agent-wall)：
 
 ```text
 请按 https://github.com/nexu-io/opengame/blob/main/docs/opengame-setup.md 把 OpenGame 接入当前 Agent，并打开 Game Studio 模板库。
 ```
 
-### 2. 通过 Skills CLI 安装 OpenGame 主 Skill
+### 3. 通过 Skills CLI 安装 OpenGame 主 Skill
 
 使用 [Skills CLI](https://github.com/vercel-labs/skills) 安装 OpenGame 主入口 Skill（`opengame`，自动引导本地接入并路由到 `openmotion-game` 及 18 份涵盖 3C 手感、2D/3D 动画、试玩广告规范与质量门禁的工程手册）：
 

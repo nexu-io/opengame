@@ -35,21 +35,25 @@ OpenGame は**世界初のオープンソース・フルスタック Super Game 
 - 🚀 **Agent で AAA 級の 3D ゲームを構築。** **DeepSeek（DSH）**・**Claude**・**Codex**・**Gemini** からコード・3D シーン・アート・BGM・ボイスを丸ごと駆動し、一言のプロンプトから遊べる 3D アクション・レース・オープンワールドを制作。
 - 🎮 **あらゆるゲームをワンクリックでリミックス＆スタイル変換。** **25 本のプレイ可能な内蔵テンプレート**（3D・ボクセル・ドット絵・アニメ・9:16 ヒットミニゲーム／プレイアブル広告）を完全オープンソースで搭載し、検証済みゲームループのまま数分で画風や世界観を刷新。
 - 💰 **最初の $100K ゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、**9 つのゲームプラットフォーム**（公式 CLI による **TapTap Agent 自動公開**、**CrazyGames** Basic & SDK v3 Full Launch、**WeChat / Douyin / QQ ミニゲーム**、**Xiaohongshu**、**Telegram**、**itch.io** など）および **9 つのプレイアブル広告ネットワーク**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）へ直結。
-- 🔓 **フルスタック・オープンソース（BYOA + BYOK）。** コード・アート・映像・BGM・ボイス・効果音・Three.js 3D まですべてオープンソース。普段お使いの [ローカル Agent](#agent-wall) と API キー、または [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)（ブラックフライデー期間中は最安割引・**DeepSeek V4.1 Flash** や **Seedream** などのモデルが無料）にすぐ接続できます。
+- ☁️ **インストール不要でクラウド Super Agent を今すぐ開始。** **[OpenDesign Cloud](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)** を開くだけで、ブラウザ上からホスト版 Super Agent（ゲーム・モーション・デザイン・画像・動画・音声）をすぐに使えます。従来の [ローカル Agent](#agent-wall) や [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja) 接続も引き続き利用可能です。
 
 <a id="quick-start"></a> <a id="クイックスタート"></a>
 
 ## ⚡ クイックスタート
 
-### 1. ローカル Agent に一言送るだけ
+### 1. クラウド版 Super Agent を開く（おすすめ・セットアップ不要）
 
-以下のプロンプトを **DeepSeek TUI / Harness**、**Claude Code**、**Codex**、**WorkBuddy**、**Cursor**、**Gemini CLI**、または [対応する 22 種類のローカル Agent](#agent-wall) にそのまま貼り付けてください：
+ローカルの Node.js や API キー設定は不要です。**[https://apps.open-design.ai](https://apps.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)** を開いて、ブラウザから **Super Agent** でゲーム制作・リミックス・検証・公開をそのまま始められます。
+
+### 2. ローカル開発・ローカル Agent 接続（コントリビューター / セルフホスト向け）
+
+ローカルで Studio を開発・検証する場合は `npm run dev` で起動できます。ローカル Agent から接続する場合は、以下のプロンプトを **DeepSeek TUI / Harness**、**Claude Code**、**Codex**、**WorkBuddy**、**Cursor**、**Gemini CLI**、または [対応する 22 種類のローカル Agent](#agent-wall) にそのまま貼り付けてください：
 
 ```text
 https://github.com/nexu-io/opengame/blob/main/docs/opengame-setup.md に従って、この Agent に OpenGame を接続し、Game Studio のテンプレート一覧を開いてください。
 ```
 
-### 2. Skills CLI で OpenGame メイン Skill をインストール
+### 3. Skills CLI で OpenGame メイン Skill をインストール
 
 [Skills CLI](https://github.com/vercel-labs/skills) を使って、OpenGame メインエントリー Skill（`opengame`：ローカル接続を案内し、`openmotion-game` および 3C 操作感・2D/3D アニメーション・プレイアブル広告仕様・品質ゲートを網羅した 18 冊のエンジニアリングハンドブックへルーティング）を導入できます：
 
