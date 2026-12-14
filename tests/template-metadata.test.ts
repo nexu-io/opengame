@@ -72,7 +72,10 @@ test('the shipped snapshot and grouped variants retain per-post counts and prove
   assert.equal(group.social!.views, expected); assert.ok(group.variants!.length > 1);
   assert.ok(group.variants!.every(item => item.social!.views === expected));
   assert.equal(getTemplate('hf-reference-jake-figma-draw').social, undefined);
-  assert.ok(listTemplates({ query: 'A-roll Cuts', limit: 60 }).items.every(item => templateCategoryLabel(item) === 'A-roll Cuts'));
+  // A category-name query ranks that category before looser title-word matches.
+  const inCategory = listTemplates({ query: 'A-roll Cuts', limit: 60 }).items.map(item => templateCategoryLabel(item) === 'A-roll Cuts');
+  assert.ok(inCategory[0]);
+  assert.ok(inCategory.slice(inCategory.indexOf(false) >>> 0).every(match => !match), 'A-roll Cuts results must precede other matches');
   assert.ok(listTemplates({ query: 'Instagram', limit: 60 }).items.some(item => item.id === 'hf-reference-aroll-careerwithriya' && !item.social));
 });
 

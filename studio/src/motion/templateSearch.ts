@@ -1,6 +1,7 @@
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { collectionNames, templateCategoryLabel } from '../../../shared/catalog';
 import {
+  normalizeSearchText,
   parseSearchQuery,
   prepareSearchDocument,
   rankSearchResults,
@@ -26,7 +27,18 @@ export type IndexedTemplateSearchEntry = {
   readonly item: GalleryTemplate;
   readonly doc: PreparedSearchDocument;
   readonly uses: readonly string[];
+  /** Normalized category label, in source and display language. */
+  readonly categories: readonly string[];
 };
+
+// Lists a category named exactly by the query before looser matches, as the catalog API does.
+const CATEGORY_MATCH_BONUS = 100;
+
+function categoryLabels(item: GalleryTemplate, t: Translate): string[] {
+  if (!item.collection) return [];
+  const label = templateCategoryLabel(item);
+  return [...new Set([normalizeSearchText(label), normalizeSearchText(t(label))])].filter(Boolean);
+}
 
 function buildTemplateSearchDoc(item: GalleryTemplate, t: Translate) {
   const facetAliases = templateFacets.flatMap(([key]) =>
@@ -60,6 +72,7 @@ export function prepareTemplateSearchIndex(
     item,
     doc: buildTemplateSearchDoc(item, t),
     uses: facetValues(item, 'uses'),
+    categories: categoryLabels(item, t),
   }));
 }
 
@@ -68,10 +81,11 @@ function scoreIndexedTemplate(
   parsed: ParsedSearchQuery,
   purpose: string | undefined,
 ): number {
-  const score = scoreSearchDocument(entry.doc, parsed);
+  let score = scoreSearchDocument(entry.doc, parsed);
   if (purpose && (entry.item.id === 'product-promo' || entry.uses.includes(purpose))) {
-    return Math.max(score, 6) + 2;
+    score = Math.max(score, 6) + 2;
   }
+  if (score > 0 && entry.categories.includes(parsed.normalized)) score += CATEGORY_MATCH_BONUS;
   return score;
 }
 
@@ -122,6 +136,7 @@ export function scoreTemplateSearch(item: GalleryTemplate, query: string, t: Tra
     item,
     doc: buildTemplateSearchDoc(item, t),
     uses: facetValues(item, 'uses'),
+    categories: categoryLabels(item, t),
   };
   return scoreIndexedTemplate(entry, parsed, purpose);
 }
