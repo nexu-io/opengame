@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { bundledGames, communityGames } from '../motion/game/gameCatalog';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { ArtifactDeliverableCard, triggerFetchDownload } from './ArtifactDeliverableCard';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
 
@@ -806,5 +806,20 @@ describe('ArtifactDeliverableCard', () => {
 
     act(() => root.unmount());
     container.remove();
+  });
+});
+
+describe('triggerFetchDownload', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    [{ error: { code: 'NOT_FOUND', message: 'Design export not found' } }, 'Design export not found'],
+    [{ error: 'Game export failed' }, 'Game export failed'],
+    [{ error: { code: 'NOT_FOUND' } }, 'HTTP 404'],
+  ])('reports a readable message for error body %j', async (body, expected) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(body), { status: 404, headers: { 'Content-Type': 'application/json' } }),
+    );
+    await expect(triggerFetchDownload('/motion-api/design/exports/x', 'x.zip')).rejects.toThrow(new Error(expected));
   });
 });
