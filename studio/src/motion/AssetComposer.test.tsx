@@ -2998,20 +2998,13 @@ it('swaps first and end frames, shows unnumbered reference thumbnails, and filte
   expect(thumbnails.map(node => node.getAttribute('title'))).toEqual(['Start', 'End']);
   expect(thumbnails.map(node => node.textContent)).toEqual(['Start', 'End']);
 
-  // Model picker displays capability tags and filters to end-frame models only.
+  // Simplified model picker omits capability filter chips and parameter tags while listing all provider models.
   const modelTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
   await act(async () => modelTrigger.click());
-  const capTags = [...document.querySelectorAll('.om-picker-cap-tag')].map(node => node.textContent);
-  expect(capTags).toContain('First & end frames');
-  expect(capTags).toContain('Audio');
-  expect(capTags).toContain('4–5s');
-  const filterBtns = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-cap-filter')];
-  const endFrameFilter = filterBtns.find(btn => btn.textContent === 'First & end frames')!;
-  expect(endFrameFilter).not.toBeNull();
-  await act(async () => endFrameFilter.click());
-  const filteredOptions = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].map(node => node.textContent ?? '');
-  expect(filteredOptions).toHaveLength(1);
-  expect(filteredOptions[0]).toContain('Magi-2');
+  expect(document.querySelectorAll('.om-picker-cap-tag')).toHaveLength(0);
+  expect(document.querySelectorAll('.om-picker-cap-filter')).toHaveLength(0);
+  const options = [...document.querySelectorAll<HTMLButtonElement>('.om-picker-option[role="option"]')].map(node => node.textContent ?? '');
+  expect(options.some(text => text.includes('Magi-2'))).toBe(true);
 });
 
 it('hides Provider picker on unified cloud gateway and dispatches parallel batch jobs for image and video studios', async () => {
