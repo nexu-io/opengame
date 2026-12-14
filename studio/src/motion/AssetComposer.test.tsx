@@ -813,7 +813,7 @@ it('shows recovery actions for signed-in cloud users when no catalog model suppo
   expect(container.textContent).not.toMatch(/Add an OpenDesign Cloud API key|Sign in with OpenDesign|Configure \{provider\}|This task’s model is unavailable/);
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
   const actions = [...notice.querySelectorAll('button')];
-  await act(async () => actions.find(button => button.textContent === 'Model gateway')!.click());
+  await act(async () => actions.find(button => button.textContent === 'Model settings')!.click());
   expect(chrome.openModelSettings).toHaveBeenCalledOnce();
   await act(async () => actions.find(button => button.textContent === 'Sync models')!.click());
   expect(gatewayRequest).toHaveBeenCalledExactlyOnceWith('models/catalog?refresh=true', 'GET');
@@ -3281,7 +3281,7 @@ it('hides the Model providers setup action in the empty model state when modelPr
     await act(async () => root.render(<AssetComposer key="gated" {...props} draft={emptyDraft} />));
     expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
     expect(setupActions()).not.toContain('Model providers');
-    expect(setupActions()).not.toContain('Model gateway');
+    expect(setupActions()).not.toContain('Model settings');
   } finally {
     setCloudFeatureOverridesForTest(null);
   }

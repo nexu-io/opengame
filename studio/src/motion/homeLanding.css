@@ -426,7 +426,7 @@
 .om-explore .om-home-templates .om-explore-grid-preview, .om-explore .om-home-templates .om-explore-feed { --feed-columns: 5; }
 @media (max-width: 1280px) { .om-explore .om-home-templates .om-explore-grid-preview, .om-explore .om-home-templates .om-explore-feed { --feed-columns: 4; } }
 @media (max-width: 900px) { .om-explore .om-home-templates .om-explore-grid-preview, .om-explore .om-home-templates .om-explore-feed { --feed-columns: 2; } }
-.om-home-game-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.om-home-game-cover { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; object-position: center; }
 .om-home-game-cover[data-portrait="true"] { object-position: 50% 28%; }
 .om-studio-template-grid.om-home-game-grid > span,
 .om-studio-template-grid.om-home-game-grid .om-gallery-card-media { aspect-ratio: 4 / 3; }
@@ -437,6 +437,7 @@
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
   object-fit: cover;
   pointer-events: none;
 }
@@ -531,7 +532,7 @@
 
 .om-home-game-board-trophy {
   position: absolute;
-  top: -54px;
+  top: calc(-1 * var(--motion-space-16));
   inset-inline-end: 18px;
   width: 148px;
   height: 180px;
@@ -1011,7 +1012,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .om-home-game-board-trophy {
-    top: -36px;
     inset-inline-end: 14px;
     width: 104px;
     height: 128px;

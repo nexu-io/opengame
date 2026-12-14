@@ -285,7 +285,7 @@ it('preserves cloud connection, manual download and project-file guidance on the
     await act(async () => card.querySelector('button')!.click());
     expect(copy.mock.calls[0][0]).toContain('openmotion_get_project({"projectId":"project","file":{"path":"index.html","mode":"sync"');
     await act(async () => tab('Costs & local permissions').click());
-    await act(async () => button('Model gateway').click());
+    await act(async () => button('Model settings').click());
     expect(openProviders).toHaveBeenCalledOnce();
     await act(async () => tab('More troubleshooting Q&A').click());
     expect(document.querySelector('.om-mcp-dev-faq-list')?.textContent).not.toMatch(/open.source/i);

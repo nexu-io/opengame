@@ -31,7 +31,6 @@ import { useI18n } from '../i18n/I18n';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { HorizontalRail } from '../motion/HorizontalRail';
-import { GameModeIcon } from '../../../packages/design-system/react/GameModeIcon';
 import { GamepadIcon } from '../icons/GamepadIcon';
 import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
@@ -113,7 +112,6 @@ import { templateCollectionFacets, templatesInCollection, type TemplateCollectio
 import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import {
-  canChoosePlayableAd,
   designScenarioOptionsPatch,
   RESEARCH_FORMAT_CHOICES,
   visualizationOptionsPatch,
@@ -1572,18 +1570,6 @@ export function ModeResourceShowcase({
     [gameCatalog],
   );
   const gameTheme: GameHeroTheme = modeOptions?.gamePlayableAd === false ? 'epic' : 'money';
-  const switchGameTheme = (next: GameHeroTheme) => {
-    if (!onChangeModeOptions) return;
-    // An attached built-in template blocks the money-making option while the hero keeps showing it, so
-    // picking the shown mode still applies and drops that template.
-    const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
-    if (next === gameTheme && !templateBlocksMode) {
-      onChangeModeOptions({ gamePlayableAd: next === 'money' });
-      return;
-    }
-    // Picking a mode also drops a template from the other batch.
-    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null }, ['gamePlayableAd']);
-  };
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [gameCatalog],
@@ -2579,26 +2565,6 @@ export function ModeResourceShowcase({
         )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>
-            {onChangeModeOptions && (
-              <div className="om-sa-game-mode-switch" role="radiogroup" aria-label={t('Game type')} data-theme={gameTheme}>
-                <span className="om-sa-game-mode-thumb" aria-hidden="true" />
-                {(['money', 'epic'] as const).map(id => (
-                  <Button
-                    key={id}
-                    variant="plain"
-                    type="button"
-                    role="radio"
-                    aria-checked={gameTheme === id}
-                    data-active={gameTheme === id || undefined}
-                    className="om-sa-game-mode-option"
-                    onClick={() => switchGameTheme(id)}
-                  >
-                    <GameModeIcon name={id === 'money' ? 'coins' : 'flame'} />
-                    <span>{(id === 'money' ? t('Playable ad', undefined, 'game mode') : t('Viral game'))}</span>
-                  </Button>
-                ))}
-              </div>
-            )}
             <div className="om-sa-game-cover-slot">
               {gameTheme === 'epic' && <EpicGameCoverStage />}
             </div>

@@ -1025,7 +1025,7 @@ describe('SoundStudioWorkspace', () => {
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
-      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
 
       // Clicking pivot CTA routes to nearest live tab.
       const pivotBtn = host.querySelector<HTMLButtonElement>('.om-sound-soon-footer button')!;
@@ -1676,19 +1676,19 @@ describe('SoundStudioWorkspace', () => {
 
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).toContain('Model gateway');
+    expect(buttonLabels()).toContain('Model settings');
 
     setCloudFeatureOverridesForTest({ modelProviders: false });
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
     expect(buttonLabels()).not.toContain('Model providers');
 
     // The BYOK setup notice keeps its guidance but drops the provider settings entry.
     await renderSound(makeStudio('music', null, [], []), { assets: [] });
     expect(host.textContent).toContain('Configure a provider or sign in to use media models.');
     expect(buttonLabels()).not.toContain('Model providers');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
   });
 
   it('shows low-balance composer warning and failed-row Top up balance action without Check original task', async () => {

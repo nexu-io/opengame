@@ -961,8 +961,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   /> : null;
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
-    : 'No compatible OpenDesign models are currently available for this feature. Check Model gateway or sync models.')}>
-    {modelProvidersEnabled && <Button variant="ghost" onClick={openModelSettings}>{t('Model gateway')}</Button>}
+    : 'No compatible OpenDesign models are currently available for this feature. Check Model settings or sync models.')}>
+    {modelProvidersEnabled && <Button variant="ghost" onClick={openModelSettings}>{t('Model settings')}</Button>}
     <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {

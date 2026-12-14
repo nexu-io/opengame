@@ -93,6 +93,7 @@ import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-ar
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { VERSION } from '../../shared/version.ts';
+import { readGithubStars } from '../../shared/github-stars.ts';
 import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
 import { editorProjectIdFromPath, isEditorSpaPath, isNotFoundSpaPath } from '../../shared/spa-routes.ts';
 import {
@@ -4857,6 +4858,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
   app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
+
+  const respondGithubStars = async (c: Context) => {
+    const stars = await readGithubStars();
+    if (!stars) return c.json({ error: 'GITHUB_STARS_UNAVAILABLE' }, 503);
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(stars, 200);
+  };
+  app.get('/api/github-stars', respondGithubStars);
+  app.get('/motion-api/github-stars', respondGithubStars);
 
   // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
   app.get('/super-agent', (c) => {

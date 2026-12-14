@@ -2902,7 +2902,7 @@ export function ConversationStream({
         options={modeOptions}
         attachments={attachments}
         disabled={sending || hasPendingApproval}
-        // The Game Studio hero owns the money-making game switch while it is on screen.
+        // New briefs use the default game format on the landing screen.
         showPlayableAdSwitch={!gameHeroOnScreen}
         onChange={changeLandingOptions}
         onCatalogChange={handleCatalogChange}

@@ -2619,6 +2619,8 @@ body:has(.om-hub-lightbox-backdrop) .om-explore { overflow: hidden; }
   border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 20%, transparent);
   background: var(--motion-game-hero-night);
   overflow: hidden;
+  isolation: isolate;
+  transform: translateZ(0);
   text-align: start;
   cursor: pointer;
   transition: border-color var(--motion-duration-fast) var(--motion-ease-out), transform var(--motion-duration-fast) var(--motion-ease-out);

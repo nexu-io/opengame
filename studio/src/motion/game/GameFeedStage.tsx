@@ -38,7 +38,7 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
+import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from '../githubRepository';
 import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
@@ -347,7 +347,7 @@ export function GameFeedStage({
     readSessionBool(NUDGE_DISMISSED_SESSION_KEY),
   );
   const [activeNudgeId, setActiveNudgeId] = useState<string | null>(null);
-  const [githubStars, setGithubStars] = useState<number | null>(null);
+  const [githubStars, setGithubStars] = useState<number | null>(peekRepositoryStars);
   const initialGameIdRef = useRef<string>(game.id);
   const [highIntentReached, setHighIntentReached] = useState(false);
   const [activeBackgroundLoading, setActiveBackgroundLoading] = useState(false);
@@ -560,14 +560,22 @@ export function GameFeedStage({
     };
   }, [accountEpoch, game.id, isCloudMode]);
 
-  // Read cached or live GitHub stars for the system nudge carousel.
+  // Keep the nudge carousel's GitHub stars live: re-read each refresh window while visible, like the header badge.
   useEffect(() => {
     let cancelled = false;
-    void readRepositoryStars().then(value => {
-      if (!cancelled && value !== null) setGithubStars(value);
-    });
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      void readRepositoryStars().then(value => {
+        if (!cancelled && value !== null) setGithubStars(value);
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
 
@@ -1158,7 +1166,7 @@ export function GameFeedStage({
       label: t('Star us on GitHub'),
       badge: githubStarsLabel,
       tone: 'github',
-      href: OPENGAME_GITHUB_REPOSITORY,
+      href: OPENDESIGN_GITHUB_REPOSITORY,
     });
     if (extraNudges?.length) {
       list.push(...extraNudges);

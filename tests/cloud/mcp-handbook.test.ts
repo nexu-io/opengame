@@ -137,7 +137,7 @@ test('Streamable HTTP client comparison and final-video recovery are localized a
   }
 });
 
-test('media example uses unified OpenDesign Model Gateway and preserves setup continuation across languages', () => {
+test('media example uses OpenDesign Cloud models and preserves setup continuation across languages', () => {
   const media = cloudMcpCapabilities.find(capability => capability.id === 'media')!;
   const assets = cloudMcpCapabilities.find(capability => capability.id === 'assets')!;
   const translations = loadMcpUiTranslations();
@@ -145,7 +145,8 @@ test('media example uses unified OpenDesign Model Gateway and preserves setup co
   assert.match(media.prompt, /Plus or above/);
   assert.match(media.prompt, /mediaEntitlement/);
   assert.match(media.prompt, /OpenDesign Cloud/);
-  assert.match(media.prompt, /OpenDesign Model Gateway/);
+  assert.match(media.prompt, /Model settings/);
+  assert.doesNotMatch(media.prompt, /Model Gateway|Model gateway/i);
   assert.doesNotMatch(media.prompt, /BYOK API key/);
   assert.match(media.prompt, /target=providers/);
   assert.match(media.prompt, /inspect again/);

@@ -15,6 +15,7 @@ import { isSuperAgentId, SUPER_AGENT_API } from './shared/super-agent.ts';
 import { renderBridgeInstallPowerShellScript, renderBridgeInstallShellScript, renderStandaloneBridgeScript } from './gateway/agent-bridge-script.ts';
 import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
+import { readGithubStars } from './gateway/github-stars.ts';
 import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
@@ -779,6 +780,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (req.headers.origin !== undefined && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
+    }
+    if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
+      const stars = await readGithubStars();
+      if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return json(res, 200, stars);
     }
     if (motionRequest && url.pathname.startsWith('/api/agent-runtimes')) {
       const runtimeDir = (store.workspaceStore ?? store).directory;

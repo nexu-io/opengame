@@ -325,7 +325,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(nav.textContent).not.toContain('Default Agent & models');
     expect(nav.textContent).toContain('Default models');
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toContain('Default models');
-    expect(container.querySelector('[aria-label="Model gateway"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Model settings"]')).toBeNull();
     expect(container.querySelector('.om-settings-main h1')?.textContent).toBe('Default models');
     expect(calledUrls().some(u => u.includes('/agents'))).toBe(false);
 
@@ -334,13 +334,13 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(emptyGuide).not.toBeNull();
     const emptyGuideButtons = [...emptyGuide!.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(emptyGuideButtons).toContain('Check account & plan');
-    expect(emptyGuideButtons).not.toContain('Model gateway');
+    expect(emptyGuideButtons).not.toContain('Model settings');
 
     // ModelSwitcher popover inside Default models also omits the Model gateway footer button.
     const chooseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
     await act(async () => chooseBtn.click());
     const popoverButtons = [...document.querySelectorAll('.om-model-picker button')].map(btn => btn.textContent?.trim());
-    expect(popoverButtons).not.toContain('Model gateway');
+    expect(popoverButtons).not.toContain('Model settings');
 
     // Account settings page hides Model providers / BYOK copy & buttons in Cloud P1 (OPEND-6658).
     const accountNavBtn = [...nav.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.trim() === 'Account')!;
@@ -349,7 +349,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(location.pathname).toBe('/settings/account');
     const accountMain = container.querySelector('.om-settings-main')!;
     const accountButtons = [...accountMain.querySelectorAll('button')].map(btn => btn.textContent?.trim());
-    expect(accountButtons).not.toContain('Model gateway');
+    expect(accountButtons).not.toContain('Model settings');
     expect(accountButtons).not.toContain('Model providers');
     expect(accountMain.textContent).not.toContain('Your models, your choice');
     expect(accountMain.textContent).not.toContain('API keys');

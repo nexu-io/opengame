@@ -348,7 +348,8 @@ export function DesignScenePage({
       },
       { studio: 'design', workType: 'design' },
     );
-    const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
+    const fallbackExample = scenario.examples[placeholderIndex];
+    const text = brief.trim() || (fallbackExample ? t(fallbackExample) : t(scenario.hint));
     const prompt = designBriefPrompt({
       scenario: scenario.id,
       brief: text,
@@ -579,20 +580,23 @@ export function DesignScenePage({
                 </Button>
               </div>
               <div className="om-design-example-chips">
-                {scenario.examples.map(example => (
-                  <Button
-                    key={example}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="om-design-example-chip"
-                    title={example}
-                    icon={<RemixIcon name="sparkling-line" size={13} />}
-                    onClick={() => appendExample(example)}
-                  >
-                    <span className="om-design-example-chip-label">{example}</span>
-                  </Button>
-                ))}
+                {scenario.examples.map(example => {
+                  const localizedExample = t(example);
+                  return (
+                    <Button
+                      key={example}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="om-design-example-chip"
+                      title={localizedExample}
+                      icon={<RemixIcon name="sparkling-line" size={13} />}
+                      onClick={() => appendExample(localizedExample)}
+                    >
+                      <span className="om-design-example-chip-label">{localizedExample}</span>
+                    </Button>
+                  );
+                })}
               </div>
               <div className="om-design-bottom-dock-wrap">
                 <div className="om-design-composer om-design-bottom-composer" style={{ position: 'relative', overflow: 'visible' }}>
@@ -640,7 +644,7 @@ export function DesignScenePage({
                     ref={textareaRef}
                     className="om-design-composer-input om-design-bottom-input"
                     aria-label={t('Design brief')}
-                    placeholder={`${scenario.examples[placeholderIndex] ?? t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
+                    placeholder={`${scenario.examples[placeholderIndex] ? t(scenario.examples[placeholderIndex]) : t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
                     value={brief}
                     onChange={e => {
                       setBrief(e.target.value);
