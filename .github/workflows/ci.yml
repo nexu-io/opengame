@@ -117,9 +117,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository PRs into cloud/main or the OpenDesign 2.0 integration branch, plus cloud/main pushes, may read the SDK archives during CI.
+    # Same-repository PRs into main, cloud/main, or the OpenDesign 2.0 integration branch, plus main/cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
@@ -136,7 +136,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: /usr/bin/python3 -I {0}
         working-directory: ${{ runner.temp }}
@@ -588,7 +588,7 @@ jobs:
   cloud:
     name: Cloud backend & migrations
     needs: policy
-    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
+    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')))
     environment: *ci-environment
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
@@ -700,7 +700,7 @@ jobs:
   cloud-unit:
     name: Cloud unit & pilot regressions
     needs: policy
-    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
+    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')))
     environment: *ci-environment
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
@@ -765,8 +765,8 @@ jobs:
           if (full !== 'true' && full !== 'false') throw new Error('Missing or invalid full scope from policy');
           if (gameRules !== 'true' && gameRules !== 'false') throw new Error('Missing or invalid game rules scope from policy');
           const cloudTarget =
-            (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/cloud/main') ||
-            (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'cloud/main');
+            (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
+            (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
           for (const job of ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const prPlatform = job === 'platform-reliability' && process.env.GITHUB_EVENT_NAME === 'pull_request';

@@ -21,13 +21,13 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
-      - if: github.base_ref != 'cloud/main'
+      - if: github.base_ref != 'main' && github.base_ref != 'cloud/main'
         shell: bash
         env:
           OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
         run: sh scripts/cloud-npm-ci.sh --include=optional
       - name: Install the locked public connector on the hosted Windows runner
-        if: github.base_ref == 'cloud/main'
+        if: github.base_ref == 'main' || github.base_ref == 'cloud/main'
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'sign-in-component'

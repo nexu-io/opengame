@@ -144,7 +144,7 @@ test('CI computes scope once without credentials and gates each full job before 
     assert(!lane.includes('steps.scope.'), job);
   }
   const checks = jobBody(ci, 'checks');
-  const trusted = "(github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   for (const job of ['cloud', 'cloud-unit', 'studio', 'distribution']) {
@@ -288,8 +288,9 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
     },
   });
   for (const target of [
-    { label: 'main', ref: 'refs/heads/main', baseRef: 'main', cloud: false },
+    { label: 'main', ref: 'refs/heads/main', baseRef: 'main', cloud: true },
     { label: 'cloud/main', ref: 'refs/heads/cloud/main', baseRef: 'cloud/main', cloud: true },
+    { label: 'other', ref: 'refs/heads/release/other', baseRef: 'release/other', cloud: false },
   ]) {
     for (const [event, full, gameRules = 'false'] of [['push', 'true'], ['pull_request', 'true'], ['workflow_dispatch', 'true'],
       ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true']]) {

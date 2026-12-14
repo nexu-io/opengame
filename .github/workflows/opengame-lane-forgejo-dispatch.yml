@@ -1,10 +1,10 @@
 name: OpenGame lane build notice
 
-# Forgejo polls cloud/main. Cloudflare challenges API requests from
+# Forgejo polls main (and cloud/main during cutover). Cloudflare challenges API requests from
 # GitHub-hosted runners.
 on:
   push:
-    branches: [cloud/main]
+    branches: [main, cloud/main]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
