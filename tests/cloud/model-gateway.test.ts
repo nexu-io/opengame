@@ -250,8 +250,14 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
                 enabled: true,
               },
               {
-                model: 'sound-fx-unsupported',
+                model: 'elevenlabs-sound-v3',
+                label: 'ElevenLabs Sound v3',
                 kind: 'audio_sound_effects',
+                enabled: true,
+              },
+              {
+                model: 'audio-kind-unsupported',
+                kind: 'audio_transcription',
                 enabled: true,
               },
             ],
@@ -342,13 +348,14 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
       idempotencyKey: 'idem-job-1',
     };
 
-    // 1. Model catalog discovery (requests include_audio=true and maps live speech + music without unsupported kinds)
+    // 1. Model catalog discovery (requests include_audio=true and maps live speech + music + sfx without unsupported kinds)
     const models = await gateway.listMediaModels(ctx);
     assert.ok(models.some((m) => m.id === 'opendesign:wan-2.7'));
     assert.ok(models.some((m) => m.id === 'opendesign:flux-pro' && m.supportsImageReference === true));
     assert.ok(models.some((m) => m.id === 'opendesign:elevenlabs-v3' && m.modality === 'audio' && m.mode === 'text-to-speech' && m.source === 'live'));
     assert.ok(models.some((m) => m.id === 'opendesign:elevenlabs-music-v2' && m.modality === 'audio' && m.mode === 'text-to-audio' && m.source === 'live'));
-    assert.equal(models.some((m) => m.modelId === 'sound-fx-unsupported'), false);
+    assert.ok(models.some((m) => m.id === 'opendesign:elevenlabs-sound-v3' && m.modality === 'audio' && m.mode === 'text-to-audio' && m.audioKind === 'sfx' && m.source === 'live'));
+    assert.equal(models.some((m) => m.modelId === 'audio-kind-unsupported'), false);
     assert.equal(calls[0].headers.authorization, undefined);
     assert.equal(calls[0].headers['x-internal-token'], 'test-s2s-service-key');
     assert.equal(calls[0].headers['x-workspace-team-id'], 'vela-ws-88');

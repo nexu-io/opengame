@@ -68,6 +68,53 @@ test('OpenDesignGatewayAdapter parses audio_sound_effects models and routes subm
   });
 });
 
+test('OpenDesignGatewayAdapter hydrates audioKind from catalog when submitTask omits input.model', async () => {
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const adapter = new OpenDesignModelGateway({
+    apiUrl: 'https://api.example.test',
+    linkUrl: 'https://link.example.test',
+    internalToken: 'test-internal-token',
+    fetcher: async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method, body });
+
+      if (url.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [
+            { model: 'acme-effect-v1', kind: 'audio_sound_effects', display_name: 'Acme Effect v1' },
+          ],
+        });
+      }
+      return Response.json({ task_id: 'task-sfx-hydrated-1' });
+    },
+  });
+
+  // Cloud worker submits without passing input.model and modelId has no sound/sfx/foley token.
+  const submitted = await adapter.submitTask(testCtx, {
+    jobId: 'job-sfx-hydrated-1',
+    modality: 'audio',
+    mode: 'text-to-audio',
+    modelId: 'acme-effect-v1',
+    prompt: 'wooden door latch click',
+    parameters: { duration_seconds: 1.5 },
+    inputs: [],
+  });
+  assert.equal(submitted.remoteTaskId, 'task-sfx-hydrated-1');
+
+  const submitCall = calls.find((c) => c.method === 'POST');
+  assert.ok(submitCall);
+  assert.equal(submitCall.url, 'https://api.example.test/api/v1/media/audio/sound-effects');
+  assert.deepEqual(submitCall.body, {
+    model: 'acme-effect-v1',
+    parameters: {
+      duration_seconds: 1.5,
+      text: 'wooden door latch click',
+    },
+  });
+});
+
 test('OpenDesignGatewayAdapter passes custom voice IDs through to /audio/speech', async () => {
   const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
   const adapter = new OpenDesignModelGateway({

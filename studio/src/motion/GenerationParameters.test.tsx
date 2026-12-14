@@ -234,12 +234,23 @@ it('centralizes speech voice fallback and parameter sanitization across models a
   expect(resolveSpeechVoice(mockSpeech, 'default', false)).toBe('default');
   expect(sanitizeSpeechVoiceParameters(mockSpeech, { voice: 'default' }, false)).toEqual({ voice: 'default' });
 
-  // GenerationParameters uses the same centralized fallback in Cloud P1 mode.
+  // GenerationParameters allows custom voice IDs on Cloud by default and falls back when customVoiceId is disabled.
   setCachedCloudDisklessMode(true);
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   try {
+    await act(async () => root.render(
+      <GenerationParameters
+        model={eleven}
+        draft={{ values: {}, advanced: '{"voice":"custom_speaker_42"}' }}
+        appearance="boxed"
+        onChange={vi.fn()}
+      />,
+    ));
+    expect(container.querySelector('.om-generation-summary')?.textContent).toContain('custom_speaker_42');
+
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
     await act(async () => root.render(
       <GenerationParameters
         model={eleven}

@@ -302,7 +302,7 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
-      {workflowsEnabled && (page.scenarioHub || adsStudioActive) && !templatesPage && !settings && (
+      {((workflowsEnabled && page.scenarioHub) || adsStudioActive) && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
           <RouteSurface>
             <LazyScenarioHub

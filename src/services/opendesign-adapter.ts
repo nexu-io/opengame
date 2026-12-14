@@ -688,6 +688,29 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     );
   }
 
+  private async hydrateAudioModel(
+    ctx: GatewayCallContext,
+    modelId: string,
+    mode: 'text-to-audio' | 'text-to-speech',
+  ): Promise<Model | undefined> {
+    ctx.signal?.throwIfAborted();
+    const findMatch = (models: readonly Model[]): Model | undefined =>
+      models.find((m) => m.modelId === modelId && m.modality === 'audio' && m.mode === mode);
+    try {
+      const initial = await this.listMediaModels(ctx);
+      const match = findMatch(initial);
+      if (match) return match;
+      if (!this.liveCatalogSnapshots.has(initial)) {
+        const refreshed = await this.listMediaModels(ctx, { refresh: true });
+        return findMatch(refreshed);
+      }
+      return undefined;
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      return undefined;
+    }
+  }
+
   /**
    * Submit a paid generation task with stable `Idempotency-Key`.
    * NEVER wrapped in automatic retry to prevent silent double-billing.
@@ -700,7 +723,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       input.model ??
       (input.modality === 'image'
         ? await this.hydrateImageModel(ctx, input.modelId)
-        : {
+        : (input.modality === 'audio' && input.mode === 'text-to-audio'
+            ? await this.hydrateAudioModel(ctx, input.modelId, input.mode)
+            : undefined) ?? {
             id: `opendesign:${input.modelId}`,
             provider: 'opendesign',
             modelId: input.modelId,

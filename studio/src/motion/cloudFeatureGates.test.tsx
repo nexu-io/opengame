@@ -479,6 +479,7 @@ describe('Cloud Phase 1 feature gates', () => {
     await act(() => vi.dynamicImportSettled());
 
     expect(location.pathname).toBe('/studios/ads');
+    expect(container.querySelector('.om-fr-closing')).not.toBeNull();
     expect(calledUrls().some(u => u.includes('/scenarios'))).toBe(false);
   });
 
