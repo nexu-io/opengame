@@ -43,14 +43,6 @@ import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { homeBriefHandoff } from './superAgentHandoff';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import {
-  reportYearEndChannelSelect,
-  reportYearEndFloatingPromptDismiss,
-  reportYearEndPromptSubmit,
-  reportYearEndStarterIdea,
-  reportYearEndStarterIdeasView,
-  reportYearEndSurpriseIdea,
-} from './yearEndHeroTracking';
 
 const FLOATING_PROMPT_DISMISSED_KEY = 'opengame.explore.floating-prompt.dismissed';
 
@@ -712,9 +704,8 @@ export function ExploreYearEndArcadeHero({
         triggerCalmButtonPress(CHANNEL_TRIGGER_BUTTONS[nextIdx] ?? 4, { holdMs: 220 });
       }
       selectChannel(nextIdx);
-      reportYearEndChannelSelect(ARCADE_CHANNELS[nextIdx].id, nextIdx + 1, entryId, method);
     }
-  }, [channelIdx, clearIntroTimers, entryId, selectChannel, triggerCalmButtonPress, triggerWipeBeam, wiped]);
+  }, [channelIdx, clearIntroTimers, selectChannel, triggerCalmButtonPress, triggerWipeBeam, wiped]);
 
   const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -1397,9 +1388,8 @@ export function ExploreYearEndArcadeHero({
   const handleSurpriseIdea = useCallback(() => {
     const choices = HERO_SURPRISE_PROMPT_KEYS.filter(key => key !== lastIdeaKeyRef.current);
     const promptKey = choices[Math.floor(Math.random() * choices.length)] ?? HERO_SURPRISE_PROMPT_KEYS[0];
-    reportYearEndSurpriseIdea(entryId);
     handleSelectStarterIdea(promptKey);
-  }, [entryId, handleSelectStarterIdea]);
+  }, [handleSelectStarterIdea]);
 
   const handleBrowseStudio = useCallback(() => {
     setIdeasOpen(false);
@@ -1454,12 +1444,10 @@ export function ExploreYearEndArcadeHero({
     if (!trimmed) {
       if (promptValue) setPromptValue('');
       dockInputRef.current?.focus();
-      if (!dockIdeasOpen) reportYearEndStarterIdeasView(entryId);
       setDockIdeasOpen(true);
       triggerDockEmptyPromptNudge();
       return;
     }
-    reportYearEndPromptSubmit(entryId);
     setIdeasOpen(false);
     setEmptyNudge(false);
     setDockIdeasOpen(false);
@@ -1496,8 +1484,7 @@ export function ExploreYearEndArcadeHero({
     setDockDismissed(true);
     animateDockToTarget(0);
     writeFloatingPromptDismissed();
-    reportYearEndFloatingPromptDismiss(entryId);
-  }, [animateDockToTarget, entryId]);
+  }, [animateDockToTarget]);
 
   const copy = resolveYearEndArcadeHeroCopy(t);
   const activeChannel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
@@ -1558,10 +1545,7 @@ export function ExploreYearEndArcadeHero({
                       type="button"
                       className={styles.arcadeIdeaChip}
                       data-floating-idea={idea.id}
-                      onClick={() => {
-                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
-                        handleSelectStarterIdea(idea.promptKey);
-                      }}
+                      onClick={() => handleSelectStarterIdea(idea.promptKey)}
                     >
                       {t(idea.labelKey)}
                     </Button>
@@ -1777,7 +1761,7 @@ export function ExploreYearEndArcadeHero({
               tabIndex={0}
               title={copy.crtScreenTitle}
               aria-label={copy.crtScreenTitle}
-              onClick={handleCrtActivate}
+              onClick={() => handleCrtActivate('pointer')}
               onKeyDown={handleCrtKeyDown}
               onMouseEnter={() => setCrtHovered(true)}
               onMouseLeave={() => setCrtHovered(false)}
@@ -2021,10 +2005,7 @@ export function ExploreYearEndArcadeHero({
                       type="button"
                       className={styles.arcadeIdeaChip}
                       data-hero-idea={idea.id}
-                      onClick={() => {
-                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
-                        handleSelectStarterIdea(idea.promptKey);
-                      }}
+                      onClick={() => handleSelectStarterIdea(idea.promptKey)}
                     >
                       {t(idea.labelKey)}
                     </Button>
