@@ -147,7 +147,7 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
 }) {
   const { t, locale } = useI18n();
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
-  const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const canSearchGames = Boolean(onOpenGame);
   const catalog = useMediaCatalog(Boolean(query)), assets = useAssetMatches(query, offset);
@@ -157,7 +157,7 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
   const matches = (...fields: string[]) => terms.every(term => fields.join(' ').toLocaleLowerCase().includes(term));
   const providers = new Map(catalog.catalog?.status.providers.map(provider => [provider.id, provider.label]));
   const visibleStudios = creativeStudios.filter(studio =>
-    (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design') && (workflowsEnabled || studio.id !== 'ads'),
+    (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design') && (openAdsEnabled || studio.id !== 'ads'),
   );
   const groups: [string, Result[]][] = [
     ['Studios', visibleStudios.filter(studio => matches(studio.title, t(studio.title))).map(studio =>

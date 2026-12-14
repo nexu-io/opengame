@@ -451,6 +451,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const primaryMediaStudios = mediaStudios.filter(studio => studio.primaryModality !== 'audio');
   const audioStudio = mediaStudios.find(studio => studio.primaryModality === 'audio');
@@ -492,7 +493,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
         }}>{t('All workflows')}</Button>}
       </div>}
       {primaryMediaStudios.map(renderMediaColumn)}
-      <div><h3>{t('Studios')}</h3>{creativeStudios.filter(studio => (gamesEnabled || studio.id !== 'game') && (designEnabled || studio.id !== 'design') && (workflowsEnabled || studio.id !== 'ads')).map(studio => <Button variant="plain" className="om-nav-item" key={studio.id} onClick={() => { track('capability_index', 'open_studio', { studio: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}</Button>)}</div>
+      <div><h3>{t('Studios')}</h3>{creativeStudios.filter(studio => (gamesEnabled || studio.id !== 'game') && (designEnabled || studio.id !== 'design') && (openAdsEnabled || studio.id !== 'ads')).map(studio => <Button variant="plain" className="om-nav-item" key={studio.id} onClick={() => { track('capability_index', 'open_studio', { studio: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}</Button>)}</div>
       <div className="om-capability-column-stack">
         {audioStudio && renderMediaColumn(audioStudio)}
         <div><h3>{t('Workspace')}</h3>
@@ -590,6 +591,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   const { t, locale } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const { active, onNavigate, onChooseStudio, onSkill, filters, onOpenGameStudio, onBuildGameInSuperAgent } = props;
   const { openLibrary, openSkills } = useWorkspaceChrome();
   const [templateFilter, setTemplateFilter] = useState<ExploreTemplateFilter>(props.initialTemplateCollection ?? 'all');
@@ -834,7 +836,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
         }} cards={shelfSkills.map(skill => <SkillFeedCard key={skill.id} skill={skill} section="skills" onSkill={onSkill} />)} />
       </ExploreShelf>
     </>}
-    {!community && !home && discoveryStudios.filter(studio => workflowsEnabled || studio.id !== 'ads').map(studioSection)}
+    {!community && !home && discoveryStudios.filter(studio => openAdsEnabled || studio.id !== 'ads').map(studioSection)}
   </>;
 }
 

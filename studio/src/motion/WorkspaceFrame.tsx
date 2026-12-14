@@ -154,6 +154,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
@@ -253,6 +254,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     brandKitEnabled,
     designStudioEnabled,
     workflowsEnabled,
+    openAdsEnabled,
     gameStudioEnabled,
     pendingCreateSceneUnsettled,
   });
@@ -853,7 +855,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     chromeSettingsOpen,
   ]);
   const openSkill = (skill: string) => {
-    const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && (workflowsEnabled || entry.id !== 'ads') && (gameStudioEnabled || entry.id !== 'game') && entry.techniques.some(id => id === skill));
+    const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && (openAdsEnabled || entry.id !== 'ads') && (gameStudioEnabled || entry.id !== 'game') && entry.techniques.some(id => id === skill));
     navigatePage({ ...(specialty ? { specialty } : { skills: true }), skill, templates: false, ...lastExplore.current });
   };
   const selectAssetRoute = useCallback((assetId: string | null, assetVersion: string | null) => {
@@ -878,7 +880,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   };
   const openStudioFromPage = (studio: StudioDestination, seed?: string | AssetDraft) => openStudio(studio, seed, true);
   const chooseStudio = (entry: CreativeStudio, kind?: Modality, fromPage = false) => {
-    if ((entry.id === 'ads' && !workflowsEnabled) || (entry.id === 'game' && !gameStudioEnabled)) return;
+    if ((entry.id === 'ads' && !openAdsEnabled) || (entry.id === 'game' && !gameStudioEnabled)) return;
     if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current, ...(entry.id === 'game' ? { selectedAgentMode: 'game' } : {}) });
     // Motion Studio opens Super Agent in its motion mode directly (scenes + composer on top, templates below).
     else if (entry.surface === 'editor') navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'motion', selectedAgentMode: 'motion', settings: null, templates: false }, false, fromPage ? 'from-page' : undefined);

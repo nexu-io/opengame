@@ -3,7 +3,6 @@ import { Suspense, useEffect, type RefObject } from "react";
 import { RenderQueuePanel } from "../studioPanelImports";
 import { preloadableComponent } from "../../utils/preloadableComponent";
 import { warmModule } from "../../utils/chunkLoadRecovery";
-import { useExternalAgentSetupAvailable } from "../../utils/cloudFeatures";
 import { useI18n } from "../../i18n/I18n";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { IconButton } from "open-design-ui/icon-button";
@@ -25,7 +24,6 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useI18n();
-  const externalAgentSetup = useExternalAgentSetupAvailable();
   useEffect(() => {
     if (!open) return;
     trackV2ElementViewed(
@@ -55,12 +53,12 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
           <TabsList aria-label={t("Export method")} className="mx-3 mb-3 flex shrink-0">
             <Tab value="file" className="flex-1 gap-1.5"><RemixIcon name="download-2-line" size={14} />{t("Video")}</Tab>
             <Tab value="captions" onPointerEnter={() => void warmModule(loadCaptionExport)} onFocus={() => void warmModule(loadCaptionExport)} className="flex-1 gap-1.5"><RemixIcon name="closed-captioning-line" size={14} />{t("Captions")}</Tab>
-            {externalAgentSetup && <Tab value="platform" onPointerEnter={() => void warmModule(loadPlatformExport)} onFocus={() => void warmModule(loadPlatformExport)} className="flex-1 gap-1.5"><RemixIcon name="global-line" size={14} />{t("Platform export")}</Tab>}
+            <Tab value="platform" onPointerEnter={() => void warmModule(loadPlatformExport)} onFocus={() => void warmModule(loadPlatformExport)} className="flex-1 gap-1.5"><RemixIcon name="global-line" size={14} />{t("Platform export")}</Tab>
           </TabsList>
           <Suspense fallback={<span role="status">{t("Loading…")}</span>}>
             <TabPanel value="file" className="min-h-0 overflow-y-auto"><RenderQueuePanel onClose={() => onOpenChange(false)} /></TabPanel>
             <TabPanel value="captions" className="flex min-h-0 flex-1 flex-col overflow-hidden"><CaptionExportPanel onClose={() => onOpenChange(false)} /></TabPanel>
-            {externalAgentSetup && <TabPanel value="platform" className="flex min-h-0 flex-1 flex-col overflow-hidden"><PlatformExportPanel onClose={() => onOpenChange(false)} /></TabPanel>}
+            <TabPanel value="platform" className="flex min-h-0 flex-1 flex-col overflow-hidden"><PlatformExportPanel onClose={() => onOpenChange(false)} /></TabPanel>
           </Suspense>
         </Tabs>
       </Popover.Popup>

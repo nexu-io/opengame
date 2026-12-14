@@ -295,13 +295,12 @@ function EditorShellBody({
   const { t } = useI18n();
   const { compositionStack, updateCompositionStack, containerRef } = useNLEContext();
   const host = useStudioHost();
-  const asrEnabled = useCloudFeatureEnabled("asr");
   const reviewCommentsEnabled = useCloudFeatureEnabled("reviewComments");
   const dockPanels = useMemo(() => {
     const base = host?.mvpEditor ? MVP_PANEL_IDS : PANEL_IDS;
-    if (asrEnabled && reviewCommentsEnabled) return host?.mvpEditor ? MVP_PANEL_IDS : undefined;
-    return base.filter(id => (asrEnabled || id !== "transcript") && (reviewCommentsEnabled || id !== "comments"));
-  }, [host?.mvpEditor, asrEnabled, reviewCommentsEnabled]);
+    if (reviewCommentsEnabled) return host?.mvpEditor ? MVP_PANEL_IDS : undefined;
+    return base.filter(id => id !== "comments");
+  }, [host?.mvpEditor, reviewCommentsEnabled]);
   // The workspace sidebar and conversation are outside this editor's geometry.
   // A mounted editor hidden by settings has zero width. Keep that signal so the
   // dock suspends fitting instead of treating the whole window as editor space.

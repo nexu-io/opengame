@@ -1876,6 +1876,7 @@ describe('SoundStudioWorkspace', () => {
       { name: 'Legacy custom VO' },
       { model: cloudEleven.id, prompt: 'Recreate me cleanly.', parameters: { voice: 'custom_speaker_42', speed: 1.1 } },
     );
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
     await renderSound(cloudSpeechStudio(cloudEleven.id), {
       assets: [legacyCustomTrack],
       initialPrompt: 'Cloud speech check.',

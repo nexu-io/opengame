@@ -36,11 +36,16 @@ describe('cloudFeatures', () => {
     }
   });
 
-  it('disables all Cloud P1 deferred features when cloud-diskless mode is active', () => {
+  it('applies compiled Cloud feature defaults when cloud-diskless mode is active', () => {
     setCachedCloudDisklessMode(true);
     for (const key of allFeatureKeys) {
-      expect(isCloudFeatureEnabled(key)).toBe(false);
+      expect(isCloudFeatureEnabled(key)).toBe(CLOUD_P1_FEATURES[key]);
     }
+    expect(isCloudFeatureEnabled('openAds')).toBe(true);
+    expect(isCloudFeatureEnabled('soundEffects')).toBe(true);
+    expect(isCloudFeatureEnabled('customVoiceId')).toBe(true);
+    expect(isCloudFeatureEnabled('workflows')).toBe(false);
+    expect(isCloudFeatureEnabled('asr')).toBe(false);
   });
 
   it('reads cloud-diskless mode from the injected runtime meta tag', () => {
@@ -51,7 +56,9 @@ describe('cloudFeatures', () => {
     expect(isCloudFeatureEnabled('gameStudio')).toBe(false);
     expect(isCloudFeatureEnabled('workflows')).toBe(false);
     expect(isCloudFeatureEnabled('modelProviders')).toBe(false);
-    expect(isCloudFeatureEnabled('customVoiceId')).toBe(false);
+    expect(isCloudFeatureEnabled('openAds')).toBe(true);
+    expect(isCloudFeatureEnabled('soundEffects')).toBe(true);
+    expect(isCloudFeatureEnabled('customVoiceId')).toBe(true);
   });
 
   it('turns on only the features the serving deployment lists', () => {

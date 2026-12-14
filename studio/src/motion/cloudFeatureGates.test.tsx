@@ -280,7 +280,7 @@ describe('Cloud Phase 1 feature gates', () => {
 
     const footer = container.querySelector('.om-capability-index')!;
     expect(footer.textContent).not.toContain('Workflows');
-    expect(footer.textContent).not.toContain('OpenAds');
+    expect(footer.textContent).toContain('OpenAds');
     expect(footer.textContent).not.toContain('Design Studio');
     expect(footer.textContent).not.toContain('Game Studio');
     expect(footer.textContent).not.toContain('Brand Kit');
@@ -392,8 +392,6 @@ describe('Cloud Phase 1 feature gates', () => {
 
   it.each([
     '/design/deck',
-    '/studios/ads',
-    '/studios/ads/text-to-image',
     '/scenarios',
     '/scenarios/black-friday',
     '/studios/game',
@@ -476,7 +474,15 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(calledUrls().some(u => u.includes('/phase1/call'))).toBe(false);
   });
 
-  it('hides Custom voice ID in SoundParameters for Cloud speech models while preserving preset voices', async () => {
+  it('opens OpenAds directly on Cloud without calling deferred /scenarios APIs when workflows stay disabled', async () => {
+    await mountApp('/studios/ads');
+    await act(() => vi.dynamicImportSettled());
+
+    expect(location.pathname).toBe('/studios/ads');
+    expect(calledUrls().some(u => u.includes('/scenarios'))).toBe(false);
+  });
+
+  it('shows Custom voice ID in SoundParameters for Cloud speech models by default and hides it when disabled', async () => {
     const speechModelBase: Model = {
       id: 'opendesign:elevenlabs-v3',
       provider: 'opendesign',
@@ -500,13 +506,26 @@ describe('Cloud Phase 1 feature gates', () => {
     ));
 
     expect(container.querySelectorAll('.om-sound-voice-select').length).toBeGreaterThan(0);
+    expect(container.querySelector('.om-sound-custom-voice-toggle')).not.toBeNull();
+    expect(container.textContent).toContain('Custom voice ID');
+
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <SoundParameters
+          tabId="speech"
+          model={speechModel}
+          draft={emptyParameters}
+          onChange={vi.fn()}
+        />
+      </I18nProvider>,
+    ));
     expect(container.querySelector('.om-sound-custom-voice-toggle')).toBeNull();
     expect(container.querySelector('.om-sound-custom-voice-box')).toBeNull();
     expect(container.querySelector('input[aria-label="Custom voice ID"]')).toBeNull();
-    expect(container.textContent).not.toContain('Custom voice ID');
   });
 
-  it('hides the Sound effects tab, type filter, and landing SFX templates in Cloud P1', async () => {
+  it('exposes the Sound effects tab, type filter, and landing SFX templates on Cloud by default', async () => {
     await mountApp('/audio/music');
 
     const soundTabs = [...container.querySelectorAll<HTMLButtonElement>('button[data-sound-tab]')].map(
@@ -514,25 +533,25 @@ describe('Cloud Phase 1 feature gates', () => {
     );
     expect(soundTabs).toContain('music');
     expect(soundTabs).toContain('speech');
-    expect(soundTabs).not.toContain('sfx');
+    expect(soundTabs).toContain('sfx');
 
     const filterGroup = container.querySelector('[role="group"][aria-label="Audio type"]');
     expect(filterGroup).not.toBeNull();
     const filterLabels = [...filterGroup!.querySelectorAll<HTMLButtonElement>('button')].map(el => el.textContent?.trim());
-    expect(filterLabels).toEqual(['All', 'Music', 'Speech']);
-    expect(filterLabels).not.toContain('Sound effects');
+    expect(filterLabels).toEqual(['All', 'Music', 'Sound effects', 'Speech']);
 
     await mountApp('/sound', 1);
     const titles = [...container.querySelectorAll('.om-audio-card strong')].map(el => el.textContent?.trim());
     expect(titles).toContain('Minimal product score');
-    expect(titles).not.toContain('Notification chime');
-    expect(titles).not.toContain('Success sound');
+    expect(titles).toContain('Notification chime');
+    expect(titles).toContain('Success sound');
   });
 
   it.each([
     ['/audio/sfx', '/audio/music'],
     ['/sound/sfx', '/sound/music'],
-  ])('redirects direct Cloud P1 navigation from %s to %s via replace', async (blockedPath, expectedPath) => {
+  ])('redirects direct navigation from %s to %s via replace when soundEffects is overridden off', async (blockedPath, expectedPath) => {
+    setCloudFeatureOverridesForTest({ soundEffects: false });
     const historyLengthBefore = history.length;
     await mountApp(blockedPath);
 

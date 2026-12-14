@@ -11,12 +11,13 @@ export const CLOUD_P1_FEATURES = {
   modelProviders: false,
   gameStudio: false,
   workflows: false,
+  openAds: true,
   designStudio: false,
   asr: false,
   brandKit: false,
   reviewComments: false,
-  customVoiceId: false,
-  soundEffects: false,
+  customVoiceId: true,
+  soundEffects: true,
   sharePlayStats: false,
 } as const;
 

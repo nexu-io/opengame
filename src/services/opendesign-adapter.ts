@@ -13,6 +13,7 @@ import {
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
+import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
   generationOptions,
   musicWireParameters,
@@ -429,7 +430,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         if (typeof row.model !== 'string' || !VALID_MODEL_ID_REGEX.test(row.model)) continue;
         if (
           typeof row.kind !== 'string' ||
-          !['image', 'video', 'audio', 'audio_speech', 'audio_music'].includes(row.kind)
+          !['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects'].includes(row.kind)
         ) {
           continue;
         }
@@ -441,11 +442,19 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           ? 'audio'
           : (row.kind as 'image' | 'video');
         const mode =
-          row.kind === 'audio_music'
+          row.kind === 'audio_music' || row.kind === 'audio_sound_effects'
             ? 'text-to-audio'
             : row.kind.startsWith('audio')
               ? 'text-to-speech'
               : `text-to-${row.kind}`;
+        const audioKind =
+          row.kind === 'audio_sound_effects'
+            ? ('sfx' as const)
+            : row.kind === 'audio_music'
+              ? ('music' as const)
+              : row.kind === 'audio_speech'
+                ? ('speech' as const)
+                : undefined;
 
         const rawDisplayName =
           typeof row.display_name === 'string' && row.display_name.trim()
@@ -461,6 +470,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           label: rawDisplayName,
           modality,
           mode,
+          ...(audioKind ? { audioKind } : {}),
           source: 'live',
           ...normalizeCapabilities(row),
         };
@@ -742,6 +752,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           model: input.modelId,
           voice,
           parameters: { ...speechOptions, text: input.prompt },
+        };
+      } else if (isSfxModel(modelForValidation)) {
+        const { voice: _ignoredVoice, ...sfxOptions } = resolved;
+        endpoint = '/audio/sound-effects';
+        payload = {
+          model: input.modelId,
+          parameters: { ...sfxOptions, text: input.prompt },
         };
       } else {
         endpoint = '/audio/music';

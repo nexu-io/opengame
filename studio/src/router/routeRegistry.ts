@@ -39,6 +39,7 @@ export interface WorkspaceRouteRedirectFlags {
   readonly brandKitEnabled: boolean;
   readonly designStudioEnabled: boolean;
   readonly workflowsEnabled: boolean;
+  readonly openAdsEnabled?: boolean;
   readonly gameStudioEnabled: boolean;
   /** True when a dynamic `/create/:scene` path awaits catalog hydration before settling. */
   readonly pendingCreateSceneUnsettled?: boolean;
@@ -70,10 +71,12 @@ export function resolveWorkspaceRouteRedirect(
       page.settings === 'privacy' ? 'general' : flags.modelProvidersEnabled ? 'providers' : 'models';
     return { kind: 'settings', section: fallbackSection };
   }
+  const openAdsEnabled = flags.openAdsEnabled ?? flags.workflowsEnabled;
   if (
     (page.settings === 'brand-kit' && !flags.brandKitEnabled)
     || (page.designScene && !flags.designStudioEnabled)
-    || ((page.scenarioHub || page.scenario || page.specialty?.id === 'ads' || page.studio?.studio.id === 'ads') && !flags.workflowsEnabled)
+    || ((page.scenarioHub || page.scenario) && !flags.workflowsEnabled)
+    || ((page.specialty?.id === 'ads' || page.studio?.studio.id === 'ads') && !openAdsEnabled)
     || ((page.specialty?.id === 'game' || page.studio?.studio.id === 'game' || page.modelHub === 'fable-5-2') && !flags.gameStudioEnabled)
   ) {
     return { kind: 'explore' };

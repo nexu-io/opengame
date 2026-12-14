@@ -158,6 +158,7 @@ export function RouteViewport({
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { t, locale } = useI18n();
@@ -214,7 +215,7 @@ export function RouteViewport({
   ]);
   const superAgentActive = page.superAgent && !templatesPage && !settings;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
-  const adsStudioActive = workflowsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
+  const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   const unifiedSuperAgentActive = superAgentActive || gameStudioActive;
   const designWorkflowEntry = page.scenarioEntry === 'design';
   const mcpPage = settings === 'mcp' && (
@@ -493,7 +494,7 @@ export function RouteViewport({
         </div>
       )}
 
-      {page.studio && (workflowsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
+      {page.studio && (openAdsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
         <div className="om-workspace-layer" hidden={templatesPage} aria-hidden={templatesPage} inert={templatesPage}>
           <RouteSurface>
             <LazyCreativeWorkspace
