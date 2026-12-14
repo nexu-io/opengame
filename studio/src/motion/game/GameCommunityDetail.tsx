@@ -91,7 +91,8 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   getGameTitle?: (game: GameCard) => string;
   liked: boolean;
   onBack: () => void;
-  onOpenPost: (item: CommunityFeedItem) => void;
+  /** Opens a related post; `position` is its 1-based place in the related list. */
+  onOpenPost: (item: CommunityFeedItem, position: number) => void;
   onToggleLike: () => void;
   onCreate?: () => void;
   onPlayGame?: (game: GameCard) => void;
@@ -211,9 +212,9 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
           <section className="om-game-community-panel" aria-label={t('Related posts')}>
             <header className="om-game-community-panel-head"><h3>{t('Related posts')}</h3></header>
             <ul className="om-game-community-topics">
-              {relatedPosts.map(post => (
+              {relatedPosts.map((post, index) => (
                 <li key={post.id}>
-                  <Button variant="plain" type="button" className="om-game-community-topic" data-related-post={post.id} data-text-only={post.images?.[0] ? undefined : true} onClick={() => onOpenPost(post)}>
+                  <Button variant="plain" type="button" className="om-game-community-topic" data-related-post={post.id} data-text-only={post.images?.[0] ? undefined : true} onClick={() => onOpenPost(post, index + 1)}>
                     {post.images?.[0] ? (
                       <span className="om-game-community-topic-thumb" data-leading>
                         <img src={post.images[0]} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"

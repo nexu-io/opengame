@@ -38,7 +38,9 @@ import {
   reportCommunityCreateClick,
   reportCommunityFilter,
   reportCommunityLike,
+  reportCommunityDetailShown,
   reportCommunityPostOpen,
+  type CommunityOpenPlacement,
   reportCommunityShowMore,
   reportCommunityShown,
   reportCommunitySourceClick,
@@ -139,11 +141,15 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   const missingBackRef = useRef<HTMLButtonElement>(null);
   const restoreFocusIdRef = useRef<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(() => (entryTarget && 'postId' in entryTarget ? entryTarget.postId : null));
+  // Bumped on every explicit open (a click here or an entry from elsewhere), so each one is one detail view
+  // while a keep-alive <Activity> showing the page again keeps the same number.
+  const [openSeq, setOpenSeq] = useState(0);
   // A feed kept mounted while the reader is elsewhere follows each new entry: a post, a topic, or the plain list.
   useEffect(() => {
     const follow = () => {
       const target = consumeCommunityEntryTarget();
       setOpenId(target && 'postId' in target ? target.postId : null);
+      if (target && 'postId' in target) setOpenSeq(seq => seq + 1);
       setTopicId(target && 'topicId' in target ? target.topicId : 'all');
       setVisibleCount(PAGE_SIZE);
     };
@@ -196,12 +202,28 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     setType('all'); setCommunity('all'); setRegion('all'); setTopicId('all'); resetPage();
     reportCommunityFilter('type', 'reset');
   };
-  const openPost = (item: CommunityFeedItem, position: number) => {
-    reportCommunityPostOpen(item, position);
+  // How the next detail was reached; a detail shown without a click here (a shared link or an entry from elsewhere) is `navigation`.
+  const openPlacementRef = useRef<CommunityOpenPlacement>('navigation');
+  const openPost = (item: CommunityFeedItem, position: number, placement: Exclude<CommunityOpenPlacement, 'navigation'> = 'catalog') => {
+    reportCommunityPostOpen(item, position, placement);
+    openPlacementRef.current = placement;
+    setOpenSeq(seq => seq + 1);
     setOpenId(item.id);
     rootRef.current?.scrollIntoView?.({ block: 'start' });
   };
   const openItem = useMemo(() => (openId ? communityFeed(undefined, source).find(item => item.id === openId) ?? null : null), [openId, source, server.version]);
+  // The open whose detail view was already reported (open number and post id). Kept in a ref so a feed refresh
+  // or the keep-alive <Activity> showing this page again does not count the same open twice.
+  const reportedDetailRef = useRef<string | null>(null);
+  const shownDetailId = openItem?.id ?? null;
+  useEffect(() => {
+    if (!openItem) return;
+    const key = `${openSeq}:${openItem.id}`;
+    if (reportedDetailRef.current === key) return;
+    reportedDetailRef.current = key;
+    reportCommunityDetailShown(openItem, openPlacementRef.current);
+    openPlacementRef.current = 'navigation';
+  }, [shownDetailId, openSeq]);
   const returnToFeed = () => {
     restoreFocusIdRef.current = openId;
     clearCommunityEntryTarget();
@@ -272,7 +294,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
           getGameTitle={getGameTitle}
           liked={liked.has(openItem.id)}
           onBack={returnToFeed}
-          onOpenPost={post => openPost(post, 1)}
+          onOpenPost={(post, position) => openPost(post, position, 'related')}
           onToggleLike={() => toggleLike(openItem, 1)}
           onCreate={onCreate ? () => create(openItem, 1) : undefined}
           onPlayGame={onPlayGame}
@@ -484,7 +506,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                           // The same post as in the feed: a plain click opens its detail here.
                           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                           event.preventDefault();
-                          openPost(item, index + 1);
+                          openPost(item, index + 1, 'popular');
                         }}
                       >
                         <span className="om-game-community-topic-rank">{index + 1}</span>
