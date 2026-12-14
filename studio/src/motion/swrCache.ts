@@ -19,6 +19,7 @@ const memoryCache = new Map<string, SwrEnvelope<unknown>>();
 let activePrivateScope: string | null | undefined = undefined;
 let testModeOverride: boolean | null = null;
 const privateIdentityListeners = new Set<() => void>();
+const accountChangeListeners = new Set<() => void>();
 const privateCacheListeners = new Set<() => void>();
 type RemoteAccountChange = 'account-changed' | 'signed-out' | 'scope-cleared' | 'scope-changed';
 const remoteAccountListeners = new Set<(change: RemoteAccountChange) => void>();
@@ -56,6 +57,18 @@ export function subscribeRemoteAccountChange(listener: (change: RemoteAccountCha
 
 export function isPrivateAccountSignOutDispatch(): boolean {
   return signOutDispatchDepth > 0;
+}
+
+export function subscribePrivateAccountChanged(listener: () => void): () => void {
+  accountChangeListeners.add(listener);
+  return () => { accountChangeListeners.delete(listener); };
+}
+
+function notifyAccountListeners(): void {
+  const current = Array.from(accountChangeListeners);
+  for (const listener of current) {
+    try { listener(); } catch (error) { console.error('Account change listener failed', error); }
+  }
 }
 
 export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false): void {
@@ -288,7 +301,7 @@ if (typeof window !== 'undefined') {
     const change = accountEvents.get(event);
     // Remote notifications are invalidated before dispatch so auth and view listeners see
     // the new boundary synchronously. Never echo them to the originating tab.
-    if (change?.remote) return;
+    if (change?.remote) return notifyAccountListeners();
     invalidatePrivateAccountCaches();
     try {
       lastAccountChange = JSON.stringify({
@@ -297,6 +310,7 @@ if (typeof window !== 'undefined') {
       });
       getStorage()?.setItem(ACCOUNT_CHANGE_STORAGE_KEY, lastAccountChange);
     } catch { /* Storage may be unavailable; local invalidation still holds. */ }
+    notifyAccountListeners();
   });
 
   window.addEventListener('storage', event => {

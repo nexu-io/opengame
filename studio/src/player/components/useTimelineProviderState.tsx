@@ -188,10 +188,10 @@ export function useTimelineProviderState({
     viewport.clientHeight,
   );
   const timelineElementsRef = useRef(timelineElements);
-  timelineElementsRef.current = timelineElements; // oxlint-disable-line react/refs -- event handlers read the latest elements
+  timelineElementsRef.current = timelineElements;
   const ppsRef = useRef(100);
   const durationRef = useRef(effectiveDuration);
-  durationRef.current = effectiveDuration; // oxlint-disable-line react/refs -- event handlers read the latest duration
+  durationRef.current = effectiveDuration;
   const fitPpsRef = useRef(100);
   const {
     pinZoomBeforeEdit,

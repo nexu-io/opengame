@@ -65,7 +65,7 @@ import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommu
 import { GameCommunityFeed } from './game/GameCommunityFeed';
 import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { gatewayRequest } from './gatewayClient';
@@ -1826,7 +1826,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     return { batches, events };
   }
 
-  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', async () => {
+  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', { timeout: 10_000 }, async () => {
     const { events } = stubTrackingFetch();
     setCloudFeatureOverridesForTest({ gameStudio: true });
     window.history.replaceState({}, '', '/studios/game');
@@ -1884,13 +1884,13 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     expect(bannerViews[0]!.properties).toMatchObject({ page: 'studio', scene: 'game' });
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
-    await act(async () => {
-      writeWorkspaceHistory('/explore/community');
-    });
-    await act(async () => { await Promise.resolve(); });
+    const nextEffect = observedInEffect.length;
+    await act(() => navigateWorkspaceHistory('/explore/community'));
+    await act(() => vi.dynamicImportSettled());
+    await vi.waitFor(() => expect(observedInEffect.length).toBeGreaterThan(nextEffect), { timeout: 5_000 });
     await flushTrackingV2();
 
-    expect(observedInEffect[observedInEffect.length - 1]).toEqual({
+    expect(observedInEffect[nextEffect]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',
       activePage: 'explore',

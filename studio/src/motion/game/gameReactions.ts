@@ -1,4 +1,5 @@
 import type { GameCard } from '../../../../shared/game-contract';
+import { readStorage, storageKeys, writeStorage } from '../../gameHostBoundary/storage';
 import { getPrivateSwrIdentity } from '../swrCache';
 
 export type GameReactionKind = 'like' | 'dislike';
@@ -10,14 +11,14 @@ const MAX_STORED_REACTIONS = 500;
 
 let explicitUserScope: string | null | undefined = undefined;
 
-function getSafeStorage(): Storage | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+const reactionStorage = {
+  scopedKeys: () => storageKeys('local', SCOPED_REACTIONS_STORAGE_PREFIX),
+  getItem: (key: string) => readStorage('local', key),
+  setItem: (key: string, value: string) => writeStorage('local', key, value),
+  removeItem: (key: string) => writeStorage('local', key, null),
+};
+type ReactionStorage = Storage | typeof reactionStorage;
+const getSafeStorage = () => typeof window === 'undefined' ? null : reactionStorage;
 
 /**
  * Resolve the active user scope for reaction persistence.
@@ -55,11 +56,15 @@ function reactionsStorageKey(scopeOverride?: string | null): string {
  */
 export function clearStoredGameReactions(
   options?: { scope?: string | null; allScopes?: boolean },
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
 ): void {
   if (!storage) return;
   try {
     if (options?.allScopes) {
+      if ('scopedKeys' in storage) {
+        for (const key of storage.scopedKeys()) storage.removeItem(key);
+        return;
+      }
       const toRemove: string[] = [];
       for (let i = 0; i < storage.length; i++) {
         const key = storage.key(i);
@@ -79,7 +84,7 @@ export function clearStoredGameReactions(
 }
 
 export function readAllStoredGameReactions(
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
   scopeOverride?: string | null,
 ): Record<string, GameReactionKind> {
   if (!storage) return {};
@@ -104,7 +109,7 @@ export function readAllStoredGameReactions(
 
 export function readStoredGameReaction(
   gameId: string,
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
   scopeOverride?: string | null,
 ): GameReactionValue {
   const key = gameId.trim();
@@ -116,7 +121,7 @@ export function readStoredGameReaction(
 export function writeStoredGameReaction(
   gameId: string,
   reaction: GameReactionValue,
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
   scopeOverride?: string | null,
 ): void {
   const key = gameId.trim();
@@ -142,7 +147,7 @@ export function toggleGameReaction(
   gameId: string,
   target: GameReactionKind,
   fallbackCurrent: GameReactionValue = null,
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
   scopeOverride?: string | null,
 ): GameReactionValue {
   const stored = readStoredGameReaction(gameId, storage, scopeOverride);
@@ -154,7 +159,7 @@ export function toggleGameReaction(
 
 export function resolveEffectiveGameReaction(
   game: Pick<GameCard, 'id' | 'reaction'>,
-  storage: Storage | null = getSafeStorage(),
+  storage: ReactionStorage | null = getSafeStorage(),
   scopeOverride?: string | null,
 ): GameReactionValue {
   const stored = readStoredGameReaction(game.id, storage, scopeOverride);

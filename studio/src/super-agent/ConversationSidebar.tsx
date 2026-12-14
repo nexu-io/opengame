@@ -1,3 +1,4 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -165,6 +166,7 @@ export function ConversationSidebar({
   onOpenAgentSettings: () => void;
 }) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -483,7 +485,7 @@ export function ConversationSidebar({
       </div>
 
       <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
-        <Dialog.Portal>
+        <Dialog.Portal container={portalContainer}>
           <Dialog.Backdrop className="om-sa-dialog-backdrop" />
           <Dialog.Popup
             data-feedback-modal

@@ -445,6 +445,27 @@ it('round-trips ?game=<id> on /studios/game and clears it when navigating away',
   expect(workspacePageHref('http://localhost/?page=game&id=game-123', {})).toBe('/studios/game?game=game-123');
 });
 
+it('resolves Game aliases on cold loads and preserves the exact trial selection through refresh', () => {
+  const pin = '0bd9f6cf-b697-4abc-b984-cc38cccbaf25';
+  const search = '?mobile=1&lang=de&src=a%20b&src=c&templatePublicationId=' + pin;
+  expect(readWorkspacePage('', '', '/studios/game/shorts').notFound).toBe(true);
+  expect(readWorkspacePage('', '', '/studios/game/text-to-video').studio?.scene.id).toBe('text-to-video');
+  for (const prefix of ['/game', '/studios/game']) {
+    const url = prefix + '/play/lantern';
+    const initial = readWorkspacePage(search, '#preview', url);
+    expect(initial).toMatchObject({ gameId: 'lantern', gamePublicationId: pin, specialty: { id: 'game' } });
+    const href = workspacePageHref('http://localhost' + url + search + '#preview', {});
+    expect(href).toBe('/studios/game' + search + '&game=lantern#preview');
+    const canonical = new URL(href, 'http://localhost');
+    expect(readWorkspacePage(canonical.search, canonical.hash, canonical.pathname)).toEqual(initial);
+    expect(workspacePageHref(canonical.href, { gameId: 'next' })).not.toContain('templatePublicationId');
+    expect(readWorkspacePage('?game=first&game=second&id=old', '', prefix + '/app').gameId).toBe('first');
+    expect(readWorkspacePage('?game=&id=old', '', prefix + '/app').gameId).toBe('old');
+    expect(readWorkspacePage('?game=', '', prefix + '/app').gameId).toBeUndefined();
+    expect(readWorkspacePage('', '', prefix + '/app/explore')).toMatchObject({ explore: true, specialty: null });
+  }
+});
+
 it('round-trips the Game Studio template browse destination separately from game details', () => {
   const browseUrl = 'http://localhost/studios/game?view=templates';
   const parsed = readWorkspacePage('?view=templates', '', '/studios/game');

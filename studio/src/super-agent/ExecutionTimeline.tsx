@@ -46,6 +46,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { focusRunningTask } from '../gameHostBoundary/chrome';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -3745,11 +3746,7 @@ export function GateActionCard({
         { studio: 'game' },
       );
     }
-    const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
-    if (runningItem) {
-      runningItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      runningItem.focus?.();
-    }
+    focusRunningTask();
   }
 
   function handleViewBilling() {

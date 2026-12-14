@@ -1,7 +1,8 @@
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { currentGameUrl, replaceGameUrl } from '../../gameHostBoundary/chrome';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import {
-  useCallback,
-  useEffect,
-  useMemo,
+  useCallback, useEffect, useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -52,7 +53,7 @@ import { GameEarningsNews } from './GameEarningsNews';
 import {
   canPromptGameInteractionSignIn,
   isConfirmedCloudGuest,
-  openGameInteractionSignIn,
+  requestInteractionSignIn,
 } from './gameAuthPrompt';
 import {
   apiValueToReaction,
@@ -142,13 +143,13 @@ function renderLikeBurstLayer(burstId: number) {
 // remounting the stage never reopens it, and a missing game never transfers it to another title.
 function consumeNewsDeepLink(gameId: string): boolean {
   if (typeof location === 'undefined') return false;
-  const url = new URL(location.href);
+  const url = currentGameUrl();
   if (url.searchParams.get('info') !== 'news') return false;
   const requested = url.searchParams.get('game');
   if (requested && requested !== gameId) return false;
   url.searchParams.delete('info');
   try {
-    history.replaceState(history.state, '', url);
+    replaceGameUrl(url);
   } catch {
     /* The open card still works when history cannot be rewritten. */
   }
@@ -157,7 +158,7 @@ function consumeNewsDeepLink(gameId: string): boolean {
 
 function readBoolStorage(key: string): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+    return readStorage('local', key) === '1';
   } catch {
     return false;
   }
@@ -165,7 +166,7 @@ function readBoolStorage(key: string): boolean {
 
 function writeBoolStorage(key: string): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, '1');
+    writeStorage('local', key, '1');
   } catch {
     /* ignore storage errors */
   }
@@ -173,7 +174,7 @@ function writeBoolStorage(key: string): void {
 
 function readSessionBool(key: string): boolean {
   try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(key) === '1';
+    return readStorage('session', key) === '1';
   } catch {
     return false;
   }
@@ -181,7 +182,7 @@ function readSessionBool(key: string): boolean {
 
 function writeSessionBool(key: string): void {
   try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, '1');
+    writeStorage('session', key, '1');
   } catch {
     /* ignore */
   }
@@ -440,8 +441,7 @@ export function GameFeedStage({
       postAuthReplayEpochByGameRef.current.clear();
       setAccountEpoch(accountEpochRef.current);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, []);
 
   // Raw cloud catalogue cards cannot be trusted for viewer state because they may carry another
@@ -764,7 +764,7 @@ export function GameFeedStage({
       const desiredApiValue = reactionToApiValue(next);
       const canUseSignInModal = isCloudMode && canPromptGameInteractionSignIn();
       const promptSignInAndReplay = () =>
-        openGameInteractionSignIn({
+        requestInteractionSignIn({
           action: 'game_reaction',
           gameId: targetGameId,
           gameSource: gameSnapshot.source,

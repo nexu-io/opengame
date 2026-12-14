@@ -7,6 +7,7 @@
 // collection without a Studio release. The bundled copy below shows first and stays in use when the server is
 // unreachable or older than this feature.
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../../utils/cloudRuntime';
+import { readStorage, storageLifetime, writeStorage } from '../../gameHostBoundary/storage';
 import { getPrivateSwrIdentity } from '../swrCache';
 import type { GameCard } from '../../../../shared/game-contract';
 import { isValidCommunityItem, sanitizeCommunityItem } from '../../../../shared/game-community-contract';
@@ -127,7 +128,7 @@ const SEEN_KEY = 'openmotion.game.community.seenIds';
 /** Ids this browser had already been shown when the tab was last opened; null on a first visit or without storage. */
 export function readCommunitySeenIds(): Set<string> | null {
   try {
-    const raw = globalThis.localStorage?.getItem(SEEN_KEY);
+    const raw = readStorage('local', SEEN_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === 'string')) : null;
@@ -139,7 +140,7 @@ export function readCommunitySeenIds(): Set<string> | null {
 /** Remember the current feed as seen. Only ids in the feed are kept, so the record never outgrows it. */
 export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems): void {
   try {
-    globalThis.localStorage?.setItem(SEEN_KEY, JSON.stringify(items.filter(isDisplayableCommunityItem).map(item => item.id)));
+    writeStorage('local', SEEN_KEY, JSON.stringify(items.filter(isDisplayableCommunityItem).map(item => item.id)));
   } catch { /* Private mode: the marks simply do not persist. */ }
 }
 
@@ -180,23 +181,25 @@ export function communityList(items: CommunityFeedItem[] = allItems): CommunityS
 // Hosted sessions keep only the current response in memory. The server owns personal marks.
 const accountMarks = new Map<string, string>();
 let accountMarkScope: string | null | undefined;
+let markLifetime: AbortSignal | undefined;
 export function communityViewerScope() {
   return isKnownCloudGuest() ? 'guest' : getPrivateSwrIdentity();
 }
 function hostedMarks() {
   const scope = communityViewerScope();
-  if (accountMarkScope !== scope) {
+  if (accountMarkScope !== scope || markLifetime !== storageLifetime()) {
     accountMarks.clear();
     accountMarkScope = scope;
+    markLifetime = storageLifetime();
   }
   return accountMarks;
 }
 function getMark(key: string) {
-  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : globalThis.localStorage?.getItem(key);
+  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : readStorage('local', key);
 }
 function setMark(key: string, value: string) {
   if (getCachedCloudDisklessMode()) hostedMarks().set(key, value);
-  else globalThis.localStorage?.setItem(key, value);
+  else writeStorage('local', key, value);
 }
 export const COMMUNITY_FOLLOW_KEY = 'openmotion.game.community.following';
 

@@ -1,6 +1,7 @@
 import { CURATED_RANK_MAP, FEED_BATCH_SIZE, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedPoolIndex } from '../../../../shared/game-trial-selection';
 export { computeGameQualityScore, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedIndexedItem, type GameFeedPoolIndex, type SelectRandomGameFeedOptions, type SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import {
@@ -27,12 +28,10 @@ export type FeedTransitionDirection = 'up' | 'down' | null;
 
 export function createVisitorFeedSeed(): string {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      const existing = sessionStorage.getItem(FEED_SEED_SESSION_KEY)?.trim();
-      if (existing) return existing;
-    }
+    const existing = readStorage('session', FEED_SEED_SESSION_KEY)?.trim();
+    if (existing) return existing;
   } catch {
-    /* sessionStorage may be unavailable. */
+    /* The session seed may be unavailable. */
   }
   let generated = '';
   try {
@@ -48,9 +47,7 @@ export function createVisitorFeedSeed(): string {
     generated = `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
   }
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(FEED_SEED_SESSION_KEY, generated);
-    }
+    writeStorage('session', FEED_SEED_SESSION_KEY, generated);
   } catch {
     /* Ignore quota/sandbox failures. */
   }

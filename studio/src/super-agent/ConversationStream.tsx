@@ -1,4 +1,7 @@
 import { createPortal } from 'react-dom';
+import { gameFetch } from '../gameHostBoundary/api';
+import { getGameRoot } from '../gameHostBoundary/chrome';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -12,12 +15,10 @@ import {
   findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
   summarizeChoiceCardSelections,
-  superAgentChatPresentation,
-  superAgentIntentMeta,
+  superAgentChatPresentation, superAgentIntentMeta,
   type SuperAgentActionCard,
   type SuperAgentArtifact,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
+  type SuperAgentChat, type SuperAgentChatSummary,
   type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
@@ -29,8 +30,7 @@ import {
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
-  type SuperAgentResourceAttachment,
-  type SuperAgentResourceCounts,
+  type SuperAgentResourceAttachment, type SuperAgentResourceCounts,
 } from '../../../shared/super-agent';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Popover } from '../components/ui/Popover';
@@ -685,7 +685,7 @@ export function ConversationStream({
     let timer = 0;
     const tryShare = () => {
       if (pendingShareRef.current !== pending) return;
-      const trigger = document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger');
+      const trigger = getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger');
       if (trigger) { pendingShareRef.current = null; openGameShareFromRemix(trigger); }
       else if (Date.now() - pending.at < 5000) timer = window.setTimeout(tryShare, 100);
       else pendingShareRef.current = null;
@@ -1363,7 +1363,7 @@ export function ConversationStream({
     const serializedDraft = JSON.stringify(draft);
     const saveRedirectDraft = () => {
       try {
-        if (hasSavedDraft) sessionStorage.setItem(GUEST_SEND_DRAFT_KEY, serializedDraft);
+        if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
     if (mediaDraft || hasEntitlementModalListeners()) {
@@ -1383,7 +1383,7 @@ export function ConversationStream({
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
           try {
-            if (sessionStorage.getItem(GUEST_SEND_DRAFT_KEY) === serializedDraft) sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY);
+            if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
           } catch { /* ignore */ }
         },
       });
@@ -1596,11 +1596,11 @@ export function ConversationStream({
     if (!active) return;
     let saved: GuestSendDraft | null = null;
     try {
-      const raw = sessionStorage.getItem(GUEST_SEND_DRAFT_KEY);
+      const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
       if (raw === null) return;
       saved = JSON.parse(raw) as GuestSendDraft;
       if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
-      sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY);
+      writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
       if (!saved || typeof saved.text !== 'string') return;
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
@@ -1847,9 +1847,9 @@ export function ConversationStream({
     sampleUploadAbortRef.current = sampleController;
     const uploadTask = (async () => {
       try {
-        let res = await fetch(ref.url, { signal: sampleController.signal }).catch(() => null);
+        let res = await gameFetch(ref.url, { signal: sampleController.signal }).catch(() => null);
         if ((!res || !res.ok) && ref.fallbackUrl) {
-          res = await fetch(ref.fallbackUrl, { signal: sampleController.signal }).catch(() => null);
+          res = await gameFetch(ref.fallbackUrl, { signal: sampleController.signal }).catch(() => null);
         }
         if (!res || !res.ok) {
           throw new Error(`HTTP ${res?.status ?? 0}`);
@@ -2505,11 +2505,11 @@ export function ConversationStream({
         && !cappedAttachments.some(att => att.kind === 'motion-project')
       ) {
         try {
-          const statusRes = await fetch('/motion-api/project/status');
+          const statusRes = await gameFetch('/motion-api/project/status');
           if (statusRes.ok) {
             const status = (await statusRes.json()) as { revision?: string; projectId?: string };
             if (typeof status?.revision === 'string' && /^[a-f0-9]{64}$/.test(status.revision)) {
-              const createRes = await fetch('/motion-api/projects', {
+              const createRes = await gameFetch('/motion-api/projects', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -3409,14 +3409,14 @@ export function ConversationStream({
             wasQueued={prompt => queuedMessages.some(item => item.text === prompt)}
             onSend={prompt => (noteArtifact && onSendGamePrompt ? onSendGamePrompt(noteArtifact, prompt) : onSend(prompt, { followUpBehavior: 'queue' }))}
             onShare={onScreen
-              ? () => openGameShareFromRemix(document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger'))
+              ? () => openGameShareFromRemix(getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar .om-sa-share-trigger'))
               : noteArtifact ? () => {
                 // Open the game first; the share panel opens once the viewer shows that very game.
                 pendingShareRef.current = { chatId: displayChat.id, artifactId: noteArtifact.id, at: Date.now() };
                 onOpenArtifactId(noteArtifact.id);
               } : undefined}
             onReplay={onScreen
-              ? () => document.querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar [aria-label="' + t('Reload') + '"]')?.click()
+              ? () => getGameRoot().querySelector<HTMLButtonElement>('.om-sa-viewer-toolbar [aria-label="' + t('Reload') + '"]')?.click()
               : noteArtifact ? () => onOpenArtifactId(noteArtifact.id) : undefined}
           />
             );

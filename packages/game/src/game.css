@@ -1,0 +1,27 @@
+@import "tailwindcss" source(none);
+@import "../../design-system/tailwind.css";
+@import "../../design-system/base.css";
+@import "../../design-system/controls.css";
+@import "../../design-system/material.css";
+@import "../../design-system/studio/control-recipes.css";
+@import "../../design-system/studio/adapter.css";
+@import "../../design-system/studio/control-states.css";
+@import "../../design-system/studio/feedback.css";
+@import "../../design-system/studio/application.css";
+@import "../../../studio/src/motion/game/gameStudio.css";
+
+@source "../../../studio/src/super-agent/**/*.{ts,tsx}";
+@source "../../../studio/src/motion/game/**/*.{ts,tsx}";
+@source "../../../studio/src/components/ui/**/*.{ts,tsx}";
+@source "../../open-design-ui/*.tsx";
+@source "./**/*.{ts,tsx}";
+
+[data-game-root], [data-game-viewport] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  font-family: var(--motion-font-sans);
+}

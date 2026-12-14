@@ -1,3 +1,4 @@
+import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
 import { isWorkspaceSettingsPage } from './workspace-url.ts';
@@ -80,6 +81,42 @@ function decodeSegment(segment: string): string {
   }
 }
 
+const gameHome = '/studios/game';
+
+// Preview, share and asset URLs belong to their services.
+function gameBookmark(pathname: string): { path: string; slug?: string } | null {
+  if (!/^\/(?:studios\/)?game(?:\/|$)/.test(pathname)) return null;
+  const path = normalizePathname(pathname);
+  if (/^\/(?:studios\/)?game(?:\/app)?$/.test(path)) return { path: gameHome };
+  if (/^\/(?:studios\/)?game(?:\/app)?\/explore$/.test(path)) return { path: '/explore' };
+  const match = /^\/(?:studios\/)?game\/(?:(?:app\/)?editor|play)\/([^/]+)$/.exec(path);
+  if (!match) return null;
+  const id = decodeSegment(match[1]);
+  if (!id.trim() || id === '.' || id === '..' || /[\\/%]|^[a-z]:/i.test(id)
+    || Array.from(id).some(char => char.charCodeAt(0) < 32) || NON_SPA_FILE_EXTENSION.test(id)) return null;
+  return path.includes('/play/') ? { path: gameHome, slug: id } : { path: '/editor/' + encodeURIComponent(id) };
+}
+
+export function gameBookmarkRedirect(pathname: string, search: string, hash = ''): string | null {
+  const query = new URLSearchParams(search);
+  const root = pathname === '/' && query.get('page') === 'game';
+  if (root && findTechniqueStudio('game')?.scenes.some(id => id === query.get('scene'))) return null;
+  const bookmark = root ? { path: gameHome, slug: undefined } : gameBookmark(pathname);
+  if (!bookmark) return null;
+  const home = bookmark.path === gameHome;
+  const game = bookmark.slug || query.get('game') || query.get('id');
+  if (pathname === gameHome && !query.has('id') && !query.has('page')) return null;
+  // Retain the original order and encoding of unrelated query fields, including duplicate attribution keys.
+  const fields = search.replace(/^\?/, '').split('&').filter(field => {
+    if (!field) return false;
+    const key = new URLSearchParams(field).keys().next().value;
+    if (key === 'project' && bookmark.path.startsWith('/editor/')) return false;
+    return key !== 'page' && (!home || (key !== 'id' && key !== 'game'));
+  });
+  if (home && game) fields.push(new URLSearchParams({ game }).toString());
+  return bookmark.path + (fields.length ? '?' + fields.join('&') : '') + hash;
+}
+
 function matchesPrefix(pathname: string, prefix: string): boolean {
   if (prefix === '/') return pathname === '/';
   return pathname === prefix || pathname.startsWith(prefix + '/');
@@ -113,6 +150,12 @@ export function isStandaloneSpaPath(
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
+  const bookmark = gameBookmark(pathname);
+  if (bookmark) return !bookmark.path.startsWith('/editor/');
+  if (/^\/(?:studios\/)?game\//.test(pathname)) {
+    const scene = /^\/studios\/game\/([^/]+)$/.exec(normalized)?.[1];
+    return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
+  }
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
   if (normalized === '/templates') return true;
   if (normalized.startsWith('/templates/')) return false;
@@ -123,8 +166,8 @@ export function isStandaloneSpaPath(
 
 /** Extract the project ID from `/editor/:projectId`, if present. */
 export function editorProjectIdFromPath(pathname: string): string | null {
-  const normalized = normalizePathname(pathname);
-  const match = normalized.match(/^\/editor\/([^/]+)$/);
+  const path = gameBookmark(pathname)?.path ?? normalizePathname(pathname);
+  const match = path.match(/^\/editor\/([^/]+)$/);
   if (!match) return null;
   return decodeSegment(match[1]);
 }
@@ -136,7 +179,7 @@ export function editorProjectIdFromPath(pathname: string): string | null {
  */
 export function isEditorSpaPath(pathname: string, search = '', hash = ''): boolean {
   const normalized = normalizePathname(pathname);
-  if (normalized === '/editor' || editorProjectIdFromPath(normalized) !== null) return true;
+  if (normalized === '/editor' || editorProjectIdFromPath(pathname) !== null) return true;
   if (normalized !== '/') return false;
   const query = new URLSearchParams(search);
   const page = query.get('page');
@@ -169,10 +212,16 @@ export function isNotFoundSpaPath(pathname: string, search = '', hash = ''): boo
  * navigation remains backward compatible.
  */
 export function spaPathnameToSearch(pathname: string, search = ''): string {
-  const normalized = normalizePathname(pathname);
+  const bookmark = gameBookmark(pathname);
+  const normalized = bookmark?.path ?? normalizePathname(pathname);
   if (normalized === '/' || !isSpaRoutePath(normalized)) return search;
 
   const query = new URLSearchParams(search);
+  if (bookmark) {
+    query.delete('page');
+    if (bookmark.slug) query.set('game', bookmark.slug);
+    if (bookmark.path.startsWith('/editor/')) query.delete('project');
+  }
   // The dedicated editorial pathname owns its destination even when old query
   // selectors are retained verbatim during a redirect.
   const localizedHub = parseLocalizedModelHubPath(pathname)?.slug ?? legacyLocalizedModelHubSlug(pathname);
@@ -223,7 +272,7 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         query.set('page', second || 'studios');
         if (second === 'game') {
           const legacyGameId = query.get('id');
-          if (!query.has('game') && legacyGameId) query.set('game', legacyGameId);
+          if (!query.get('game') && legacyGameId) query.set('game', legacyGameId);
           query.delete('id');
         }
         if (second && third && !query.has('scene')) query.set('scene', third);
@@ -240,7 +289,7 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'game': {
         query.set('page', 'game');
         const legacyGameId = query.get('id');
-        if (!query.has('game') && legacyGameId) query.set('game', legacyGameId);
+        if (!query.get('game') && legacyGameId) query.set('game', legacyGameId);
         query.delete('id');
         break;
       }

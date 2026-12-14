@@ -9,6 +9,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '../components/ui/Popover';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { captureStorageScope } from '../gameHostBoundary/storage';
 import type { AssetReference } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
@@ -93,6 +94,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('checking');
     const askedFor = gameId;
     const run = ++runRef.current;
+    const scope = captureStorageScope();
     const stale = () => runRef.current !== run;
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) { setDrawing('idle'); setFailure('failed'); } return; }
@@ -123,7 +125,11 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
-      setNotStored(!saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() }));
+      if (scope && (controller.signal.aborted || stale() || !scope.current())) return;
+      const save = () => saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() });
+      const stored = scope ? await scope.commit(save) : save();
+      if (scope && (controller.signal.aborted || stale() || !scope.current())) return;
+      setNotStored(!stored);
       const { selection: current, onChange: change, gameId: shown } = latest.current;
       if (shown === askedFor) change({ ...current, skinId: id });
       setJustDrawn(themeName(sentence));

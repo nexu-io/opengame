@@ -13,6 +13,9 @@
 // - The server is the record. This browser's copy is only a cache, overwritten on each load; marks kept here by builds
 //   from before the server existed are uploaded once (`MIGRATED_KEY`), never again, so an undo made elsewhere sticks.
 import { isCloudFeatureEnabled } from '../../utils/cloudFeatures';
+import { gameFetch, onGameApiDispose } from '../../gameHostBoundary/api';
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { notifyStorage, readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import { getCachedCloudDisklessMode, subscribeCloudAuthHint } from '../../utils/cloudRuntime';
 import { useSyncExternalStore } from 'react';
 import {
@@ -137,11 +140,11 @@ function parseTotals(raw: unknown): Totals {
 }
 
 function readMigrated(): boolean {
-  try { return globalThis.localStorage?.getItem(MIGRATED_KEY) === '1'; } catch { return true; }
+  try { return readStorage('local', MIGRATED_KEY) === '1'; } catch { return true; }
 }
 
 function writeMigrated(): void {
-  try { globalThis.localStorage?.setItem(MIGRATED_KEY, '1'); } catch { /* Without storage there is nothing kept to migrate. */ }
+  try { writeStorage('local', MIGRATED_KEY, '1'); } catch { /* Without storage there is nothing kept to migrate. */ }
 }
 
 /** Apply one change to this browser's copy (the server is told separately). */
@@ -179,7 +182,7 @@ class HttpStatusError extends Error {
 }
 
 async function put(url: string, body: unknown): Promise<any> {
-  const response = await fetch(url, {
+  const response = await gameFetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
@@ -301,9 +304,21 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
   const hosted = getCachedCloudDisklessMode();
   if (!isCloudFeatureEnabled('gameStudio', hosted)) return Promise.resolve();
   if (hosted && !listeningForAccountChanges && typeof window !== 'undefined') {
-    window.addEventListener('motion:account-changed', reloadCommunityForAccountChange);
-    subscribeCloudAuthHint(() => { void loadCommunityServer(); });
+    const offAccount = subscribeAccountChanged(reloadCommunityForAccountChange);
+    const offHint = subscribeCloudAuthHint(() => { void loadCommunityServer(); });
     listeningForAccountChanges = true;
+    onGameApiDispose(() => {
+      offAccount();
+      offHint();
+      listeningForAccountChanges = false;
+      viewerGeneration++;
+      loadGeneration++;
+      inflight = null;
+      freshUntil = 0;
+      authenticated = undefined;
+      loadScope = undefined;
+      deferred = [];
+    }, true);
   }
   const scope = hosted ? communityViewerScope() : undefined;
   if (!force && scope === loadScope && (inflight || (state.status === 'ready' && Date.now() < freshUntil))) return inflight ?? Promise.resolve();
@@ -319,7 +334,8 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
     try {
       // Changes already queued finish first, so the snapshot includes them.
       await queue;
-      const response = await fetch(COMMUNITY_FEED_ENDPOINT, { headers: { Accept: 'application/json' } });
+      if (generation !== loadGeneration) return;
+      const response = await gameFetch(COMMUNITY_FEED_ENDPOINT, { headers: { Accept: 'application/json' } });
       if (!response.ok) {
         if (hosted && generation === loadGeneration && scope === communityViewerScope() && (response.status === 401 || response.status === 403)) adoptServerMarks({});
         throw new Error(`HTTP ${response.status}`);
@@ -345,7 +361,7 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
       publish({ status: 'ready' });
       for (const change of replay) void record(change);
       // Open feeds re-read follows on a storage event, as they do for changes made in another tab.
-      try { globalThis.dispatchEvent?.(new StorageEvent('storage', { key: COMMUNITY_FOLLOW_KEY })); } catch { /* No window outside the browser. */ }
+      try { notifyStorage('local', COMMUNITY_FOLLOW_KEY); } catch { /* No window outside the browser. */ }
     } catch {
       if (generation !== loadGeneration) return;
       freshUntil = 0;

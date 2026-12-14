@@ -1,10 +1,9 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  forwardRef,
-  useCallback,
-  useEffect,
+  forwardRef, useCallback, useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -436,6 +435,7 @@ export const ComposerMentionMenu = forwardRef<
   ref,
 ) {
   const { t, locale } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const isAttachmentMenu = source === 'attachments';
   const showsSearch = source === 'plus' || source === 'workspace';
   const browsesResources = open && !isAttachmentMenu && source !== 'slash';
@@ -967,7 +967,7 @@ export const ComposerMentionMenu = forwardRef<
         onClose(details.reason === 'escape-key');
       }}
     >
-      <BasePopover.Portal>
+      <BasePopover.Portal container={portalContainer}>
         <BasePopover.Positioner
           anchor={anchorRef}
           positionMethod="fixed"
