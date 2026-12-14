@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -56,6 +57,7 @@ import {
   blobThumbnailsPrefix,
   derivedAssetKey,
   exportKey,
+  StorageService,
   thumbnailKey,
   uploadLicenseStagingKey,
   uploadStagingKey,
@@ -1783,7 +1785,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
     }
   });
 
-  it('distinguishes provider failure, rate/concurrency limit, balance exhaustion, and real storage errors across worker logs, jobs, UI gates, and Tracking v2 without leaking user content (OPEND-6961)', async () => {
+  it('distinguishes provider failure, rate/concurrency limit, balance exhaustion, and real storage errors across worker logs, jobs, UI gates, and Tracking v2 without leaking user content (OPEND-6961)', async (t) => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-opend-6961-'));
     const CANARY_PROMPT = 'TOP_SECRET_USER_PROMPT_DO_NOT_LOG_6961';
     try {
@@ -2097,10 +2099,25 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       );
 
       // 4b. Real S3 thumbnail storage failure during download stage -> preserves CloudError('STORAGE_ERROR') + storage_failed/infra
-      const failingThumbStorage = new InMemoryStorage();
-      failingThumbStorage.putObject = async () => {
-        throw new CloudError('STORAGE_ERROR', 'S3 thumbnail write failed', { status: 503 });
-      };
+      const endpoint = createServer((req, res) => {
+        req.resume();
+        res.writeHead(503, { 'Content-Type': 'application/xml' });
+        res.end('<Error><Code>ServiceUnavailable</Code><Message>Storage temporarily unavailable</Message></Error>');
+      });
+      await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
+      const address = endpoint.address();
+      assert.ok(address && typeof address === 'object');
+      const failingThumbStorage = new StorageService({
+        region: 'us-east-1',
+        bucket: 'qa-media',
+        endpoint: `http://127.0.0.1:${address.port}`,
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+      });
+      t.after(async () => {
+        failingThumbStorage.internalClient.destroy();
+        await new Promise<void>((resolve, reject) => endpoint.close((err) => err ? reject(err) : resolve()));
+      });
       const thumbStorageFail = await runCase({
         remoteId: 'mit_s3_thumb_fail_1',
         pollResult: {
@@ -2113,8 +2130,11 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       });
       assert.ok(thumbStorageFail.thrown instanceof CloudError);
       assert.equal(thumbStorageFail.thrown.code, 'STORAGE_ERROR');
+      assert.ok(thumbStorageFail.thrown.cause instanceof Error);
+      assert.equal(thumbStorageFail.thrown.cause.name, 'ServiceUnavailable');
       assert.equal((thumbStorageFail.workerLog.parsed.error as Record<string, unknown>).code, 'STORAGE_ERROR');
       assert.equal(thumbStorageFail.terminalDb.errorCode, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.failedSse.errorCode, 'STORAGE_ERROR');
       assert.equal(thumbStorageFail.tracked.failure_stage, 'download');
       assert.equal(thumbStorageFail.tracked.failure_code, 'storage_failed');
       assert.equal(thumbStorageFail.tracked.failure_category, 'infra');

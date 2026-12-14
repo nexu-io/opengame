@@ -148,6 +148,15 @@ export interface MediaGenerateDeps {
   readonly library?: LibraryFileStore | null;
 }
 
+async function writeGeneratedThumbnail(storage: StoragePort, key: string, bytes: Buffer, contentType: string): Promise<void> {
+  try {
+    await storage.putObject(key, bytes, contentType, bytes.byteLength);
+  } catch (error) {
+    if (isCloudError(error)) throw error;
+    throw new CloudError('STORAGE_ERROR', 'Could not store the generated media thumbnail', { status: 503, cause: error });
+  }
+}
+
 function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileStore {
   if (!deps.library) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Library files need Shelf, which is not configured for this worker', {
@@ -993,16 +1002,16 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
       const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
       if (thumbBuf && thumbBuf.byteLength > 0) {
-        await deps.storage.putObject(thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg', thumbBuf.byteLength);
+        await writeGeneratedThumbnail(deps.storage, thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg');
       }
       if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
         const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => null);
         if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
-          await deps.storage.putObject(
+          await writeGeneratedThumbnail(
+            deps.storage,
             thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC),
             galleryThumbBuf,
             'image/webp',
-            galleryThumbBuf.byteLength,
           );
         }
       }
