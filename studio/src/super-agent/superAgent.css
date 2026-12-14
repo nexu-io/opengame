@@ -12289,7 +12289,7 @@
   }
 }
 
-.om-sa-stream[data-mode='game'] .om-sa-mode-showcase,
+.om-sa-stream[data-mode='game'],
 .om-sa-stream[data-mode='design'],
 .om-sa-stream[data-mode='motion'] {
   --sa-composer-max-width: 840px;

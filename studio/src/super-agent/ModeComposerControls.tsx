@@ -1221,7 +1221,7 @@ export function ModeComposerTopBar({
   options: ModeComposerOptions;
   attachments?: SuperAgentResourceAttachment[];
   disabled?: boolean;
-  /** False while the Game Studio hero, which owns the money-making game switch, is on screen. */
+  /** False on the Game Studio landing screen where new briefs use the default portrait mini-game format; shown inside active conversations. */
   showPlayableAdSwitch?: boolean;
   /** Splits Design Studio controls into top-left inner header pill vs bottom toolbar controls. */
   designSlot?: 'all' | 'header' | 'footer';

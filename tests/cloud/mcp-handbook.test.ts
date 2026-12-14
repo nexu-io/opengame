@@ -155,5 +155,22 @@ test('media example uses OpenDesign Cloud models and preserves setup continuatio
   for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
     assert.ok(values[media.prompt]?.trim(), locale);
     assert.ok(values[assets.description]?.trim(), locale);
+    assert.ok(values[media.title]?.trim(), `${locale}: missing title "${media.title}"`);
+  }
+  const staleGatewayPhrasing = /model\s*gateway|模型网关|モデルゲートウェイ|모델\s*게이트웨이|modell-gateway|passerelle de modèles|passerelle opendesign|шлюз(?:у)? моделей|pasarela (?:de modelos|opendesign|unificada)|gateway (?:de modelos|modelli|opendesign|unificado)|model ağ geçidi/i;
+  const cloudCopyKeys = [
+    ...cloudMcpCapabilities.flatMap(cap => [cap.title, cap.description, cap.prompt]),
+    ...cloudMcpFaq.flatMap(([q, a]) => [q, a]),
+    'Choose a task and copy its example into your connected Agent. Projects and assets stay in your cloud workspace; media generation uses OpenDesign Cloud models.',
+    'Media generation uses OpenDesign Cloud models and depends on workspace plan entitlement and available balance. Local development supports MODEL_GATEWAY_MODE=mock without external billing.',
+    'Cloud media generation sends only the requested prompt and pinned reference assets to OpenDesign Cloud. Revoke any Personal Access Token anytime under Account settings.',
+  ];
+  for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
+    for (const key of cloudCopyKeys) {
+      const translated = values[key];
+      if (!translated) continue;
+      const withoutEnvFlag = translated.replace(/MODEL_GATEWAY_MODE=mock/g, '');
+      assert.doesNotMatch(withoutEnvFlag, staleGatewayPhrasing, `${locale}: stale gateway phrasing in "${key.slice(0, 60)}"`);
+    }
   }
 });
