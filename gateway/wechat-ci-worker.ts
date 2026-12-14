@@ -5,6 +5,12 @@ import { createRequire } from 'node:module';
 import { setDefaultAutoSelectFamily } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
+/**
+ * Paths miniprogram-ci never uploads: dependencies, the node smoke test and its report, and the local
+ * preview/screenshot cache that WeChat's official `minigame-helper` CLI writes into the game directory.
+ */
+export const WECHAT_UPLOAD_IGNORES = ['node_modules/**/*', 'mock-*.js', 'port-report.json', '.weixin-minigame-helper/**/*'];
+
 export type WechatCiJob = {
   kind: 'preview' | 'upload';
   appid: string;
@@ -130,7 +136,7 @@ export async function runWechatCiWorker(loadCi: () => Promise<any> = loadDefault
     // Validate and unwrap outside the WECHAT_CI_MISSING catch so shape/interop failures keep exact diagnostics.
     const ci = resolveWechatCiModule(rawCi, [job.kind]);
     const project = new ci.Project({ appid: job.appid, type: 'miniGame', projectPath: job.projectPath,
-      privateKeyPath: job.privateKeyPath, ignores: ['node_modules/**/*', 'mock-*.js', 'port-report.json'] });
+      privateKeyPath: job.privateKeyPath, ignores: WECHAT_UPLOAD_IGNORES });
     const common = { project, setting: { es6: true, minify: true }, robot: 1, onProgressUpdate: () => {} };
     const result = job.kind === 'preview'
       ? await ci.preview({ ...common, desc: job.desc || 'OpenDesign preview', qrcodeFormat: 'image', qrcodeOutputDest: job.qrcodeOutputDest })

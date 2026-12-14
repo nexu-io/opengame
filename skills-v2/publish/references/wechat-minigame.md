@@ -96,6 +96,10 @@ When it passes, write `wechat-minigame/port-report.json` last: `{"smokeTest":"pa
 
 Writing files strictly under `wechat-minigame/` preserves the web game's existing `ready` or `published` lifecycle status without hiding the web preview. Never set status to `building` during a port; only restore status if you also edited web-game files outside `wechat-minigame/` and re-verified them.
 
+## Optional official preview
+
+After the smoke test passes, WeChat's official `minigame-helper` CLI can run the port in a browser preview and return its console logs and screenshots, when the user has it installed or asks to install it. Follow [the official helper guide](wechat-official-helper.md): it never replaces the smoke test or the upload steps above, and where it cannot be installed (cloud or sandboxed hosts) the steps above are the complete path.
+
 ## Report
 
 End with three short lines: written files and byte sizes (main package and total vs. 4 MB / 30 MB), smoke-test output, and what still needs real-device verification (touch feel, audio, safe area on notched phones).
