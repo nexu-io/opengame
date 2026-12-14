@@ -63,7 +63,7 @@ npx skills add https://github.com/nexu-io/opengame/tree/skills --skill opengame
 
 > Installing the Skill copies the OpenGame entry instructions into your agent (you can also install `--skill openmotion-game` directly). Complete the local Studio & MCP setup below so your agent can call the 12 `openmotion_game_*` tools and open Game Studio.
 
-### 3. Run OpenGame Studio locally from source
+### 4. Run OpenGame Studio locally from source
 
 Requires **Git**, **Git LFS**, **npm**, and **Node.js 22.18+** (CI pins Node.js 26.11.1). Browse the catalog immediately after startup. Playing or remixing a template downloads its assets on first use. Tidebreaker works offline.
 

@@ -63,7 +63,7 @@ npx skills add https://github.com/nexu-io/opengame/tree/skills --skill opengame
 
 > Skills CLI 只安装工作流指引（也可按需单独安装 `--skill openmotion-game`）；请结合下方本地运行与 MCP 配置，让 Agent 能够直接调用 12 个 `openmotion_game_*` 工具并打开 Game Studio。
 
-### 3. 从源码在本地启动 OpenGame Studio
+### 4. 从源码在本地启动 OpenGame Studio
 
 环境要求：**Git**、**Git LFS**、**npm**、**Node.js 22.18+**（CI 锁定 Node.js 26.11.1）。启动后即可浏览模板目录，首次试玩或 Remix 时只下载所选模板的素材。Tidebreaker 可直接离线试玩。
 

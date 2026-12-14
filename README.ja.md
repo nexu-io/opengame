@@ -63,7 +63,7 @@ npx skills add https://github.com/nexu-io/opengame/tree/skills --skill opengame
 
 > Skills CLI はワークフロー指針を Agent に導入します（必要に応じて `--skill openmotion-game` 単体も導入可能）。12 個の `openmotion_game_*` ツール呼び出しや Game Studio 連携を行うには、以下のローカル起動と MCP 設定もあわせて完了してください。
 
-### 3. ソースからローカルで OpenGame Studio を起動
+### 4. ソースからローカルで OpenGame Studio を起動
 
 必要環境：**Git**、**Git LFS**、**npm**、**Node.js 22.18+**（CI では Node.js 26.11.1 に固定）。起動後すぐにカタログを閲覧でき、初めてプレイまたは Remix する際に選んだテンプレートの素材を取得します。Tidebreaker はオフラインで遊べます。
 
