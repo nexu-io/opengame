@@ -41,7 +41,7 @@ describe('Explore performance and media delivery budgets', () => {
     const source = readRepoFile('studio/src/motion/ExploreYearEndArcadeHero.tsx');
     expect(source).toContain('fetchPriority="high"');
     expect(source).toContain('loading="eager"');
-    expect(source).toContain('yearend-arcade-pov-violet.webp');
+    expect(source).toContain('yearend-arcade-clean-plate.webp');
   });
 
   it('injects modulepreload hints for the deferred main bundle in studio/vite.config.ts', () => {
