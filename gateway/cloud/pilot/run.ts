@@ -900,12 +900,14 @@ export async function runPilotTurn(
       return { state: 'cancelled' };
     }
     checkStopped();
+    const nextFailFast = record.failFastOnApproval ?? input.failFastOnApproval;
+    const nextTimeout = record.approvalTimeoutMs ?? input.approvalTimeoutMs;
     return runPilotTurn(turn, {
       ...input,
       mediaPolicy: policy,
-      approvalUiEnabled: record.approvalUiEnabled,
-      ...(record.failFastOnApproval !== undefined ? { failFastOnApproval: record.failFastOnApproval } : {}),
-      ...(record.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: record.approvalTimeoutMs } : {}),
+      approvalUiEnabled: record.approvalUiEnabled ?? input.approvalUiEnabled,
+      ...(nextFailFast !== undefined ? { failFastOnApproval: nextFailFast } : {}),
+      ...(nextTimeout !== undefined ? { approvalTimeoutMs: nextTimeout } : {}),
     }, deps, {
       requestId: next,
       // An absent first input never delivered the previous conversation to the new session.

@@ -1210,6 +1210,106 @@ test('cloud media approvals: aborting conflict reconciliation never publishes a 
   }
 });
 
+test('cloud media approvals: close() lets an in-flight decision complete without aborting it', async () => {
+  const sdk = new MockPilotApprovalSdk();
+  const scope = { sessionId: 's-1', requestId: 'req-1' };
+  const controller = new AbortController();
+  sdk.seed(scope, { approvalsRevision: 1, approvals: [{
+    approvalId: 'image-1', status: 'pending', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000,
+  }] });
+  const decide = sdk.decideApproval.bind(sdk);
+  let releaseDecision!: () => void;
+  let deciding = false;
+  sdk.decideApproval = async (...args) => {
+    deciding = true;
+    await new Promise<void>(resolve => { releaseDecision = resolve; });
+    return decide(...args);
+  };
+  let approvalId: string | undefined;
+  const receipts: string[] = [];
+  const loop = new PilotApprovalLoop({
+    sdk, scope, parent: controller.signal, intervalMs: 100,
+    mayDecide: async () => true,
+    publish: async view => {
+      approvalId ??= view.pending[0]?.id;
+      for (const r of view.receipts) receipts.push(r.id);
+    },
+  });
+  try {
+    await until(() => !!approvalId, 'card');
+    const answerPromise = loop.answer(approvalId!, true);
+    await until(() => deciding, 'decision in flight');
+    const closePromise = loop.close(true);
+    await delay(10);
+    releaseDecision();
+    await answerPromise;
+    await closePromise;
+    assert.equal(sdk.decisions.length, 1);
+    assert.ok(receipts.includes(approvalId!));
+  } finally {
+    controller.abort();
+    await loop.close();
+  }
+});
+
+test('cloud media approvals: tightening auto -> ask during send retry preserves approvalUiEnabled and uses sendControlledInput', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const controlledSends: Array<{ requestId: string; mode: string; failFast: boolean }> = [];
+  const baseSend = pilot.sendInput.bind(pilot);
+  let firstAttempt = true;
+  let tightened = false;
+  let currentService: SuperAgentConversations | undefined;
+  (pilot as any).sendControlledInput = (sessionId: string, text: string, requestId: string, options: any) => {
+    controlledSends.push({
+      requestId,
+      mode: options?.mediaPolicy?.mode,
+      failFast: Boolean(options?.mediaPolicy?.failFastOnApproval),
+    });
+    return {
+      requestId,
+      execute: async () => {
+        const res = await baseSend(sessionId, text, requestId, options).execute();
+        return {
+          ...res,
+          requestId,
+          runId: `run-${requestId}`,
+          effectiveMediaPolicy: options.mediaPolicy,
+          scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+          approvalsRevision: 0,
+          consentRevision: 0,
+        };
+      },
+    };
+  };
+  pilot.sendInput = (sessionId, text, requestId = 'input', options) => ({
+    requestId,
+    execute: async () => {
+      if (firstAttempt) {
+        firstAttempt = false;
+        if (!tightened && currentService) {
+          tightened = true;
+          await currentService.updatePreferences({ paidGenerationPolicy: 'ask' });
+        }
+        throw Object.assign(new Error('result_uncertain'), { code: 'result_uncertain', uncertain: true });
+      }
+      return baseSend(sessionId, text, requestId, options).execute();
+    },
+  });
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    currentService = service();
+    await service().updatePreferences({ paidGenerationPolicy: 'auto' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'auto' });
+    await service().start(chat.id, { requestId: 'req-tighten', text: 'Create a sprite' }, runtime);
+    await until(() => controlledSends.length === 1, 'controlled input sent after auto->ask tighten');
+    assert.equal(controlledSends[0].mode, 'ask');
+    assert.equal(controlledSends[0].failFast, false);
+    const activeReq = controlledSends[0].requestId;
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(activeReq, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
 test('cloud media approvals: cross-replica decisions outlive the ordinary control deadline', () =>
   fixture(async storeA => fixture(async storeB => {
     const pilot = new FakePilot();

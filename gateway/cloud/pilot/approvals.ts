@@ -205,8 +205,10 @@ type NormalizedSnapshot = {
 
 /** One input, one independent polling loop; decision and list responses cannot overwrite each other out of order. */
 export class PilotApprovalLoop {
-  private readonly controller = new AbortController();
-  private readonly signal: AbortSignal;
+  private readonly pollController = new AbortController();
+  private readonly pollSignal: AbortSignal;
+  private readonly decisionSignal: AbortSignal;
+  private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
   private current?: NormalizedSnapshot;
   private readonly polling: Promise<void>;
@@ -223,7 +225,8 @@ export class PilotApprovalLoop {
 
   constructor(options: PilotApprovalLoop['options']) {
     this.options = options;
-    this.signal = AbortSignal.any([options.parent, this.controller.signal]);
+    this.decisionSignal = options.parent;
+    this.pollSignal = AbortSignal.any([options.parent, this.pollController.signal]);
     this.polling = this.watch();
   }
 
@@ -296,33 +299,35 @@ export class PilotApprovalLoop {
   }
 
   private async watch() {
-    while (!this.signal.aborted) {
+    while (!this.pollSignal.aborted) {
       await this.serial(async () => {
+        if (this.pollSignal.aborted) return;
         try {
-          await this.apply(await this.read(this.signal));
+          await this.apply(await this.read(this.pollSignal));
         } catch {
-          if (!this.signal.aborted) await this.degraded();
+          if (!this.pollSignal.aborted) await this.degraded();
         }
       }).catch(() => {});
-      await delay(this.options.intervalMs ?? 1_000, undefined, { signal: this.signal }).catch(() => {});
+      await delay(this.options.intervalMs ?? 1_000, undefined, { signal: this.pollSignal }).catch(() => {});
     }
   }
 
   private async canDecide(accepted: boolean): Promise<boolean> {
     try {
-      return !this.signal.aborted && await this.options.mayDecide(accepted) && !this.signal.aborted;
+      return !this.decisionSignal.aborted && await this.options.mayDecide(accepted) && !this.decisionSignal.aborted;
     } catch {
       throw unavailable();
     }
   }
 
   async answer(id: string, accepted: boolean) {
+    if (this.closed) throw noLongerPending();
     return this.serial(async () => {
       if (!await this.canDecide(accepted)) throw noLongerPending();
       try {
-        await this.apply(await this.read(this.signal, true));
+        await this.apply(await this.read(this.decisionSignal, true));
       } catch {
-        if (!this.signal.aborted) await this.degraded();
+        if (!this.decisionSignal.aborted) await this.degraded();
         throw unavailable();
       }
       const snapshot = this.current!;
@@ -332,7 +337,7 @@ export class PilotApprovalLoop {
       if (!await this.canDecide(accepted)) throw noLongerPending();
       try {
         const receipt = validateReceipt(await bounded(
-          AbortSignal.any([this.signal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
+          AbortSignal.any([this.decisionSignal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
           signal => this.options.sdk.decideApproval(
             this.options.scope,
             item.approvalId,
@@ -357,16 +362,16 @@ export class PilotApprovalLoop {
         };
         await this.apply(merged);
       } catch (error) {
-        if (!this.signal.aborted && errorCode(error) === 'approval_actor_forbidden') {
+        if (!this.decisionSignal.aborted && errorCode(error) === 'approval_actor_forbidden') {
           throw forbidden();
         }
-        if (!this.signal.aborted && isApprovalConflictError(error)) {
+        if (!this.decisionSignal.aborted && isApprovalConflictError(error)) {
           // An operation may have expired or another decision won. Reconcile the full
           // snapshot; do not remove independent pending cards on a known conflict.
           try {
-            await this.apply(await this.read(this.signal, true));
+            await this.apply(await this.read(this.decisionSignal, true));
           } catch {
-            if (!this.signal.aborted) await this.degraded();
+            if (!this.decisionSignal.aborted) await this.degraded();
             throw unavailable();
           }
           if (this.current?.approvals.some(record => cardId(this.options.scope, record) === id && matchesDecision(record.status, accepted))) {
@@ -375,19 +380,20 @@ export class PilotApprovalLoop {
           throw noLongerPending();
         }
         // A failed response does not establish a decision. Only re-reading Pilot can establish what happened.
-        if (!this.signal.aborted) await this.degraded();
+        if (!this.decisionSignal.aborted) await this.degraded();
         throw unavailable();
       }
     });
   }
 
   async close(terminal = false) {
-    this.controller.abort();
+    this.closed = true;
+    this.pollController.abort();
     await this.polling;
     await this.tail;
-    if (terminal && !this.options.parent.aborted) {
+    if (terminal && !this.decisionSignal.aborted) {
       // The final decision may have been committed just as the turn completed.
-      await this.read(this.options.parent, true).then(snapshot => this.apply(snapshot)).catch(() => {});
+      await this.read(this.decisionSignal, true).then(snapshot => this.apply(snapshot)).catch(() => {});
     }
   }
 }
