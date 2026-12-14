@@ -65,7 +65,7 @@ import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommu
 import { GameCommunityFeed } from './game/GameCommunityFeed';
 import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { gatewayRequest } from './gatewayClient';
@@ -1884,13 +1884,14 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     expect(bannerViews[0]!.properties).toMatchObject({ page: 'studio', scene: 'game' });
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
+    const beforeNavigation = observedInEffect.length;
     await act(async () => {
-      writeWorkspaceHistory('/explore/community');
+      await navigateWorkspaceHistory('/explore/community');
     });
-    await act(async () => { await Promise.resolve(); });
-    await flushTrackingV2();
 
-    expect(observedInEffect[observedInEffect.length - 1]).toEqual({
+    // The route can suspend while its modules load. Assert the first child effect after navigation.
+    await act(() => vi.dynamicImportSettled());
+    expect(observedInEffect[beforeNavigation]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',
       activePage: 'explore',
