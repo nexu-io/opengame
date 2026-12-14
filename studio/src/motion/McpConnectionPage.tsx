@@ -184,7 +184,6 @@ export function McpConnectionPage({ openLibrary: openLibraryRaw, openProviders: 
       <section className="om-mcp-section om-mcp-faq" id="mcp-faq"><div className="om-mcp-faq-intro"><p className="om-mcp-eyebrow">{t('A little more clarity')}</p><h2>{t('Frequently asked questions')}</h2><p className="om-muted">{t('Connect, create, save and reuse—all in one guide.')}</p><div className="om-mcp-contact"><h3>{t('Contact us')}</h3><p>{t('Need a hand or have an idea? Talk with the community or send us feedback.')}</p><a className="om-text-link" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>{community.label}<RemixIcon name="arrow-right-line" size={16} /></a><a className="om-text-link" href={`${GITHUB_REPOSITORY}/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>{t('Report an issue')}<RemixIcon name="external-link-line" size={14} /></a></div></div><div>{mcpFaq.map(([question, answer], index) => <details key={question} onToggle={event => { if (event.currentTarget.open) click('mcp_faq', 'faq_open', { faq_index: index + 1 }); }}><summary>{t(question)}<RemixIcon name="arrow-down-s-line" size={18} /></summary><p className="om-muted">{t(answer)}</p></details>)}</div></section>
     </div>
     <SiteFooter
-      active={false}
       onNavigate={footerNav?.onNavigate}
       onChooseStudio={footerNav?.onChooseStudio}
       onModelHub={footerNav?.onModelHub}

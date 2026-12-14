@@ -2298,6 +2298,21 @@ it('does not restore the Skills trigger when navigating home via the wordmark', 
   expect(restoreFocus).not.toHaveBeenCalled();
 });
 
+it('lists the curated footer models in order and opens the third entry in the Fable hub', async () => {
+  await mount();
+  await click('Explore');
+  const footer = container.querySelector('main.om-explore > footer')!;
+  const section = [...footer.querySelectorAll('h3')].find(heading => heading.textContent === 'Models')!.parentElement!;
+  const entries = [...section.querySelectorAll('button')];
+  expect(entries.map(entry => entry.textContent)).toEqual([
+    'Nano Banana 3', 'HappyWan', 'Claude Fable 5.2', 'Magi-2', 'GLM-5.4', 'MiniMax M4',
+    'Muse Ember 1.1', 'GPT / Claude series', 'DeepSeek V4.1 Flash', 'DeepSeek V4.1 Flash Eco',
+    'Seedream 5.5', 'Seedream 5.0',
+  ]);
+  await act(async () => entries[2].click());
+  expect(location.pathname).toBe('/model-hub/fable-5-2');
+});
+
 it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on home', async () => {
   await mount(); await click('Explore');
   await waitForMount(() => container.querySelector('main.om-explore > footer.om-capability-index'), 'footer');

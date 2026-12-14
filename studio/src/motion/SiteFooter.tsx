@@ -2,8 +2,6 @@ import { memo } from 'react';
 import { Button } from 'open-design-ui/button';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import type { CreativeStudio } from '../../../shared/studio-catalog';
-import { openDesignModels } from '../../../shared/opendesign-models';
-import { openDesignVideoModels } from '../../../shared/video-features';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { Select } from '../components/ui/Select';
@@ -15,7 +13,6 @@ import { creativeStudios, mediaEditorDestination, sceneDestination, studioScenes
 import { useOptionalWorkspaceChrome, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { generationMenuModels, imageScene } from './imageMenuModels';
 import { peekCachedGateway } from './gatewayCache';
-import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick, type CreativeTarget } from './exploreTracking';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { workspacePageHref } from './workspacePageRouting';
@@ -67,43 +64,24 @@ const footerStudioOrder: ReadonlyArray<{ id: CreativeStudio['id']; label: string
   { id: 'ads', label: 'Ad Studio' },
 ];
 const footerVideoScene = studioScenes.find(scene => scene.id === 'text-to-video')!;
-const NANO_BANANA_3_MODEL = { key: 'image:nano-banana-3', label: 'Nano Banana 3', modelId: 'opendesign:nano-banana-3-lite' } as const;
-const fallbackFooterImageModels = [
-  ...openDesignModels
-    .filter(model => model.modality === 'image')
-    .map(model => ({ key: `image:${model.modelId}`, label: model.label, modelId: `opendesign:${model.modelId}` })),
-  NANO_BANANA_3_MODEL,
-];
-const fallbackFooterVideoModels = openDesignVideoModels
-  .map(model => ({ key: `video:${model.modelId}`, label: model.label, modelId: `opendesign:${model.modelId}` }));
-type FooterModelItem =
-  | { key: string; kind: 'agent'; id: string; label: string; hubId?: string }
-  | { key: string; kind: 'image' | 'video'; label: string; modelId: string };
+type FooterModel =
+  | { kind: 'agent'; id: string; label: string; hubId?: string }
+  | { kind: 'image' | 'video'; id: string; label: string; alternateId?: string };
 
-const footerAgentModels: readonly FooterModelItem[] = [
-  { key: 'agent:claude-fable-5-2', kind: 'agent', id: 'claude-fable-5-2', label: 'Claude Fable 5.2', hubId: 'fable-5-2' },
-  { key: 'agent:claude-opus-5-5', kind: 'agent', id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+const footerModels: readonly FooterModel[] = [
+  { kind: 'image', id: 'nano-banana-3-lite', alternateId: 'nano-banana-3', label: 'Nano Banana 3' },
+  { kind: 'video', id: 'happywan-lite', alternateId: 'happywan', label: 'HappyWan' },
+  { kind: 'agent', id: 'claude-fable-5-2', label: 'Claude Fable 5.2', hubId: 'fable-5-2' },
+  { kind: 'video', id: 'magi-2', label: 'Magi-2' },
+  { kind: 'agent', id: 'glm-5.4', label: 'GLM-5.4' },
+  { kind: 'agent', id: 'minimax-m4', label: 'MiniMax M4' },
+  { kind: 'agent', id: 'muse-ember-1.1', label: 'Muse Ember 1.1' },
+  { kind: 'agent', id: 'gpt-claude', label: 'GPT / Claude series' },
+  { kind: 'agent', id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash' },
+  { kind: 'agent', id: 'deepseek-v4.1-flash-eco', label: 'DeepSeek V4.1 Flash Eco' },
+  { kind: 'image', id: 'seedream-5.5', label: 'Seedream 5.5' },
+  { kind: 'image', id: 'seedream-5.0-flash', alternateId: 'seedream-5.0', label: 'Seedream 5.0' },
 ];
-
-const FOOTER_MODEL_PRIORITY: readonly RegExp[] = [
-  /^nano banana 3$/i,
-  /^claude fable 5\.2$/i,
-  /^claude opus 5\.5$/i,
-  /^seedance 2\.5$/i,
-  /^gpt image 2\.6 flare$/i,
-  /^gpt image 2\.6 sunburst$/i,
-  /^gpt image 2\.6/i,
-  /^seedream 5\.5$/i,
-  /^seedream 5\.0 flash$/i,
-  /^magi-2$/i,
-  /^seedance 2\.5 flash$/i,
-  /^wan 2\.7$/i,
-];
-
-function footerModelPriorityRank(label: string): number {
-  const index = FOOTER_MODEL_PRIORITY.findIndex(pattern => pattern.test(label.trim()));
-  return index === -1 ? FOOTER_MODEL_PRIORITY.length : index;
-}
 
 function openCommunityPage() {
   const explore = new URL(workspacePageHref(window.location.href, { explore: true, community: null, medium: null }), window.location.origin);
@@ -146,8 +124,6 @@ export type SiteFooterNavigation = {
 };
 
 export type SiteFooterProps = SiteFooterNavigation & {
-  /** Enable live gateway model polling (e.g. on Explore). When false, reads cached models without triggering fetches. */
-  active?: boolean;
   onOpenLibrary?: WorkspaceChrome['openLibrary'];
   onOpenAssets?: () => void;
   onOpenProviders?: () => void;
@@ -157,7 +133,6 @@ export type SiteFooterProps = SiteFooterNavigation & {
 };
 
 export const SiteFooter = memo(function SiteFooter({
-  active = false,
   onNavigate,
   onChooseStudio,
   onModelHub,
@@ -180,71 +155,59 @@ export const SiteFooter = memo(function SiteFooter({
   const openModelSettings = onOpenProviders ?? chrome?.openModelSettings;
   const openSkills = onOpenSkills ?? chrome?.openSkills;
 
-  const gateway = useMediaCatalog(active);
-  const resolvedCatalog = gateway.catalog ?? peekCachedGateway();
-  const catalogModels = resolvedCatalog?.models ?? [];
-  const catalogProviders = resolvedCatalog?.status.providers ?? [];
-  const liveImageModels = generationMenuModels(catalogModels, catalogProviders, imageScene).slice(0, 6);
-  const liveVideoModels = generationMenuModels(catalogModels, catalogProviders, footerVideoScene).slice(0, 6);
-  const mappedLiveImageModels = liveImageModels
-    .map(family => {
-      const isNanoBanana3 = /nano[\s._/-]*banana[\s._/-]*3/i.test(family.representative.modelId)
-        || /nano[\s._/-]*banana[\s._/-]*3/i.test(family.label);
-      return {
-        key: isNanoBanana3 ? NANO_BANANA_3_MODEL.key : family.key,
-        label: isNanoBanana3 ? NANO_BANANA_3_MODEL.label : family.label,
-        modelId: family.representative.id,
-      };
-    })
-    .filter((model, index, list) => list.findIndex(item => item.key === model.key) === index);
-  const imageModels = mappedLiveImageModels.length > 0
-    ? (mappedLiveImageModels.some(model => model.key === NANO_BANANA_3_MODEL.key)
-        ? mappedLiveImageModels
-        : [...mappedLiveImageModels.slice(0, 5), NANO_BANANA_3_MODEL])
-    : fallbackFooterImageModels;
-  const videoModels = liveVideoModels.length > 0
-    ? liveVideoModels.map(family => ({ key: family.key, label: family.label, modelId: family.representative.id }))
-    : fallbackFooterVideoModels;
-  const unifiedModels: FooterModelItem[] = [
-    ...footerAgentModels,
-    ...imageModels.map(model => ({ key: model.key, kind: 'image' as const, label: model.label, modelId: model.modelId })),
-    ...videoModels.map(model => ({ key: model.key, kind: 'video' as const, label: model.label, modelId: model.modelId })),
-  ].sort((a, b) => footerModelPriorityRank(a.label) - footerModelPriorityRank(b.label));
   const featuredStudios = footerStudioOrder
     .map(entry => ({ ...entry, studio: creativeStudios.find(studio => studio.id === entry.id) }))
     .filter((entry): entry is { id: CreativeStudio['id']; label: string; studio: CreativeStudio } => Boolean(entry.studio));
 
+  const openFooterModel = (model: FooterModel) => {
+    if (model.kind === 'agent') {
+      track('select_model', { model: model.id });
+      if (model.hubId && onModelHub) onModelHub(model.hubId);
+      else onOpenAgent?.();
+      return;
+    }
+    const scene = model.kind === 'image' ? imageScene : footerVideoScene;
+    const catalog = peekCachedGateway();
+    const families = generationMenuModels(catalog?.models ?? [], catalog?.status.providers ?? [], scene);
+    const match = families.find(({ representative }) =>
+      representative.modelId === model.id || representative.modelId === model.alternateId);
+    const modelId = match?.representative.id ?? `account:${model.id}`;
+    const target = sceneDestination(scene, null, modelId);
+    track('select_model', { medium: model.kind, model: modelId, ...destinationTarget(target) });
+    onNavigate?.(target);
+  };
+
   return <footer className="om-capability-index" aria-label={t('Capability index')}><div className="om-capability-inner">
-    <div className="om-capability-main">
-      <div className="om-capability-brand">
-        <h2 className="om-capability-sr-heading" lang="en">Open Design</h2>
-        <a className="om-capability-brand-link" href={openDesignSiteUrl(locale, '/')} target="_blank" rel="noopener noreferrer" aria-label="OpenDesign">
-          <BrandLogo variant="editor" />
-        </a>
-        <nav className="om-capability-social" aria-label={t('Social channels')}>
-          {footerSocialLinks.map(link => (
-            <a key={link.id} href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>
-              <FooterSocialGlyph id={link.id} />
-            </a>
-          ))}
-        </nav>
-        <div className="om-capability-locale">
-          <Select
-            label={t('Language')}
-            value={locale}
-            className="om-capability-locale-trigger"
-            onCommit={value => {
-              if (value !== locale) trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
-              setLocale(value as Locale);
-            }}
-            options={languages.map(item => ({
-              value: item.locale,
-              label: item.label,
-              icon: <RemixIcon name="global-line" size={16} />,
-            }))}
-          />
-        </div>
+    <div className="om-capability-brand">
+      <h2 className="om-capability-sr-heading" lang="en">Open Design</h2>
+      <a className="om-capability-brand-link" href={openDesignSiteUrl(locale, '/')} target="_blank" rel="noopener noreferrer" aria-label="OpenDesign">
+        <BrandLogo variant="editor" />
+      </a>
+      <nav className="om-capability-social" aria-label={t('Social channels')}>
+        {footerSocialLinks.map(link => (
+          <a key={link.id} href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>
+            <FooterSocialGlyph id={link.id} />
+          </a>
+        ))}
+      </nav>
+      <div className="om-capability-locale">
+        <Select
+          label={t('Language')}
+          value={locale}
+          className="om-capability-locale-trigger"
+          onCommit={value => {
+            if (value !== locale) trackStudioClick('settings', 'language_change', undefined, undefined, clickOption(value));
+            setLocale(value as Locale);
+          }}
+          options={languages.map(item => ({
+            value: item.locale,
+            label: item.label,
+            icon: <RemixIcon name="global-line" size={16} />,
+          }))}
+        />
       </div>
+    </div>
+    <div className="om-capability-panel">
       <div className="om-capability-columns">
         {/* Column 1: Studios + Workflows */}
         <div className="om-capability-column-stack">
@@ -274,23 +237,15 @@ export const SiteFooter = memo(function SiteFooter({
           </div>}
         </div>
 
-        {/* Column 2: Models (unified list) */}
+        {/* Column 2: Featured models */}
         <div className="om-capability-column-stack">
           <div className="om-capability-section">
             <h3>{t('Models')}</h3>
             <div className="om-capability-list">
-              {unifiedModels.map(model => (
-                <Button variant="plain" className="om-nav-item" key={model.key} onClick={() => {
-                  if (model.kind === 'agent') {
-                    track('select_model', { model: model.id });
-                    if (model.hubId && onModelHub) onModelHub(model.hubId);
-                    else onOpenAgent?.();
-                    return;
-                  }
-                  const target = sceneDestination(model.kind === 'image' ? imageScene : footerVideoScene, null, model.modelId);
-                  track('select_model', { medium: model.kind, model: model.modelId, ...destinationTarget(target) });
-                  onNavigate?.(target);
-                }}>{model.label}</Button>
+              {footerModels.map(model => (
+                <Button variant="plain" className="om-nav-item" key={model.id} onClick={() => openFooterModel(model)}>
+                  {model.id === 'gpt-claude' ? t('GPT / Claude series') : model.label}
+                </Button>
               ))}
             </div>
           </div>
@@ -346,21 +301,21 @@ export const SiteFooter = memo(function SiteFooter({
           </div>
         </div>
       </div>
-    </div>
-    <div className="om-capability-legal">
-      <p className="om-capability-copyright" lang="en">
-        <span>© 2026 Powerformer, Inc.</span>
-        <span className="om-capability-dot" aria-hidden="true"> · </span>
-        <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
-      </p>
-      <nav className="om-capability-legal-links" aria-label={t('Legal and policy links')}>
-        {footerBarLegalLinks.map((link, index) => (
-          <span className="om-capability-legal-item" key={link.label}>
-            {index > 0 && <span className="om-capability-dot" aria-hidden="true">·</span>}
-            <a href={openDesignSiteUrl(locale, link.path)} target="_blank" rel="noopener noreferrer">{t(link.label)}</a>
-          </span>
-        ))}
-      </nav>
+      <div className="om-capability-legal">
+        <p className="om-capability-copyright" lang="en">
+          <span>© 2026 Powerformer, Inc.</span>
+          <span className="om-capability-dot" aria-hidden="true"> · </span>
+          <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        </p>
+        <nav className="om-capability-legal-links" aria-label={t('Legal and policy links')}>
+          {footerBarLegalLinks.map((link, index) => (
+            <span className="om-capability-legal-item" key={link.label}>
+              {index > 0 && <span className="om-capability-dot" aria-hidden="true">·</span>}
+              <a href={openDesignSiteUrl(locale, link.path)} target="_blank" rel="noopener noreferrer">{t(link.label)}</a>
+            </span>
+          ))}
+        </nav>
+      </div>
     </div>
   </div></footer>;
 });
