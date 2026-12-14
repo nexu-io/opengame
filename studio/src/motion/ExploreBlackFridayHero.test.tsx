@@ -13,6 +13,14 @@ import {
 } from './campaignAttribution';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('./trackingV2', async () => {
+  const actual = await vi.importActual<typeof import('./trackingV2')>('./trackingV2');
+  return {
+    ...actual,
+    trackV2ElementClicked: vi.fn(() => 'queued'),
+    trackV2ElementViewed: vi.fn(() => 'queued'),
+  };
+});
 vi.mock('./useMediaCatalog', () => ({
   useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [] } }, failed: false, retry: () => {} }),
 }));
@@ -25,6 +33,8 @@ vi.mock('./ExploreTemplates', () => ({
 }));
 vi.mock('../design/scenes/ExploreDesignSection', () => ({ ExploreDesignSection: () => null }));
 
+import { trackMotion } from './tracking';
+import { trackV2ElementClicked } from './trackingV2';
 import { ExploreBlackFridaySpotlight } from './ExploreBlackFridaySpotlight';
 import { ExploreSeedanceBanner } from './ExploreStories';
 import { ExploreStudios } from './ExploreStudios';
@@ -48,6 +58,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
   window.history.replaceState(null, '', '/explore');
   try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem('opengame.explore.floating-prompt.dismissed'); } catch { /* ignore */ }
+  vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2ElementClicked).mockClear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -58,6 +71,9 @@ afterEach(() => {
   container.remove();
   window.history.replaceState(null, '', '/explore');
   try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem('opengame.explore.floating-prompt.dismissed'); } catch { /* ignore */ }
+  vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2ElementClicked).mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -544,5 +560,116 @@ it('falls back to poster when a same-origin hover-preview iframe loads a non-HTM
     expect(hoverCard.querySelector('iframe.om-editorial-hover-frame')).toBeNull();
   } finally {
     rafSpy.mockRestore();
+  }
+});
+
+it('restores focus to hero prompt when non-input floating dock controls own focus on scroll-back and reports dock dismissal analytics', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
+  const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)',
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+  try {
+  renderExplore();
+  await waitForHome();
+
+  const hero = container.querySelector<HTMLElement>('[data-arcade-hero="yearend-purple"]')!;
+  const heroInput = hero.querySelector<HTMLInputElement>('input[type="text"]')!;
+  const heroPromptWrap = heroInput.closest('form')?.parentElement as HTMLElement;
+  const scrollRoot = hero.closest<HTMLElement>('.om-explore');
+  expect(heroPromptWrap).not.toBeNull();
+  expect(hero.getAttribute('data-ui')).toBe('visible');
+
+  if (scrollRoot) {
+    vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1280,
+      height: 800,
+      right: 1280,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  }
+  const dispatchScroll = () => (scrollRoot ?? window).dispatchEvent(new Event('scroll'));
+
+  let promptBottom = -40;
+  vi.spyOn(heroPromptWrap, 'getBoundingClientRect').mockImplementation(() => ({
+    left: 0,
+    top: promptBottom - 48,
+    width: 640,
+    height: 48,
+    right: 640,
+    bottom: promptBottom,
+    x: 0,
+    y: promptBottom - 48,
+    toJSON: () => ({}),
+  }));
+
+  // Scroll past hero so the floating prompt dock becomes visible.
+  act(() => {
+    dispatchScroll();
+  });
+  const dock = document.querySelector<HTMLElement>('[data-explore-floating-prompt="true"]')!;
+  expect(dock).not.toBeNull();
+  expect(dock.getAttribute('data-visible')).toBe('true');
+
+  // Focus the non-input dismiss button inside the floating dock, then scroll back to the hero.
+  const dismissBtn = dock.querySelector<HTMLButtonElement>('[data-floating-prompt-dismiss="true"]')!;
+  expect(dismissBtn).not.toBeNull();
+  act(() => {
+    dismissBtn.focus();
+  });
+  expect(document.activeElement).toBe(dismissBtn);
+
+  promptBottom = 160;
+  act(() => {
+    // Simulate inert clearing activeElement before the visibility effect runs.
+    dock.setAttribute('inert', '');
+    dismissBtn.blur();
+    dispatchScroll();
+  });
+  expect(dock.getAttribute('data-visible')).toBe('false');
+  expect(document.activeElement).toBe(heroInput);
+
+  // Scroll back out and dismiss the dock; verify both v2 and campaign ui_click analytics fire.
+  promptBottom = -40;
+  act(() => {
+    dispatchScroll();
+  });
+  expect(dock.getAttribute('data-visible')).toBe('true');
+
+  vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2ElementClicked).mockClear();
+  act(() => {
+    dismissBtn.click();
+  });
+  expect(dock.getAttribute('data-visible')).toBe('false');
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(expect.objectContaining({
+    page: 'explore',
+    area: 'hero',
+    element: 'dismiss',
+    hook_id: 'campaign_cta',
+    entry_id: expect.any(String),
+  }));
+  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({
+    page_name: 'explore',
+    area: 'campaign_banner',
+    element: 'close_banner',
+    hook_id: 'explore_bf_hero',
+    campaign_id: 'year_end_2026',
+    entry_id: expect.any(String),
+  }));
+  } finally {
+    matchMediaSpy.mockRestore();
   }
 });

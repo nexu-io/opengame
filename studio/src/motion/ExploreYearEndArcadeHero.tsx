@@ -487,7 +487,7 @@ export function ExploreYearEndArcadeHero({
   const dockScrimRef = useRef<HTMLDivElement>(null);
   const dockWrapRef = useRef<HTMLDivElement>(null);
   const dockInputRef = useRef<HTMLInputElement>(null);
-  const dockInputFocusedRef = useRef(false);
+  const dockFocusedRef = useRef(false);
   const dockProgressRef = useRef(0);
   const dockTargetRef = useRef(0);
   const dockAnimRafRef = useRef(0);
@@ -1474,17 +1474,32 @@ export function ExploreYearEndArcadeHero({
   };
 
   const handleDismissFloatingDock = useCallback(() => {
-    dockInputFocusedRef.current = false;
+    dockFocusedRef.current = false;
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && dockRef.current?.contains(activeEl)) {
       activeEl.blur();
     }
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'hero',
+      element: 'dismiss',
+      hook_id: 'campaign_cta',
+      entry_id: entryId,
+    });
+    void trackMotion('ui_click', {
+      page_name: 'explore',
+      area: 'campaign_banner',
+      element: 'close_banner',
+      hook_id: 'explore_bf_hero',
+      campaign_id: YEAR_END_CAMPAIGN,
+      entry_id: entryId,
+    });
     setDockIdeasOpen(false);
     setDockEmptyNudge(false);
     setDockDismissed(true);
     animateDockToTarget(0);
     writeFloatingPromptDismissed();
-  }, [animateDockToTarget]);
+  }, [animateDockToTarget, entryId]);
 
   const copy = resolveYearEndArcadeHeroCopy(t);
   const activeChannel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
@@ -1496,12 +1511,12 @@ export function ExploreYearEndArcadeHero({
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     const dockContainsActive = activeEl instanceof HTMLElement && Boolean(dockRef.current?.contains(activeEl));
     const restoreToHero =
-      (dockInputFocusedRef.current || activeEl === dockInputRef.current) &&
+      (dockFocusedRef.current || dockContainsActive) &&
       active &&
       !dockDismissed &&
       uiVisible &&
       !magi2ModalOpen;
-    dockInputFocusedRef.current = false;
+    dockFocusedRef.current = false;
     if (restoreToHero) {
       promptInputRef.current?.focus({ preventScroll: true });
     } else if (dockContainsActive && activeEl instanceof HTMLElement) {
@@ -1527,6 +1542,13 @@ export function ExploreYearEndArcadeHero({
         aria-label={t('Floating game prompt')}
         aria-hidden={!floatingDockVisible}
         inert={!floatingDockVisible}
+        onFocusCapture={() => { dockFocusedRef.current = true; }}
+        onBlurCapture={event => {
+          const next = event.relatedTarget;
+          if (!dockRef.current?.hasAttribute('inert') && !(next instanceof Node && dockRef.current?.contains(next))) {
+            dockFocusedRef.current = false;
+          }
+        }}
       >
         <div className={styles.floatingPromptRow}>
           <div className={styles.floatingPromptWrap} ref={dockWrapRef}>
@@ -1588,12 +1610,6 @@ export function ExploreYearEndArcadeHero({
                 type="text"
                 tabIndex={floatingDockVisible ? 0 : -1}
                 value={promptValue}
-                onFocus={() => { dockInputFocusedRef.current = true; }}
-                onBlur={() => {
-                  if (!dockRef.current?.hasAttribute('inert')) {
-                    dockInputFocusedRef.current = false;
-                  }
-                }}
                 onChange={handlePromptEdit}
                 placeholder={copy.promptPlaceholder}
                 aria-label={copy.promptPlaceholder}
