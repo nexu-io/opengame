@@ -524,7 +524,11 @@ export async function publicProviderFetch(
   maxBytes = MAX_MEDIA_BYTES,
   onResponseHeaders?: (status: number) => void,
 ): Promise<Response> {
-  const url = new URL(String(raw)); providerOrigin(url.origin);
+  const url = new URL(String(raw));
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
+    throw new Error('Use the public HTTPS gateway origin from the API key page');
+  }
+  providerOrigin(url.origin);
   const lookupSignal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   const addresses = await resolvePublicAddresses(url.hostname.replace(/^\[|\]$/g, ''), lookupSignal, 'Provider points to a non-public address');
   return new Promise<Response>((resolve, reject) => {
@@ -573,7 +577,11 @@ export async function streamMedia(
     requestGet?: typeof https.get;
   } = {},
 ): Promise<Response> {
-  const url = new URL(raw); providerOrigin(url.origin);
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
+    throw new Error('Generated media must use public HTTPS');
+  }
+  providerOrigin(url.origin);
   const lookupSignal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   const resolveAddresses = dependencies.resolveAddresses ?? resolvePublicAddresses;
   const requestGet = dependencies.requestGet ?? https.get;

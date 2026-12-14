@@ -4,11 +4,11 @@ import dns from 'node:dns/promises';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { publicProviderFetch } from '../gateway/network.ts';
+import { publicProviderFetch, streamMedia } from '../gateway/network.ts';
 import { transcribeAudio } from '../gateway/transcription-provider.ts';
 
 test('ASR accepts a silent 65-second response through the DNS-pinned transport without retries', async t => {
@@ -70,4 +70,30 @@ test('ASR accepts a silent 65-second response through the DNS-pinned transport w
   addresses[0].address = '127.0.0.1';
   await assert.rejects(publicProviderFetch('https://api.example.com/v1/models'), /non-public address/);
   assert.equal(calls, 4);
+});
+
+test('publicProviderFetch and streamMedia reject URLs carrying credentials, non-443 ports, or non-https schemes', async () => {
+  const resolveAddresses = async () => [{ address: '93.184.216.34', family: 4 }];
+  let streamRequests = 0;
+  const requestGet = ((_url: URL, _opts: unknown, cb: (res: unknown) => void) => {
+    streamRequests += 1;
+    const req = Object.assign(new EventEmitter(), { setTimeout() { return req; }, destroy() { return req; } });
+    const body = Object.assign(Readable.from([Buffer.from('ok')]), { statusCode: 200, headers: {} });
+    queueMicrotask(() => cb(body));
+    return req;
+  }) as unknown as typeof https.get;
+
+  for (const bad of [
+    'https://user:secret@cdn.example.com/asset.png',
+    'https://user@cdn.example.com/asset.png',
+    'https://cdn.example.com:8443/asset.png',
+    'blob:https://cdn.example.com/11111111-1111-1111-1111-111111111111',
+  ]) {
+    await assert.rejects(publicProviderFetch(bad), /public HTTPS/i);
+    await assert.rejects(
+      streamMedia(bad, { signal: new AbortController().signal }, 0, { resolveAddresses, requestGet }),
+      /public HTTPS/i,
+    );
+  }
+  assert.equal(streamRequests, 0);
 });
