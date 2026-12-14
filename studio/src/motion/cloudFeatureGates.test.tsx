@@ -174,7 +174,9 @@ describe('Cloud Phase 1 feature gates', () => {
     try {
       await mountApp('/explore');
       await act(() => vi.dynamicImportSettled());
-      expect([...container.querySelectorAll<HTMLElement>('.om-home-model-tile')].map(tile => tile.dataset.model)).toEqual([available.modelId]);
+      expect([...container.querySelectorAll<HTMLElement>('.om-home-model-tile')].map(tile => tile.dataset.model)).toEqual([
+        'magi-2', 'doubao-seedance-2-5-260628', 'gpt-image-2.6-sunburst', 'doubao-seedance-2-5-flash-261115', available.modelId, preview.modelId,
+      ]);
       const claim = container.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta')!;
       const url = new URL(claim.href);
       expect(url.origin + url.pathname).toBe('https://open-design.ai/pricing/');
