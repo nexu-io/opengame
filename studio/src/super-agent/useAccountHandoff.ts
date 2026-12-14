@@ -11,7 +11,8 @@ import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { accountHandoffReducer, planMediaEntitlement, type AccountHandoffState } from './accountHandoff';
 
 export type AccountHandoffResume = (card: SuperAgentActionCard, account: { plan?: string; key: string }) => void | Promise<unknown>;
-const LOGIN_TIMEOUT = 5 * 60_000;
+// Allow the full 15-minute device authorization window, matching the gateway's backstop.
+const LOGIN_TIMEOUT = 16 * 60_000;
 const UPGRADE_TIMEOUT = 20 * 60_000;
 
 // The conversation stream unmounts while the preview is expanded. In-flight handoffs live here, keyed by
@@ -221,11 +222,11 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       if (login ? status !== 'starting' && status !== 'authorizing' : status !== 'awaiting_upgrade') return;
       generation.current++;
       polling.current = null;
+      // The gateway owns connector expiry and cleanup. Only an explicit Cancel action reports an app cancellation.
       transition({ status: 'failed', reason: 'timeout', phase: upgrade ? 'upgrade' : 'sign_in' });
-      if (login && !cloud) cancellation.current = gatewayRequest('settings/account/cancel', 'POST').catch(() => {});
     }, Math.max(0, deadline.current - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [cloud, state.status, isCurrent, transition]);
+  }, [state.status, isCurrent, transition]);
 
   useEffect(() => {
     if (state.status !== 'authorizing' && state.status !== 'awaiting_upgrade') return;
