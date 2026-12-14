@@ -5562,7 +5562,8 @@ export class SuperAgentConversations {
       for (let attempt = 0; ; attempt += 1) {
         if (active.stopped) return null;
         try {
-          return await rpc.request('thread/resume', { ...options, threadId });
+          // The full turn history can exceed the RPC receive limit when reopening a long chat.
+          return await rpc.request('thread/resume', { ...options, threadId, excludeTurns: true });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (active.stopped) return null;
