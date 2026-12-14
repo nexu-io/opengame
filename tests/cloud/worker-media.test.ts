@@ -11,6 +11,7 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
+import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
 import { computeProjectRevision } from '../../shared/project-validation.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
@@ -72,12 +73,14 @@ import {
   sweepUnreferencedBlobs,
 } from '../../src/workers/blob-gc.ts';
 import {
+  GATEWAY_ERROR_MESSAGES,
   GatewayError,
 } from '../../src/services/model-gateway.ts';
 import {
   OpenDesignModelGateway,
   type ModelCatalogCache,
 } from '../../src/services/opendesign-adapter.ts';
+import { buildMediaWorkerFailureLogFields } from '../../src/workers/worker.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   processMediaGenerateJob,
@@ -1312,27 +1315,33 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         },
       };
 
-      await assert.rejects(() =>
-        processMediaGenerateJob(
-          {
-            db: failDb,
-            storage,
-            eventBus: {
-              publish: async (_ch, payload) => {
-                failEvents.push(payload as Record<string, unknown>);
-                return 1;
+      await assert.rejects(
+        () =>
+          processMediaGenerateJob(
+            {
+              db: failDb,
+              storage,
+              eventBus: {
+                publish: async (_ch, payload) => {
+                  failEvents.push(payload as Record<string, unknown>);
+                  return 1;
+                },
+                subscribe: async () => async () => {},
               },
-              subscribe: async () => async () => {},
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-2',
+              gateway: failGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
             },
-            logger: SILENT_LOGGER,
-            workerId: 'media-gen-2',
-            gateway: failGateway,
-            pollIntervalMs: 1,
-            tmpBaseDir: tmpRoot,
-          },
-          'resume_generation',
-          { jobId: JID_B, workspaceId: WID_A, remoteId: 'remote_fail_1' },
-        ),
+            'resume_generation',
+            { jobId: JID_B, workspaceId: WID_A, remoteId: 'remote_fail_1' },
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof GatewayError, 'upstream poll failure must throw GatewayError, not CloudError(STORAGE_ERROR)');
+          assert.equal(err.code, 'insufficient_balance');
+          return true;
+        },
       );
       const failedPublished = failEvents.filter((e) => e.state === 'failed');
       assert.equal(failedPublished.length, 1, 'Must emit exactly one failed event (no duplicate catch event)');
@@ -1769,6 +1778,347 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedPgCancelling[0]?.failure_stage, undefined);
       assert.equal(trackedPgCancelling[0]?.failure_code, undefined);
       assert.equal(trackedPgCancelling[0]?.failure_category, undefined);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('distinguishes provider failure, rate/concurrency limit, balance exhaustion, and real storage errors across worker logs, jobs, UI gates, and Tracking v2 without leaking user content (OPEND-6961)', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-opend-6961-'));
+    const CANARY_PROMPT = 'TOP_SECRET_USER_PROMPT_DO_NOT_LOG_6961';
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const captureWorkerLog = (jobId: string, err: unknown): { raw: string; parsed: Record<string, unknown> } => {
+        const lines: string[] = [];
+        const logger = createLogger({
+          level: 'error',
+          sink: (_level, line) => {
+            lines.push(line);
+          },
+        });
+        logger.error(
+          'Media worker job failed',
+          buildMediaWorkerFailureLogFields('media-generate', { id: jobId, name: 'generate_media' }, err),
+        );
+        assert.equal(lines.length, 1);
+        const raw = lines[0]!;
+        assert.equal(raw.includes(CANARY_PROMPT), false, 'worker failure log must never leak user prompt');
+        return { raw, parsed: JSON.parse(raw) as Record<string, unknown> };
+      };
+
+      const runCase = async (options: {
+        remoteId: string;
+        pollResult: Awaited<ReturnType<PlatformModelGateway['pollTask']>>;
+        library?: FakeLibraryFileStore;
+        storage?: StoragePort;
+        generateThumbnailBuffer?: () => Promise<Buffer | null>;
+      }) => {
+        const jobId = randomUUID();
+        const dbUpdates: Array<Record<string, unknown>> = [];
+        const sseEvents: Array<Record<string, unknown>> = [];
+        const tracked: Array<Record<string, unknown>> = [];
+        const db = createFakeDb({
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              return [
+                {
+                  id: jobId,
+                  workspaceId: WID_A,
+                  projectId: null,
+                  state: 'running',
+                  claimToken: v.claimToken,
+                  remoteId: options.remoteId,
+                  inputPayload: {
+                    modality: 'image',
+                    mode: 'text-to-image',
+                    modelId: 'nano-banana-3-lite',
+                    prompt: CANARY_PROMPT,
+                    parameters: {},
+                    assetName: 'OPEND-6961 Test',
+                  },
+                },
+              ];
+            }
+            if (table === jobs) {
+              dbUpdates.push(v);
+            }
+            return [{ id: jobId }];
+          },
+        });
+
+        let thrown: unknown;
+        try {
+          await processMediaGenerateJob(
+            {
+              db,
+              storage: options.storage ?? new InMemoryStorage(),
+              library: options.library ?? new FakeLibraryFileStore(),
+              eventBus: {
+                publish: async (_ch, payload) => {
+                  sseEvents.push(payload as Record<string, unknown>);
+                  return 1;
+                },
+                subscribe: async () => async () => {},
+              },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-6961',
+              gateway: {
+                providerId: 'opendesign',
+                async listMediaModels() { return []; },
+                async uploadReference() { return { remoteAssetId: 'ref_1' }; },
+                async submitTask() { throw new Error('unused'); },
+                async pollTask() { return options.pollResult; },
+                async downloadOutput(_ctx, output) {
+                  return new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(new Uint8Array(output.inlineBytes!));
+                      controller.close();
+                    },
+                  });
+                },
+              },
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              generateThumbnailBuffer: options.generateThumbnailBuffer ?? (async () => null),
+              cloudTracking: {
+                isEnabled: () => true,
+                trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                  tracked.push(props);
+                  return true;
+                },
+              } as never,
+            },
+            'generate_media',
+            { jobId, workspaceId: WID_A },
+          );
+        } catch (error) {
+          thrown = error;
+        }
+        assert.ok(thrown, 'expected processMediaGenerateJob to reject');
+        assert.equal(tracked.length, 1, 'expected exactly one generation_finished event');
+        assert.equal(JSON.stringify(tracked[0]).includes(CANARY_PROMPT), false, 'tracking event must never contain user prompt');
+        const terminalDb = dbUpdates.find((u) => u.state === 'failed');
+        assert.ok(terminalDb, 'expected terminal failed jobs update');
+        assert.equal(JSON.stringify(terminalDb).includes(CANARY_PROMPT), false, 'jobs failure update must never contain user prompt');
+        const failedSse = sseEvents.filter((e) => e.state === 'failed');
+        assert.equal(failedSse.length, 1, 'expected exactly one failed SSE event');
+        const workerLog = captureWorkerLog(jobId, thrown);
+        return { thrown, terminalDb, failedSse: failedSse[0]!, tracked: tracked[0]!, workerLog };
+      };
+
+      // 1a. Provider failure (poll terminal failure) -> GatewayError('provider_error'), never STORAGE_ERROR
+      const providerFail = await runCase({
+        remoteId: 'mit_provider_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_provider_fail_1',
+          status: 'failed',
+          error: {
+            code: 'provider_error',
+            message: GATEWAY_ERROR_MESSAGES.provider_error,
+            retryable: false,
+            outcomeUnknown: false,
+            upstreamCode: 'http_502',
+          },
+        },
+      });
+      assert.ok(providerFail.thrown instanceof GatewayError);
+      assert.equal(providerFail.thrown.code, 'provider_error');
+      assert.equal(providerFail.thrown.upstreamCode, 'http_502');
+      assert.equal((providerFail.workerLog.parsed.error as Record<string, unknown>).code, 'provider_error');
+      assert.equal(providerFail.workerLog.parsed.upstreamErrorCode, 'http_502');
+      assert.equal(providerFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(providerFail.terminalDb.errorCode, 'provider_error');
+      assert.equal(providerFail.terminalDb.remoteTerminal, true);
+      assert.equal(providerFail.failedSse.errorCode, 'provider_error');
+      assert.equal(providerFail.tracked.failure_stage, 'upstream');
+      assert.equal(providerFail.tracked.failure_code, 'upstream_error');
+      assert.equal(providerFail.tracked.failure_category, 'upstream');
+      assert.equal(providerFail.tracked.upstream_error_code, 'http_502');
+      assert.equal(
+        classifyMonetizationGateError(
+          { code: String(providerFail.terminalDb.errorCode), message: String(providerFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        null,
+      );
+
+      // 1b. Upstream succeeded with empty outputs -> GatewayError('provider_error'), never STORAGE_ERROR / storage_failed
+      const emptyOutputsFail = await runCase({
+        remoteId: 'mit_empty_outputs_1',
+        pollResult: {
+          remoteTaskId: 'mit_empty_outputs_1',
+          status: 'succeeded',
+          outputs: [],
+        },
+      });
+      assert.ok(emptyOutputsFail.thrown instanceof GatewayError);
+      assert.equal(emptyOutputsFail.thrown.code, 'provider_error');
+      assert.equal(emptyOutputsFail.thrown.status, 502);
+      assert.equal((emptyOutputsFail.workerLog.parsed.error as Record<string, unknown>).code, 'provider_error');
+      assert.equal(emptyOutputsFail.workerLog.parsed.upstreamErrorCode, undefined);
+      assert.equal(emptyOutputsFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(emptyOutputsFail.terminalDb.errorCode, 'provider_error');
+      assert.equal(emptyOutputsFail.failedSse.errorCode, 'provider_error');
+      assert.equal(emptyOutputsFail.tracked.failure_stage, 'upstream');
+      assert.equal(emptyOutputsFail.tracked.failure_code, 'upstream_error');
+      assert.equal(emptyOutputsFail.tracked.failure_category, 'upstream');
+      assert.equal(emptyOutputsFail.tracked.upstream_error_code, undefined);
+
+      // 2a. Media concurrency / tier rate limit -> GatewayError('tier_limit_exceeded'), concurrency gate, user rate_limited
+      const tierLimitFail = await runCase({
+        remoteId: 'mit_tier_limit_1',
+        pollResult: {
+          remoteTaskId: 'mit_tier_limit_1',
+          status: 'failed',
+          error: {
+            code: 'tier_limit_exceeded',
+            message: GATEWAY_ERROR_MESSAGES.tier_limit_exceeded,
+            retryable: true,
+            upstreamCode: 'tier_limit_exceeded',
+          },
+        },
+      });
+      assert.ok(tierLimitFail.thrown instanceof GatewayError);
+      assert.equal(tierLimitFail.thrown.code, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.thrown.retryable, true);
+      assert.equal((tierLimitFail.workerLog.parsed.error as Record<string, unknown>).code, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.workerLog.parsed.upstreamErrorCode, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(tierLimitFail.terminalDb.errorCode, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.tracked.failure_stage, 'upstream');
+      assert.equal(tierLimitFail.tracked.failure_code, 'rate_limited');
+      assert.equal(tierLimitFail.tracked.failure_category, 'user');
+      assert.equal(tierLimitFail.tracked.upstream_error_code, 'tier_limit_exceeded');
+      assert.deepEqual(
+        classifyMonetizationGateError(
+          { code: String(tierLimitFail.terminalDb.errorCode), message: String(tierLimitFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        { kind: 'concurrency', reason: 'concurrency_limit' },
+      );
+
+      // 2b. Upstream 429 rate limit -> GatewayError('rate_limited'), upstream rate_limited, no user paywall
+      const upstreamRateFail = await runCase({
+        remoteId: 'mit_rate_429_1',
+        pollResult: {
+          remoteTaskId: 'mit_rate_429_1',
+          status: 'failed',
+          error: {
+            code: 'rate_limited',
+            message: GATEWAY_ERROR_MESSAGES.rate_limited,
+            retryable: true,
+            upstreamCode: 'http_429',
+          },
+        },
+      });
+      assert.ok(upstreamRateFail.thrown instanceof GatewayError);
+      assert.equal(upstreamRateFail.thrown.code, 'rate_limited');
+      assert.equal((upstreamRateFail.workerLog.parsed.error as Record<string, unknown>).code, 'rate_limited');
+      assert.equal(upstreamRateFail.workerLog.parsed.upstreamErrorCode, 'http_429');
+      assert.equal(upstreamRateFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(upstreamRateFail.tracked.failure_stage, 'upstream');
+      assert.equal(upstreamRateFail.tracked.failure_code, 'rate_limited');
+      assert.equal(upstreamRateFail.tracked.failure_category, 'upstream');
+      assert.equal(upstreamRateFail.tracked.upstream_error_code, 'http_429');
+
+      // 3. Balance / quota exhaustion -> GatewayError('insufficient_balance'), balance gate, user insufficient_balance
+      const balanceFail = await runCase({
+        remoteId: 'mit_balance_1',
+        pollResult: {
+          remoteTaskId: 'mit_balance_1',
+          status: 'failed',
+          error: {
+            code: 'insufficient_balance',
+            message: GATEWAY_ERROR_MESSAGES.insufficient_balance,
+            retryable: false,
+            upstreamCode: 'insufficient_credits',
+          },
+        },
+      });
+      assert.ok(balanceFail.thrown instanceof GatewayError);
+      assert.equal(balanceFail.thrown.code, 'insufficient_balance');
+      assert.equal((balanceFail.workerLog.parsed.error as Record<string, unknown>).code, 'insufficient_balance');
+      assert.equal(balanceFail.workerLog.parsed.upstreamErrorCode, 'insufficient_credits');
+      assert.equal(balanceFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(balanceFail.terminalDb.errorCode, 'insufficient_balance');
+      assert.equal(balanceFail.tracked.failure_stage, 'upstream');
+      assert.equal(balanceFail.tracked.failure_code, 'insufficient_balance');
+      assert.equal(balanceFail.tracked.failure_category, 'user');
+      assert.equal(balanceFail.tracked.upstream_error_code, 'insufficient_credits');
+      assert.deepEqual(
+        classifyMonetizationGateError(
+          { code: String(balanceFail.terminalDb.errorCode), message: String(balanceFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        { kind: 'balance', reason: 'insufficient_balance' },
+      );
+
+      // 4a. Real Shelf storage failure -> preserves CloudError('STORAGE_ERROR') for alerting + savePending retry UX
+      const failingLibrary = new FakeLibraryFileStore();
+      failingLibrary.failNextPut = new CloudError('STORAGE_ERROR', 'Library files are temporarily unavailable', {
+        status: 503,
+      });
+      const storageSaveFail = await runCase({
+        remoteId: 'mit_shelf_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_shelf_fail_1',
+          status: 'succeeded',
+          outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+        },
+        library: failingLibrary,
+      });
+      assert.ok(storageSaveFail.thrown instanceof CloudError);
+      assert.equal(storageSaveFail.thrown.code, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.thrown.status, 503);
+      assert.equal((storageSaveFail.workerLog.parsed.error as Record<string, unknown>).name, 'CloudError');
+      assert.equal((storageSaveFail.workerLog.parsed.error as Record<string, unknown>).code, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.workerLog.parsed.upstreamErrorCode, undefined);
+      assert.equal(storageSaveFail.terminalDb.errorCode, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.terminalDb.savePending, true);
+      assert.equal(storageSaveFail.terminalDb.failureStage, 'saving');
+      assert.equal(storageSaveFail.failedSse.errorCode, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.failedSse.remoteTerminal, false);
+      assert.equal(storageSaveFail.tracked.failure_stage, 'save');
+      assert.equal(storageSaveFail.tracked.failure_code, 'storage_failed');
+      assert.equal(storageSaveFail.tracked.failure_category, 'infra');
+      assert.equal(storageSaveFail.tracked.upstream_error_code, undefined);
+      assert.equal(
+        classifyMonetizationGateError(
+          { code: String(storageSaveFail.terminalDb.errorCode), message: String(storageSaveFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        null,
+      );
+
+      // 4b. Real S3 thumbnail storage failure during download stage -> preserves CloudError('STORAGE_ERROR') + storage_failed/infra
+      const failingThumbStorage = new InMemoryStorage();
+      failingThumbStorage.putObject = async () => {
+        throw new CloudError('STORAGE_ERROR', 'S3 thumbnail write failed', { status: 503 });
+      };
+      const thumbStorageFail = await runCase({
+        remoteId: 'mit_s3_thumb_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_s3_thumb_fail_1',
+          status: 'succeeded',
+          outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+        },
+        storage: failingThumbStorage,
+        generateThumbnailBuffer: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      });
+      assert.ok(thumbStorageFail.thrown instanceof CloudError);
+      assert.equal(thumbStorageFail.thrown.code, 'STORAGE_ERROR');
+      assert.equal((thumbStorageFail.workerLog.parsed.error as Record<string, unknown>).code, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.terminalDb.errorCode, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.tracked.failure_stage, 'download');
+      assert.equal(thumbStorageFail.tracked.failure_code, 'storage_failed');
+      assert.equal(thumbStorageFail.tracked.failure_category, 'infra');
+      assert.equal(thumbStorageFail.tracked.upstream_error_code, undefined);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

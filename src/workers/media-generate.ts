@@ -478,14 +478,14 @@ export function classifyMediaGenerationFailure(
       failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
     };
   }
+  if (code.includes('STORAGE')) {
+    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
   if (mappedStage === 'download') {
     return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
   }
   if (mappedStage === 'save') {
     return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-  }
-  if (code.includes('STORAGE')) {
-    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
   }
   if (code.includes('INVALID') || code === 'UNSUPPORTED_MEDIA_TYPE' || code === 'ASSET_TOO_LARGE') {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
@@ -934,7 +934,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           });
         }
         terminalHandled = true;
-        throw new CloudError('STORAGE_ERROR', errorMessage, { status: 502 });
+        throw new GatewayError(errorCode, errorMessage, {
+          retryable: pollResult.error?.retryable,
+          outcomeUnknown,
+          upstreamCode: pollResult.error?.upstreamCode,
+        });
       }
 
       const estimatedProgress = Math.min(80, 30 + pollAttempts * 5);
@@ -956,7 +960,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
     const outputs = pollResult.outputs ?? [];
     if (outputs.length === 0) {
-      throw new CloudError('STORAGE_ERROR', 'Upstream generation completed without media outputs', { status: 502 });
+      throw new GatewayError('provider_error', 'Upstream generation completed without media outputs', {
+        status: 502,
+      });
     }
     // 4. Download outputs into ephemeral /tmp, probe, normalize SDR PNG, generate thumbnails, upload to CAS BEFORE PG tx.
     currentStage = 'download';
