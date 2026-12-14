@@ -430,7 +430,7 @@ export function MonetizationGateModal() {
       ? buildCloudSubscriptionUrl(
           { hookId, entryId: resolvedEntryId, studioId: gate.studioId, modality: gate.modality },
           hostedAccount,
-          { requireAuth: true, billing: 'recharge' },
+          { requireAuth: true, billing: 'recharge', persistAuthContext: false },
         )
       : directAttributedBillingUrl({
           target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
