@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES, RULES, cellId, coords } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer, hitCell } from './renderer.js';
@@ -33,7 +34,7 @@ let resultDelay = 0;
 let last = null;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) ?? 'null');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) ?? 'null');
   if (Array.isArray(saved)) records.forEach((_, i) => {
     if (Number.isInteger(saved[i]) && saved[i] >= 1 && saved[i] <= 3) records[i] = saved[i];
   });
@@ -130,7 +131,7 @@ function readEvents() {
       if (event.type === 'win' && game.stars > records[game.index]) {
         records[game.index] = game.stars;
         labelStages();
-        try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); }
+        try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); }
         catch {
           // The stage selector still shows the current session's progress.
         }
@@ -288,3 +289,4 @@ labelStages();
 updateLayout();
 renderer.draw(0, game, -1);
 requestAnimationFrame(frame);
+bootstrapGameSdk('water-pipe-bath');

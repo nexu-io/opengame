@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
 // The app (Codex, Claude, DeepSeek, ...) whose MCP call opened this Studio page. The gateway keeps
 // the mapping from the page's `tracking_context` token to a closed host bucket in memory; the
@@ -22,6 +23,7 @@ function writeCached(value: string | null) {
 
 /** Resolves the launching host bucket once per tab; null when unknown. Never throws. */
 export function loadLaunchHostAgent(): Promise<string | null> {
+  if (getCachedCloudDisklessMode()) return Promise.resolve(null);
   if (pending) return pending;
   const token = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('tracking_context');
   const cached = readCached();

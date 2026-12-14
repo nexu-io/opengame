@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, TRAY_SIZE, FACES } from './config.js';
 import { createGame, isAvailable, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -199,3 +200,4 @@ try {
   console.error(error);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mahjong-meld-pop');

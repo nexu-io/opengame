@@ -2,6 +2,7 @@ import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { Check } from "../../icons/RemixIcons";
 import {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -51,6 +52,12 @@ interface SlotsContextValue {
 }
 
 const SlotsContext = createContext<SlotsContextValue | null>(null);
+const DockPanelVisibilityContext = createContext<boolean>(true);
+
+/** True while the enclosing `Dock.Panel` is the active visible tab and its zone is not collapsed. */
+export function useDockPanelVisible(): boolean {
+  return useContext(DockPanelVisibilityContext);
+}
 
 function useSlots(): SlotsContextValue {
   const value = useContext(SlotsContext);
@@ -377,16 +384,35 @@ function Root({
 function Panel({ id, title, children }: { id: PanelId; title?: string; children: ReactNode }) {
   const { t } = useI18n();
   const element = useSlots().slots[id];
-  const visible = useDockLayoutStore((state) => state.visiblePanels.has(id));
+  const definition: PanelDefinition = PANEL_DEFINITIONS[id];
+  const visible = useDockLayoutStore((state) =>
+    state.visiblePanels.has(id) && !(state.collapsedZones?.includes(definition.zone) ?? false),
+  );
   const controller = useDockLayoutStore((state) => state.controller);
   const open = useDockLayoutStore((state) => state.openPanels.has(id));
   const label = title ?? t(PANEL_DEFINITIONS[id].title);
   useEffect(() => {
     if (open) controller?.setTitle(id, label);
   }, [controller, id, label, open]);
-  const definition: PanelDefinition = PANEL_DEFINITIONS[id];
-  const shown = visible || definition.keepMounted;
-  return element && shown ? createPortal(children, element) : null;
+  // Panels with `keepMounted: "after-first-show"` stay unmounted while collapsed or
+  // never visited, then remain alive after first open so tab switches and re-expands
+  // preserve DOM/scroll state while `useDockPanelVisible()` hibernates background work.
+  const [visitedSlot, setVisitedSlot] = useState<HTMLElement | null>(null);
+  const retained = definition.keepMounted === "after-first-show";
+  const firstShow = visible && controller !== null;
+  useEffect(() => {
+    if (retained && firstShow && element) setVisitedSlot(element);
+  }, [element, firstShow, retained]);
+  const shown = retained ? firstShow || visitedSlot === element : visible || definition.keepMounted;
+  if (!element || !shown) return null;
+  return createPortal(
+    <DockPanelVisibilityContext.Provider value={visible}>
+      <Suspense fallback={<div role="status" className="p-2 text-panel-text-3">{t("Loading…")}</div>}>
+        {children}
+      </Suspense>
+    </DockPanelVisibilityContext.Provider>,
+    element,
+  );
 }
 
 function WindowMenu() {

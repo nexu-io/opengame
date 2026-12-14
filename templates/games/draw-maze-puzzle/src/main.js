@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { COLORS, LEVELS, RULES } from './config.js';
 import { Maze, runSelfTests, traceCells } from './game.js';
 import { Renderer } from './renderer.js';
@@ -15,7 +16,7 @@ const audioButtons = [get('#title-sound'), get('#play-sound')];
 
 function loadPreferences() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
   } catch {
     return {};
   }
@@ -44,7 +45,7 @@ let dotPattern = '';
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
   } catch {
     // The current session still works when storage is unavailable.
   }
@@ -402,3 +403,4 @@ document.addEventListener('visibilitychange', () => {
 updateSound();
 title();
 requestAnimationFrame(frame);
+bootstrapGameSdk('draw-maze-puzzle');

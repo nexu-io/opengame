@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { OrbitalAudio } from './audio.js';
 import { STAGES, STORAGE_SLOT, SYMBOLS, VIEW } from './config.js';
 import { Duel, runSelfTests } from './game.js';
@@ -21,7 +22,7 @@ let returnFocus;
 let previousFrame;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '[]');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '[]');
   if (Array.isArray(saved)) {
     saved.filter(level => Number.isInteger(level) && STAGES[level]).forEach(level => progression.add(level));
   }
@@ -224,7 +225,7 @@ function consumeEvents() {
     if (event.type === 'victory' || event.type === 'gameover') modalDelay = .62;
     if (event.type === 'victory') {
       progression.add(duel.level);
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify([...progression])); } catch {
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify([...progression])); } catch {
         // Keep progress in memory when storage is unavailable.
       }
     }
@@ -282,3 +283,4 @@ document.addEventListener('visibilitychange', () => {
 new ResizeObserver(() => renderer.resize()).observe(ui.stage);
 syncPanel();
 requestAnimationFrame(frame);
+bootstrapGameSdk('star-match-rivals-sg');

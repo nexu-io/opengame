@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HAND, LEVELS, TABLE } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer, cellAt } from './renderer.js';
@@ -277,3 +278,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-cards-vintage');

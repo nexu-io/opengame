@@ -138,7 +138,7 @@ it('reports a started extraction and an official import by catalogue id', () => 
 
 const { McpConnectionPage } = await import('./McpConnectionPage');
 const mcpInfo = { name: 'OpenMotion', version: '1.2.3', previewUrl: 'http://127.0.0.1:4567', dataDirectory: '/PRIVATE_DATA_DIR', templateSource: 'repository',
-  transport: { type: 'stdio', command: 'node', args: ['/PRIVATE_DATA_DIR/mcp.ts'], cwd: '/PRIVATE_DATA_DIR', env: { MOTION_DATA_DIR: '/PRIVATE_DATA_DIR' } }, tools: [{ name: 'openmotion_media_use', description: 'Media Use' }] };
+  transport: { type: 'stdio', command: 'node', args: ['/PRIVATE_DATA_DIR/mcp.ts'], cwd: '/PRIVATE_DATA_DIR', env: { APP_DATA_DIR: '/PRIVATE_DATA_DIR' } }, tools: [{ name: 'openmotion_media_use', description: 'Media Use' }] };
 const mcpTemplate = { id: 'fixture-film', title: 'Fixture film', description: 'Editable typography', subtitle: 'Launch', posterUrl: '/poster.png' };
 const roleTab = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(node => node.textContent?.trim().endsWith(name))!;
 
@@ -149,20 +149,23 @@ it('reports the MCP page entry, client and setup choices, and each copy result w
   expect(of('page_view')[0].properties).toMatchObject({ page_name: 'mcp', entry_from: 'home_composer', mcp_client: 'codex', has_project: true, embedded: false });
   await act(async () => roleTab('Claude Code').click());
   expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_client', element: 'client_tab', mcp_client: 'claude' });
-  await act(async () => button('Copy connection instruction').click());
+  await act(async () => button('Copy setup instructions for Claude Code').click());
   expect(of('mcp_copy_result').at(-1)?.properties).toMatchObject({ copy_kind: 'connection_instruction', copy_status: 'clipboard_written', setup_method: 'agent' });
-  await act(async () => roleTab('Manual setup').click());
+  await act(async () => button('Manual setup').click());
   expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_setup', element: 'setup_method', setup_method: 'manual' });
   copy.mockRejectedValueOnce(new Error('denied'));
   await act(async () => button('Copy configuration').click());
   expect(of('mcp_copy_result').at(-1)?.properties).toMatchObject({ copy_kind: 'manual_config', copy_status: 'failed' });
   await act(async () => tracking.reportMcpClick('mcp_templates', 'category_select', { mcp_client: 'claude', option: 'Product launch films' }));
   expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_templates', element: 'category_select', filter_value: 'product-launch-films' });
-  await act(async () => button('Explore templates').click());
+  await act(async () => button('All 30+ templates').click());
   expect(openLibrary).toHaveBeenCalled();
-  expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_start', element: 'open_library' });
-  await act(async () => button('Manage providers').click());
-  expect(openProviders).toHaveBeenCalled();
+  expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_templates', element: 'open_library' });
+  await act(async () => (document.querySelector('#dev-drawer > button') as HTMLButtonElement).click());
+  await act(async () => roleTab('Costs & local permissions').click());
+  const manageProviders = [...document.querySelectorAll<HTMLButtonElement>('#dev-drawer button')].find(item => item.textContent === 'Manage providers')!;
+  await act(async () => manageProviders.click());
+  expect(openProviders).toHaveBeenCalledOnce();
   expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_resources', element: 'manage_providers' });
   expectAdmitted();
   expect(JSON.stringify(sent)).not.toMatch(/PRIVATE_DATA_DIR|mcp\.ts/);
@@ -228,4 +231,38 @@ it('propagates validated entry_from onto settings page views and account clicks 
   expect(of('ui_click')[2].properties.entry_from).toBeUndefined();
   expectAdmitted();
   expect(JSON.stringify(sent)).not.toMatch(/PRIVATE_TEXT/);
+});
+
+it('aligns Skills v2 events to explore/skills and defaults account settings clicks to page=account', async () => {
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config.ts');
+  const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { motionSkills } = await import('./skillCatalog');
+  const v2Events: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+  Object.defineProperty(navigator, 'doNotTrack', { configurable: true, value: '0' });
+  vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof v2Events };
+    if (Array.isArray(body.events)) v2Events.push(...body.events);
+    return Response.json({ ok: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+    posthogEnabled: true, allowlistEnabled: true,
+  }));
+  try {
+    tracking.reportSkillCategory('Explainers', 4);
+    tracking.reportSkillDetailShown(motionSkills[0]!, 'detail-1');
+    tracking.reportSettingsClick('account', 'refresh_billing');
+    tracking.reportSettingsClick('provider_detail', 'refresh_billing');
+    expect(await flushTrackingV2()).toBe('accepted');
+    expect(v2Events.map(event => ({ name: event.event_name, studio: event.studio, work_type: event.work_type, page: event.properties.page, scene: event.properties.scene, area: event.properties.area, element: event.properties.element }))).toEqual([
+      { name: 'element_clicked', studio: 'none', work_type: 'none', page: 'explore', scene: 'skills', area: 'skills_library', element: 'category_select' },
+      { name: 'element_viewed', studio: 'none', work_type: 'none', page: 'explore', scene: 'skills', area: 'template_detail', element: 'detail' },
+      { name: 'element_clicked', studio: 'none', work_type: 'none', page: 'account', scene: undefined, area: 'account', element: 'refresh_billing' },
+      { name: 'element_clicked', studio: 'none', work_type: 'none', page: 'settings', scene: undefined, area: 'provider_detail', element: 'refresh_billing' },
+    ]);
+    expect(v2Events.some(event => event.properties.page === 'library')).toBe(false);
+  } finally {
+    resetTrackingV2ForTests();
+    sessionStorage.clear();
+  }
 });

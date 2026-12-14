@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -233,3 +234,4 @@ setSound();
 displayPhase();
 render.draw(game, 0, 0, false);
 requestAnimationFrame(frame);
+bootstrapGameSdk('crazy-crow-shooter');

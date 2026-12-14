@@ -2,6 +2,7 @@ import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
 import { useMvpEditor } from "./StudioHost";
 import { useI18n } from '../i18n/I18n';
+import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { useEffect, useRef, type ComponentProps } from 'react';
 import { mountConnection } from '../../../web/connect';
 import connectionPage from '../../../web/connect.html?raw';
@@ -18,8 +19,9 @@ type Props = ComponentProps<typeof TemplateLibraryDialog> & { section?: 'setup' 
 /** The original integration page lives inside one modal; Studio stays mounted beneath it. */
 export function ConnectionDialog(props: Props) {
   const mvp = useMvpEditor();
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   if (props.section === 'setup') return props.open ? <AgentConnectionDialog onClose={props.onClose} returnFocus={props.returnFocus} /> : null;
-  return mvp || props.section === 'templates' ? <TemplateLibraryDialog {...props} /> : <LegacyConnectionDialog {...props} />;
+  return mvp || !externalAgentSetup || props.section === 'templates' ? <TemplateLibraryDialog {...props} /> : <LegacyConnectionDialog {...props} />;
 }
 
 function LegacyConnectionDialog(props: Props) {

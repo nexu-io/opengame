@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, STAGES, WEAPONS, UPGRADES, clamp } from './config.js';
 import { LumenGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -19,7 +20,7 @@ let lastTimer = null;
 
 function readProfile() {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    const value = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
     return {
       shards: Number.isFinite(value.shards) ? Math.max(0, Math.floor(value.shards)) : 0,
       best: Number.isFinite(value.best) ? Math.max(0, Math.floor(value.best)) : 0,
@@ -37,7 +38,7 @@ const renderer = new Renderer(canvas);
 
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ shards: game.shards, best: game.best, muted: sound.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ shards: game.shards, best: game.best, muted: sound.muted }));
   } catch {
     // The game also runs inside embeds without storage access.
   }
@@ -343,3 +344,4 @@ syncScreen();
 renderer.resize();
 renderer.draw(game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('lumen-vne');

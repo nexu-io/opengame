@@ -1,3 +1,4 @@
+import { CLOUD_API_PREFIX } from './api-paths.ts';
 import type { LocalAgent } from './local-agents.ts';
 import type {
   SuperAgentArtifact,
@@ -10,10 +11,14 @@ import type {
   SuperAgentUsage,
 } from './super-agent.ts';
 
-export const AGENT_RUNTIMES_API = '/motion-api/agent-runtimes';
+export const AGENT_RUNTIMES_API = `${CLOUD_API_PREFIX}/agent-runtimes`;
 export const AGENT_SERVICE_PROTOCOL = 'openmotion-agent-v1';
 export const BRIDGE_SCRIPT_VERSION = '1.0.0';
 export const LOCAL_DIRECT_RUNTIME_ID = 'local';
+/** The only runtime of the cloud deployment: Pilot, the cloud Agent service (OPEND-5964). */
+export const PILOT_RUNTIME_ID = 'service:pilot';
+/** The single Agent under the Pilot runtime; its models are the cloud models, stored as `<provider>/<id>`. */
+export const PILOT_AGENT_ID = 'pilot';
 export const RUNNABLE_LOCAL_AGENT_IDS = ['codex', 'claude'] as const;
 
 export type DeploymentMode = 'local' | 'cloud' | 'hybrid';
@@ -147,6 +152,8 @@ export type AgentRunEvent =
       output?: unknown;
       summary?: string;
       blockedEscalation?: boolean;
+      /** The tool was denied by a policy, rather than failing during execution. */
+      policyBlocked?: boolean;
       category?: SuperAgentToolCategory;
       title?: string;
       command?: string;

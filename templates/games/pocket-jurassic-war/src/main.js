@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BREEDS, COLORS, RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, paintDino } from './renderer.js';
@@ -188,3 +189,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('pocket-jurassic-war');

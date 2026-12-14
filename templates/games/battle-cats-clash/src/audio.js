@@ -8,12 +8,17 @@ const deploymentNotes = {
 
 export class BattlefieldAudio {
   constructor(muted) {
-    this.muted = muted;
+    this.muted = Boolean(muted);
+    this.hostMuted = false;
     this.lastImpact = -1;
   }
 
+  get effectiveMuted() {
+    return this.muted || this.hostMuted;
+  }
+
   wake() {
-    if (this.muted) return;
+    if (this.effectiveMuted) return;
     if (!this.context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
@@ -25,10 +30,21 @@ export class BattlefieldAudio {
     if (this.context.state === 'suspended') this.context.resume().catch(() => {});
   }
 
+  syncGain() {
+    if (!this.effectiveMuted) this.wake();
+    if (this.context && this.bus) {
+      this.bus.gain.setTargetAtTime(this.effectiveMuted ? 0 : .62, this.context.currentTime, .025);
+    }
+  }
+
   mute(value) {
-    this.muted = value;
-    if (!value) this.wake();
-    if (this.context) this.bus.gain.setTargetAtTime(value ? 0 : .62, this.context.currentTime, .025);
+    this.muted = Boolean(value);
+    this.syncGain();
+  }
+
+  setHostMuted(value) {
+    this.hostMuted = Boolean(value);
+    this.syncGain();
   }
 
   voice(time, from, to, length, volume, wave = 'sine') {
@@ -65,7 +81,7 @@ export class BattlefieldAudio {
   }
 
   play(events) {
-    if (this.muted || this.context?.state !== 'running') return;
+    if (this.effectiveMuted || this.context?.state !== 'running') return;
     const now = this.context.currentTime + .005;
     for (const event of events) {
       if (event.type === 'spawn' && event.side === 0) {

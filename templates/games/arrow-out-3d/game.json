@@ -86,5 +86,20 @@
   "badges": [
     "hot",
     "top-earning"
-  ]
+  ],
+  "ads": {
+    "placements": [
+      {
+        "id": "extra_lives",
+        "kind": "rewarded",
+        "label": "Watch ad for +3 extra lives"
+      },
+      {
+        "id": "stage_clear",
+        "kind": "interstitial",
+        "label": "Interstitial between levels",
+        "minIntervalSec": 90
+      }
+    ]
+  }
 }

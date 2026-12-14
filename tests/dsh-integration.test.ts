@@ -19,19 +19,19 @@ test('template posters resolve against Studio while retaining hosted asset URLs'
 
 test('DSH launch configuration isolates state and quotes machine-specific values', () => {
   const root = path.resolve('checkout with spaces');
-  const config = integrationConfig(root, { OPENMOTION_DSH_HOME: path.resolve('host state'), OPENMOTION_DSH_PORT: '3088', MOTION_DATA_DIR: path.resolve('existing data') });
+  const config = integrationConfig(root, { APP_DSH_HOME: path.resolve('host state'), APP_DSH_PORT: '3088', APP_DATA_DIR: path.resolve('existing data') });
   assert.equal(config.port, 3088);
   assert.equal(config.data, path.resolve('existing data'));
   assert.equal(config.dshHome, path.join(config.home, 'dsh'));
   const executable = '/node path/with "quotes"/node';
-  const patch = integrationPatch(config, executable, { MOTION_TEMPLATE_SOURCE: 'hosted' });
+  const patch = integrationPatch(config, executable, { APP_TEMPLATE_SOURCE: 'hosted' });
   const scalar = (key: string) => JSON.parse(patch.match(new RegExp(`^ +${key}: (.*)$`, 'm'))![1]);
   assert.equal(scalar('root'), root);
   assert.equal(scalar('dataDirectory'), config.data);
   assert.equal(scalar('node'), executable);
   assert.equal(scalar('templateSource'), 'hosted');
   assert.ok(!patch.includes('providers:'));
-  for (const port of ['0', '65536', 'abc', '1.5']) assert.throws(() => integrationConfig(root, { OPENMOTION_DSH_PORT: port }));
+  for (const port of ['0', '65536', 'abc', '1.5']) assert.throws(() => integrationConfig(root, { APP_DSH_PORT: port }));
 });
 
 test('DSH rejects remote, credential-bearing and non-origin Studio addresses', () => {
@@ -112,8 +112,8 @@ test('packaged DSH host shares MCP data and bounds its read-only proxy', async (
       actionCards: { register: (kind: unknown) => { kinds.push(kind); return () => {}; } },
     });
     assert.equal(kinds[0].action, 'openmotion_template_recommendation', 'Services loaded after startup still enable cards');
-    assert.equal(ctx.bridge.env.MOTION_DATA_DIR, data);
-    assert.equal(ctx.bridge.env.MOTION_TEMPLATE_SOURCE, 'hosted');
+    assert.equal(ctx.bridge.env.APP_DATA_DIR, data);
+    assert.equal(ctx.bridge.env.APP_TEMPLATE_SOURCE, 'hosted');
     assert.equal(ctx.bridge.cwd, temporary);
     assert.equal(ctx.bridge.command, process.execPath);
     assert.deepEqual(ctx.bridge.args, ['--experimental-strip-types', path.join(temporary, 'mcp.ts')]);

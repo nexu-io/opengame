@@ -73,6 +73,7 @@ export interface GameTuningDiffEntry {
 }
 
 export interface GameTuningState {
+  shelfRevision?: string;
   gameId: string;
   available: boolean;
   readOnly: boolean;
@@ -93,6 +94,7 @@ export interface GameTuningState {
 }
 
 export interface SuperAgentTuningCard {
+  shelfRevision?: string;
   id: string;
   gameId: string;
   artifactId: string;

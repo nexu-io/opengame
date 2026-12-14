@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES, TEAMS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -299,3 +300,4 @@ function frame(now) {
 }
 update();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ludo-aero-chess');

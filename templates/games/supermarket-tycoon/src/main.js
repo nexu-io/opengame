@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DEPARTMENTS, FLOOR, LEVELS, RULES } from './config.js';
 import { Supermarket, selfTests } from './game.js';
 import { MarketRenderer } from './renderer.js';
@@ -305,3 +306,4 @@ function frame(now) {
 positionMarkers();
 updateUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('supermarket-tycoon');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FRUITS, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { OrchardAudio } from './audio.js';
@@ -16,7 +17,7 @@ const playerId = 'player-1';
 const STORAGE_SLOT = 'mega-melon-3d:records:v2';
 let records = {};
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) records = saved;
 } catch {}
 let renderer;
@@ -315,7 +316,7 @@ function processEvents() {
     if (event.type === 'victory') showResultAt = performance.now() + 470;
     if (event.type === 'merge' || event.type === 'victory') {
       records[game.level] = { score: Math.max(best(), game.score), cleared: completed(game.level) || event.type === 'victory' };
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch {}
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch {}
     }
   }
   return true;
@@ -345,3 +346,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('watermelon-merge-3d');

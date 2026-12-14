@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DIRECTIONS, LEVELS, RULES } from "./config.js";
 import { Game, runSelfTests } from "./game.js";
 import { PuzzleAudio } from "./audio.js";
@@ -259,3 +260,4 @@ function frame(time) {
 
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('chill-puzzle-300');

@@ -1,3 +1,5 @@
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { CloudModelSettings } from './CloudModelSettings';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
@@ -60,7 +62,12 @@ function providerSubtitle(provider: ProviderConnection, t: ReturnType<typeof use
   return proto;
 }
 
-export function ModelSettings({ onClose, openAccount, initialCategory = 'all', providerId, onProviderChange }: { onClose?: () => void; openAccount?: () => void; initialCategory?: string; providerId?: string | null; onProviderChange?: (id: string | null) => void }) {
+export function ModelSettings(props: Parameters<typeof LocalModelSettings>[0] & { openSubscription?: () => void }) {
+  const cloud = useCloudDisklessMode();
+  return cloud ? <CloudModelSettings {...props} /> : <LocalModelSettings {...props} />;
+}
+
+function LocalModelSettings({ onClose, openAccount, initialCategory = 'all', providerId, onProviderChange }: { onClose?: () => void; openAccount?: () => void; initialCategory?: string; providerId?: string | null; onProviderChange?: (id: string | null) => void }) {
   const { t, locale } = useI18n(), directory = useProviderDirectory(), toast = useToast();
   const [localSelected, setSelected] = useState(initialCategory === 'local' ? 'codex' : 'account'), [query, setQuery] = useState(''), [category, setCategory] = useState(initialCategory);
   const [status, setStatus] = useState('all'), [protocol, setProtocol] = useState('all');
@@ -239,8 +246,8 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
       </div>
       {provider.configured && openAccount && !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>{t('Manage account')}<RemixIcon name="arrow-right-line" size={14} /></Button>}
     </header>
-    {showStatusGuide ? <AccountStatus account={account!} busy={busy} action={action} showToast={showToast} onOpenBrowserSignIn={trackBrowserSignIn} />
-      : showUpgradeGuide ? <UpgradeGuide plan={plan!} subscription={subscription} />
+    {showStatusGuide ? <AccountStatus account={account!} busy={busy} action={action} showToast={showToast} onOpenBrowserSignIn={trackBrowserSignIn} v2Page="settings" />
+      : showUpgradeGuide ? <UpgradeGuide plan={plan!} subscription={subscription} v2Page="settings" />
       : showBillingRecovery ? <section className="om-card om-card-stack">
         <h2 className="om-subtitle">{t(billingUnavailable ? 'OpenDesign billing is unavailable' : 'OpenDesign balance is too low')}</h2>
         <p className="om-muted">{t(billingUnavailable ? "Couldn't verify your OpenDesign plan and balance right now." : 'Your OpenDesign balance was too low for the media request. Check your credits in OpenDesign, then refresh here.')}</p>

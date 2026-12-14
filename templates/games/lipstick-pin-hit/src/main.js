@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { stages, STORAGE_SLOT } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -23,7 +24,7 @@ const audio = createAudio();
 const number = new Intl.NumberFormat('en');
 let best = 0;
 try {
-  const saved = Number(localStorage.getItem(STORAGE_SLOT));
+  const saved = Number(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(saved) && saved >= 0) best = Math.floor(saved);
 } catch {
   // Storage may be unavailable in embedded previews.
@@ -59,7 +60,7 @@ function setBest(score) {
   if (score <= best) return;
   best = score;
   try {
-    localStorage.setItem(STORAGE_SLOT, String(score));
+    sdkStorage.setItem(STORAGE_SLOT, String(score));
   } catch {
     // The current session still tracks its best score.
   }
@@ -189,3 +190,4 @@ new ResizeObserver(renderer.resize).observe(canvas);
 syncUI();
 renderer.render(state, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('lipstick-pin-hit');

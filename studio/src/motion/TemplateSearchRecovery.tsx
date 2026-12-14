@@ -1,3 +1,4 @@
+import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -11,6 +12,7 @@ import { AssetUploadError } from './assetUploadError';
 import { matchingSkillsForQuery, templateSearchBrief, validReferenceLink } from './templateSearch';
 import * as tracking from './templateLibraryTracking';
 import type { ListContext } from './templateLibraryTracking';
+import { copyTextToClipboard } from '../utils/clipboard';
 import styles from './TemplateLibraryDialog.module.css';
 
 type Mode = 'reference' | 'describe';
@@ -29,6 +31,7 @@ type HomeReference = { home: true; titleId: string; onClose: () => void };
 /** The library prepares a request. Only the user can send it in their own chat. */
 export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery | HomeReference)) {
   const { t } = useI18n(), recoveryId = useId();
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   const { onActivity, showToast } = props;
   const query = props.home ? '' : props.query;
   const formTitleId = props.home ? props.titleId : `${recoveryId}-form`;
@@ -198,7 +201,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
       <div className={styles.resourceLinks}>
         <Button variant="plain" type="button" className={`om-text-link ${styles.repositoryLink}`} data-quiet disabled={copying} onClick={() => choose(mode === 'reference' ? 'describe' : 'reference')}>
           {t(mode === 'reference' ? 'Describe your video' : 'Add your reference')}</Button>
-        <a className={`om-text-link ${styles.repositoryLink}`} data-quiet href="/mcp-setup" target="_blank" rel="noopener noreferrer">{t('Connect an Agent')}<MotionIcon name="arrow-up-right" size={14} /></a>
+        {externalAgentSetup && <a className={`om-text-link ${styles.repositoryLink}`} data-quiet href="/mcp-setup" target="_blank" rel="noopener noreferrer">{t('Connect an Agent')}<MotionIcon name="arrow-up-right" size={14} /></a>}
       </div>
     </div>
   </form>;

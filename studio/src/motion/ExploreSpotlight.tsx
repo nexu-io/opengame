@@ -1,20 +1,19 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { ExploreCoverImage } from './ExploreCoverImage';
-import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { mediaEditorDestination, motionStudio, type StudioDestination, type StudioScene } from './creativeStudios';
+import { mediaEditorDestination, mediaLabels, motionStudio, type StudioDestination, type StudioScene } from './creativeStudios';
 import { studioExamples } from './sceneShowcase';
 import { gemini4Spotlight as geminiHub } from './gemini4Spotlight';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { gptImageSpotlight as gptImageHub, seedanceSpotlight as seedanceHub } from './mediaModelSpotlights';
-import { motionSkills, motionStudioCover } from './skillCatalog';
-import { useSkillPreview } from './useSkillPreview';
+import { motionStudioCover } from './skillCatalog';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { ScenarioId } from '../../../shared/scenarios';
 import aiInfluencerMarketing from './scene-art/ai-influencer-marketing.webp';
-import lanternfallPoster from './game/community/lanternfall.jpg';
+import lanternfallPoster from './game/community/lanternfall.webp';
 import './scenarioNavigation.css';
 
 const track = (element: Parameters<typeof reportCreativeClick>[2], target: Parameters<typeof reportCreativeClick>[3]) => reportCreativeClick('explore', 'explore_spotlight', element, target);
@@ -24,7 +23,6 @@ export const featuredSceneIds: readonly StudioScene['id'][] = ['text-to-video', 
 /** Spotlight scenes open with their Studio's scene tabs. */
 const spotlightScenes = [mediaEditorDestination('text-to-image')];
 const slideDuration = 6000;
-const blackFridayPoster = motionSkills.find(skill => skill.id === 'openmotion-sale-carousel')?.cover?.poster ?? '';
 interface FeaturedSlide {
   id: string; title: string; subtitle: string; hint: string; icon: string; poster: string; clip?: string; credit?: string;
   scene?: { target: StudioDestination; prompt: string };
@@ -35,7 +33,7 @@ interface FeaturedSlide {
   /** Highlights Game Studio with both Super Agent and direct Game Studio entry points. */
   game?: true;
 }
-const slides: FeaturedSlide[] = [{
+const allSlides: FeaturedSlide[] = [{
   id: 'game',
   title: 'Game Studio',
   subtitle: 'Playable web games',
@@ -48,10 +46,6 @@ const slides: FeaturedSlide[] = [{
   id: motionStudio.id, title: motionStudio.title, subtitle: 'Motion design', icon: motionStudio.icon,
   hint: 'Animate type and shapes, then edit their timing on the timeline.', poster: motionStudioCover?.poster ?? '', clip: motionStudioCover?.video,
   scenario: 'motion-full-chain',
-}, {
-  id: 'black-friday', title: 'Black Friday collection', subtitle: 'Template library', icon: 'film-line',
-  hint: 'Browse Black Friday video references and Skills for your sale.', poster: blackFridayPoster,
-  scenario: 'black-friday',
 }, {
   id: 'hub-' + geminiHub.id, title: geminiHub.latestModel, subtitle: geminiHub.eyebrow, icon: 'sparkling-line', poster: geminiHub.poster, hub: geminiHub.id,
   hint: geminiHub.summary, scenario: 'gemini-4-neon',
@@ -76,31 +70,37 @@ const slides: FeaturedSlide[] = [{
   scenario: 'ai-influencer',
 }];
 
-function FeaturedClip({ src, playing }: { src: string; playing: boolean }) {
-  const player = useRef<HTMLVideoElement>(null);
-  const [failed, setFailed] = useState(false);
+function playClip(video: HTMLVideoElement, src: string) {
+  // The pinned MP4 supports byte ranges. Let the player buffer it directly.
+  if (!video.hasAttribute('src') || video.error) video.src = src;
+  void video.play().catch(() => { /* Keep the poster if playback is blocked. */ });
+}
+
+function FeaturedClip({ src, playing, player, onManualPlayback }: {
+  src: string; playing: boolean; player: RefObject<HTMLVideoElement | null>; onManualPlayback?: (playing: boolean) => void;
+}) {
   const [ready, setReady] = useState(false);
-  const [started, setStarted] = useState(playing);
-  const videoSource = useSkillPreview(src, (started || playing) && !failed);
-  useEffect(() => { if (playing) setStarted(true); }, [playing]);
   useEffect(() => {
     const video = player.current;
-    if (!video || !videoSource || failed) return;
-    // Restore src when an <Activity> or StrictMode cycle re-attaches after releaseMediaElement().
-    if (video.getAttribute('src') !== videoSource) {
-      setReady(false);
-      video.setAttribute('src', videoSource);
-    }
-    return () => releaseMediaElement(video);
-  }, [videoSource, failed]);
+    return () => {
+      // Removing a playing video from the DOM alone need not stop its request.
+      if (video?.hasAttribute('src')) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      onManualPlayback?.(false);
+    };
+  }, [player, src, onManualPlayback]);
   useEffect(() => {
     const video = player.current;
     if (!video) return;
-    if (playing) void video.play().catch(() => { /* The poster remains available if autoplay is blocked. */ });
+    if (playing) playClip(video, src);
     else video.pause();
-  }, [playing, videoSource]);
-  return videoSource && !failed ? <video ref={player} src={videoSource} muted loop playsInline preload="none" aria-hidden="true"
-    style={{ opacity: ready ? 1 : 0 }} onLoadedData={() => setReady(true)} onError={() => setFailed(true)} /> : null;
+  }, [playing, player, src]);
+  return <video ref={player} muted loop playsInline preload="none" aria-hidden="true" style={{ opacity: ready ? 1 : 0 }}
+    onPlaying={() => setReady(true)} onPlay={() => onManualPlayback?.(true)} onPause={() => onManualPlayback?.(false)}
+    onError={() => { setReady(false); onManualPlayback?.(false); }} />;
 }
 
 export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavigate, onOpenMotionEditor, motionEditorDisabled, onOpenBlackFriday, onModelHub, onStartScenario, onOpenGameStudio, onBuildGameInSuperAgent }: {
@@ -113,12 +113,27 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLElement>(null);
-  const [index, setIndex] = useState(0);
+  const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const slides = allSlides.filter(slide => (gamesEnabled || !slide.game) && ((workflowsEnabled && onStartScenario) || slide.game || slide.hub || slide.scene || slide.id === 'black-friday' || slide.id === motionStudio.id));
+  const [selectedIndex, setIndex] = useState(0);
+  const index = Math.min(selectedIndex, slides.length - 1);
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [visible, setVisible] = useState(false);
   const [readingSlide, setReadingSlide] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection;
+  const [saveData, setSaveData] = useState(Boolean(connection?.saveData));
+  const [manualPlayback, setManualPlayback] = useState(false);
   const clock = useRef({ index: 0, remaining: slideDuration });
-  const playing = active && visible && !paused && !readingSlide;
+  const playing = active && visible && !paused && !readingSlide && !manualPlayback;
+
+  useEffect(() => {
+    const change = () => setSaveData(Boolean(connection?.saveData));
+    connection?.addEventListener?.('change', change);
+    return () => connection?.removeEventListener?.('change', change);
+  }, [connection]);
 
   useEffect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
@@ -150,7 +165,7 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       window.clearTimeout(timer);
       clock.current.remaining = Math.max(0, clock.current.remaining - (performance.now() - started));
     };
-  }, [index, playing]);
+  }, [index, playing, slides.length]);
 
 
   return <section ref={root} className="om-discovery-hero om-feature-carousel" data-scene={slides[index].id} aria-label={t('Featured')}
@@ -163,16 +178,19 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       const motionSlide = slide.id === motionStudio.id;
       const gameSlide = Boolean(slide.game);
       const showWorkflowPrimary = Boolean(slide.scenario && onStartScenario);
+      const subtitle = !designStudioEnabled && scene?.target.studio.id === 'design'
+        ? mediaLabels[scene.target.scene.modality]
+        : slide.subtitle;
       const slideClickHandler = slide.hub
         ? (event: MouseEvent<HTMLDivElement>) => {
             if ((event.target as Element).closest('button')) return;
-            track('slide_action', { slide: slide.id, position: i });
+            track('slide_action', { slide: slide.id, position: i + 1 });
             onModelHub(slide.hub!);
           }
         : gameSlide && onOpenGameStudio
           ? (event: MouseEvent<HTMLDivElement>) => {
               if ((event.target as Element).closest('button')) return;
-              track('slide_action', { slide: slide.id, position: i, studio: 'game' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }
           : undefined;
@@ -181,51 +199,57 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
         onClick={slideClickHandler}>
         <div className="om-feature-art" aria-hidden="true"><div className="om-feature-camera">
           <ExploreCoverImage src={slide.poster} eager={current} />
-          {current && active && visible && slide.clip && <FeaturedClip src={slide.clip} playing={playing} />}
+          {current && active && visible && slide.clip && <FeaturedClip key={saveData ? 'manual' : 'auto'} src={slide.clip} player={player}
+            playing={!saveData && playing} onManualPlayback={saveData ? setManualPlayback : undefined} />}
         </div></div>
         <div className="om-discovery-hero-copy">
-          <span><RemixIcon name={slide.icon} size={16} />{t(slide.subtitle)}</span>
+          <span><RemixIcon name={slide.icon} size={16} />{t(subtitle)}</span>
           {slide.credit && <small className="om-explore-credit">{slide.credit}</small>}
           <h2>{t(slide.title)}</h2><p>{t(slide.hint)}</p>
           <div className="om-hero-actions">
             {showWorkflowPrimary && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, navTarget: 'workflow' });
+              track('slide_action', { slide: slide.id, position: i + 1, navTarget: 'workflow' });
               onStartScenario!(slide.scenario!);
             }}>
               {t('Start workflow')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
             {gameSlide && onBuildGameInSuperAgent && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="game-agent" data-primary="media" onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: 'game', navTarget: 'super_agent' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game', navTarget: 'super_agent' });
               onBuildGameInSuperAgent();
             }}>
               {t('Build with Super Agent')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
             {gameSlide && onOpenGameStudio ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={onBuildGameInSuperAgent ? undefined : 'media'} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: 'game' });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }}>
               {t('Open Game Studio')}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : slide.hub ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i }); onModelHub(slide.hub!); }}>
+            </Button> : slide.hub ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i + 1 }); onModelHub(slide.hub!); }}>
               {t('Try {model} now', { model: slide.title })}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : blackFriday ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i }); onOpenBlackFriday(event.currentTarget); }}>
+            </Button> : blackFriday ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i + 1 }); onOpenBlackFriday(event.currentTarget); }}>
               {t('View collection')}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : scene ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, ...destinationTarget(scene.target) });
+              track('slide_action', { slide: slide.id, position: i + 1, ...destinationTarget(scene.target) });
               onNavigate(scene.target, t(scene.prompt));
             }}>
               {t(scene.target.scene.label)}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : motionSlide ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} disabled={motionEditorDisabled} onClick={() => {
-              track('slide_action', { slide: slide.id, position: i, studio: motionStudio.id });
+              track('slide_action', { slide: slide.id, position: i + 1, studio: motionStudio.id });
               onOpenMotionEditor();
             }}>
               {t('Open in Motion Editor')}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : null}
+            {current && saveData && slide.clip && <Button variant="ghost" type="button" className="om-button h-auto" disabled={!active || !visible} onClick={() => {
+              const video = player.current;
+              if (!video) return;
+              if (video.paused || video.error) playClip(video, slide.clip!); else video.pause();
+            }}><RemixIcon name={manualPlayback ? 'pause-fill' : 'play-fill'} size={16} />{t(manualPlayback ? 'Pause' : 'Play')}</Button>}
           </div>
         </div>
       </div>;
     })}
     <div className="om-feature-controls om-media-pagination om-media-segments" role="group" aria-label={t('Featured')}>
-      {slides.map((slide, i) => <Button variant="plain" type="button" key={slide.id} aria-label={t('Featured') + ' · ' + t(slide.title)} aria-current={i === index ? 'true' : undefined} onClick={() => { track('slide_select', { slide: slide.id, position: i }); setIndex(i); }}>
+      {slides.map((slide, i) => <Button variant="plain" type="button" key={slide.id} aria-label={t('Featured') + ' · ' + t(slide.title)} aria-current={i === index ? 'true' : undefined} onClick={() => { track('slide_select', { slide: slide.id, position: i + 1 }); setIndex(i); }}>
         <span className="om-media-track" />
       </Button>)}
     </div>

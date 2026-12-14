@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES, TREASURES, trayPoint } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -194,3 +195,4 @@ function frame(now) {
 refresh();
 renderer.draw(game, focusId);
 requestAnimationFrame(frame);
+bootstrapGameSdk('super-stress-box');

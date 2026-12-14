@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useMountEffect } from "./useMountEffect";
 import type { AppToast } from "../utils/studioHelpers";
+import { toastErrorMessage, TOAST_FALLBACK_MESSAGE } from "../components/ui/toastErrorMessage";
+import { recordBrowserDiagnostic } from "../motion/diagnostics";
 
 interface ToastItem extends AppToast {
   id: number;
@@ -55,6 +57,11 @@ export function useToast() {
   const showToast = useCallback(
     (message: string, tone: AppToast["tone"] = "error", presentation?: AppToast["presentation"], action?: AppToast['action']): number => {
       const id = nextToastId++;
+      // The toast shows a generic notice for an unrecognized error; keep the original in the diagnostics log.
+      if (tone === "error" && presentation !== "feedback" && message !== TOAST_FALLBACK_MESSAGE
+        && toastErrorMessage(message) === TOAST_FALLBACK_MESSAGE) {
+        recordBrowserDiagnostic("toast_fallback", message);
+      }
       let running = false, completed = false;
       const toastAction = action && { ...action, onClick: async () => {
         if (running || completed) return;

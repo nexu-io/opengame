@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, PHYSICS, STAGES, VIEW } from './config.js';
 import { Match } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -320,3 +321,4 @@ window.__omGame = {
 updateHud();
 renderer.resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ping-pong-2pg');

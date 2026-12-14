@@ -1,9 +1,13 @@
 import { isKnownMessage, sourceMessage } from '../../i18n/messages';
 import { parseAssetUploadMessage } from '../../i18n/assetUploadMessages';
 
+/** Shown for an error whose cause is not recognized. */
+export const TOAST_FALLBACK_MESSAGE = 'Action not completed. Please try again.';
+
 /** Toasts show recognized causes, never raw diagnostics or a details affordance. */
 export function toastErrorMessage(raw: string): string {
   const message = sourceMessage(raw);
+  if (message === 'The project changed elsewhere. Changes were not saved.') return message;
   if (parseAssetUploadMessage(message)) return message;
   // These authored templates contain filenames, not server diagnostics. Match
   // before cause detection so words in a filename cannot change the feedback.
@@ -35,5 +39,5 @@ export function toastErrorMessage(raw: string): string {
     return 'Changes could not be saved.';
   }
   if (isKnownMessage(message) && message.length <= 180 && !/\n|details|Something went wrong/i.test(message)) return message;
-  return 'Action not completed. Please try again.';
+  return TOAST_FALLBACK_MESSAGE;
 }

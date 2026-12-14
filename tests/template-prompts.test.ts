@@ -10,7 +10,7 @@ test('every catalog source and host copies the same brief with the selected titl
   ];
   for (const templateSource of [undefined, 'repository', 'cms'] as const) {
     for (const templateEnvironment of ['dev', 'prod'] as const) {
-      const info = { templateSource, templateEnvironment, transport: { env: { MOTION_TEMPLATE_ENV: templateEnvironment } } } as IntegrationInfo;
+      const info = { templateSource, templateEnvironment, transport: { env: { APP_TEMPLATE_ENV: templateEnvironment } } } as IntegrationInfo;
       for (const host of integrationHosts) {
         for (const template of templates) {
           assert.equal(templatePrompt(info, host, template, 'zh-CN'), [

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PHYSICS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { TrackAudio } from './audio.js';
@@ -19,7 +20,7 @@ const STORAGE_SLOT = 'roll-ball-home-save-v2';
 
 function readSave() {
   try {
-    const record = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const record = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     if (record && typeof record === 'object') return record;
   } catch {
     // Storage can be unavailable in embedded or private browsing.
@@ -39,7 +40,7 @@ let visiblePhase = '';
 
 function store() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
   } catch {
     // Gameplay remains available without persistent storage.
   }
@@ -349,3 +350,4 @@ try {
   byId('play').disabled = true;
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('roll-ball-home');

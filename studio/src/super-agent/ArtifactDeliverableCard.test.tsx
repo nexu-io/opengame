@@ -3,9 +3,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
-import { bundledGames, communityGames } from '../motion/game/gameCatalog';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
+import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
+import { ArtifactDeliverableCard, artifactDeliverableMeta } from './ArtifactDeliverableCard';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
 
@@ -19,7 +21,9 @@ async function flush() {
 }
 
 afterEach(() => {
+  setCachedCloudDisklessMode(null);
   resetGamePublishStore();
+  resetGameSkinsForTest();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
 });
@@ -111,16 +115,43 @@ describe('ArtifactDeliverableCard', () => {
     await act(async () => playBtn.click());
     expect(onOpenArtifactId).toHaveBeenCalledWith('game:g-42');
 
-    // Export ZIP hits /motion-api/games/g-42/export and notifies user
+    // Export ZIP hits /cloud-api/games/g-42/export and notifies user
     const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')].find(b =>
       b.textContent?.includes('Export ZIP'),
     )!;
     await act(async () => exportBtn.click());
     await flush();
-    expect(fetchSpy).toHaveBeenCalledWith('/motion-api/games/g-42/export');
+    expect(fetchSpy).toHaveBeenCalledWith('/cloud-api/games/g-42/export');
     expect(createUrlSpy).toHaveBeenCalled();
     expect(onNotify).toHaveBeenCalledWith('Exported voxel-musou.zip', 'info');
 
+    act(() => root.unmount());
+  });
+
+  it.each([true, false])('downloads the resolved Shelf revision only after saving (success: %s)', async succeeds => {
+    const game = { ...bundledGames[0], id: 'g-export', shelfProjectId: 'shelf-copy', shelfRevision: 'r1' };
+    const deferred = Promise.withResolvers<typeof game>();
+    vi.spyOn(gameApi, 'saveRemixState').mockImplementation(() => deferred.promise);
+    const fetchZip = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Blob(['zip'])));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:zip');
+    const { container, onNotify, root } = renderCard({
+      id: 'game:g-export', projectId: game.id, kind: 'game-project', title: 'Game',
+      createdAt: 1, updatedAt: 1, url: '/cloud-api/games/g-export/play/index.html?revision=r1',
+    });
+    const saving = persistGameCopy(game, { skinId: 'sea' }).catch(() => {});
+    const button = [...container.querySelectorAll('button')].find(item => item.textContent?.includes('Export ZIP'))!;
+    await act(async () => button.click());
+    expect(fetchZip).not.toHaveBeenCalled();
+    await act(async () => {
+      if (succeeds) deferred.resolve({ ...game, shelfRevision: 'r2' });
+      else deferred.reject(new Error('Game changed'));
+      await saving;
+    });
+    if (succeeds) expect(fetchZip).toHaveBeenCalledWith('/cloud-api/games/g-export/export?revision=r2');
+    else {
+      expect(fetchZip).not.toHaveBeenCalled();
+      expect(onNotify).toHaveBeenCalledWith('Game changed', 'error');
+    }
     act(() => root.unmount());
   });
 
@@ -215,6 +246,17 @@ describe('ArtifactDeliverableCard', () => {
     }
   });
 
+  it.each(['motion-project', 'motion-export', 'asset-video', 'asset-image'] as const)(
+    'offers cloud preview sharing only on the editable Motion project (%s)', kind => {
+      setCachedCloudDisklessMode(true);
+      const { root, container } = renderCard({
+        id: 'artifact', kind, title: 'Reel', projectId: 'motion-reel', createdAt: 1, updatedAt: 1,
+      });
+      expect(Boolean(container.querySelector('button[aria-label="Share"]'))).toBe(kind === 'motion-project');
+      act(() => root.unmount());
+    },
+  );
+
   it('labels an open Motion project as editable and shows the active action without an icon', () => {
     const project: SuperAgentArtifact = {
       id: 'motion:reel', kind: 'motion-project', title: 'Product Reel', projectId: 'reel',
@@ -226,6 +268,46 @@ describe('ArtifactDeliverableCard', () => {
     expect(action?.textContent).toBe('Editable project open');
     expect(action?.hasAttribute('data-viewer-active')).toBe(true);
     expect(action?.querySelector('svg')).toBeNull();
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('OPEND-6782: shows a game that ended its turn still building as unfinished, without play, publish, share or export', () => {
+    const onOpenArtifactId = vi.fn();
+    const unfinished: SuperAgentArtifact = {
+      id: 'game:starter-left',
+      kind: 'game-project',
+      title: 'Starter left behind',
+      subtitle: 'casual · Game Studio',
+      projectId: 'starter-left',
+      buildPhase: 'building',
+      url: '/motion-api/games/starter-left/play/index.html?revision=1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    for (const isActiveInViewer of [false, true]) {
+      const { container, root } = renderCard(unfinished, { layout: 'hero', isActiveInViewer, onOpenArtifactId });
+      const card = container.querySelector('.om-sa-deliverable-card')!;
+      expect(card.getAttribute('data-unfinished')).toBe('true');
+      expect(card.getAttribute('data-has-stage')).toBeNull();
+      expect(card.querySelector('img')).toBeNull();
+      expect(card.textContent).toContain('The Agent stopped before finishing this game.');
+      const buttons = [...card.querySelectorAll('.om-sa-deliverable-btn')].map(button => button.textContent ?? '');
+      expect(buttons).toEqual([expect.stringContaining('Open')]);
+      expect(card.textContent).not.toContain('Playing in Viewer');
+      expect(card.textContent).not.toContain('Export ZIP');
+      expect(card.textContent).not.toContain('Publish');
+      act(() => (card.querySelector('.om-sa-deliverable-btn[data-primary]') as HTMLElement).click());
+      expect(onOpenArtifactId).toHaveBeenLastCalledWith('game:starter-left');
+      act(() => root.unmount());
+      container.remove();
+    }
+
+    // A building card that already has a playable revision keeps the normal game actions.
+    const { container, root } = renderCard({ ...unfinished, playableRevision: '2' }, { layout: 'hero' });
+    const card = container.querySelector('.om-sa-deliverable-card')!;
+    expect(card.getAttribute('data-unfinished')).toBeNull();
+    expect(card.textContent).toContain('Export ZIP');
     act(() => root.unmount());
     container.remove();
   });
@@ -804,6 +886,324 @@ describe('ArtifactDeliverableCard', () => {
     expect(onOpenArtifactId).not.toHaveBeenCalled();
     expect(onNotify).toHaveBeenCalledWith('Downloaded AI产品发布0.pptx', 'info');
 
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('uses updatedAt instead of rev for timestamp game cover cache-busting and preserves pinned Shelf revision', async () => {
+    let allowManualError = false;
+    vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, ev: Event) {
+      if (ev.type === 'error' && !allowManualError) return false;
+      return EventTarget.prototype.dispatchEvent.call(this, ev);
+    });
+
+    const timestamp = '2026-12-09T03:45:12.345Z';
+    const unpinned: SuperAgentArtifact = {
+      id: 'game:g-cover-ts',
+      kind: 'game-project',
+      title: 'Cover Test',
+      projectId: 'g-cover-ts',
+      revision: timestamp,
+      url: '/motion-api/games/g-cover-ts/play/index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const first = renderCard(unpinned, { layout: 'hero' });
+    const img1 = first.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const url1 = new URL(img1.getAttribute('src')!, 'http://localhost');
+    expect(url1.pathname).toBe('/motion-api/games/g-cover-ts/play/assets/cover.png');
+    expect(url1.searchParams.get('rev')).toBeNull();
+    expect(url1.searchParams.get('revision')).toBeNull();
+    expect(url1.searchParams.get('updatedAt')).toBe(timestamp);
+
+    allowManualError = true;
+    await act(async () => {
+      img1.dispatchEvent(new Event('error'));
+    });
+    allowManualError = false;
+    const imgFallback = first.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const urlFallback = new URL(imgFallback.getAttribute('src')!, 'http://localhost');
+    expect(urlFallback.pathname).toBe('/motion-api/games/g-cover-ts/play/cover.webp');
+    expect(urlFallback.searchParams.get('rev')).toBeNull();
+    expect(urlFallback.searchParams.get('revision')).toBeNull();
+    expect(urlFallback.searchParams.get('updatedAt')).toBe(timestamp);
+    act(() => first.root.unmount());
+    first.container.remove();
+
+    const pinned: SuperAgentArtifact = {
+      id: 'game:g-cover-ts@18',
+      kind: 'game-project',
+      title: 'Cover Test V1',
+      projectId: 'g-cover-ts',
+      revision: timestamp,
+      url: '/motion-api/games/g-cover-ts/play/index.html?revision=18',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const second = renderCard(pinned, { layout: 'hero' });
+    const img2 = second.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const url2 = new URL(img2.getAttribute('src')!, 'http://localhost');
+    expect(url2.pathname).toBe('/motion-api/games/g-cover-ts/play/assets/cover.png');
+    expect(url2.searchParams.get('rev')).toBeNull();
+    expect(url2.searchParams.get('revision')).toBe('18');
+    expect(url2.searchParams.get('updatedAt')).toBe(timestamp);
+    act(() => second.root.unmount());
+    second.container.remove();
+
+    const externalCdnCover: SuperAgentArtifact = {
+      id: 'game:g-cdn-cover',
+      kind: 'game-project',
+      title: 'CDN Cover',
+      projectId: 'g-cdn-cover',
+      revision: timestamp,
+      previewUrl: 'https://r.open-design.ai/files/' + 'a'.repeat(64),
+      url: '/motion-api/games/g-cdn-cover/play/index.html?revision=18',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const third = renderCard(externalCdnCover, { layout: 'hero' });
+    const img3 = third.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    expect(img3.src).toBe('https://r.open-design.ai/files/' + 'a'.repeat(64));
+    act(() => third.root.unmount());
+    third.container.remove();
+  });
+
+  it('isolates V1 and V2 historical game delivery cards across Preview, Export ZIP, Publish, and Share (SA-09)', async () => {
+    setCachedCloudDisklessMode(true);
+    const v1: SuperAgentArtifact = {
+      id: 'game:g-sa09@18',
+      kind: 'game-project',
+      title: 'Neon Runner',
+      subtitle: 'Arcade',
+      projectId: 'g-sa09',
+      revision: '2026-12-09T01:00:00.000Z',
+      playableRevision: '18',
+      url: '/motion-api/games/g-sa09/play/index.html?revision=18',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const v2: SuperAgentArtifact = {
+      id: 'game:g-sa09@19',
+      kind: 'game-project',
+      title: 'Neon Runner',
+      subtitle: 'Arcade',
+      projectId: 'g-sa09',
+      revision: '2026-12-09T02:00:00.000Z',
+      playableRevision: '19',
+      url: '/motion-api/games/g-sa09/play/index.html?revision=19',
+      createdAt: 3,
+      updatedAt: 4,
+    };
+
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      requests.push({ url, method, body });
+      if (url.startsWith('/cloud-api/games/g-sa09/export')) {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': 'attachment; filename="neon-runner.zip"',
+          },
+        });
+      }
+      if (url.startsWith('/motion-api/web-publish/game/g-sa09') && method === 'GET') {
+        return new Response(JSON.stringify({
+          active: null,
+          publications: [],
+          accountSignedIn: true,
+          freshness: 'unknown',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/motion-api/web-publish/game/g-sa09') && method === 'POST') {
+        const publication = {
+          url: 'https://preview.games.test/share/game/neon-v1/index.html',
+          status: 'published',
+          filePath: 'index.html',
+          sourceRevision: body?.revision ?? '18',
+        };
+        return new Response(JSON.stringify({
+          publication,
+          deployment: publication,
+          url: publication.url,
+          updated: true,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-sa09-zip');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const onOpenArtifactId = vi.fn();
+    const cardV1 = renderCard(v1, { chatId: 'chat-sa09', isActiveInViewer: true, onOpenArtifactId });
+    const cardV2 = renderCard(v2, { chatId: 'chat-sa09', isActiveInViewer: false, onOpenArtifactId });
+    await flush();
+
+    // Only V1 is marked active in viewer
+    expect(cardV1.container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Playing in Viewer');
+    expect(cardV2.container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Play');
+
+    // Clicking V1 vs V2 opens distinct per-revision artifact IDs
+    await act(async () => cardV1.container.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn[data-primary]')!.click());
+    await act(async () => cardV2.container.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn[data-primary]')!.click());
+    expect(onOpenArtifactId).toHaveBeenNthCalledWith(1, 'game:g-sa09@18');
+    expect(onOpenArtifactId).toHaveBeenNthCalledWith(2, 'game:g-sa09@19');
+
+    // Export ZIP pins to each card's own Shelf revision
+    const exportV1 = [...cardV1.container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+      .find(btn => btn.textContent?.includes('Export ZIP'))!;
+    const exportV2 = [...cardV2.container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+      .find(btn => btn.textContent?.includes('Export ZIP'))!;
+    await act(async () => exportV1.click());
+    await flush();
+    await act(async () => exportV2.click());
+    await flush();
+    expect(requests.map(r => r.url)).toContain('/cloud-api/games/g-sa09/export?revision=18');
+    expect(requests.map(r => r.url)).toContain('/cloud-api/games/g-sa09/export?revision=19');
+
+    // Publish opens a session scoped to V1's artifactId & revision without pressing V2
+    const publishV1 = cardV1.container.querySelector<HTMLButtonElement>('.om-sa-deliverable-publish-btn')!;
+    const publishV2 = cardV2.container.querySelector<HTMLButtonElement>('.om-sa-deliverable-publish-btn')!;
+    await act(async () => publishV1.click());
+    await flush();
+    expect(publishV1.getAttribute('aria-pressed')).toBe('true');
+    expect(publishV2.getAttribute('aria-pressed')).toBe('false');
+    expect(gamePublishSessionFor('game:g-sa09@18')?.revision).toBe('18');
+    expect(gamePublishSessionFor('game:g-sa09@18')?.link?.revision).toBe('18');
+    expect(gamePublishSessionFor('game:g-sa09@19')).toBeUndefined();
+
+    act(() => {
+      cardV1.root.unmount();
+      cardV2.root.unmount();
+    });
+    cardV1.container.remove();
+    cardV2.container.remove();
+  });
+
+  it('distinguishes deck, document, and poster design-project badges and export options', async () => {
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-deck',
+      kind: 'design-project',
+      title: 'Q3 Deck',
+      scenario: 'deck',
+      projectId: 'd-deck',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const docArtifact: SuperAgentArtifact = {
+      id: 'design:d-doc',
+      kind: 'design-project',
+      title: 'Q3 Report',
+      scenario: 'document',
+      projectId: 'd-doc',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const posterArtifact: SuperAgentArtifact = {
+      id: 'design:d-poster',
+      kind: 'design-project',
+      title: 'Launch Poster',
+      scenario: 'poster',
+      projectId: 'd-poster',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    expect(artifactDeliverableMeta(deckArtifact)).toMatchObject({ icon: 'slideshow-line', typeLabel: 'Slide deck' });
+    expect(artifactDeliverableMeta(docArtifact)).toMatchObject({ icon: 'file-text-line', typeLabel: 'Document' });
+    expect(artifactDeliverableMeta(posterArtifact)).toMatchObject({ icon: 'file-image-line', typeLabel: 'Poster' });
+
+    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
+      const { container, root } = renderCard(artifact);
+      await flush();
+      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+        .find(btn => btn.textContent?.includes('Export'))!;
+      await act(async () => exportBtn.click());
+      await flush();
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
+      act(() => root.unmount());
+      container.remove();
+      return labels;
+    };
+
+    expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export PDF', 'Export PPTX', 'Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(docArtifact)).toEqual(['Export PDF', 'Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export PNG', 'Export PDF', 'Export HTML', 'Export ZIP']);
+  });
+
+  it('OPEND-6865: hides local-only PDF/PNG/PPTX design exports in cloud mode while keeping HTML/ZIP and workspace-file downloads', async () => {
+    setCachedCloudDisklessMode(true);
+
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-deck',
+      kind: 'design-project',
+      title: 'Cloud Deck',
+      scenario: 'deck',
+      projectId: 'd-cloud-deck',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const docArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-doc',
+      kind: 'design-project',
+      title: 'Cloud Doc',
+      scenario: 'document',
+      projectId: 'd-cloud-doc',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const posterArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-poster',
+      kind: 'design-project',
+      title: 'Cloud Poster',
+      scenario: 'poster',
+      projectId: 'd-cloud-poster',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const webArtifact: SuperAgentArtifact = {
+      id: 'design:d-cloud-web',
+      kind: 'design-project',
+      title: 'Cloud Prototype',
+      scenario: 'prototype',
+      projectId: 'd-cloud-web',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
+      const { container, root } = renderCard(artifact);
+      await flush();
+      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+        .find(btn => btn.textContent?.includes('Export'))!;
+      await act(async () => exportBtn.click());
+      await flush();
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
+      act(() => root.unmount());
+      container.remove();
+      return labels;
+    };
+
+    expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(docArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(webArtifact)).toEqual(['Export ZIP', 'Export HTML', 'OpenDesign ZIP']);
+
+    // Direct downloadable workspace-file artifacts remain unaffected in cloud mode.
+    const workspaceFile: SuperAgentArtifact = {
+      id: 'file:export-1',
+      kind: 'workspace-file',
+      title: 'report.pdf',
+      downloadUrl: '/cloud-api/files/export-1/download',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container, root } = renderCard(workspaceFile);
+    await flush();
+    expect(container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Download');
     act(() => root.unmount());
     container.remove();
   });

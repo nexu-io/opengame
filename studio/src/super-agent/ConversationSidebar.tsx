@@ -15,6 +15,8 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ExternalMcpBadge } from './ExternalMcpBadge';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 export const TASK_STATUS_LABELS = {
   running: 'Working…',
@@ -325,7 +327,17 @@ export function ConversationSidebar({
             aria-current={isActive ? 'page' : undefined}
             onPointerEnter={() => onPrefetch?.(item.id)}
             onFocus={() => onPrefetch?.(item.id)}
-            onClick={() => onSelect(item.id)}
+            onClick={() => {
+              const workId = sanitizeV2EntityId(item.id);
+              trackV2ElementClicked({
+                page: 'chat',
+                area: 'sidebar',
+                element: 'nav_item',
+                ...(workId ? { work_id: workId } : {}),
+                option_value: 'select_chat',
+              }, { studio: 'super_agent' });
+              onSelect(item.id);
+            }}
           >
             <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
           </Button>
@@ -384,7 +396,10 @@ export function ConversationSidebar({
             type="button"
             className="om-sa-sidebar-brand"
             aria-label={`${t('Super Agent')} · ${t('Back to home')}`}
-            onClick={onCreate}
+            onClick={() => {
+              trackV2ElementClicked({ page: 'chat', area: 'sidebar', element: 'create', option_value: 'brand_home' }, { studio: 'super_agent' });
+              onCreate();
+            }}
           >
             <span className="om-creation-icon om-sa-brand-badge" data-tone="agent" aria-hidden="true">
               <RemixIcon name="sparkling-fill" size={14} />
@@ -422,7 +437,10 @@ export function ConversationSidebar({
           variant="plain"
           type="button"
           className="om-sa-new-chat-btn"
-          onClick={onCreate}
+          onClick={() => {
+            trackV2ElementClicked({ page: 'chat', area: 'sidebar', element: 'create', option_value: 'new_task' }, { studio: 'super_agent' });
+            onCreate();
+          }}
         >
           <span className="om-sa-chat-icon-wrap" aria-hidden="true">
             <RemixIcon name="edit-line" size={14} />

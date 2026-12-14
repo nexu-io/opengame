@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES, STORAGE_SLOT } from './config.js';
 import { advance, createGame, selfTests, steer } from './game.js';
 import { createGlassAudio } from './audio.js';
@@ -7,7 +8,7 @@ const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node =>
 const publicPhase = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
 const preferences = { level: 1, muted: false, best: {} };
 try {
-  const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (data) {
     if (Number.isInteger(data.level) && data.level >= 0 && data.level <= STAGES.length) preferences.level = data.level;
     preferences.muted = data.muted === true;
@@ -52,7 +53,7 @@ audio.setMuted(preferences.muted);
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
   } catch {
     // Gameplay remains available without saved scores.
   }
@@ -286,3 +287,4 @@ renderer.resize();
 showSound();
 showPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('fragile-glass-dash');

@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gameProjectsFor } from '../game-projects.ts';
+import { deploymentMode } from './agent-runtimes.ts';
 import { brandCatalogFile, type BrandCatalogEntry } from '../shared/brand-catalog.ts';
 import { assetMediaUrl, assetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { CAPABILITY_DOMAINS } from '../shared/capability-hub.ts';
-import { designRoutes, designScenarios } from '../shared/design-project.ts';
+import { designPreviewHref, designRoutes, designScenarios } from '../shared/design-project.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import {
   normalizeSearchText,
@@ -32,6 +33,7 @@ import type { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary, assetSearchDocument } from './asset-library.ts';
 import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
+import { currentMotionProjectScope, motionProjectListerFor } from './cloud/motion-projects.ts';
 import { gatewayFor } from './service.ts';
 
 const STATIC_CACHE_TTL_MS = 30_000;
@@ -143,6 +145,15 @@ function loadTranslatedSearchTitles() {
 function hasTranslatedSearchTitle(kind: string): boolean {
   return kind === 'skill' || kind === 'design-skill' || kind === 'workflow';
 }
+
+const CLOUD_RESOURCE_KINDS = new Set([
+  'game-project',
+  'motion-project',
+  'design-template',
+  'design-skill',
+  'brand-kit',
+  'design-project',
+]);
 
 function requestedKinds(kind: string): Set<string> {
   if (!kind || kind === 'all') {
@@ -382,10 +393,25 @@ export async function collectWorkspaceResources(
   const maxResourceResults = 1000;
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(maxResourceResults, Math.floor(rawLimit))) : 60;
 
-  const wanted = requestedKinds(kind);
+  // The cloud Agent can use workspace games, PG Motion projects, PG+Shelf design projects, bundled Design catalog
+  // items, and official brand kits; local-disk saved kits, local design/motion projects, workflows, models, and
+  // desktop assets/motion templates/skills remain excluded in cloud pods (OPEND-6095, OPEND-6489, OPEND-6665, OPEND-6781).
+  const cloud = deploymentMode() === 'cloud';
+  const requested = requestedKinds(kind);
+  const wanted = cloud
+    ? new Set([...requested].filter(k => CLOUD_RESOURCE_KINDS.has(k)))
+    : requested;
+  const designService = wanted.has('design-project') || !cloud
+    ? designProjectsFor(rootStore.directory)
+    : null;
+  const includeDesignProjects = Boolean(designService && (!cloud || !designService.isLocal));
+  if (cloud && !includeDesignProjects) wanted.delete('design-project');
+  const motionLister = cloud ? motionProjectListerFor(rootStore.directory) : undefined;
+  const includeMotionProjects = !cloud || Boolean(motionLister);
+  if (cloud && !includeMotionProjects) wanted.delete('motion-project');
   const wantsAssets = wanted.has('asset');
-  const cachedCounts = kind !== 'all' ? readTimed(dynamicCountCache.get(dirKey)) : undefined;
-  const needAllCounts = !cachedCounts;
+  const cachedCounts = kind !== 'all' && !cloud ? readTimed(dynamicCountCache.get(dirKey)) : undefined;
+  const needAllCounts = !cachedCounts && !cloud;
 
   const [
     assetsRes,
@@ -411,7 +437,7 @@ export async function collectWorkspaceResources(
           { maxPageSize: maxResourceResults, includeUnfilteredTotal: true, toSearchDocument: assetResourceSearchDocument },
         )
       : Promise.resolve(null),
-    wanted.has('brand-kit') || needAllCounts
+    (wanted.has('brand-kit') || needAllCounts) && !cloud
       ? brandKitsFor(rootStore.directory).list()
       : Promise.resolve(null),
     wanted.has('brand-kit') || needAllCounts
@@ -429,11 +455,14 @@ export async function collectWorkspaceResources(
     wanted.has('design-skill') || needAllCounts
       ? Promise.resolve(cachedDesignSkills())
       : Promise.resolve(readTimed(designSkillsCache) ?? []),
-    wanted.has('design-project') || needAllCounts
-      ? designProjectsFor(rootStore.directory).list({ trashed: false })
+    (wanted.has('design-project') || needAllCounts) && includeDesignProjects && designService
+      ? designService.list({ trashed: false })
       : Promise.resolve(null),
-    wanted.has('motion-project') || needAllCounts
-      ? Promise.resolve(rootStore.projectCatalog().projects.filter(project => !project.trashedAt))
+    (wanted.has('motion-project') || needAllCounts) && includeMotionProjects
+      ? (cloud && motionLister
+          // The lister narrows to the caller's own projects for an OAuth agent (OPEND-6781).
+          ? motionLister(currentMotionProjectScope())
+          : Promise.resolve(rootStore.projectCatalog().projects.filter(project => !project.trashedAt)))
       : Promise.resolve(null),
     needAllCounts
       ? gatewayFor(rootStore).status(false)
@@ -458,7 +487,9 @@ export async function collectWorkspaceResources(
   const motionProjects = motionProjectsRes.status === 'fulfilled' && motionProjectsRes.value ? motionProjectsRes.value : null;
   const gatewayStatus = gatewayStatusRes.status === 'fulfilled' ? gatewayStatusRes.value : null;
   const modelsResult = modelsRes.status === 'fulfilled' ? modelsRes.value : null;
-  const gamesResult = gamesRes.status === 'fulfilled' ? gamesRes.value : null;
+  const gamesResult = gamesRes.status === 'fulfilled' && gamesRes.value
+    ? { ...gamesRes.value, games: cloud ? gamesRes.value.games.filter(game => game.source === 'mine') : gamesRes.value.games }
+    : null;
 
   const counts: SuperAgentResourceCounts = {
     assets: assets?.unfilteredTotal ?? cachedCounts?.assets ?? 0,
@@ -473,12 +504,12 @@ export async function collectWorkspaceResources(
     mediaProvidersAvailable: gatewayStatus
       ? gatewayStatus.providers.filter(provider => provider.available).length
       : cachedCounts?.mediaProvidersAvailable ?? 0,
-    workflows: scenarioDefinitions.length,
+    workflows: cloud ? 0 : scenarioDefinitions.length,
     models: modelsResult?.total ?? cachedCounts?.models ?? 0,
     games: gamesResult?.games.length ?? cachedCounts?.games ?? 0,
   };
 
-  if (kind === 'all') {
+  if (kind === 'all' && !cloud) {
     dynamicCountCache.set(dirKey, writeTimed(counts, DYNAMIC_SUMMARY_TTL_MS));
   }
 
@@ -497,7 +528,7 @@ export async function collectWorkspaceResources(
           title: project.title,
           subtitle: project.scenario,
           scenario: project.scenario,
-          previewUrl: designRoutes.raw(project.id, project.entry),
+          previewUrl: designPreviewHref(project, project.entry),
         }))
       : []),
     ...(wanted.has('motion-project') && motionProjects
@@ -606,6 +637,7 @@ export async function collectWorkspaceResources(
           kind: 'design-skill',
           title: skill.title,
           subtitle: skill.description,
+          previewUrl: designRoutes.catalogSkillCover(skill.id),
           scenario: skill.scenario ?? undefined,
           tags: skill.category ? [skill.category] : undefined,
         }, { description: skill.description }))

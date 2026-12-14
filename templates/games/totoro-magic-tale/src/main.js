@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RUNE, SPELL, STAGES } from './config.js';
 import { cast, createGame, runSelfTests, spellAt, step, toggleSpirit } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -267,3 +268,4 @@ sync();
 renderer.resize();
 new ResizeObserver(renderer.resize).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('totoro-magic-tale');

@@ -70,7 +70,7 @@ function collectPromotedCoreKeys(): Set<string> {
   return promoted;
 }
 
-function buildLocaleDictionary(locale: NonEnglishLocale): Record<string, Message> {
+export function buildLocaleDictionary(locale: NonEnglishLocale): Record<string, Message> {
   const merged: Record<string, Message> = {
     ...readJson<Record<string, Message>>(`studio/src/i18n/${locale}.json`),
   };

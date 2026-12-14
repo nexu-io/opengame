@@ -177,7 +177,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     await t.test('the profile default resolves its existing socket symlink', async () => {
       await writeFile(log, '');
       const result = await prepareCodexHostHandoff({ threadId, dataDirectory, codex,
-        env: { ...process.env, CODEX_HOME: directory, OPENMOTION_CODEX_SOCKET: undefined } });
+        env: { ...process.env, CODEX_HOME: directory, APP_CODEX_SOCKET: undefined } });
       assert.equal(result.status, 'ready_for_presentation');
       assert.deepEqual(JSON.parse((await readFile(log, 'utf8')).split('\n')[0]).argv,
         ['app-server', 'proxy', '--sock', resolvedSocketPath]);

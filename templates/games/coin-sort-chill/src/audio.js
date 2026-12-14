@@ -1,3 +1,4 @@
+import { sdkStorage } from './sdk.js';
 import { COINS } from './config.js';
 
 const MUTE_SLOT = 'coin-sort-chill:muted';
@@ -5,7 +6,7 @@ const MUTE_SLOT = 'coin-sort-chill:muted';
 export class MintAudio {
   constructor() {
     this.muted = false;
-    try { this.muted = localStorage.getItem(MUTE_SLOT) === '1'; } catch { /* Storage can be unavailable in a preview. */ }
+    try { this.muted = sdkStorage.getItem(MUTE_SLOT) === '1'; } catch { /* Storage can be unavailable in a preview. */ }
   }
 
   unlock() {
@@ -33,7 +34,7 @@ export class MintAudio {
   toggle(value = !this.muted) {
     this.muted = value;
     if (this.bus) this.bus.gain.setTargetAtTime(value ? 0 : .55, this.context.currentTime, .012);
-    try { localStorage.setItem(MUTE_SLOT, value ? '1' : '0'); } catch { /* The session still remembers mute. */ }
+    try { sdkStorage.setItem(MUTE_SLOT, value ? '1' : '0'); } catch { /* The session still remembers mute. */ }
   }
 
   partial(at, hz, gain, decay, type = 'sine', finishHz = hz) {

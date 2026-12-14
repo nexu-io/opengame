@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   'use strict';
   const C = window.GolfConfig;
@@ -333,3 +334,4 @@
 
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('golf');

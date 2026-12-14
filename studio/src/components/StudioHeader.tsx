@@ -3,10 +3,12 @@ import { useI18n } from "../i18n/I18n";
 import { Fragment, memo, useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Camera } from "../icons/SystemIcons";
 import { useStudioShellContext } from "../contexts/StudioContext";
+import { useFileManagerContextOptional } from "../contexts/FileManagerContext";
 import { usePanelLayoutContext } from "../contexts/PanelLayoutContext";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { Button, buttonBase, buttonSizes, buttonVariants } from "open-design-ui/button";
 import { cn, Tooltip } from "./ui";
+import { warmStudioPanel } from "./studioPanelImports";
 import { ExportDialog } from "./renders/ExportDialog";
 import { Dock } from "./dock/Dock";
 import { InspectorIcon } from "./icons/InspectorIcon";
@@ -14,7 +16,10 @@ import { OpenInDesktopButton } from "./OpenInDesktopButton";
 import { HyperframesLogo } from "./ui/HyperframesLogo";
 import { ShowThemeToggle, ThemeToggle } from "./ThemeToggle";
 import { useStudioHost } from "../motion/StudioHost";
+import { useMotionBridgeGenerating } from "../motion/superAgentMotionBridge";
 import { clickMethod, trackStudioClick } from "../motion/editorTracking";
+import { trackV2ElementClicked } from "../motion/trackingV2";
+import { sanitizeV2EntityId } from "../../../tracking/v2/contract.ts";
 
 interface StudioHeaderProps {
   captureFrameHref: string;
@@ -60,9 +65,15 @@ export const StudioHeader = memo(function StudioHeader({
   const showThemeToggle = useContext(ShowThemeToggle);
   const { projectId, renderQueue } = useStudioShellContext();
   const { rightCollapsed, setRightCollapsed, setRightPanelTab } = usePanelLayoutContext();
-  const isRendering = renderQueue.isRendering;
+  const fileManager = useFileManagerContextOptional();
+  const fileTreeError = Boolean(fileManager?.fileTreeError && fileManager.fileTree.length === 0);
+  const agentGenerating = useMotionBridgeGenerating();
+  const exportBusy = renderQueue.exportBusy;
   const ffmpegMissing = renderQueue.ffmpegMissing;
   useEffect(() => setExportOpen(false), [projectId]);
+  useEffect(() => {
+    if (agentGenerating) setExportOpen(false);
+  }, [agentGenerating]);
 
   return (
     <HeaderFrame>
@@ -156,13 +167,19 @@ export const StudioHeader = memo(function StudioHeader({
         <div className={host?.projectAction ? "motion-header-project-actions" : "contents"}>
         {host?.projectAction}
         <Tooltip
-          disabled={host?.mvpEditor}
+          disabled={host?.mvpEditor && !fileTreeError && !agentGenerating}
           label={
-            host?.mvpEditor ? t("Export") : ffmpegMissing
-              ? renderQueue.ffmpeg?.runtime ? t("Video components are not ready. Check preparation status.") : t("FFmpeg is not installed. Opens the Renders panel with the install command.")
-              : isRendering
-                ? t("A render is already in progress")
-                : t("Render and export this composition")
+            fileTreeError
+              ? t("Could not load project files")
+              : agentGenerating
+                ? t("Generating video — export unlocks once the first version is ready")
+                : host?.mvpEditor
+                  ? t("Export")
+                  : ffmpegMissing
+                    ? renderQueue.ffmpeg?.runtime ? t("Video components are not ready. Check preparation status.") : t("FFmpeg is not installed. Opens the Renders panel with the install command.")
+                    : exportBusy
+                      ? t("A render is already in progress")
+                      : t("Render and export this composition")
           }
           side="bottom"
         >
@@ -171,16 +188,38 @@ export const StudioHeader = memo(function StudioHeader({
             data-testid="header-export"
             className={host?.mvpEditor ? "motion-header-export" : undefined}
             ref={exportTriggerRef}
+            onPointerEnter={() => void warmStudioPanel("renders")}
+            onFocus={() => void warmStudioPanel("renders")}
             aria-haspopup={host?.mvpEditor ? "dialog" : undefined}
-            disabled={!host?.mvpEditor && isRendering}
+            disabled={fileTreeError || agentGenerating || (!host?.mvpEditor && exportBusy)}
             onClick={(event) => {
               if (host?.mvpEditor) {
                 trackStudioClick("header", "export", projectId, clickMethod(event));
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'studio_toolbar',
+                    element: 'export',
+                    work_id: sanitizeV2EntityId(projectId),
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
                 setExportOpen(true);
                 return;
               }
-              if (isRendering) return;
+              if (exportBusy) return;
               trackStudioClick("header", "export", projectId, clickMethod(event));
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'video',
+                  area: 'render_queue',
+                  element: 'export_start',
+                  work_id: sanitizeV2EntityId(projectId),
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
               setRightPanelTab("renders");
               setRightCollapsed(false);
               // Without an encoder this render cannot finish, so the click
@@ -192,7 +231,7 @@ export const StudioHeader = memo(function StudioHeader({
               onExport?.();
             }}
           >
-            {isRendering ? t("Rendering…") : t("Export")}
+            {exportBusy ? t("Rendering…") : t("Export")}
           </Button>
         </Tooltip>
         </div>

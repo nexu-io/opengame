@@ -1,36 +1,115 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanupMounted, mountHost } from '../components/ui/mountHost.testHelpers';
+import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHost.testHelpers';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
+import { resetMotionTrackingForTests } from './tracking';
+import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { SOURCE_UPDATE_COMMAND, SourceUpdateNotice } from './SourceUpdateNotice';
 import { gatewayRequest } from './gatewayClient';
+import { reportYearEndClick, reportYearEndView, reportYearEndViewV2 } from './yearEndTracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { consumeExternalCheckoutPending } from './entitlementModalBus';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
+const accountHook = vi.hoisted(() => ({
+  account: null as Record<string, unknown> | null,
+  syncIdentity: vi.fn(),
+  resetIdentity: vi.fn(),
+  refresh: vi.fn(async () => {}),
+  tracertEnabled: false,
+}));
 vi.mock('./WorkspaceFrame', () => ({ useWorkspaceChrome: () => ({ openHome: vi.fn(), openLibrary: vi.fn(), switchingDisabled: false, navigationCollapsed: false }) }));
-const accountMock = vi.hoisted(() => ({ account: null as unknown }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: accountMock.account, refresh: async () => {} }), AccountSettings: () => null }));
+// Keep the real module surface so header sign-out exercises the real signOutHostedAccount path,
+// while the summary hook stays test-controlled.
+vi.mock('./AccountSettings', async importOriginal => ({
+  ...await importOriginal<typeof import('./AccountSettings')>(),
+  useAccountSummary: () => ({ account: accountHook.account, refresh: accountHook.refresh }),
+  AccountSettings: () => null,
+  buildLoginUrl: () => '/auth/login',
+}));
+vi.mock('./tracertClient', () => ({
+  captureTracertEvent: vi.fn(),
+  configureTracert: vi.fn(),
+  flushTracert: vi.fn(async () => {}),
+  getTracertStatus: () => ({ configured: false, enabled: accountHook.tracertEnabled, loaded: false, pendingOps: 0 }),
+  isTracertEnabled: () => accountHook.tracertEnabled,
+  resetTracertForTests: vi.fn(),
+  setTracertEnabled: vi.fn(),
+  setTracertIdentityResetListener: vi.fn(),
+  syncTracertIdentity: accountHook.syncIdentity,
+  resetTracertIdentity: accountHook.resetIdentity,
+}));
 vi.mock('./ModelSwitcher', () => ({ ModelSwitcher: () => null }));
 vi.mock('./GitHubLink', () => ({ GitHubLink: () => null }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ version: 'test' })) }));
+const checkoutMock = vi.hoisted(() => ({ mark: vi.fn(), hook: vi.fn() }));
+vi.mock('./entitlementAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('./entitlementAttribution')>()),
+  useCheckoutReturnRefresh: (...args: unknown[]) => { checkoutMock.hook(...args); return checkoutMock.mark; },
+}));
+// Year-End and v2 reporters keep their real behaviour; the spies only read what was reported.
+vi.mock('./yearEndTracking', async importOriginal => {
+  const actual = await importOriginal<typeof import('./yearEndTracking')>();
+  return { ...actual, reportYearEndView: vi.fn(actual.reportYearEndView), reportYearEndClick: vi.fn(actual.reportYearEndClick), reportYearEndViewV2: vi.fn(actual.reportYearEndViewV2) };
+});
+vi.mock('./trackingV2', async importOriginal => {
+  const actual = await importOriginal<typeof import('./trackingV2')>();
+  return { ...actual, trackV2ElementClicked: vi.fn(actual.trackV2ElementClicked) };
+});
 
 beforeEach(() => {
+  accountHook.account = null;
+  accountHook.tracertEnabled = false;
+  accountHook.syncIdentity.mockClear();
+  accountHook.resetIdentity.mockClear();
+  accountHook.refresh.mockClear();
+  resetAccountSummaryCacheForTest();
   localStorage.clear();
   sessionStorage.clear();
+  delete window.google;
+  resetMotionTrackingForTests();
   vi.mocked(gatewayRequest).mockReset();
   vi.mocked(gatewayRequest).mockImplementation(async () => ({ version: 'test' }));
   history.replaceState(null, '', '/');
 });
 afterEach(() => {
   cleanupMounted();
-  accountMock.account = null;
+  accountHook.account = null;
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.themePreference;
+  delete window.google;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 const click = async (element: Element | null) => { expect(element).not.toBeNull(); act(() => (element as HTMLElement).click()); await settle(); };
+
+it('refreshes billing on sign-in and return, not on each SPA route change', async () => {
+  accountHook.account = { state: 'signed-in' };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = trackedRoot(container);
+  const openSettings = () => {};
+  const render = (trackingPage: 'explore' | 'studio') => {
+    act(() => root.render(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} trackingPage={trackingPage} /></I18nProvider>));
+  };
+  render('explore');
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true]]);
+  render('studio');
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true]]);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Both events request the automatic coalescing path, not an explicit read.
+  expect(accountHook.refresh.mock.calls).toEqual([[true, true], [true, true], [true, true]]);
+});
 
 it('switches the shared locale from the account submenu and keeps settings in sync', async () => {
   mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings="general" openSettings={() => {}} /><SettingsCenter section="general" onSection={() => {}} openConnections={() => {}} /></I18nProvider>);
@@ -90,6 +169,153 @@ it('switches the theme from the appearance submenu without navigating to setting
   expect(appearance().textContent).toBe('AppearanceLight');
   await click(appearance());
   expect(light().getAttribute('aria-checked')).toBe('true');
+});
+
+it('checks response.ok before suppressing One Tap and broadcasting sign-out from the header menu', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    authMode: 'oidc',
+    userId: 'om_u1',
+    appUserId: 'usr_app_1',
+    user: { name: 'Ada', email: 'ada@example.test' },
+    consoleUrl: 'https://open-design.ai/cloud',
+  };
+  const disableAutoSelect = vi.fn();
+  window.google = {
+    accounts: {
+      id: {
+        initialize: vi.fn(),
+        prompt: vi.fn(),
+        disableAutoSelect,
+        cancel: vi.fn(),
+      },
+    },
+  };
+  const openSettings = vi.fn();
+  const accountChanged = vi.fn();
+  window.addEventListener('motion:account-changed', accountChanged);
+
+  try {
+    // 1. Failed logout (HTTP 500) must NOT suppress One Tap or dispatch motion:account-changed
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'failed' }), { status: 500 })));
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const signOutFailed = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Sign out'))!;
+    await click(signOutFailed);
+    expect(sessionStorage.getItem('od_onetap_suppressed_once')).toBeNull();
+    expect(disableAutoSelect).not.toHaveBeenCalled();
+    expect(accountChanged).not.toHaveBeenCalled();
+    expect(getHostedAccountState()).toBeNull();
+    expect(openSettings).toHaveBeenCalledWith('account');
+
+    // 2. Confirmed logout (HTTP 200) writes od_onetap_suppressed_once, disables auto-select, and dispatches motion:account-changed
+    openSettings.mockClear();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true }, { status: 200 })));
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const signOutOk = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Sign out'))!;
+    await click(signOutOk);
+    expect(sessionStorage.getItem('od_onetap_suppressed_once')).toBe('1');
+    expect(disableAutoSelect).toHaveBeenCalledTimes(1);
+    // The full confirmed sign-out chain runs once: hosted account cleared, then the
+    // single motion:account-changed broadcast that downstream stores listen to.
+    expect(getHostedAccountState()).toBe('signed-out');
+    expect(accountChanged).toHaveBeenCalledTimes(1);
+    expect(openSettings).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('motion:account-changed', accountChanged);
+  }
+});
+
+it('syncs canonical appUserId and externalWorkspaceId to tracking and resets identity on sign-out', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    userId: 'local-uuid-1',
+    appUserId: 'amr-app-user-42',
+    authMode: 'oidc',
+    plan: 'plus',
+    billingUnavailable: false,
+    user: { name: 'Ada', email: 'ada@example.test' },
+    activeWorkspace: {
+      id: 'local-ws-1',
+      slug: 'personal',
+      name: 'Personal',
+      role: 'owner',
+      externalWorkspaceId: 'amr-ws-99',
+    },
+  };
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })));
+
+  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+  await settle();
+
+  expect(accountHook.syncIdentity).toHaveBeenCalledWith({
+    signedIn: true,
+    userId: 'amr-app-user-42',
+    workspaceId: 'amr-ws-99',
+    workspaceRole: 'owner',
+    planTier: 'plus',
+  });
+
+  await click(document.querySelector('[aria-label="Account menu"]'));
+  const signOutItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Sign out'))!;
+  await click(signOutItem);
+
+  expect(accountHook.resetIdentity).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
+});
+
+it('rotates browser tracking device_id through ApplicationAccountMenu when a PostHog-only session expires', async () => {
+  accountHook.tracertEnabled = false;
+  const initialDeviceId = getBrowserTrackingDeviceId();
+  accountHook.account = {
+    state: 'signed-in',
+    userId: 'local-uuid-2',
+    appUserId: 'amr-app-user-expired',
+    authMode: 'oidc',
+    plan: 'plus',
+    billingUnavailable: false,
+    user: { name: 'Ada', email: 'ada@example.test' },
+    activeWorkspace: {
+      id: 'local-ws-2',
+      slug: 'personal',
+      name: 'Personal',
+      role: 'owner',
+      externalWorkspaceId: 'amr-ws-expired',
+    },
+  };
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = trackedRoot(host);
+  act(() => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={() => {}} />
+      </I18nProvider>,
+    );
+  });
+  await settle();
+  expect(getBrowserTrackingDeviceId()).toBe(initialDeviceId);
+
+  // Session expires without clicking Sign out (account transitions to signed-out).
+  accountHook.account = {
+    state: 'signed-out',
+    authMode: 'oidc',
+    activeWorkspace: null,
+  };
+  act(() => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={() => {}} />
+      </I18nProvider>,
+    );
+  });
+  await settle();
+  host.remove();
+
+  const rotatedDeviceId = getBrowserTrackingDeviceId();
+  expect(rotatedDeviceId).toBeTruthy();
+  expect(rotatedDeviceId).not.toBe(initialDeviceId);
 });
 
 it('shows SourceUpdateNotice when /api/update/status reports an update, applies it, copies command, and dismisses per commit', async () => {
@@ -457,23 +683,132 @@ it.each([
   ['go_max', 'Go_max plan', false],
   ['go max', 'Go max plan', false],
   ['go_plus', 'Go_plus plan', true],
-])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan', async (plan, label, upgrade) => {
-  accountMock.account = { state: 'signed-in', plan, user: { name: 'hui' } };
-  const openSettings = vi.fn();
-  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
-  await settle();
-  expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
-  await click(document.querySelector('[aria-label="Account menu"]'));
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
-  const item = document.querySelector('.om-account-upgrade');
-  expect(item !== null).toBe(upgrade);
-  if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan outside campaign', async (plan, label, upgrade) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
+  try {
+    accountHook.account = { state: 'signed-in', plan, user: { name: 'hui' } };
+    const openSettings = vi.fn();
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
+    await settle();
+    expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
+    const item = document.querySelector('.om-account-upgrade');
+    expect(item !== null).toBe(upgrade);
+    if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('renders the Year-End campaign row in the account menu during campaign, upgrades low-quota copy, and suppresses for Ultra', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    accountHook.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const menu = document.querySelector('[role="menu"]')!;
+    const normalRow = menu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(normalRow).not.toBeNull();
+    expect(normalRow!.textContent).toContain('Year-End · Up to 60% Off');
+    expect(normalRow!.getAttribute('data-low-quota')).toBeNull();
+    expect(menu.querySelector('.om-account-upgrade')).toBeNull();
+
+    cleanupMounted();
+    accountHook.account = { state: 'signed-in', plan: 'plus', balance: '3.00', quota: { remainingPercent: 15 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const lowMenu = document.querySelector('[role="menu"]')!;
+    const lowRow = lowMenu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(lowRow).not.toBeNull();
+    expect(lowRow!.getAttribute('data-low-quota')).toBe('true');
+    expect(lowRow!.textContent).toContain('Quota running low · Up to 60% off');
+    expect(lowMenu.querySelector('[data-low="true"]')).not.toBeNull();
+
+    cleanupMounted();
+    accountHook.account = { state: 'signed-in', plan: 'ultra', balance: '500.00', quota: { remainingPercent: 100 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const ultraMenu = document.querySelector('[role="menu"]')!;
+    expect(ultraMenu.querySelector('a[href*="pricing"]')).toBeNull();
+    expect(ultraMenu.querySelector('.om-account-upgrade')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('offers no upgrade while billing is unavailable', async () => {
-  accountMock.account = { state: 'signed-in', plan: 'free', billingUnavailable: true, user: { name: 'hui' } };
+  accountHook.account = { state: 'signed-in', plan: 'free', billingUnavailable: true, user: { name: 'hui' } };
   mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
   await settle();
   await click(document.querySelector('[aria-label="Account menu"]'));
   expect(document.querySelector('.om-account-upgrade')).toBeNull();
+  expect(document.querySelector('[role="menu"] a[href*="pricing"]')).toBeNull();
+});
+
+it('reports the Year-End account row exposure and click (v1 and v2) with one entry and arms the checkout return in the chrome', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    vi.mocked(reportYearEndView).mockClear();
+    vi.mocked(reportYearEndViewV2).mockClear();
+    vi.mocked(reportYearEndClick).mockClear();
+    vi.mocked(trackV2ElementClicked).mockClear();
+    accountHook.account = { state: 'signed-in', plan: 'free', billingInterval: 'month', balance: '15.00', quota: { remainingPercent: 15 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: true });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    expect(reportYearEndView).toHaveBeenCalledTimes(1);
+    const [page, area, element, view] = vi.mocked(reportYearEndView).mock.calls[0]!;
+    expect([page, area, element]).toEqual(['explore', 'account_menu', 'upgrade']);
+    expect(view).toMatchObject({ touchpoint_id: 'ye_06', plan_tier: 'free', plan_billing_cycle: 'monthly', offer_variant: 'low_quota', hook_id: 'header_pricing', campaign_id: 'year_end_2026' });
+    expect(reportYearEndViewV2).toHaveBeenCalledExactlyOnceWith('account_menu', 'explore', view.entry_id, {}, expect.anything());
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    await click(row);
+    expect(checkoutMock.mark).toHaveBeenCalledExactlyOnceWith(view.entry_id);
+    expect(vi.mocked(trackV2ElementClicked).mock.calls.map(([props]) => props)).toContainEqual(expect.objectContaining({
+      page: 'explore', area: 'user_menu', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing', entry_id: view.entry_id,
+    }));
+    await vi.waitFor(() => expect(reportYearEndClick).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(reportYearEndClick).mock.calls[0]!.slice(0, 3)).toEqual(['explore', 'account_menu', 'open_pricing']);
+    expect(vi.mocked(reportYearEndClick).mock.calls[0]![3]).toMatchObject({ touchpoint_id: 'ye_06', offer_variant: 'low_quota', entry_id: view.entry_id });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('follows the Year-End account row checkout as a hosted checkout under Cloud Web, without the local account refresh', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  setCachedCloudDisklessMode(true);
+  try {
+    checkoutMock.mark.mockClear();
+    checkoutMock.hook.mockClear();
+    vi.mocked(reportYearEndView).mockClear();
+    consumeExternalCheckoutPending();
+    accountHook.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+    await settle();
+    // The local listener stays off: Cloud has no settings/account refresh to read the outcome from.
+    expect(checkoutMock.hook).toHaveBeenLastCalledWith('explore', 'header_pricing', { modality: 'all' }, { enabled: false });
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const entryId = vi.mocked(reportYearEndView).mock.calls[0]![3].entry_id;
+    const row = document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!;
+    row.addEventListener('click', event => event.preventDefault());
+    await click(row);
+    expect(checkoutMock.mark).not.toHaveBeenCalled();
+    expect(consumeExternalCheckoutPending()).toEqual({ hookId: 'header_pricing', entryId, attribution: { studioId: 'account_menu' } });
+  } finally {
+    setCachedCloudDisklessMode(null);
+    vi.useRealTimers();
+  }
 });

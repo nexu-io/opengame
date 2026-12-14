@@ -26,6 +26,7 @@ import type {
 } from '../tracking/events.ts';
 import { normalizeAppCommit, resolveFullAppCommit } from './build-info.ts';
 import { withProcessLock } from './process-lock.ts';
+import { RuntimeEnv, runtimeEnv } from './runtime-env.ts';
 import {
   DEFAULT_MANIFEST_MAX_AGE_MS,
   DEFAULT_MANIFEST_TIMEOUT_MS,
@@ -306,7 +307,7 @@ function normalizeRelativePath(value: string): string {
 }
 
 function parseAutoUpdateFlag(env: NodeJS.ProcessEnv): 'enabled' | 'disabled' | 'default' {
-  const raw = env.OPENMOTION_AUTO_UPDATE?.trim().toLowerCase();
+  const raw = runtimeEnv.with(env).get('autoUpdate')?.toLowerCase();
   if (!raw) return 'default';
   if (['0', 'false', 'off', 'no'].includes(raw)) return 'disabled';
   if (['1', 'true', 'on', 'yes'].includes(raw)) return 'enabled';
@@ -315,7 +316,7 @@ function parseAutoUpdateFlag(env: NodeJS.ProcessEnv): 'enabled' | 'disabled' | '
 
 export function resolveCheckIntervalMs(env: NodeJS.ProcessEnv, override?: number): number {
   if (typeof override === 'number' && Number.isFinite(override) && override >= 0) return override;
-  const raw = env.OPENMOTION_UPDATE_CHECK_INTERVAL_MS?.trim();
+  const raw = runtimeEnv.with(env).get('updateCheckIntervalMs');
   if (raw) {
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed >= 0) return parsed;
@@ -713,12 +714,12 @@ export async function detectSourceCheckoutEligibility(options: {
   const repoRoot = options.repoRoot ?? defaultRepoRoot;
   const env = options.env ?? process.env;
   const exec = options.exec ?? defaultExec;
-  const targetBranch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const targetBranch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const flag = parseAutoUpdateFlag(env);
 
   if (options.automatic) {
     if (flag === 'disabled') return { eligible: false, status: 'disabled', reason: 'disabled_by_env' };
-    if (env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() === 'cloud') {
+    if (runtimeEnv.with(env).deploymentMode() === 'cloud') {
       return { eligible: false, status: 'unsupported', reason: 'cloud_deployment' };
     }
     if (flag !== 'enabled' && isAutomatedTestRuntime(env)) {
@@ -814,8 +815,8 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
   const env = options.env ?? process.env;
   const exec = options.exec ?? defaultExec;
   const now = (options.now ?? Date.now)();
-  const remote = options.remote ?? env.OPENMOTION_UPDATE_REMOTE ?? DEFAULT_UPDATE_REMOTE;
-  const branch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const remote = options.remote ?? runtimeEnv.with(env).raw('updateRemote') ?? DEFAULT_UPDATE_REMOTE;
+  const branch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const intervalMs = resolveCheckIntervalMs(env, options.intervalMs);
   const checkTimeoutMs = options.checkTimeoutMs ?? DEFAULT_LS_REMOTE_TIMEOUT_MS;
   const retryDelayMs = options.networkRetryDelayMs ?? DEFAULT_NETWORK_RETRY_DELAY_MS;
@@ -1703,8 +1704,8 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
   const exec = options.exec ?? defaultExec;
   const useDefaultProbe = !options.exec;
   const now = (options.now ?? Date.now)();
-  const remote = options.remote ?? env.OPENMOTION_UPDATE_REMOTE ?? DEFAULT_UPDATE_REMOTE;
-  const branch = options.branch ?? env.OPENMOTION_UPDATE_BRANCH ?? DEFAULT_UPDATE_BRANCH;
+  const remote = options.remote ?? runtimeEnv.with(env).raw('updateRemote') ?? DEFAULT_UPDATE_REMOTE;
+  const branch = options.branch ?? runtimeEnv.with(env).raw('updateBranch') ?? DEFAULT_UPDATE_BRANCH;
   const restartBackend = options.restartBackend !== false;
   const fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const skipIfBusy = options.skipIfBusy ?? Boolean(options.automatic);
@@ -2547,7 +2548,7 @@ export async function scheduleBackgroundSourceUpdate(
   const flag = parseAutoUpdateFlag(env);
 
   if (flag === 'disabled') return { scheduled: false, reason: 'disabled_by_env' };
-  if (env.OPENMOTION_DEPLOYMENT_MODE?.trim().toLowerCase() === 'cloud') {
+  if (runtimeEnv.with(env).deploymentMode() === 'cloud') {
     return { scheduled: false, reason: 'cloud_deployment' };
   }
   if (flag !== 'enabled' && isAutomatedTestRuntime(env)) {
@@ -2611,7 +2612,7 @@ export async function scheduleBackgroundSourceUpdate(
         cwd: repoRoot,
         detached: true,
         stdio: ['ignore', logHandle.fd, logHandle.fd],
-        env: { ...env, MOTION_DATA_DIR: options.dataDirectory },
+        env: { ...env, ...RuntimeEnv.childEnv({ dataDir: options.dataDirectory }) },
         windowsHide: true,
       });
       child.unref();

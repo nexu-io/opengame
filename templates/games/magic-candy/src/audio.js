@@ -1,3 +1,4 @@
+import { sdkStorage } from './sdk.js';
 // A pentatonic sugar-glass instrument with pitched and inharmonic partials.
 const NOTES = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760];
 const STORAGE_SLOT = 'magic-candy-sound';
@@ -5,7 +6,7 @@ const STORAGE_SLOT = 'magic-candy-sound';
 export class CandyAudio {
   constructor() {
     this.enabled = true;
-    try { this.enabled = localStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
+    try { this.enabled = sdkStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
   }
 
   unlock() {
@@ -25,7 +26,7 @@ export class CandyAudio {
     this.enabled = !this.enabled;
     if (this.enabled) this.unlock();
     if (this.output) this.output.gain.setTargetAtTime(this.enabled ? .47 : 0, this.context.currentTime, .018);
-    try { localStorage.setItem(STORAGE_SLOT, this.enabled ? 'on' : 'off'); } catch {}
+    try { sdkStorage.setItem(STORAGE_SLOT, this.enabled ? 'on' : 'off'); } catch {}
   }
 
   voice(at, hz, length, volume, type = 'sine', drift = 1) {

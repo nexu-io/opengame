@@ -1,3 +1,4 @@
+import { isCloudWebMode } from './entitlementModalBus';
 import { generationOptions } from '../../../shared/generation-options';
 import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
 import { providerRegistry, registeredProvider } from '../../../shared/provider-registry';
@@ -46,7 +47,10 @@ export function isOpenDesignProvider(providerId: string) {
   return providerId === 'account' || providerId === 'opendesign';
 }
 export function isUnifiedCloudGateway(providers: readonly ProviderState[] | undefined): boolean {
-  return providers?.length === 1 && providers[0].id === 'opendesign' && providers[0].credentialSource === 'environment';
+  return Boolean(
+    providers?.length
+    && providers.every(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'),
+  );
 }
 export function needsUnifiedCloudMediaUpgrade(providers: readonly ProviderState[] | undefined): boolean {
   const provider = providers?.[0];
@@ -56,10 +60,12 @@ export function providerDisplayName(providerId: string, providers: ProviderState
   return providers.find(provider => provider.id === providerId)?.label ?? registeredProvider(providerId)?.label ?? providerId;
 }
 
-/** OpenDesign Cloud (API key) first, then the OpenDesign account, then the settings order of built-in providers.
+/** OpenDesign account first on Web Cloud, OpenDesign Cloud (API key) first in local/BYOK mode.
  * CreationModelPicker lifts a ready OpenDesign route ahead of an unready one while keeping OpenDesign first. */
-const openDesignOrder = ['opendesign', 'account'];
+const desktopOpenDesignOrder = ['opendesign', 'account'];
+const cloudOpenDesignOrder = ['account', 'opendesign'];
 export function providerRank(providerId: string) {
+  const openDesignOrder = isCloudWebMode() ? cloudOpenDesignOrder : desktopOpenDesignOrder;
   const openDesign = openDesignOrder.indexOf(providerId);
   if (openDesign >= 0) return openDesign;
   const index = providerRegistry.findIndex(provider => provider.id === providerId);
@@ -80,6 +86,24 @@ export type ModelFamily = { key: string; label: string; variants: Model[]; repre
 export const modelFamilyLabel = (model: Model) => (isOpenDesignProvider(model.provider) && openDesignModelLabel(model.modelId))
   || (model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label);
 export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(modelFamilyLabel(model));
+
+/** Preset OpenDesign image models highlighted as free-available after sign-in. */
+export function isFreeAfterSignInImageModel(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): boolean {
+  if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return false;
+  const label = modelFamilyLabel(model as Model);
+  return /gpt image 2\.6 flare/i.test(label) || /seedream 5\.0 flash/i.test(label);
+}
+
+export type ImageModelTier = 'free' | 'plus' | 'pro';
+
+/** Entitlement tier for OpenDesign image models: free trial models, Plus-covered models, and Pro-only models. */
+export function openDesignImageModelTier(model: Pick<Model, 'modality' | 'provider' | 'modelId' | 'label'>): ImageModelTier | null {
+  if (model.modality !== 'image' || !isOpenDesignProvider(model.provider)) return null;
+  if (isFreeAfterSignInImageModel(model)) return 'free';
+  const label = modelFamilyLabel(model as Model);
+  if (/seedream 5\.5/i.test(label)) return 'pro';
+  return 'plus';
+}
 
 /** Choose a provider variant: keep the current provider when it is ready, otherwise the first ready one in provider order. */
 export function preferredVariant(variants: Model[], providers: ProviderState[], providerId?: string) {

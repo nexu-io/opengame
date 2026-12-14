@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RADII, STAGES, STEPS } from './config.js';
 import { Orbit, cellAt, cellId, runSelfTests } from './game.js';
 import { Radar } from './renderer.js';
@@ -280,3 +281,4 @@ background.onerror = () => {
   status('Background unavailable', 1400);
 };
 background.src = './assets/bg.jpg';
+bootstrapGameSdk('fy03mqzzl6wg3ynp85vkkf-sv');

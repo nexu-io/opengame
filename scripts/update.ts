@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { isMain } from '../shared/entry.ts';
+import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import {
   applySourceUpdate,
@@ -38,7 +39,7 @@ Options:
   --relaunch-on-restart   Relaunch the local preview service if this update stopped it
   --bypass-busy-backoff   Bypass the short deferred_busy cooldown on idle transitions
   --trigger NAME          Telemetry attribution trigger name
-  --data-dir DIR          Workspace data directory for update-check state and lock (default: MOTION_DATA_DIR or .motion-data)
+  --data-dir DIR          Workspace data directory for update-check state and lock (default: APP_DATA_DIR or .motion-data)
   --remote NAME           Git remote to fetch from (default: ${DEFAULT_UPDATE_REMOTE})
   --branch NAME           Git branch to track (default: ${DEFAULT_UPDATE_BRANCH})
   -h, --help              Show this help text`;
@@ -85,7 +86,7 @@ export async function runUpdateCli(argv: readonly string[] = process.argv.slice(
   }
 
   const dataDirectory = path.resolve(
-    values['data-dir'] || env.MOTION_DATA_DIR || path.join(repoRoot, '.motion-data'),
+    values['data-dir'] || runtimeEnv.with(env).get('dataDir') || path.join(repoRoot, '.motion-data'),
   );
   const defaultTrigger: SourceUpdateTrigger = values.check
     ? 'cli_check'
@@ -186,7 +187,7 @@ export async function runUpdateCli(argv: readonly string[] = process.argv.slice(
           ['--experimental-strip-types', path.join(repoRoot, 'preview.ts'), '--headless'],
           {
             cwd: repoRoot,
-            env: { ...env, MOTION_DATA_DIR: dataDirectory, MOTION_HEADLESS: '1' },
+            env: { ...env, ...RuntimeEnv.childEnv({ dataDir: dataDirectory, headless: '1' }) },
             timeout: 30_000,
             windowsHide: true,
           },

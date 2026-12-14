@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, TABLE, clamp } from './config.js';
 import { PoolGame, traceAim } from './game.js';
 import { PoolAudio } from './audio.js';
@@ -353,3 +354,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('pool-2pg');

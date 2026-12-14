@@ -159,3 +159,13 @@ export function validReferenceLink(value: string) {
 }
 
 export { templateSearchBrief } from '../../../shared/template-search-brief.ts';
+
+
+export const templateSortOptions = [['recommended', 'Recommended order'], ['name', 'Name A–Z'], ['reverse', 'Name Z–A'], ['duration', 'Duration']] as const;
+
+/** Sort the caller's filtered result list in place. */
+export function sortGalleryTemplates(items: GalleryTemplate[], sort: string, locale: string, scores: ReadonlyMap<string, number> | null) {
+  return items.sort((a, b) => sort === 'recommended'
+    ? (scores ? (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) : 0) || ((a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity))
+    : sort === 'duration' ? (a.duration ?? Infinity) - (b.duration ?? Infinity) : a.title.localeCompare(b.title, locale) * (sort === 'reverse' ? -1 : 1));
+}

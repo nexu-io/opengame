@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PIECES, TIMING, VIEW } from './config.js';
 import { Game } from './game.js';
 import { pinHandle, Renderer } from './renderer.js';
@@ -318,3 +319,4 @@ function runSelfTests() {
   });
   return results;
 }
+bootstrapGameSdk('pull-pin-rescue');

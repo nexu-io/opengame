@@ -405,7 +405,7 @@ export const flagshipSuiteTemplates: readonly CuratedAdTemplate[] = [
     funnelStageEn: 'Architectural 3-candle gift box',
     titleZh: 'CINDER · 洞石三支琥珀香薰礼盒',
     titleEn: 'CINDER · Smoked-Amber Candle Trio Box',
-    subZh: 'Diptyque / Byredo 级磁吸象牙白礼盒 + 丝带窗影，节日礼赠与黑五大促核心主图。',
+    subZh: 'Diptyque / Byredo 级磁吸象牙白礼盒 + 丝带窗影，节日礼赠与限时大促核心主图。',
     subEn: 'Open matte-ivory magnetic box on sunlit travertine holding three smoked-amber glass candles with silk ribbon.',
     poster: sCandleTrioArt,
     aspect: '3:4',

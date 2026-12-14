@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { gatewayRequest } from './gatewayClient';
+import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { detectMonetizationGateFromError } from './monetization/monetizationGateBus';
+import { DEFAULT_READ_TIMEOUT_MS } from './requestTimeout';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
 function respond(status: number, body: unknown) {
   vi.stubGlobal('fetch', vi.fn(async () => ({
@@ -16,7 +18,12 @@ async function refusal(status: number, body: unknown) {
   return gatewayRequest('phase1/call', 'POST', {}).then(() => { throw new Error('expected a refusal'); }, (error: unknown) => error as Error & { status?: number; code?: string; applied?: boolean });
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  invalidateGatewayCache();
+  setCachedCloudDisklessMode(null);
+});
 
 describe('gatewayRequest refusals', () => {
   it('keeps the HTTP status and the service code, so a 402 with any wording opens the top-up card', async () => {
@@ -48,5 +55,100 @@ describe('gatewayRequest refusals', () => {
     const error = await refusal(400, { error: 'Bad', code: '<script>alert(1)</script>', applied: false });
     expect(error.code).toBeUndefined();
     expect(error.applied).toBe(false);
+  });
+});
+
+describe('gatewayRequest timeouts and recovery (OPEND-6700)', () => {
+  it('aborts a stalled GET request after timeoutMs and rejects with REQUEST_TIMEOUT', async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    })));
+
+    const pending = gatewayRequest('models/status', 'GET', undefined, { timeoutMs: 500 });
+    const caught = pending.catch((error: unknown) => error as Error & { code?: string });
+    await vi.advanceTimersByTimeAsync(500);
+
+    const error = await caught;
+    expect(aborted).toBe(true);
+    expect(error.name).toBe('TimeoutError');
+    expect(error.code).toBe('REQUEST_TIMEOUT');
+  });
+
+  it('retries once when models/catalog stalls on cloud and clears inflight state after double timeout', async () => {
+    vi.useFakeTimers();
+    setCachedCloudDisklessMode(true);
+    let catalogCalls = 0;
+    let statusCalls = 0;
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith('/models/status')) {
+        statusCalls++;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ providers: [], routes: {} }),
+        });
+      }
+      catalogCalls++;
+      if (catalogCalls === 1) {
+        return new Promise(() => {});
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          mode: 'opendesign',
+          models: [{ id: 'model-1', provider: 'opendesign', modelId: 'm1', label: 'Model 1', modality: 'image', source: 'live' }],
+        }),
+      });
+    }));
+
+    const loadPromise = loadGateway();
+    await vi.advanceTimersByTimeAsync(DEFAULT_READ_TIMEOUT_MS);
+    const loaded = await loadPromise;
+    expect(statusCalls).toBe(1);
+    expect(catalogCalls).toBe(2);
+    expect(loaded.models.map(model => model.id)).toEqual(['model-1']);
+
+    // If both initial attempt and single retry time out, inflightGateway must clear so a later call can succeed.
+    invalidateGatewayCache();
+    let stalledAttempts = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith('/models/status')) {
+        stalledAttempts++;
+        if (stalledAttempts <= 2) return new Promise(() => {});
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ providers: [], routes: {} }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ mode: 'opendesign', models: [] }),
+      });
+    }));
+
+    const failing = loadGateway().catch((error: unknown) => error as Error & { code?: string });
+    await vi.advanceTimersByTimeAsync(DEFAULT_READ_TIMEOUT_MS * 2);
+    const failure = await failing;
+    expect(failure.code).toBe('REQUEST_TIMEOUT');
+    expect(stalledAttempts).toBe(2);
+
+    const recovered = await loadGateway();
+    expect(recovered.models).toEqual([]);
+    expect(stalledAttempts).toBe(3);
   });
 });

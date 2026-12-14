@@ -12,13 +12,14 @@
  *    (miniprogram-ci `ci.upload`, `cli upload`, tt-minigame-ide-cli `tmg upload`);
  *  - itch.io `butler push`, Telegram bot creation, review-status callbacks.
  */
+import { hasUnsavedRemixChanges, remixEditRevision, resolveRemixOutputRevision } from '../../motion/game/remixSaveQueue';
 import { webPublishClient, webPublishErrorKind } from '../../components/webPublishClient';
-import { flushPendingRemixSaves, hasPendingRemixSaves } from '../../motion/game/gameSkins';
 
 export interface GamePublishLinkTarget {
   /** Game ID used by the toolbar Share button. */
   targetId: string;
   filePath?: string;
+  revision?: string;
   embedUrl?: string;
   title?: string;
 }
@@ -33,11 +34,13 @@ export async function publishGameLink(
   target: GamePublishLinkTarget,
   deployMode: 'publish' | 'resume' = 'publish',
 ): Promise<{ url: string; updated: boolean }> {
-  if (hasPendingRemixSaves(target.targetId)) {
-    await flushPendingRemixSaves(target.targetId);
-  }
+  const revision = hasUnsavedRemixChanges(target.targetId)
+    ? await resolveRemixOutputRevision(target.targetId, target.revision)
+    : remixEditRevision(target.targetId, target.revision);
+  const pinRevision = Boolean(target.revision && revision === target.revision);
   const published = await webPublishClient.publish('game', target.targetId, {
     filePath: target.filePath,
+    ...(revision ? { revision, ...(pinRevision ? { pinRevision: true } : {}) } : {}),
     embedUrl: target.embedUrl,
     deployMode,
     name: target.title,

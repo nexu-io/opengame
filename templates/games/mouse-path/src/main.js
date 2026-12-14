@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { MousePath, runSelfTests } from './game.js';
 import { PantryRenderer } from './renderer.js';
@@ -16,7 +17,7 @@ const renderer = new PantryRenderer(canvas, byId('hero'), board);
 
 function readProgress() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
     return {
       selected: Number.isInteger(data.selected) && LEVELS[data.selected] ? data.selected : 0,
       cleared: Array.isArray(data.cleared) ? data.cleared.filter(i => Number.isInteger(i) && LEVELS[i]) : [],
@@ -44,7 +45,7 @@ window.__omGame = {
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
   } catch {
     // Private browsing or an embedded sandbox may prevent saving.
   }
@@ -306,3 +307,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mouse-path');

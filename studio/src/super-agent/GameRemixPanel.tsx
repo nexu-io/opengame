@@ -7,7 +7,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import {
   aiThemesFor, allParams, changedParams, clearAgentEdit, defaultSelection, formatParamValue, gamePlayFileUrl, lookFor, paramValue,
-  startAgentEdit, useRemixState, type AiTheme, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
+  startAgentEdit, useRemixState, type AiTheme, type GameAgentEdit, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
 } from '../motion/game/gameSkins';
 import { reportGameRemixClick } from '../motion/game/gameTracking';
 import type { MechanicMetadata } from '../../../shared/game-mechanic-contract';
@@ -84,8 +84,12 @@ function Section({ icon, title, hint, children, testId }: { icon: string; title:
 }
 
 /** The edits that never wait for an Agent: look, hero picture, numbers. */
-function LightEdits({ gameId, template, selection, onChange, onPreview, game, account, mechanic }: {
+/** Where AI drawing goes in the cloud: the request for the conversation's Agent, by what is drawn. */
+type DrawRequests = { theme: (description: string) => void; hero: (description: string) => void };
+
+function LightEdits({ gameId, template, selection, onChange, onPreview, game, account, askAgent, mechanic }: {
   account?: GameRemixAccount;
+  askAgent?: DrawRequests;
   mechanic: MechanicMetadata | null;
   gameId: string;
   template: GameSkinTemplate;
@@ -118,13 +122,13 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                 data-skin={skin.id}
                 onClick={() => {
                   if (selection.skinId === skin.id) return;
-                  reportGameRemixClick('skin_option', game, skin.id, index + 1);
+                  reportGameRemixClick('skin_option', game ?? gameId, skin.id, index + 1);
                   onChange({ ...selection, skinId: skin.id });
                 }}
               >
                 <span className="om-remix-skin-thumb">
                   {/* Thumbnails are the template's own pictures, so a copy made before a thumbnail changed still shows them. */}
-                  <img src={gamePlayFileUrl(template.id, skin.thumb)} alt="" decoding="async" />
+                  <img src={gamePlayFileUrl(template.id, skin.thumb, template.templatePublicationId)} alt="" decoding="async" />
                 </span>
                 <span className="om-remix-skin-name">{t(skin.name)}</span>
                 {index === 0 && <small>{t('Original version')}</small>}
@@ -144,7 +148,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                 title={theme.prompt}
                 onClick={() => {
                   if (selection.skinId === theme.id) return;
-                  reportGameRemixClick('skin_option', game, 'ai');
+                  reportGameRemixClick('skin_option', game ?? gameId, 'ai');
                   onChange({ ...selection, skinId: theme.id });
                 }}
               >
@@ -164,6 +168,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                 game={game}
                 onOpenAccount={account?.onSignIn}
                 onOpenSettings={account?.onOpenCardSettings}
+                onAskAgent={askAgent?.theme}
               />
             )}
           </div>
@@ -178,6 +183,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
           game={game}
           onOpenAccount={account?.onSignIn}
           onOpenSettings={account?.onOpenCardSettings}
+          onAskAgent={askAgent?.hero}
         />
       )}
       {template.params.length > 0 && (
@@ -216,7 +222,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
                     // Every step reaches the running game; the report is sent once, when the thumb is let go.
                     onPreview={next => (onPreview ?? onChange)({ ...selection, params: { ...selection.params, [param.id]: next } })}
                     onCommit={next => onChange({ ...selection, params: { ...selection.params, [param.id]: next } })}
-                    onTrack={() => reportGameRemixClick('param_slider', game, param.id)}
+                    onTrack={() => reportGameRemixClick('param_slider', game ?? gameId, param.id)}
                   />
                 </div>
               );
@@ -229,7 +235,7 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
               className="om-remix-link"
               data-testid="remix-reset-params"
               onClick={() => {
-                reportGameRemixClick('reset_params', game);
+                reportGameRemixClick('reset_params', game ?? gameId);
                 onChange({ ...selection, params: {} });
               }}
             >
@@ -282,7 +288,10 @@ export type GameRemixPanelProps = {
   // trial
   resumedAfterSignIn?: boolean;
   makeMineState?: 'idle' | 'busy' | 'error' | 'needs-sign-in';
-  onMakeMine?: () => void;
+  /** Keeps the trial as the player's own copy; `firstPrompt` is then sent to the copy's Agent. */
+  onMakeMine?: (firstPrompt?: string) => void;
+  /** AI drawing is done by the conversation's Agent (the cloud) instead of in the browser. */
+  drawWithAgent?: boolean;
   // copy
   compare?: 'mine' | 'original';
   onCompare?: (side: 'mine' | 'original') => void;
@@ -306,12 +315,18 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   const [subject, setSubject] = useState('');
   const suggestions = useMemo(() => remixSuggestions(template?.id ?? game?.remixOf), [game?.remixOf, template?.id]);
 
-  const send = (prompt: string, kind: 'swap' | 'gameplay') => {
+  const send = (prompt: string, kind: GameAgentEdit['kind']) => {
     if (!props.onSendPrompt) return;
     startAgentEdit(gameId, { prompt, kind });
     // A request that never left gives the panel back instead of waiting on a turn that does not exist.
     void Promise.resolve(props.onSendPrompt(prompt)).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
   };
+  // A trial has no conversation yet: drawing first keeps it as the player's copy, then asks that copy's Agent.
+  const ask = (prompt: string) => (mode === 'trial' ? props.onMakeMine?.(prompt) : send(prompt, 'draw'));
+  const askAgent: DrawRequests | undefined = props.drawWithAgent && (mode === 'trial' ? props.onMakeMine : props.onSendPrompt) ? {
+    theme: description => ask(t('Draw a new theme for this game with AI: {theme}', { theme: description })),
+    hero: description => ask(t('Draw a new hero for this game with AI: {hero}', { hero: description })),
+  } : undefined;
 
   const hasScoreGoal = Boolean(
     cleared
@@ -327,7 +342,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
       {mode === 'copy' && (
         <>
           {guardHint}
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game, 'cleared'); props.onShare?.(); }}>
+          <Button variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'cleared'); props.onShare?.(); }}>
             <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
           </Button>
         </>
@@ -351,7 +366,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
             <span>{t('Signed in. Your pick is still here: {summary}', { summary: summary || t('Original version') })}</span>
           </p>
         )}
-        <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} onPreview={props.onPreviewSelection} />
+        <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} askAgent={askAgent} onPreview={props.onPreviewSelection} />
         {guardSection}
         <div className="om-remix-cta">
           {state === 'needs-sign-in' ? (
@@ -373,7 +388,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
                 data-testid="remix-make-mine"
                 data-busy={state === 'busy' || undefined}
                 disabled={state === 'busy' || guard.blocked}
-                onClick={props.onMakeMine}
+                onClick={() => props.onMakeMine?.()}
               >
                 <RemixIcon name={state === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={15} />
                 <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>
@@ -408,7 +423,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
                 data-side={side}
                 onClick={() => {
                   if (compare === side) return;
-                  reportGameRemixClick('compare_toggle', game, side);
+                  reportGameRemixClick('compare_toggle', game ?? gameId, side);
                   props.onCompare?.(side);
                 }}
               >
@@ -422,7 +437,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
       {template && effective && (
         <div className="om-remix-group" data-testid="remix-light-edits">
           <p className="om-remix-eyebrow">{t('Keep tweaking, no waiting')}</p>
-          <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} onPreview={props.onPreviewSelection} />
+          <LightEdits mechanic={guard.metadata} gameId={gameId} template={template} selection={effective} game={game} account={props.account} onChange={props.onChangeSelection} askAgent={askAgent} onPreview={props.onPreviewSelection} />
         </div>
       )}
       {guardSection}
@@ -441,7 +456,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
               className="om-remix-suggestion"
               data-testid="remix-suggestion"
               onClick={() => {
-                reportGameRemixClick('agent_suggestion', game, undefined, index + 1);
+                reportGameRemixClick('agent_suggestion', game ?? gameId, undefined, index + 1);
                 send(t(item), 'gameplay');
               }}
             >
@@ -465,7 +480,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
             data-testid="remix-swap-send"
             disabled={!subject.trim()}
             onClick={() => {
-              reportGameRemixClick('swap_hero', game, 'text');
+              reportGameRemixClick('swap_hero', game ?? gameId, 'text');
               send(t('Replace the main character with {subject}. Keep the art style and the gameplay the same.', { subject: subject.trim() }), 'swap');
             }}
           >
@@ -474,7 +489,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
         </div>
       </Section>
       {guardHint}
-      <Button variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game, 'panel'); props.onShare?.(); }}>
+      <Button variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'panel'); props.onShare?.(); }}>
         <RemixIcon name="share-forward-line" size={15} /><span>{t('Send to a friend')}</span>
       </Button>
     </aside>

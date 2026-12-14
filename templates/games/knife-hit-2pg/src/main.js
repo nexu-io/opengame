@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, MAX_FRAME, MODES, PLAYERS } from './config.js';
 import { act, newGame, runSelfTests, selectStage, step } from './game.js';
 import { createAudio } from './audio.js';
@@ -207,3 +208,4 @@ updateHud();
 resizeScene();
 new ResizeObserver(resizeScene).observe(ui.game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('knife-hit-2pg');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, MAX_RANK, MODES, STAGES, TOWERS, WIDTH, upgradeCost } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -203,3 +204,4 @@ renderer.resize();
 sync();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('word-tower-defense');

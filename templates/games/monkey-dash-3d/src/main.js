@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { Runner, selfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -209,3 +210,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('monkey-dash-3d');

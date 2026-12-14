@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DIRECTIONS, RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -11,7 +12,7 @@ const anchor = byId('board-anchor');
 const initialProgress = () => ({ cleared: [], muted: false });
 function readProgress() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       cleared: Array.isArray(data?.cleared) ? data.cleared.filter(index => Number.isInteger(index) && STAGES[index]) : [],
       muted: data?.muted === true,
@@ -54,7 +55,7 @@ window.__omGame = {
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
   } catch {
     // Progress remains available in memory when storage is disabled.
   }
@@ -317,3 +318,4 @@ syncHud();
 renderer.resize();
 new ResizeObserver(renderer.resize).observe(anchor);
 requestAnimationFrame(frame);
+bootstrapGameSdk('longcat');

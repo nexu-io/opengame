@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   const game = createGame();
   const byId = id => document.getElementById(id);
@@ -132,3 +133,4 @@
   renderer.draw(game, 0);
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('fake-or-break-sg');

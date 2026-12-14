@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ARENA, FOES, MODES, SKILLS, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -30,7 +31,7 @@ const BRIDGE_DIRECTIONS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0,
 
 function readSetting(key) {
   try {
-    return localStorage.getItem(STORAGE_PREFIX + key);
+    return sdkStorage.getItem(STORAGE_PREFIX + key);
   } catch {
     return null;
   }
@@ -38,7 +39,7 @@ function readSetting(key) {
 
 function writeSetting(key, value) {
   try {
-    localStorage.setItem(STORAGE_PREFIX + key, String(value));
+    sdkStorage.setItem(STORAGE_PREFIX + key, String(value));
   } catch {
     // Embedded previews can run with storage disabled.
   }
@@ -437,3 +438,4 @@ try {
   console.error('Ace Archer could not initialize the arena.', error);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ace-archer-3d');

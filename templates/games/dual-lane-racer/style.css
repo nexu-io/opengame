@@ -221,6 +221,23 @@ kbd { padding: 2px 6px; border: 1px solid currentColor; border-radius: 4px; font
   text-transform: uppercase;
 }
 .status-card p { margin: 0 0 19px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.reward-cta {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 10px;
+  padding: 0 14px;
+  border: 1px solid #dcc0ff66;
+  border-radius: 9px;
+  background: #352459;
+  color: var(--cyan);
+  font-size: 13px;
+  font-weight: 850;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.reward-cta:hover { background: #463175; }
+.reward-cta:disabled { opacity: .55; }
+.ad-hint { margin: 10px 0 0 !important; font-size: 12px !important; }
 .back { margin-top: 13px; padding: 6px 12px; color: var(--muted); background: transparent; font-size: 12px; font-weight: 700; }
 .back:hover { color: var(--ink); }
 

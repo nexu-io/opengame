@@ -44,7 +44,7 @@ jobs:
       MOTION_TEMPLATE_ENVIRONMENT: ${{ inputs.channel == 'stable' && 'prod' || 'dev' }}
       MOTION_SOURCE_SHA: ${{ inputs.source_sha }}
       MOTION_VERSION: ${{ inputs.version }}
-      OPENMOTION_TELEMETRY: '0'
+      APP_TELEMETRY: '0'
       HYPERFRAMES_BROWSER_PATH: /usr/bin/google-chrome
       HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
       HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe

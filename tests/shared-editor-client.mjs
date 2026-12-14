@@ -7,7 +7,7 @@ export class Client {
   constructor(directory, { legacy = false } = {}) {
     this.next = 0; this.pending = new Map(); this.trace = []; this.stderr = '';
     this.child = spawn(process.execPath, ['--experimental-strip-types', fileURLToPath(new URL(legacy ? './shared-editor-legacy.mjs' : '../mcp.ts', import.meta.url))], {
-      env: { ...process.env, MOTION_DATA_DIR: directory }, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, APP_DATA_DIR: directory }, stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child.stderr.on('data', data => { this.stderr += data; });
     this.closed = once(this.child, 'exit');

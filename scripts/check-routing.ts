@@ -17,6 +17,7 @@ const studioSrcDir = path.resolve(root, 'studio/src');
 const REQUIRED_RESERVED_BACKEND_PREFIXES = [
   '/api',
   '/motion-api',
+  '/cloud-api',
   '/design-api',
   '/mcp',
   '/mcp-ui',
@@ -45,6 +46,7 @@ const FORBIDDEN_SHELL_STATIC_MODULES = [
   'utils/studioHelpers.ts',
   'i18n/sourceCatalog.ts',
   'i18n/skill-library/index.ts',
+  'i18n/mcp-ui/index.ts',
 ] as const;
 
 const RESOLVE_EXTS = ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx'] as const;
@@ -287,7 +289,7 @@ export async function checkRouting(): Promise<void> {
   const graph = collectStaticImportGraph(mainEntry);
 
   // Positive traversal controls so a broken resolver cannot silently pass negative assertions.
-  for (const expectedRel of ['motion/MotionApp.tsx', 'motion/WorkspaceFrame.tsx', 'router/RouteViewport.tsx']) {
+  for (const expectedRel of ['motion/MotionAppShell.tsx', 'motion/MotionApp.tsx', 'motion/WorkspaceFrame.tsx', 'router/RouteViewport.tsx']) {
     const fullPath = path.resolve(studioSrcDir, expectedRel);
     assert.ok(
       graph.files.has(fullPath),

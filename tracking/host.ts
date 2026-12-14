@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { isSpaRoutePath } from '../shared/spa-routes.ts';
 
 export const hostAgents = [
@@ -68,7 +69,7 @@ export function superAgentHostContext(engine: unknown): HostContext {
 }
 
 function resolveEnvHost(env: Record<string, string | undefined>): HostContext['host_agent'] | undefined {
-  const rawExplicit = env.OPENGAME_HOST_AGENT || env.OPENMOTION_HOST_AGENT;
+  const rawExplicit = runtimeEnv.with(env).raw('hostAgent') || env.OPENGAME_HOST_AGENT;
   if (typeof rawExplicit === 'string' && rawExplicit.trim()) {
     const normalized = normalizeClientName(rawExplicit);
     if (Object.hasOwn(names, normalized)) return names[normalized];
@@ -103,7 +104,7 @@ export function identifyHost(clientInfo: unknown, env: Record<string, string | u
     }
     return { host_agent: 'other', host_agent_source: 'mcp_client_info', ...nameField, ...versionField };
   }
-  const explicit = env.OPENGAME_HOST_AGENT || env.OPENMOTION_HOST_AGENT;
+  const explicit = runtimeEnv.with(env).raw('hostAgent') || env.OPENGAME_HOST_AGENT;
   const agent = resolveEnvHost(env) ?? (explicit && (hostAgents as readonly string[]).includes(explicit) ? explicit as HostContext['host_agent'] : undefined);
   return agent ? { host_agent: agent, host_agent_source: 'launch_environment' } : { ...unknownHost };
 }

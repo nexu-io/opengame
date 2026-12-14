@@ -1,4 +1,5 @@
 import { isModelRunnableOnProvider, modelReferenceLimit, type GatewayStatus, type Modality, type Model } from '../../../shared/gateway';
+import { findPreferredTemplateModel } from '../motion/creationModels';
 import { providerRank } from '../motion/imageMenuModels';
 import {
   classifyParameterTier,
@@ -124,7 +125,7 @@ export function resolveEffectiveMediaModel(
   const candidates = models.filter(item => item.modality === modality);
   if (!candidates.length) return undefined;
   if (selectedId && selectedId !== 'auto') {
-    const explicit = candidates.find(item => item.id === selectedId);
+    const explicit = findPreferredTemplateModel(candidates, selectedId, undefined, providers);
     if (explicit) return explicit;
   }
   const readyCandidates = providers?.length
@@ -355,6 +356,7 @@ export function migrateModelParameters(
   modality: Modality,
   hasInputImage = false,
   audioType?: 'music' | 'voiceover' | 'sfx',
+  onTransfer?: (from: string, to: string, value: unknown) => void,
 ): Record<string, unknown> {
   const entries = Object.entries(prevValues).filter(([, value]) => value !== undefined && value !== '');
   if (!entries.length) return {};
@@ -373,6 +375,7 @@ export function migrateModelParameters(
     const coerced = coerceValueForField(targetField, rawValue, prevField);
     if (coerced === undefined) continue;
     migrated[targetField.key] = coerced;
+    onTransfer?.(wireKey, targetField.key, coerced);
     const chosen = targetField.choices?.find(choice => choice.value === coerced);
     if (chosen?.requires) {
       Object.assign(migrated, chosen.requires);
@@ -534,9 +537,8 @@ export function buildMediaHiddenDirective({
   sceneNote?: string;
   styleNotes?: string[];
 }): string {
-  const modelId = selectedModelId !== 'auto'
-    ? selectedModelId
-    : effectiveModel?.id;
+  const modelId = effectiveModel?.id
+    ?? (selectedModelId === 'auto' || selectedModelId.startsWith('hub:') ? undefined : selectedModelId);
   const isPromptDelivery = effectiveModel?.generationOptions?.delivery === 'prompt'
     || effectiveModel?.provider === 'codex';
   const refLimit = effectiveModel ? modelReferenceLimit(effectiveModel) : (modality === 'video' ? 1 : undefined);

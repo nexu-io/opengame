@@ -3,6 +3,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { StudioHostContext } from "../../motion/StudioHost";
 import { PropertyPanelFlatFooter } from "./PropertyPanelFlatFooter";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,5 +80,43 @@ describe("PropertyPanelFlatFooter", () => {
     expect(footerRoot.className).not.toContain("border-b");
     expect(host.querySelector('[data-flat-footer-seal="true"]')).toBeNull();
     act(() => root.unmount());
+  });
+
+  it("hides in standalone MVP mode but renders ask-agent when embedded in Super Agent", () => {
+    const onAskAgent = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        <StudioHostContext.Provider value={{ mvpEditor: true }}>
+          <PropertyPanelFlatFooter onAskAgent={onAskAgent} onToggleRecording={vi.fn()} />
+        </StudioHostContext.Provider>,
+      );
+    });
+    expect(host.querySelector('[data-flat-footer-ask="true"]')).toBeNull();
+
+    const originalParent = window.parent;
+    const originalUrl = window.location.href;
+    Object.defineProperty(window, "parent", { configurable: true, value: {} });
+    window.history.replaceState(null, "", "/?superAgent=1&saBridge=test-token");
+    try {
+      act(() => {
+        root.render(
+          <StudioHostContext.Provider value={{ mvpEditor: true }}>
+            <PropertyPanelFlatFooter onAskAgent={onAskAgent} onToggleRecording={vi.fn()} />
+          </StudioHostContext.Provider>,
+        );
+      });
+      const askButton = host.querySelector<HTMLButtonElement>('[data-flat-footer-ask="true"]');
+      expect(askButton).not.toBeNull();
+      expect(host.querySelector('[data-flat-footer-record="true"]')).toBeNull();
+      act(() => askButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(onAskAgent).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: originalParent });
+      window.history.replaceState(null, "", originalUrl);
+      act(() => root.unmount());
+    }
   });
 });

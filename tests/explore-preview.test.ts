@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { explorePreview, templateLibraryPreview } from '../shared/workspace-url.ts';
+import { explorePreview, providerSettingsPreview, templateLibraryPreview } from '../shared/workspace-url.ts';
 import { translations, languages, installationFallbackWelcome } from '../mcp-ui/template-recommendations/i18n.ts';
 
 const origin = 'http://127.0.0.1:4173';
@@ -33,6 +33,38 @@ test('Explore handoff preserves workspace presentation without creating a projec
   }
   assert.equal(templateLibraryPreview(origin).previewUrl, origin + '/?templates=1&embed=1');
   assert.equal(templateLibraryPreview(origin, { embedded: false }).previewUrl, origin + '/?templates=1');
+
+  const taggedExplore = explorePreview(origin, {
+    localAgentUtm: { clientName: 'WorkBuddy/2.0', medium: 'mcp', content: 'explore' },
+  });
+  const taggedExploreUrl = new URL(taggedExplore.previewUrl);
+  assert.equal(taggedExploreUrl.pathname, '/explore');
+  assert.equal(taggedExploreUrl.searchParams.get('embed'), '1');
+  assert.equal(taggedExploreUrl.searchParams.get('utm_source'), 'local_agent');
+  assert.equal(taggedExploreUrl.searchParams.get('utm_medium'), 'mcp');
+  assert.equal(taggedExploreUrl.searchParams.get('utm_campaign'), 'workbuddy');
+  assert.equal(taggedExploreUrl.searchParams.get('utm_content'), 'explore');
+  assert.equal(taggedExplore.previewHandoff.previewUrl, taggedExplore.previewUrl);
+  assert.equal(taggedExplore.previewHandoff.nextAction?.previewUrl, taggedExplore.previewUrl);
+  assert.equal(taggedExplore.previewHandoff.nextAction?.codex.arguments.target.url, taggedExplore.previewUrl);
+
+  const taggedTemplates = templateLibraryPreview(origin, {
+    localAgentUtm: { clientName: 'codex', medium: 'mcp', content: 'templates' },
+  });
+  const taggedTemplatesUrl = new URL(taggedTemplates.previewUrl);
+  assert.equal(taggedTemplatesUrl.searchParams.get('templates'), '1');
+  assert.equal(taggedTemplatesUrl.searchParams.get('utm_source'), 'local_agent');
+  assert.equal(taggedTemplatesUrl.searchParams.get('utm_campaign'), 'codex');
+  assert.equal(taggedTemplatesUrl.searchParams.get('utm_content'), 'templates');
+
+  const taggedProviders = providerSettingsPreview(origin, {
+    entry: 'agent_providers',
+    localAgentUtm: { clientName: 'CodeBuddy-CLI', medium: 'mcp', content: 'providers' },
+  });
+  const taggedProvidersUrl = new URL(taggedProviders.previewUrl);
+  assert.equal(taggedProvidersUrl.searchParams.get('utm_source'), 'local_agent');
+  assert.equal(taggedProvidersUrl.searchParams.get('utm_campaign'), 'codebuddy-cli');
+  assert.equal(taggedProvidersUrl.searchParams.get('utm_content'), 'providers');
 });
 
 test('all seven welcomes distinguish Explore from the DSH library view', () => {

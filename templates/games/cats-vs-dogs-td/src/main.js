@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, ITEMS, LEVELS } from './config.js';
 import { clamp, runSelfTests, SiegeGame } from './game.js';
 import { SiegeRenderer } from './renderer.js';
@@ -278,3 +279,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('cats-vs-dogs-td');

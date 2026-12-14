@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, SCORING, STAGES } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -251,3 +252,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('knife-throw-frenzy');

@@ -2,6 +2,19 @@ import { RANGE, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
 import { createAudio } from './audio.js';
+import {
+  canOfferExtraTimeAd,
+  initSdk,
+  loadSave,
+  showExtraTimeAd,
+  showStageClearAd,
+  signalReady,
+  submitScore,
+  syncGameplayLifecycle,
+  trackExtraTimeAdShown,
+  vibrate,
+  writeSave,
+} from './sdk.js';
 
 const STORAGE_SLOT = 'master-hunter-3d:v2';
 const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
@@ -17,6 +30,8 @@ const effects = get('effects');
 const reticle = get('reticle');
 const flash = get('flash');
 const sound = get('sound');
+const rewardTimeBtn = get('reward-time');
+const adHint = get('ad-hint');
 const game = createGame();
 const { state } = game;
 const audio = createAudio();
@@ -26,27 +41,43 @@ let renderer;
 let previousPhase;
 let activePointer = null;
 let aimVisible = false;
-let muted = false;
+let userMuted = false;
+let hostAudioEnabled = true;
+let hostPaused = false;
+let adInFlight = false;
+let roundId = 0;
+let extraTimeUsed = false;
 let flashLife = 0;
 let previousTime;
 let accumulator = 0;
 
-function readBest() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
-    return STAGES.map((_, index) => Number.isFinite(stored?.[index]) ? Math.max(0, stored[index]) : 0);
-  } catch {
-    return STAGES.map(() => 0);
-  }
+const best = STAGES.map(() => 0);
+
+function applyAudioState() {
+  const effectiveEnabled = !userMuted && hostAudioEnabled && !adInFlight;
+  audio.setEnabled(effectiveEnabled);
+  sound.setAttribute('aria-pressed', String(!userMuted));
 }
 
-const best = readBest();
+function hydrateBest() {
+  loadSave(STORAGE_SLOT, null).then(stored => {
+    if (!Array.isArray(stored)) return;
+    let changed = false;
+    for (let index = 0; index < STAGES.length; index++) {
+      const value = Number.isFinite(stored[index]) ? Math.max(0, stored[index]) : 0;
+      if (value > best[index]) {
+        best[index] = value;
+        changed = true;
+      }
+    }
+    if (changed) updateStage();
+  });
+}
 
 function saveBest() {
   if (state.score <= best[state.level]) return;
   best[state.level] = state.score;
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(best)); }
-  catch { /* Progress remains available in memory. */ }
+  void writeSave(STORAGE_SLOT, best);
 }
 
 function stageLabel() {
@@ -69,7 +100,7 @@ function updateHud() {
   if (scoreLabel.textContent !== score) scoreLabel.textContent = score;
   if (hitsLabel.textContent !== hits) hitsLabel.textContent = hits;
   if (timeLabel.textContent !== time) timeLabel.textContent = time;
-  timerFill.style.transform = `scaleX(${state.remaining / STAGES[state.level].seconds})`;
+  timerFill.style.transform = `scaleX(${Math.min(1, state.remaining / (STAGES[state.level].seconds + (state.bonusTime || 0)))})`;
   timerFill.classList.toggle('urgent', seconds <= 8);
 }
 
@@ -90,20 +121,29 @@ function showPhase() {
   const paused = phase === 'paused';
   const won = phase === 'victory';
   range.dataset.phase = phase;
+  syncGameplayLifecycle(playing);
   get('title').hidden = !title;
   get('hud').hidden = title;
   get('field-controls').hidden = !playing;
   get('overlay').hidden = title || playing;
+  adHint.hidden = true;
+  adHint.textContent = '';
   if (!playing) clearAim();
   if (title || playing) {
+    rewardTimeBtn.hidden = true;
     if (previous) (title ? get('play') : range).focus({ preventScroll: true });
     return;
   }
   if (!paused) {
     saveBest();
+    if (won) submitScore(state.score);
     audio.finish(won);
   }
   const finalStage = state.level === STAGES.length - 1;
+  const offerExtraTime = phase === 'gameover' && !extraTimeUsed && canOfferExtraTimeAd();
+  rewardTimeBtn.hidden = !offerExtraTime;
+  rewardTimeBtn.disabled = false;
+  if (offerExtraTime) trackExtraTimeAdShown();
   get('overlay-label').textContent = stageLabel();
   get('overlay-title').textContent = paused ? 'RANGE PAUSED' : won ? (finalStage ? 'CIRCUIT COMPLETE' : 'STAGE CLEAR') : 'TIME’S UP';
   get('overlay-detail').textContent = paused ? 'Resume when you’re ready.' :
@@ -141,6 +181,7 @@ function fire() {
   if (!event) return false;
   renderer?.impact(event);
   audio.shoot(event.type);
+  if (event.type === 'bullseye') vibrate('light');
   flashLife = reducedMotion.matches ? 0 : .16;
   const point = event.target ? renderer.project(event.target) : aim;
   const popup = document.createElement('div');
@@ -158,6 +199,8 @@ function fire() {
 }
 
 function freshRound() {
+  roundId += 1;
+  extraTimeUsed = false;
   accumulator = 0;
   clearAim();
   aim.x = .5;
@@ -230,16 +273,64 @@ get('play').addEventListener('click', () => { audio.unlock(); sendAction('start'
 get('pause').addEventListener('click', () => sendAction('pause'));
 get('retry').addEventListener('click', () => sendAction('restart'));
 get('exit').addEventListener('click', () => sendAction('title'));
-get('continue').addEventListener('click', () => {
+get('continue').addEventListener('click', async () => {
+  if (adInFlight) return;
   audio.unlock();
-  if (state.phase === 'paused') sendAction('resume');
-  else if (state.phase === 'gameover') sendAction('restart');
-  else if (!sendAction('next_level')) sendAction('title');
+  if (state.phase === 'paused') {
+    sendAction('resume');
+  } else if (state.phase === 'gameover') {
+    sendAction('restart');
+  } else if (state.phase === 'victory' && state.level < STAGES.length - 1) {
+    adInFlight = true;
+    applyAudioState();
+    try {
+      await showStageClearAd({
+        onPause: () => { previousTime = undefined; },
+        onResume: () => { previousTime = undefined; },
+      });
+    } finally {
+      adInFlight = false;
+      applyAudioState();
+    }
+    if (!sendAction('next_level')) sendAction('title');
+  } else if (!sendAction('next_level')) {
+    sendAction('title');
+  }
+});
+rewardTimeBtn.addEventListener('click', async () => {
+  if (adInFlight || state.phase !== 'gameover' || extraTimeUsed) return;
+  adInFlight = true;
+  rewardTimeBtn.disabled = true;
+  adHint.hidden = true;
+  applyAudioState();
+  const activeRound = roundId;
+  try {
+    const res = await showExtraTimeAd({
+      onPause: () => { previousTime = undefined; },
+      onResume: () => { previousTime = undefined; },
+    });
+    if (res.rewarded === true && roundId === activeRound && state.phase === 'gameover') {
+      extraTimeUsed = true;
+      game.extendTime(15);
+      previousTime = undefined;
+      accumulator = 0;
+      updateHud();
+      showPhase();
+    } else if (res.status === 'unavailable' || res.status === 'error') {
+      adHint.textContent = 'No ad available right now. Tap Try Again to restart.';
+      adHint.hidden = false;
+      rewardTimeBtn.disabled = false;
+    } else {
+      rewardTimeBtn.disabled = false;
+    }
+  } finally {
+    adInFlight = false;
+    applyAudioState();
+  }
 });
 sound.addEventListener('click', () => {
-  muted = !muted;
-  audio.setEnabled(!muted);
-  sound.setAttribute('aria-pressed', String(!muted));
+  userMuted = !userMuted;
+  applyAudioState();
 });
 
 function aimAtPointer(event) {
@@ -298,6 +389,25 @@ document.addEventListener('visibilitychange', () => {
 updateStage();
 updateHud();
 showPhase();
+hydrateBest();
+void initSdk({
+  onAudioChange(enabled) {
+    hostAudioEnabled = enabled;
+    applyAudioState();
+  },
+  onPauseChange(paused) {
+    hostPaused = paused;
+    previousTime = undefined;
+    if (paused && state.phase === 'playing') sendAction('pause');
+  },
+  onAdPause() {
+    previousTime = undefined;
+    if (state.phase === 'playing') sendAction('pause');
+  },
+  onAdResume() {
+    previousTime = undefined;
+  },
+});
 try {
   renderer = createRenderer(canvas);
   renderer.resize();
@@ -308,11 +418,12 @@ try {
   error.hidden = false;
   get('play').disabled = true;
 }
+signalReady();
 
 function frame(now) {
   const dt = previousTime === undefined ? 0 : Math.min(.05, (now - previousTime) / 1000);
   previousTime = now;
-  if (state.phase === 'playing' || state.phase === 'title') {
+  if (!hostPaused && !adInFlight && (state.phase === 'playing' || state.phase === 'title')) {
     accumulator += dt;
     while (accumulator >= RANGE.fixedStep && (state.phase === 'playing' || state.phase === 'title')) {
       game.update(RANGE.fixedStep);

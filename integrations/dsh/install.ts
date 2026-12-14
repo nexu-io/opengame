@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { RuntimeEnv, runtimeEnv } from "../../shared/runtime-env.ts";
 
 const execute = promisify(execFile);
 const checkout = fileURLToPath(new URL("../../", import.meta.url));
@@ -96,9 +97,9 @@ export async function installDsh(options: Options) {
   const data = await realpath(options.dataDirectory);
   assert((await stat(path.join(paths.profileDirectory, "package.json"))).isFile(), "Use an existing DSH profile");
   const original = await readFile(paths.patch, "utf8");
-  const language = options.language || process.env.OPENMOTION_ONBOARDING_LANGUAGE || "en";
+  const language = options.language || runtimeEnv.get("onboardingLanguage") || "en";
   assert(["en", "zh", "ja", "ko", "fr", "es", "pt"].includes(language), "Use a supported --language");
-  const env = { ...process.env, DSH_HOME: paths.dshHome, MOTION_DATA_DIR: data, OPENMOTION_ONBOARDING_LANGUAGE: language,
+  const env = { ...process.env, DSH_HOME: paths.dshHome, ...RuntimeEnv.childEnv({ dataDir: data, onboardingLanguage: language }),
     PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || "") };
   const phases: { phase: string; milliseconds: number }[] = [];
   async function stage<T>(phase: string, run: () => Promise<T>): Promise<T> {

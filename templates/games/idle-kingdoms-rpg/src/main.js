@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOSS_STYLES, CHAPTERS, GENERALS, RELICS, TUNING, formatNumber } from './config.js';
 import { Campaign, armyPower, forgeCost, maxHealth, upgradeCost } from './game.js';
 import { Renderer } from './renderer.js';
@@ -16,7 +17,7 @@ const chapterNumber = index => String(index + 1).padStart(2, '0');
 let idleGold = 0;
 let hasSave = false;
 try {
-  const loaded = game.restore(JSON.parse(localStorage.getItem(TUNING.storageSlot)));
+  const loaded = game.restore(JSON.parse(sdkStorage.getItem(TUNING.storageSlot)));
   hasSave = Boolean(loaded);
   idleGold = loaded?.idleGold || 0;
   if (idleGold) save();
@@ -30,7 +31,7 @@ let renderer;
 
 function save() {
   try {
-    localStorage.setItem(TUNING.storageSlot, JSON.stringify(game.serialize()));
+    sdkStorage.setItem(TUNING.storageSlot, JSON.stringify(game.serialize()));
     hasSave = true;
   } catch {
     // Embedded previews can deny storage.
@@ -398,3 +399,4 @@ requestAnimationFrame(function frame(now) {
   }
   requestAnimationFrame(frame);
 });
+bootstrapGameSdk('idle-kingdoms-rpg');

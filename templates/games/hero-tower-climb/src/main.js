@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES, VIEW } from './config.js';
 import { advance, attack, createGame, isOpen, runSelfTests } from './game.js';
 import { createRenderer, getBoard, heroPoint, roomAt } from './renderer.js';
@@ -19,7 +20,7 @@ const phases = { title: 'ready', victory: 'win', gameover: 'loss' };
 
 let scores = {};
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && typeof saved === 'object') scores = saved;
 } catch {
   // The game remains playable in storage-restricted previews.
@@ -192,7 +193,7 @@ function engage(id) {
       (game.combo > 1 ? '  ·  Chain ×' + game.combo : '');
     if (event.type === 'win') {
       scores[game.level] = Math.max(Number(scores[game.level]) || 0, game.score);
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(scores)); } catch {}
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(scores)); } catch {}
       endAt = clock + .75;
     }
   }
@@ -322,3 +323,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('hero-tower-climb');

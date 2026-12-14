@@ -1,0 +1,537 @@
+/**
+ * Hands a cloud turn's attachments to Pilot (OPEND-6095).
+ *
+ * The Agent runs in a Pilot sandbox, so it cannot open the server paths a local Agent gets. Pilot reads files
+ * only from the Shelf projects mounted into its session. So before the turn is sent:
+ * - uploaded files and preview screenshots are copied into the game's project (`gameAttachmentPath`), or, in a
+ *   conversation without a game, into the conversation's own attachments project, mounted read-only (OPEND-6562);
+ *   the turn's text lists each with its path in the sandbox;
+ * - images the turn's model can see are also passed as `shelf://` attachment references naming that sandbox path
+ *   under `/workspace/`, within Pilot's limits; the others stay readable as files;
+ * - a file or folder of the game's project gives its path in the project the sandbox already mounts;
+ * - a Motion project, and a Motion editor annotation, name the project by its ID, checked against the workspace's
+ *   Motion projects, because they live in the cloud workspace, not in the sandbox: the Agent opens them with the
+ *   `studio="motion"` tools (OPEND-6673);
+ * - a preview annotation or runtime errors are written out, because they are text;
+ * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
+ *   read, so the Agent opens it with `openmotion_get_skill` or `openmotion_get_template` (OPEND-6350).
+ *
+ * The server looks every upload and screenshot up by its own ID; paths and locations sent by the browser are
+ * not used. Kinds the cloud Agent cannot use are refused, so nothing the user attached is silently dropped.
+ */
+import type { AttachmentRef } from '@powerformer-internal/pilot-sdk';
+import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
+import { isUuid } from '../../../shared/project-validation.ts';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
+import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
+import { CloudTurnError } from './models.ts';
+
+/** Upper bound for the attachment list, in UTF-8 bytes. */
+export const PILOT_ATTACHMENTS_MAX_BYTES = 16 * 1024;
+
+/** Pilot's limits on attachment references (SDK 0.3.0): per input, per image and for all images of an input. */
+export const PILOT_ATTACHMENT_LIMITS = { count: 10, imageBytes: 5 * 1024 * 1024, inputImageBytes: 16 * 1024 * 1024 } as const;
+
+/** Image types passed to the model; other images stay files the Agent can read. */
+const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+/** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
+const CLOUD_ATTACHMENT_KINDS = new Set([
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template',
+  'design-template', 'design-skill', 'brand-kit',
+]);
+
+export const ATTACHMENTS_TAG = 'opendesign_turn_attachments';
+
+export const PILOT_ATTACHMENT_MESSAGES = {
+  unsupported: 'The cloud Agent cannot use this kind of attachment. Remove it and send again.',
+  missing: 'An attached file could not be found. Remove it and attach it again.',
+  gameNotFound: 'The game in this annotation is not in this workspace.',
+  skillNotFound: 'The attached Skill no longer exists. Remove it and send again.',
+  templateNotFound: 'The attached template no longer exists. Remove it and send again.',
+  brandKitNotFound: 'The attached Brand Kit no longer exists. Remove it and send again.',
+  ownBrandKit: 'Your own Brand Kits cannot be used in the cloud yet. Attach a Brand Kit from the catalog, or remove it and send again.',
+  designProjectNotFound: 'The attached design project is not in this workspace. Remove it and send again.',
+  motionProjectNotFound: 'The attached Motion project is not in this workspace, or it is in the trash. Remove it and send again.',
+  motionProjectsUnavailable: 'Motion projects cannot be checked right now. Try again in a moment.',
+  catalogUnavailable: 'Skills and templates cannot be checked right now. Try again in a moment.',
+} as const;
+
+export type ShelfLocation = { projectId: string; path: string };
+
+/**
+ * The catalog entries a turn can attach: a Motion or design Skill, a Motion or design template to start a project from,
+ * or a design system (a catalog Brand Kit).
+ */
+export type CatalogKind = 'skill' | 'motion-template' | 'design-template' | 'design-skill' | 'design-system';
+
+/** A catalog Brand Kit's attachment ID; the user's own Brand Kits have no `catalog:` prefix. */
+const CATALOG_BRAND_KIT = 'catalog:';
+
+/** What the server knows about the attachments it stored; each lookup is scoped to the current workspace. */
+export type PilotAttachmentSources = {
+  /** An upload of this workspace by its ID, with where its bytes are in Shelf; null when there is none. */
+  upload(id: string): Promise<{ relativePath: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation | null } | null>;
+  /**
+   * An annotation screenshot by its ID and file name, with its Shelf location and size (null when the deployment
+   * keeps attachments on the data disk); null when it is missing.
+   */
+  screenshot(id: string, filename: string): Promise<{ shelf: ShelfLocation | null; sizeBytes?: number } | null>;
+  /** Whether the game belongs to this workspace. */
+  hasGame(gameId: string): Promise<boolean>;
+  /**
+   * The Shelf file of a version of this workspace's library (OPEND-6234); null when there is none. Absent when the
+   * deployment has no cloud library.
+   */
+  libraryVersion?(assetId: string, versionId: string): Promise<{
+    filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string; etag?: string };
+  } | null>;
+  /**
+   * A catalog entry by its kind and ID, from the catalog the Agent's tools read; null when there is none, and
+   * undefined when the deployment has no catalog of that kind.
+   */
+  catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
+  /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
+  hasDesign?(projectId: string): Promise<boolean>;
+  /**
+   * A Motion project of this workspace that is not in the trash, by its ID; null when there is none (OPEND-6673).
+   * Absent when the deployment keeps no cloud Motion projects.
+   */
+  motionProject?(projectId: string): Promise<{ title: string } | null>;
+  /** Copies files into a game's or a conversation's attachments project at `gameAttachmentPath(<path, or their own path>)`. */
+  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
+};
+
+/**
+ * Where a turn's files go: a project mounted into the turn's session, by its Shelf project and its sandbox directory
+ * (`projectMountPath`, with a trailing slash).
+ */
+export type AttachmentTarget = { shelfProjectId: string; mountDir: string };
+
+/** What a turn hands Pilot: the attachment list for the input text, and the images the model is shown. */
+export type PilotHandover = { text: string; attachments: AttachmentRef[] };
+
+/** A turn's attachments, checked when the turn starts and handed over once its session is known. */
+export type PilotTurnAttachments = {
+  /** Whether the turn has a file the model could be shown as an image. */
+  readonly hasImages: boolean;
+  /** Whether the turn has a stored file (upload, screenshot or library asset) to copy for the Agent. */
+  readonly hasFiles: boolean;
+  /**
+   * Copies the turn's files into `target`, a project mounted into the session, and returns what to send. Without a
+   * target the files cannot reach the Agent; the list then names them without a path. Images are shown to the model
+   * only when `showImages` is set.
+   */
+  handOver(input: { target?: AttachmentTarget; showImages: boolean }): Promise<PilotHandover>;
+  /** The workspace's titles of the attached Motion projects it checked, by project ID (OPEND-6673). */
+  readonly motionTitles: ReadonlyMap<string, string>;
+};
+
+/**
+ * The turn's attachments with each checked Motion project named by its workspace title, so the conversation and
+ * later turn contexts show the title the workspace has, not the one the client sent (OPEND-6673).
+ */
+export function withMotionTitles<T extends SuperAgentResourceAttachment>(
+  attachments: readonly T[] | undefined,
+  titles: ReadonlyMap<string, string> | undefined,
+): T[] | undefined {
+  if (!attachments || !titles?.size) return attachments ? [...attachments] : undefined;
+  return attachments.map(attachment => {
+    const title = attachment.kind === 'motion-project' ? titles.get(attachment.id) : undefined;
+    return title !== undefined && title !== attachment.title ? { ...attachment, title } : attachment;
+  });
+}
+
+/** `/…/annotations/<id>.png` or `/…/preview-annotations/<session>/<id>.png`, as the annotation routes serve them. */
+const SCREENSHOT_URL_RE = /\/(?:chats\/[^/?#]+\/annotations|preview-annotations\/[a-z0-9-]{1,80})\/([a-z0-9-]{1,80})\.png(?:[?#].*)?$/;
+
+function unsupported(): CloudTurnError {
+  return new CloudTurnError(400, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
+}
+
+function missing(): CloudTurnError {
+  return new CloudTurnError(400, 'attachment_missing', PILOT_ATTACHMENT_MESSAGES.missing);
+}
+
+/** A path inside the game's project: relative, without `..`. */
+function projectPath(value: string | undefined): string {
+  const cleaned = String(value ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned || cleaned.startsWith('/') || cleaned.split('/').includes('..')) throw unsupported();
+  return cleaned;
+}
+
+/** The game ID of a file or folder that lies in a game's project, from its `game:<id>` root. */
+function projectGameId(attachment: SuperAgentResourceAttachment): string | undefined {
+  const match = /^game:(.+)$/.exec(attachment.rootKey ?? '');
+  return match?.[1];
+}
+
+/** A Motion project ID the attachment names; Motion projects are UUIDs, so anything else is refused. */
+function motionProjectId(value: string | undefined): string {
+  if (!isUuid(value)) throw unsupported();
+  return value;
+}
+
+/** The workspace's title of a Motion project, or undefined when the deployment cannot check; throws when it is not there. */
+async function checkMotionProject(sources: PilotAttachmentSources, projectId: string): Promise<string | undefined> {
+  if (!sources.motionProject) return undefined;
+  let found: { title: string } | null;
+  try {
+    found = await sources.motionProject(projectId);
+  } catch {
+    throw new CloudTurnError(503, 'motion_projects_unavailable', PILOT_ATTACHMENT_MESSAGES.motionProjectsUnavailable);
+  }
+  if (!found) throw new CloudTurnError(400, 'motion_project_not_found', PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound);
+  return found.title;
+}
+
+type Entry = Record<string, unknown>;
+
+function clip(value: string | undefined, max: number): string | undefined {
+  if (!value) return undefined;
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/** The annotation's facts, with long texts cut to `max` characters. */
+function annotationEntry(
+  attachment: SuperAgentResourceAttachment,
+  max: number,
+  screenshot: Entry | null,
+  project: { gameId?: string; motionProjectId?: string },
+): Entry {
+  const annotation = sanitizeBrowserAnnotation(attachment.annotation!, process.env.PREVIEW_PUBLIC_ORIGIN);
+  const element = annotation.element;
+  return {
+    type: annotation.mode === 'console' ? 'runtime-errors' : 'preview-annotation',
+    mode: annotation.mode,
+    ...(project.gameId ? { gameId: project.gameId } : {}),
+    ...(project.motionProjectId ? { studio: 'motion', projectId: project.motionProjectId } : {}),
+    ...(annotation.artifactId ? { artifactId: annotation.artifactId } : {}),
+    ...(annotation.revision ? { revision: annotation.revision } : {}),
+    ...(annotation.compositionPath ? { compositionPath: clip(annotation.compositionPath, 200) } : {}),
+    ...(typeof annotation.timeSec === 'number' ? { timeSec: annotation.timeSec } : {}),
+    ...(typeof annotation.durationSec === 'number' ? { durationSec: annotation.durationSec } : {}),
+    ...(annotation.timeRange ? { timeRange: annotation.timeRange } : {}),
+    ...(annotation.comment ? { comment: clip(annotation.comment, Math.max(max, 2000)) } : {}),
+    ...(annotation.pageTitle ? { pageTitle: clip(annotation.pageTitle, 200) } : {}),
+    ...(element ? {
+      element: {
+        tagName: element.tagName,
+        selector: clip(element.selector, max),
+        ...(element.id ? { id: element.id } : {}),
+        ...(element.label ? { label: clip(element.label, max) } : {}),
+        ...(element.text ? { text: clip(element.text, max) } : {}),
+        ...(element.htmlPreview ? { html: clip(element.htmlPreview, max) } : {}),
+        ...(element.componentName ? { component: element.componentName } : {}),
+        ...(element.sourceFile ? { sourceFile: element.sourceFile, sourceLine: element.sourceLine } : {}),
+        rect: element.rect,
+      },
+    } : {}),
+    ...(annotation.selectedElements?.length ? {
+      selectedElements: annotation.selectedElements.slice(0, 10).map(item => ({
+        label: clip(item.label, max),
+        tagName: item.tagName,
+        selector: clip(item.selector, max),
+        ...(item.hfId ? { hfId: item.hfId } : {}),
+        ...(item.sourceFile ? { sourceFile: item.sourceFile } : {}),
+        ...(item.text ? { text: clip(item.text, max) } : {}),
+      })),
+    } : {}),
+    ...(annotation.timelineClips?.length ? {
+      timelineClips: annotation.timelineClips.slice(0, 15).map(item => ({
+        id: item.id,
+        label: clip(item.label, 200),
+        start: item.start,
+        duration: item.duration,
+        ...(item.track !== undefined ? { track: item.track } : {}),
+        ...(item.kind ? { kind: item.kind } : {}),
+      })),
+    } : {}),
+    ...(annotation.region ? { region: annotation.region } : {}),
+    ...(annotation.viewport ? { viewport: annotation.viewport } : {}),
+    ...(annotation.strokeCount ? { strokeCount: annotation.strokeCount, strokeBounds: annotation.strokeBounds } : {}),
+    ...(annotation.consoleErrors?.length ? { errors: annotation.consoleErrors.map(line => clip(line, max)) } : {}),
+    ...(annotation.filePath ? { filePath: annotation.filePath, lineRange: annotation.lineRange } : {}),
+    ...(annotation.codeSnippet ? { code: clip(annotation.codeSnippet, max) } : {}),
+    ...(screenshot ? { screenshot } : {}),
+  };
+}
+
+/**
+ * A stored file of the turn: an upload, an annotation screenshot or a library asset. A library file is pinned to
+ * its revision and copied to `target`, so files of different games with the same path never collide.
+ */
+type Stored = { shelf: (ShelfLocation & { revision?: string; etag?: string }) | null; mimeType: string; sizeBytes?: number; target?: string };
+
+/** Where a library version's file goes under the game's attachments folder. */
+export function libraryAttachmentPath(assetId: string, versionId: string, filename: string): string {
+  return `library/${assetId}/${versionId}/${filename}`;
+}
+
+/** The catalog entry an attachment names, or undefined when it names none. */
+function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKind; id: string | undefined } | undefined {
+  switch (attachment.kind) {
+    case 'skill':
+    case 'motion-template':
+    case 'design-template':
+    case 'design-skill':
+      return { kind: attachment.kind, id: attachment.id };
+    case 'brand-kit':
+      return { kind: 'design-system', id: attachment.id?.slice(CATALOG_BRAND_KIT.length) };
+    default:
+      return undefined;
+  }
+}
+
+type Resolved =
+  | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
+  | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
+  | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
+  | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
+  | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
+  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
+
+/** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
+async function resolve(attachments: readonly SuperAgentResourceAttachment[], sources: PilotAttachmentSources): Promise<Resolved[]> {
+  const resolved: Resolved[] = [];
+  for (const attachment of attachments) {
+    if (!attachment || !CLOUD_ATTACHMENT_KINDS.has(attachment.kind)) throw unsupported();
+    // An attached game or design project joins the conversation's projects and is mounted, not handed over as a file.
+    if (attachment.kind === 'game-project') continue;
+    if (attachment.kind === 'design-project') {
+      if (!attachment.id || (sources.hasDesign && !await sources.hasDesign(attachment.id))) {
+        throw new CloudTurnError(400, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
+      }
+      continue;
+    }
+    if (attachment.kind === 'motion-project') {
+      const projectId = motionProjectId(attachment.id);
+      const checked = await checkMotionProject(sources, projectId);
+      const title = checked ?? attachment.title;
+      resolved.push({ kind: 'motion-project', projectId, checked: checked !== undefined, ...(title ? { title } : {}) });
+      continue;
+    }
+    if (attachment.kind === 'browser-annotation') {
+      const annotation = attachment.annotation;
+      if (!annotation) throw unsupported();
+      const gameId = annotation.artifactKind === 'game-project' ? annotation.projectId : undefined;
+      // Motion annotations were accepted before they carried the project; one without a valid project ID still goes.
+      const motion = annotation.artifactKind === 'motion-project' && isUuid(annotation.projectId) ? annotation.projectId : undefined;
+      if (gameId && !(await sources.hasGame(gameId))) {
+        throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
+      }
+      if (motion) await checkMotionProject(sources, motion);
+      const shot = annotation.screenshotUrl ? SCREENSHOT_URL_RE.exec(annotation.screenshotUrl) : null;
+      let screenshot: Stored | null = null;
+      if (shot) {
+        const found = await sources.screenshot(shot[1], `${shot[1]}.png`);
+        if (!found) throw missing();
+        screenshot = { shelf: found.shelf, mimeType: 'image/png', ...(found.sizeBytes !== undefined ? { sizeBytes: found.sizeBytes } : {}) };
+      }
+      resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}), ...(motion ? { motionProjectId: motion } : {}) });
+      continue;
+    }
+    if (attachment.kind === 'brand-kit' && !attachment.id?.startsWith(CATALOG_BRAND_KIT)) {
+      throw new CloudTurnError(400, 'brand_kit_unsupported', PILOT_ATTACHMENT_MESSAGES.ownBrandKit);
+    }
+    const catalog = catalogOf(attachment);
+    if (catalog) {
+      if (!catalog.id || !sources.catalogEntry) throw unsupported();
+      let entry: Awaited<ReturnType<NonNullable<PilotAttachmentSources['catalogEntry']>>>;
+      try {
+        entry = await sources.catalogEntry(catalog.kind, catalog.id);
+      } catch {
+        throw new CloudTurnError(503, 'catalog_unavailable', PILOT_ATTACHMENT_MESSAGES.catalogUnavailable);
+      }
+      if (entry === undefined) throw unsupported();
+      if (!entry) {
+        throw catalog.kind === 'skill' || catalog.kind === 'design-skill'
+          ? new CloudTurnError(400, 'skill_not_found', PILOT_ATTACHMENT_MESSAGES.skillNotFound)
+          : catalog.kind === 'design-system'
+            ? new CloudTurnError(400, 'brand_kit_not_found', PILOT_ATTACHMENT_MESSAGES.brandKitNotFound)
+            : new CloudTurnError(400, 'template_not_found', PILOT_ATTACHMENT_MESSAGES.templateNotFound);
+      }
+      resolved.push({ kind: 'catalog', type: catalog.kind, id: catalog.id, ...entry });
+      continue;
+    }
+    if (attachment.kind === 'asset') {
+      if (!attachment.versionId || !sources.libraryVersion) throw unsupported();
+      const version = await sources.libraryVersion(attachment.id, attachment.versionId);
+      if (!version) throw missing();
+      resolved.push({
+        kind: 'asset',
+        name: attachment.title || version.filename,
+        assetId: attachment.id,
+        versionId: attachment.versionId,
+        file: {
+          shelf: version.shelf,
+          mimeType: version.mimeType,
+          sizeBytes: version.sizeBytes,
+          target: libraryAttachmentPath(attachment.id, attachment.versionId, version.filename),
+        },
+      });
+      continue;
+    }
+    if (attachment.rootKey === 'upload') {
+      if (attachment.kind !== 'file') throw unsupported();
+      const file = await sources.upload(attachment.id);
+      if (!file) throw missing();
+      resolved.push({ kind: 'upload', name: file.relativePath, file });
+      continue;
+    }
+    const gameId = projectGameId(attachment);
+    if (!gameId) throw unsupported();
+    resolved.push({
+      kind: 'project',
+      type: attachment.kind === 'folder' ? 'project-folder' : 'project-file',
+      gameId,
+      path: projectPath(attachment.filePath),
+    });
+  }
+  return resolved;
+}
+
+/** Where a stored file is in the sandbox, and whether the model is shown it; null when it is not there. */
+type Placed = Map<Stored, { path: string; shown: boolean }>;
+
+/** A stored file's entry fields: its path in the sandbox, when it is there. */
+function placedFields(file: Stored, placed: Placed): Entry {
+  const at = placed.get(file);
+  return at ? { path: at.path, ...(at.shown ? { shownToModel: true } : {}) } : {};
+}
+
+function render(resolved: Resolved[], placed: Placed, max: number): string {
+  const entries: Entry[] = resolved.map(item => {
+    if (item.kind === 'upload') {
+      return {
+        type: 'uploaded-file',
+        name: item.name,
+        mimeType: item.file.mimeType,
+        sizeBytes: item.file.sizeBytes,
+        ...placedFields(item.file, placed),
+      };
+    }
+    if (item.kind === 'asset') {
+      return {
+        type: 'library-asset',
+        name: item.name,
+        assetId: item.assetId,
+        versionId: item.versionId,
+        mimeType: item.file.mimeType,
+        sizeBytes: item.file.sizeBytes,
+        ...placedFields(item.file, placed),
+      };
+    }
+    if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
+    if (item.kind === 'motion-project') {
+      return { type: 'motion-project', studio: 'motion', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
+    }
+    if (item.kind === 'catalog') {
+      return item.type === 'skill'
+        ? {
+            type: 'skill',
+            skillId: item.id,
+            title: item.title,
+            ...(item.technique ? { technique: clip(item.technique, Math.max(max, 2000)) } : {}),
+            ...(item.repository ? { repository: item.repository } : {}),
+          }
+        : item.type === 'design-skill'
+          ? { type: 'design-skill', skillId: item.id, title: item.title, ...(item.scenario ? { scenario: item.scenario } : {}) }
+          : item.type === 'design-system'
+            ? { type: 'design-system', designSystemId: item.id, title: item.title }
+            : { type: item.type, templateId: item.id, title: item.title };
+    }
+    const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
+    return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, { gameId: item.gameId, motionProjectId: item.motionProjectId });
+  });
+  return `<${ATTACHMENTS_TAG}>\n${JSON.stringify(entries, null, 2)}\n</${ATTACHMENTS_TAG}>`;
+}
+
+/** The images the model is shown: model-readable types, in order, within Pilot's limits. */
+function shownImages(files: readonly Stored[]): Set<Stored> {
+  const shown = new Set<Stored>();
+  let total = 0;
+  for (const file of files) {
+    const size = file.sizeBytes;
+    if (!MODEL_IMAGE_TYPES.has(file.mimeType) || size === undefined) continue;
+    if (shown.size >= PILOT_ATTACHMENT_LIMITS.count) break;
+    if (size > PILOT_ATTACHMENT_LIMITS.imageBytes || total + size > PILOT_ATTACHMENT_LIMITS.inputImageBytes) continue;
+    shown.add(file);
+    total += size;
+  }
+  return shown;
+}
+
+/**
+ * Checks a cloud turn's attachments against what the server stored; throws a `CloudTurnError` for one the cloud
+ * Agent cannot get. Returns undefined when the turn has nothing to hand over.
+ */
+export async function preparePilotAttachments(
+  attachments: readonly SuperAgentResourceAttachment[] | undefined,
+  sources: PilotAttachmentSources,
+): Promise<PilotTurnAttachments | undefined> {
+  const resolved = await resolve(attachments ?? [], sources);
+  if (!resolved.length) return undefined;
+  const motionTitles = new Map(resolved.flatMap(item => item.kind === 'motion-project' && item.checked && item.title ? [[item.projectId, item.title] as const] : []));
+  const stored = resolved.flatMap(item =>
+    item.kind === 'upload' || item.kind === 'asset' ? [item.file] : item.kind === 'annotation' && item.screenshot ? [item.screenshot] : []);
+  return {
+    hasImages: stored.some(file => MODEL_IMAGE_TYPES.has(file.mimeType)),
+    hasFiles: stored.some(file => file.shelf),
+    motionTitles,
+    async handOver({ target, showImages }) {
+      const copied = target ? stored.filter(file => file.shelf) : [];
+      if (target && copied.length) {
+        await sources.copyToGame(target.shelfProjectId, copied.map(file => ({
+          from: file.shelf!,
+          contentType: file.mimeType,
+          ...(file.target ? { path: file.target } : {}),
+        })));
+      }
+      const shown = showImages ? shownImages(copied) : new Set<Stored>();
+      // The path in the sandbox, so the Agent and Pilot find the file whichever projects the session mounts.
+      const placed: Placed = new Map(copied.map(file => [
+        file,
+        { path: `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`, shown: shown.has(file) },
+      ]));
+      // Long texts (element markup, code, error lines) are cut until the list fits; no attachment is left out.
+      let text = '';
+      for (const max of [4000, 1000, 300, 80]) {
+        text = render(resolved, placed, max);
+        if (Buffer.byteLength(text, 'utf8') <= PILOT_ATTACHMENTS_MAX_BYTES) break;
+      }
+      const references = copied.filter(file => shown.has(file)).map((file): AttachmentRef => ({
+        kind: 'image',
+        uri: `shelf://${placed.get(file)!.path.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
+        mimeType: file.mimeType,
+        name: (file.target ?? file.shelf!.path).split('/').pop()!,
+        ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),
+      }));
+      return { text, attachments: references };
+    },
+  };
+}
+
+/**
+ * The Motion projects the turn's attachments name: attached Motion projects and the projects of Motion editor
+ * annotations, in order and without repeats. IDs that are not Motion project IDs are left out.
+ */
+export function attachedMotionProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
+  const ids = (attachments ?? []).flatMap(attachment =>
+    attachment.kind === 'motion-project' ? [attachment.id]
+      : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
+        : []);
+  return [...new Set(ids.filter(isUuid))];
+}
+
+/** The game an attachment of the turn points at: an attached game, or the game of a preview annotation. */
+export function attachedGameId(attachments: readonly SuperAgentResourceAttachment[] | undefined): string | undefined {
+  const item = attachments?.findLast(attachment =>
+    (attachment.kind === 'game-project' && attachment.id)
+    || (attachment.kind === 'browser-annotation'
+      && attachment.annotation?.artifactKind === 'game-project'
+      && attachment.annotation.projectId));
+  if (!item) return undefined;
+  return item.kind === 'game-project' ? item.id : item.annotation?.projectId;
+}

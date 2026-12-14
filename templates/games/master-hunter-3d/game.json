@@ -83,5 +83,20 @@
   ],
   "badges": [
     "top-earning"
-  ]
+  ],
+  "ads": {
+    "placements": [
+      {
+        "id": "extra_time",
+        "kind": "rewarded",
+        "label": "Watch ad for +15s extra time"
+      },
+      {
+        "id": "stage_clear",
+        "kind": "interstitial",
+        "label": "Interstitial between stages",
+        "minIntervalSec": 90
+      }
+    ]
+  }
 }

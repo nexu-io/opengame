@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { COLS, ROWS, MAX_DT, STAGES, STORAGE_SLOT, formatValue } from './config.js';
 import { NumberLink, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -9,7 +10,7 @@ const game = new NumberLink();
 const view = new Renderer(canvas);
 let preferences = {};
 try {
-  preferences = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  preferences = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
 } catch {
   // Storage may be unavailable in embedded previews.
 }
@@ -21,7 +22,7 @@ let keyboardCell = 0;
 
 function savePreferences() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted: audio.muted, records }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted: audio.muted, records }));
   } catch {
     // The current session remains playable without storage.
   }
@@ -336,3 +337,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('number-link-2248');

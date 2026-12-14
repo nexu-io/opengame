@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, DIRECTIONS, LEVELS, RULES } from './config.js';
 import { boardPosition, cellSize, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -237,3 +238,4 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('piggy-escape-jam');

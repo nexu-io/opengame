@@ -11,6 +11,7 @@ import {
   type MutableRefObject,
   type PointerEvent,
 } from 'react';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { currentProductId, type ProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
 import styles from './ExploreBlackFridayHero.module.css';
@@ -22,16 +23,21 @@ import {
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
-  readBlackFridayCountdown,
+  readBlackFridayHeroCountdown,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import {
+  ENTITLEMENT_MODAL_OPEN_EVENT,
+  isEntitlementModalOpen,
+} from './entitlementModalBus';
 import {
   MAGI2_MODAL_OPEN_EVENT,
   isMagi2ModalOpen,
   shouldSkipExploreHeroIntro,
 } from './magi2LaunchModalConfig';
 import { trackMotion } from './tracking';
-import { routeUpgradeClick } from './upgradeRouting';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 
 const RING_COUNT = 6;
 const FOREGROUND_RING_INDEX = RING_COUNT - 2;
@@ -123,8 +129,8 @@ function pickArtSlots(slotCount: number, artCount: number, seed: number): Set<nu
   return chosen;
 }
 
-function buildCorridorRings(topCols: number): CorridorRingSpec[] {
-  const artworkCount = BLACK_FRIDAY_CORRIDOR_ARTWORKS.length;
+function buildCorridorRings(topCols: number, artworks: readonly string[]): CorridorRingSpec[] {
+  const artworkCount = artworks.length;
   // Deal front-to-back so the closest foreground rings receive bundled local AVIF/WebP covers first.
   return Array.from({ length: RING_COUNT }, (_, ringIdx) => {
     const distanceFromFront = RING_COUNT - 1 - ringIdx;
@@ -142,7 +148,7 @@ function buildCorridorRings(topCols: number): CorridorRingSpec[] {
 
     const ringDeck = Array.from(
       { length: 9 },
-      (_, k) => BLACK_FRIDAY_CORRIDOR_ARTWORKS[(baseDeckOffset + k) % artworkCount] ?? null,
+      (_, k) => artworks[(baseDeckOffset + k) % artworkCount] ?? null,
     );
 
     let cursor = 0;
@@ -203,14 +209,14 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
   onExpire?: () => void;
 }) {
   const { t } = useI18n();
-  const [time, setTime] = useState(() => readBlackFridayCountdown());
+  const [time, setTime] = useState(() => readBlackFridayHeroCountdown());
   const [displayDigits, setDisplayDigits] = useState<[string, string, string] | null>(null);
 
   useEffect(() => {
     if (!playing) return;
     const tick = () => {
       if (!blackFridayHeroActive()) { onExpire?.(); return; }
-      const next = readBlackFridayCountdown();
+      const next = readBlackFridayHeroCountdown();
       setTime(prev => (prev.datetime === next.datetime ? prev : next));
     };
     const timer = window.setInterval(tick, 1000);
@@ -258,7 +264,7 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
 
       if (now - lastEmit >= 32) {
         lastEmit = now;
-        const live = readBlackFridayCountdown();
+        const live = readBlackFridayHeroCountdown();
         const targets = [Number(live.hours), Number(live.minutes), Number(live.seconds)];
         const ranges = [23, 59, 59];
         const next: [string, string, string] = ['00', '00', '00'];
@@ -454,6 +460,8 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     shouldSkipExploreHeroIntro()
   ));
   const [magi2ModalOpen, setMagi2ModalOpen] = useState(() => isMagi2ModalOpen());
+  const [entitlementModalOpen, setEntitlementModalOpen] = useState(() => isEntitlementModalOpen());
+  const blockingModalOpen = magi2ModalOpen || entitlementModalOpen;
   const [collapsed, setCollapsed] = useState(startedCollapsed);
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
@@ -498,6 +506,18 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
   }, []);
 
+  // Pause background 3D corridor rendering while the entitlement/login modal covers the viewport.
+  useEffect(() => {
+    const syncEntitlementOpen = (open: boolean) => setEntitlementModalOpen(open);
+    syncEntitlementOpen(isEntitlementModalOpen());
+    const onEntitlementChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      syncEntitlementOpen(typeof detail?.open === 'boolean' ? detail.open : isEntitlementModalOpen());
+    };
+    window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, onEntitlementChange);
+    return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, onEntitlementChange);
+  }, []);
+
   // Trigger the full-screen opening choreography the first time Explore actually becomes active,
   // instead of burning through the intro/auto-collapse timer while Explore sits mounted behind another tab.
   useEffect(() => {
@@ -530,7 +550,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     update();
     return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', update); };
   }, [active]);
-  const playing = active && visible && !magi2ModalOpen;
+  const playing = active && visible && !blockingModalOpen;
 
   // Interactive physics state kept in refs to avoid React re-renders at 60fps
   const interactionRef = useRef({
@@ -692,7 +712,8 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     return { width, height, tileZ, topCols, perspective, totalDepth };
   }, [stageSize]);
 
-  const rings = useMemo(() => buildCorridorRings(geometry.topCols), [geometry.topCols]);
+  const cloud = useCloudDisklessMode();
+  const rings = useMemo(() => buildCorridorRings(geometry.topCols, BLACK_FRIDAY_CORRIDOR_ARTWORKS), [geometry.topCols]);
 
   // 60fps infinite ring-recycling + signature opening camera choreography + mouse parallax + wheel inertia
   useEffect(() => {
@@ -736,7 +757,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       }
     };
 
-    if (prefersReduced || magi2ModalOpen) {
+    if (prefersReduced || blockingModalOpen) {
       applyStatic();
       return;
     }
@@ -833,7 +854,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [active, geometry, magi2ModalOpen, visible]);
+  }, [active, blockingModalOpen, geometry, visible]);
 
   // Passive wheel listener for kinetic corridor speed nudge; downward scroll while expanded immediately triggers collapse.
   useEffect(() => {
@@ -899,15 +920,34 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       campaign_id: BLACK_FRIDAY_CAMPAIGN,
       entry_id: entryId,
     });
+    trackV2ElementViewed({
+      page: 'explore',
+      area: 'hero',
+      element: 'banner',
+      hook_id: 'campaign_cta',
+      entry_id: entryId,
+    });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, {
+    campaignId: BLACK_FRIDAY_CAMPAIGN,
+  });
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
-    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { report: destination => void trackMotion('ui_click', {
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'hero',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedId,
+    });
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+      campaignId: BLACK_FRIDAY_CAMPAIGN,
+      persistAuthContext: true,
+    });
+    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
       page_name: 'explore',
       area: 'campaign_banner',
       element: 'claim_offer',
@@ -916,7 +956,9 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       entry_id: clickedId,
       destination,
       interaction_method: interactionMethod,
-    }) });
+    });
+    if (cloud) report('landing_pricing');
+    else routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
 

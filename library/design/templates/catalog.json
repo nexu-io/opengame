@@ -386,7 +386,7 @@
       "id": "poster-hero",
       "title": "Poster Hero",
       "description": "Vertical poster or Moments-style share image with strong visual impact.",
-      "scenario": "mobile-app",
+      "scenario": "poster",
       "category": "marketing",
       "tags": [
         "prototype",
@@ -2396,7 +2396,7 @@
       "id": "magazine-poster",
       "title": "Magazine Poster",
       "description": "An editorial-style poster — newsprint paper, dateline, oversized serif headline with a struck-through word and italic accent, a 2-column body block, and 6 numbered sections with annotated pull-quote captions. Reads like a Sunday-paper fu...",
-      "scenario": "prototype",
+      "scenario": "poster",
       "category": "marketing",
       "tags": [
         "prototype",

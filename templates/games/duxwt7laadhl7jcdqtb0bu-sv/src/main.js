@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CORE, PALETTES, STAGES, clamp } from './config.js';
 import { CoreAudio } from './audio.js';
 import { Game, runSelfTests } from './game.js';
@@ -252,3 +253,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('duxwt7laadhl7jcdqtb0bu-sv');

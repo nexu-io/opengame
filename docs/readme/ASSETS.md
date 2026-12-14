@@ -340,7 +340,7 @@ The [Skill package](../../library/skills/openmotion-design-remix/SKILL.md) inclu
 - Each source and remix passed Hyperframes 0.9.7 lint with zero errors. Existing upstream warnings (file size, nesting, overlapping UI tweens) remain recorded per profile. Contact sheets and selected matched frames were inspected; final visual acceptance is the user's.
 - The interface and glass examples retain original brand artwork and illustrative UI; they are not current OpenMotion screenshots. Code and counters are illustrative content, not executable public product APIs or business metrics.
 
-To reproduce, materialize both variants for each profile under a new directory, using the package instructions. From a checkout with installed OpenMotion dependencies, invoke the capture script through the available browser-lock lane, with `MOTION_BROWSER_PATH` pointing to the chosen browser:
+To reproduce, materialize both variants for each profile under a new directory, using the package instructions. From a checkout with installed OpenMotion dependencies, invoke the capture script through the available browser-lock lane, with `APP_BROWSER_PATH` pointing to the chosen browser:
 
 ```sh
 node library/skills/openmotion-design-remix/scripts/render-previews.mjs /absolute/projects /absolute/new-capture

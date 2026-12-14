@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { bayPoint, COLORS, LEVELS, pinPoint, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -16,7 +17,7 @@ let resultVisible = false;
 let best = {};
 
 try {
-  const saved = JSON.parse(localStorage.getItem(RULES.storageSlot));
+  const saved = JSON.parse(sdkStorage.getItem(RULES.storageSlot));
   if (saved && typeof saved === 'object') best = saved;
 } catch {
   // Embeds can deny storage access.
@@ -156,7 +157,7 @@ function flushEvents() {
     }
     if (event.type === 'win' && game.score > (best[game.index] ?? 0)) {
       best[game.index] = game.score;
-      try { localStorage.setItem(RULES.storageSlot, JSON.stringify(best)); } catch { /* Storage is optional. */ }
+      try { sdkStorage.setItem(RULES.storageSlot, JSON.stringify(best)); } catch { /* Storage is optional. */ }
     }
   }
   game.events.length = 0;
@@ -285,3 +286,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('unbolt-escape-jam');

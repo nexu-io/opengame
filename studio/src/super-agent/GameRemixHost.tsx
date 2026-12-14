@@ -1,32 +1,37 @@
 // Decides whether a game in the viewer gets the remix panel, and plays remix-aware games with the
 // player's look, numbers and hero picture applied. A template that declares no looks, and any game
 // that is not a remix copy, render unchanged.
+import { getCachedCloudDisklessMode, getCloudAuthHint, useCloudAccountEpoch, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, getPrivateSwrIdentity } from '../motion/swrCache';
+import { resolveGameCloudTarget } from './gamePublish/gamePublishEntry';
 import { GameStageOverrideContext } from '../motion/game/gameStageOverride';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { getMotionSignedIn } from '../motion/trackingContext';
-import { isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalog';
+import { gameApi, isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalog';
 import {
-  allParams, baseSkinId, buildRemixStateInput, defaultSelection, hydrateGameCopyFromServer, isOriginalSelection, lookFor, persistGameCopy, playQuery, remixTemplateFor, setAiThemeThumb, setPendingMakeMine,
-  setSkinSelection, updateGameCopy, useRemixState, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
+  allParams, baseSkinId, buildRemixCustomization, defaultSelection, flushPendingRemixSaves, hasPendingRemixSaves,
+  getRemixState, hydrateGameCopyFromServer, isOriginalSelection, lookFor, persistGameCopy, playQuery, readRemixSpec, remixEditRevision,
+  remixSaveAttempt, remixTemplateFor, setAiThemeThumb, setPendingMakeMine, setSkinSelection, updateGameCopy,
+  useRemixState, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
 } from '../motion/game/gameSkins';
 import { REMIX_HOST_QUERY_PARAM } from '../../../shared/game-remix-inject';
 import { partFit } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult, reportGameRemixShown } from '../motion/game/gameTracking';
-import type { GameCard, GameRemixOptions } from '../../../shared/game-contract';
+import type { GameCard, GameCustomization } from '../../../shared/game-contract';
 import type { SuperAgentActionCard, SuperAgentArtifact } from '../../../shared/super-agent';
 import { GameRemixPanel } from './GameRemixPanel';
 import { useGameReplayGuard } from './GameReplayGuard';
 
-export type GameRemixOverrides = Pick<GameRemixOptions, 'skinId' | 'params' | 'hero' | 'heroAsset' | 'assets'>;
+export type GameRemixOverrides = GameCustomization;
 
 /**
  * Plays a remix-aware game. The look and the numbers at load time travel in the URL; later number and
  * hero changes are posted to the running game, so it never restarts for them.
  */
-export function GameRemixFrame({ gameId, title, template, selection, revision, reloadKey, audio, autoStart, paused, onEvent, ownHeroFile }: {
+export function GameRemixFrame({ gameId, title, template, selection, revision, selectedRevision, reloadKey, audio, autoStart, paused, onEvent, ownHeroFile }: {
   /** The Agent redrew the hero in this game's own files: a drawn theme's hero is not posted over it. */
   ownHeroFile?: boolean;
   /** Freezes the round, e.g. while the Agent works on this copy, so the clock does not run out meanwhile. */
@@ -41,6 +46,7 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
   template: GameSkinTemplate;
   selection: GameSkinSelection;
   revision: string;
+  selectedRevision?: string;
   reloadKey: number;
   onEvent?: (event: GameRemixEvent, sinceLoadMs: number) => void;
 }) {
@@ -49,10 +55,14 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
   const remix = useRemixState();
   const [retry, setRetry] = useState(0);
   // A drawn theme plays on the original look's files with its pictures swapped in live, so it never reloads the game.
-  const loadKey = `${gameId}|${baseSkinId(template, selection.skinId)}|${revision}|${reloadKey}|${retry}`;
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = gameId === template.id ? 0 : accountEpoch;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = gameId !== template.id && cloudGuest;
+  const loadKey = `${privatePreviewEpoch}|${gameId}|${baseSkinId(template, selection.skinId)}|${revision}|${selectedRevision}|${template.templatePublicationId}|${reloadKey}|${retry}`;
   const path = useMemo(() => {
     const query = playQuery(template, selection);
-    return `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?${query ? `${query}&` : ''}rev=${encodeURIComponent(revision || String(reloadKey))}&r=${reloadKey}.${retry}&omViewportGuard=1&audioBridge=1&${REMIX_HOST_QUERY_PARAM}=1`;
+    return `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?${query ? `${query}&` : ''}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${encodeURIComponent(revision || String(reloadKey))}&r=${reloadKey}.${retry}&omViewportGuard=1&audioBridge=1&${REMIX_HOST_QUERY_PARAM}=1`;
     // Numbers changed after load are posted to the running game instead of reloading it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadKey]);
@@ -60,15 +70,31 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
   const loadedAtRef = useRef(0);
 
   useEffect(() => {
+    if (privatePreviewBlocked) return;
     let live = true;
     loadedAtRef.current = performance.now();
-    // Asked for once up front so a bundle that cannot be fetched shows a retry instead of a blank frame.
-    fetch(path)
-      .then(res => (res.ok ? resolveGameFrameUrl(gameId, path) : Promise.reject(new Error(String(res.status)))))
+    const options = {
+      kind: (gameId === template.id ? 'template' : 'project') as 'template' | 'project',
+      templatePublicationId: gameId === template.id ? template.templatePublicationId : undefined,
+      cacheVersion: revision || undefined,
+      revision: selectedRevision,
+      forceRefresh: retry > 0,
+    };
+    const resolved = getCachedCloudDisklessMode() || template.templatePublicationId
+      ? resolveGameFrameUrl(gameId, path, options)
+      : fetch(path).then(res => res.ok ? resolveGameFrameUrl(gameId, path) : Promise.reject(new Error(String(res.status))));
+    resolved
       .then(url => { if (live) setFrame({ key: loadKey, url }); })
-      .catch(() => { if (live) setFrame({ key: loadKey, url: null, failed: true }); });
+      .catch(error => {
+        if (!live) return;
+        if (gameId === template.id && error?.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+          setRetry(value => value + 1);
+          return;
+        }
+        setFrame({ key: loadKey, url: null, failed: true });
+      });
     return () => { live = false; };
-  }, [gameId, loadKey, path]);
+  }, [gameId, loadKey, path, retry, revision, selectedRevision, template.id, template.templatePublicationId, privatePreviewBlocked]);
 
   const post = useCallback((message: Record<string, unknown>) => {
     try { iframeRef.current?.contentWindow?.postMessage(message, '*'); } catch { /* frame is gone */ }
@@ -77,11 +103,12 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
   const paramsKey = JSON.stringify(params);
   const look = lookFor(template, selection.skinId, remix.aiThemes, gameId);
   const themeAssets = useMemo(() => {
-    const assets = look.ai?.assets;
+    const assets = look.ai?.assets ?? look.images;
     if (!assets || !ownHeroFile || !template.heroAsset) return assets;
     const { [template.heroAsset]: _hero, ...rest } = assets;
     return rest;
-  }, [look.ai?.assets, ownHeroFile, template.heroAsset]);
+  }, [look.ai?.assets, look.images, ownHeroFile, template.heroAsset]);
+  const heroFit = partFit(template.themeAi?.parts.find(part => part.asset === template.heroAsset));
   const liveRef = useRef({ params, hero: selection.hero, heroAsset: template.heroAsset, themeAssets, onEvent, audio, autoStart, paused });
   liveRef.current = { params, hero: selection.hero, heroAsset: template.heroAsset, themeAssets, onEvent, audio, autoStart, paused };
   /** Every picture of the drawn theme, then the player's own hero on top of the theme's. */
@@ -91,8 +118,8 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
       const fit = partFit(template.themeAi?.parts.find(part => part.asset === name));
       if (name !== current.heroAsset || !current.hero) post({ type: 'og-asset', name, src, fit });
     }
-    if (current.hero && current.heroAsset) post({ type: 'og-asset', name: current.heroAsset, src: current.hero });
-  }, [post, template.themeAi]);
+    if (current.hero && current.heroAsset) post({ type: 'og-asset', name: current.heroAsset, src: current.hero, fit: heroFit });
+  }, [heroFit, post, template.themeAi]);
   useEffect(() => { post({ type: paused ? 'og-pause' : 'og-resume' }); }, [paused, post]);
   const postAudio = useCallback(() => {
     const current = liveRef.current.audio;
@@ -107,10 +134,10 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
   const hadHeroRef = useRef(Boolean(selection.hero));
   useEffect(() => {
     if (!template.heroAsset) return;
-    if (selection.hero) post({ type: 'og-asset', name: template.heroAsset, src: selection.hero });
-    else if (hadHeroRef.current && ownHero) post({ type: 'og-asset', name: template.heroAsset, src: ownHero.startsWith('data:') ? ownHero : `${ownHero}?t=${Date.now()}` });
+    if (selection.hero) post({ type: 'og-asset', name: template.heroAsset, src: selection.hero, fit: heroFit });
+    else if (hadHeroRef.current && ownHero) post({ type: 'og-asset', name: template.heroAsset, fit: heroFit, src: ownHero.startsWith('data:') ? ownHero : `${ownHero}?t=${Date.now()}` });
     hadHeroRef.current = Boolean(selection.hero);
-  }, [ownHero, post, selection.hero, template.heroAsset]);
+  }, [heroFit, ownHero, post, selection.hero, template.heroAsset]);
   // Moving onto a drawn theme posts its pictures; moving off one (onto the original, which needs no reload)
   // puts the original files back.
   const shownThemeRef = useRef<Record<string, string> | undefined>(undefined);
@@ -175,7 +202,7 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
       </div>
     );
   }
-  if (frame.key !== loadKey || !frame.url) {
+  if (privatePreviewBlocked || frame.key !== loadKey || !frame.url) {
     return <div className="om-remix-frame-state" aria-busy="true"><RemixIcon name="loader-4-line" size={22} /></div>;
   }
   return (
@@ -199,16 +226,16 @@ const REMIX_STACKED_PANE_WIDTH = 820;
 
 export function GameRemixHost({
   artifact, isTrial, previewing, annotating, gameMeta, templateGame: trialTemplateGame, templateCatalog, orientation, canRemix, reloadKey, audio, feedRail,
-  onMakeMine, onSendPrompt, onShare, onSignIn, onOpenCardSettings, children,
+  onMakeMine, onSendPrompt, onShare, onSignIn, onOpenCardSettings, onNotify, children,
 }: {
   artifact: SuperAgentArtifact;
+  gameMeta?: GameCard | null;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
   isTrial: boolean;
   /** False while the code or trailer view is on screen. */
   previewing: boolean;
   /** The annotation overlay belongs to the ordinary game view, so that view takes over while it is on. */
   annotating?: boolean;
-  /** Server record for a workspace copy, used to hydrate or backfill persisted remix state. */
-  gameMeta?: GameCard | null;
   /** The template card when the game on screen is a built-in template trial. */
   templateGame?: GameCard;
   /** Built-in template cards, so a remix copy's panel and reports are attributed to the template it came from. */
@@ -219,7 +246,8 @@ export function GameRemixHost({
   audio?: { muted: boolean; volume: number };
   /** True when the game view is the feed stage with its side rail; the remix picture then goes inside it. */
   feedRail?: boolean;
-  onMakeMine?: (overrides: GameRemixOverrides) => void | Promise<GameCard | null | void>;
+  /** Copies the trial with these choices; `firstPrompt` is then sent to the new copy's conversation. */
+  onMakeMine?: (overrides: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
   onSendPrompt?: (prompt: string) => void | Promise<unknown>;
   onShare?: () => void;
   onSignIn?: () => void;
@@ -228,13 +256,56 @@ export function GameRemixHost({
 }) {
   const { t } = useI18n();
   const remix = useRemixState();
-  const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
-  const copy = !isTrial && gameId ? remix.copies[gameId] : undefined;
-  const template = remixTemplateFor(isTrial ? gameId : copy?.templateId);
-  const templateGame = trialTemplateGame ?? (template ? templateCatalog?.find(card => card.id === template.id) : undefined);
+  const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
+  const cloud = getCachedCloudDisklessMode();
+  const accountEpoch = useCloudAccountEpoch();
+  const scope = cloud ? getPrivateSwrIdentity() : null;
+  const selectedRevision = resolveGameCloudTarget(artifact)?.revision;
+  const metadata = !isTrial && gameMeta?.source === 'mine' && gameMeta.id === gameId ? gameMeta : null;
+  const ownedShelfId = cloud && metadata?.remixOf && getCloudAuthHint() !== 'guest' ? metadata.shelfProjectId : undefined;
+  // The Agent saved its drawing to the copy's remix settings: read them again once its turn is over.
+  const drawnAt = remix.agentEdits[gameId]?.kind === 'draw' ? remix.agentEdits[gameId]?.finishedAt : undefined;
+  const openKey = JSON.stringify([scope, accountEpoch, gameId, ownedShelfId, selectedRevision, reloadKey, drawnAt]);
+  const [loaded, setLoaded] = useState<{ key: string; game: GameCard } | null>(null);
+  const feedbackRef = useRef({ onNotify, t });
+  feedbackRef.current = { onNotify, t };
+
+  useEffect(() => {
+    setLoaded(null);
+    if (!ownedShelfId) return;
+    let active = true;
+    const isCurrent = () => active && scope === getPrivateSwrIdentity() && getCloudAuthHint() !== 'guest';
+    const open = async () => {
+      if (hasPendingRemixSaves(gameId)) await flushPendingRemixSaves(gameId).catch(() => undefined);
+      if (!isCurrent()) return;
+      const attempt = remixSaveAttempt(gameId);
+      const game = await gameApi.remixState(gameId);
+      if (!isCurrent() || game.source !== 'mine' || game.id !== gameId || game.shelfProjectId !== ownedShelfId || !game.shelfRevision) return;
+      // Historical deliveries remain playable. Only this editor's own saves may advance a selected revision.
+      if (selectedRevision && remixEditRevision(gameId, selectedRevision) !== game.shelfRevision) return;
+      hydrateGameCopyFromServer(game, { openedAfter: attempt });
+      setLoaded({ key: openKey, game });
+    };
+    void open().catch(error => {
+      if (isCurrent()) feedbackRef.current.onNotify?.(error instanceof Error ? error.message : feedbackRef.current.t('Could not load game files'), 'error');
+    });
+    return () => { active = false; };
+  }, [gameId, openKey, ownedShelfId, scope, selectedRevision]);
+
+  const shelfGame = loaded?.key === openKey ? loaded.game : null;
+  const ownedGame = cloud ? shelfGame : metadata;
+  const copy = ownedGame ? remix.copies[gameId] : undefined;
+  const template = useMemo(() => {
+    if (isTrial && trialTemplateGame) return readRemixSpec(trialTemplateGame);
+    if (ownedGame?.remixOf && ownedGame.remix) {
+      return readRemixSpec({ ...ownedGame, id: ownedGame.remixOf, templatePublicationId: ownedGame.remixOfPublicationId });
+    }
+    return cloud ? null : remixTemplateFor(isTrial ? gameId : copy?.templateId);
+  }, [cloud, copy?.templateId, gameId, isTrial, ownedGame, trialTemplateGame]);
+  const templateGame = trialTemplateGame ?? (cloud ? ownedGame : templateCatalog?.find(card => card.id === template?.id));
   const mode: 'trial' | 'copy' | null = !previewing || !gameId ? null
     : isTrial ? (template && canRemix ? 'trial' : null)
-      : copy ? 'copy' : null;
+      : copy && (!cloud || template) ? 'copy' : null;
 
   const storedSelection: GameSkinSelection | null = !template ? null
     : mode === 'copy' ? { skinId: copy!.skinId, params: copy!.params, ...(copy!.hero ? { hero: copy!.hero } : {}) }
@@ -275,7 +346,7 @@ export function GameRemixHost({
   }, [layoutEl]);
   // DEV ONLY: `?remixSignedOut=1` on a dev server shows the signed-out path without signing out for real.
   const forcedSignedOut = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('remixSignedOut');
-  const signedIn = !forcedSignedOut && getMotionSignedIn() === true;
+  const signedIn = !forcedSignedOut && (getCachedCloudDisklessMode() ? getCloudAuthHint() === 'authenticated' : getMotionSignedIn() === true);
   const pendingHere = mode === 'trial' && template ? remix.pendingMakeMine === template.id : false;
 
   // Once the player has changed something, the remix frame stays for this game, so going back to the
@@ -284,78 +355,69 @@ export function GameRemixHost({
   const [panelOpen, setPanelOpen] = useState(true);
   useEffect(() => { setCompare('mine'); setMakeState('idle'); setResumed(false); setCleared(null); setPanelOpen(true); }, [gameId]);
   useEffect(() => {
-    if (remix.panelOpenRequest?.gameId === gameId) setPanelOpen(true);
-  }, [gameId, remix.panelOpenRequest]);
+    const request = remix.panelOpenRequest;
+    if (request?.gameId === gameId && request.publicationId === template?.templatePublicationId) setPanelOpen(true);
+  }, [gameId, remix.panelOpenRequest, template?.templatePublicationId]);
   useEffect(() => {
     if ((pendingHere && !signedIn) || resumed) setPanelOpen(true);
   }, [pendingHere, resumed, signedIn]);
   useEffect(() => { setCleared(null); }, [selection?.skinId, compare]);
 
+  // Once the copy is handed to the Agent, the conversation carries every prompt and the panel steps aside.
+  // A finished drawing is part of the remix settings, so the panel comes back to show it.
+  const handedToAgent = mode === 'copy' && Boolean(remix.agentEdits[gameId]) && drawnAt === undefined;
+  const inFeed = Boolean(feedRail) && mode === 'trial';
+  const showPanel = !handedToAgent && (!inFeed || panelOpen);
+  const panelVisible = Boolean(showPanel && (mode === 'copy' || (mode === 'trial' && template && selection)));
   const shownRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!mode || !templateGame || shownRef.current === `${mode}:${gameId}`) return;
+    if (!panelVisible || shownRef.current === `${mode}:${gameId}`) return;
     shownRef.current = `${mode}:${gameId}`;
-    reportGameRemixShown(templateGame);
-  }, [gameId, mode, templateGame]);
+    reportGameRemixShown(templateGame ?? gameId);
+  }, [gameId, mode, panelVisible, templateGame]);
 
-  const legacySyncedRef = useRef<Set<string>>(new Set());
+  const backfilled = useRef(new Set<string>());
   useEffect(() => {
-    if (isTrial || !gameMeta) return;
-    if (gameMeta.remixState) {
-      hydrateGameCopyFromServer(gameMeta);
-      return;
+    if (cloud || !metadata) return;
+    if (metadata.remixState || !copy) {
+      hydrateGameCopyFromServer(metadata);
+    } else if (copy && template && !backfilled.current.has(gameId) && !isOriginalSelection(template, copy)) {
+      backfilled.current.add(gameId);
+      void persistGameCopy(metadata, buildRemixCustomization(template, copy, { agentHero: copy.agentHero, copyId: gameId }))
+        .catch(error => feedbackRef.current.onNotify?.(error.message, 'error'));
     }
-    if (
-      gameMeta.source === 'mine'
-      && gameMeta.id === gameId
-      && copy
-      && template
-      && !isOriginalSelection(template, copy)
-      && !legacySyncedRef.current.has(gameId)
-    ) {
-      legacySyncedRef.current.add(gameId);
-      void persistGameCopy(gameId, buildRemixStateInput(template, copy, { aiThemes: remix.aiThemes, agentHero: copy.agentHero, copyId: gameId }));
-    }
-  }, [copy, gameId, gameMeta, isTrial, remix.aiThemes, template]);
+  }, [cloud, copy, gameId, metadata, template]);
 
-  const runMakeMine = useCallback(async () => {
+  // `firstPrompt`: a request for the copy's Agent (AI drawing from the trial); across sign-in it waits with the pick.
+  const runMakeMine = useCallback(async (firstPrompt?: string) => {
     if (!template || !selection || !onMakeMine || replayBlocked) return;
     setMakeState('busy');
     setPendingMakeMine(null);
     try {
-      const stateInput = buildRemixStateInput(template, selection, { aiThemes: remix.aiThemes });
-      const overrides: GameRemixOverrides = {
-        skinId: stateInput.skinId,
-        ...(stateInput.params && Object.keys(stateInput.params).length ? { params: stateInput.params } : {}),
-        ...(typeof stateInput.hero === 'string' ? { hero: stateInput.hero } : {}),
-        ...(typeof stateInput.heroAsset === 'string' ? { heroAsset: stateInput.heroAsset } : {}),
-        ...(stateInput.assets ? { assets: stateInput.assets } : {}),
-      };
-      // CALL POINT: `gameApi.remix(id, { ready: true, ...overrides })` in SuperAgentWorkspace.handleRemixGame.
-      const created = await onMakeMine(overrides);
+      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt);
       setMakeState(created === null ? 'error' : 'idle');
     } catch {
       setMakeState('error');
     }
-  }, [onMakeMine, remix.aiThemes, replayBlocked, selection, template]);
+  }, [onMakeMine, replayBlocked, selection, template]);
 
   // Sign-in finished while "make it mine" was waiting: continue with the same look and numbers.
   useEffect(() => {
     if (!pendingHere || makeState === 'busy' || replayBlocked || replayGuard.discovering) return;
     if (signedIn) {
       setResumed(true);
-      void runMakeMine();
+      void runMakeMine(remix.pendingFirstPrompt ?? undefined);
       return;
     }
     const timer = window.setInterval(() => {
-      if (!forcedSignedOut && getMotionSignedIn() === true) {
+      if (!forcedSignedOut && (getCachedCloudDisklessMode() ? getCloudAuthHint() === 'authenticated' : getMotionSignedIn() === true)) {
         window.clearInterval(timer);
         setResumed(true);
-        void runMakeMine();
+        void runMakeMine(getRemixState().pendingFirstPrompt ?? undefined);
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [forcedSignedOut, makeState, pendingHere, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
+  }, [forcedSignedOut, makeState, pendingHere, remix.pendingFirstPrompt, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
 
   const touchedNow = Boolean(mode && template && selection && !isOriginalSelection(template, selection));
   useEffect(() => { if (touchedNow) setEngagedFor(gameId); }, [gameId, touchedNow]);
@@ -369,10 +431,10 @@ export function GameRemixHost({
       const key = `${gameId}:${selection?.skinId}`;
       if (readyReportedRef.current !== key) {
         readyReportedRef.current = key;
-        reportGameRemixResult('remix_ready', templateGame ?? null, sinceLoadMs);
+        reportGameRemixResult('remix_ready', templateGame ?? gameId, sinceLoadMs);
       }
     } else if (event.event === 'level_clear') {
-      reportGameRemixResult('level_clear', templateGame ?? null);
+      reportGameRemixResult('level_clear', templateGame ?? gameId);
       setCleared(event);
     } else if (event.event === 'level_start') {
       inPlayRef.current = true;
@@ -406,8 +468,6 @@ export function GameRemixHost({
 
   if (!mode) return <>{children}</>;
 
-  // Once the copy is handed to the Agent, the conversation carries every prompt and the panel steps aside.
-  const handedToAgent = mode === 'copy' && Boolean(remix.agentEdits[gameId]);
   const agentWorking = handedToAgent && !remix.agentEdits[gameId]?.finishedAt;
   // The comparison belongs to the panel; without the panel the copy itself is always what plays.
   const showOriginal = mode === 'copy' && !handedToAgent && compare === 'original' && Boolean(template);
@@ -424,7 +484,6 @@ export function GameRemixHost({
   const revision = heldRevision.current.revision;
 
   // In the trial the feed stage keeps its side rail and only its picture is swapped for the remix frame.
-  const inFeed = Boolean(feedRail) && mode === 'trial';
   const frameNode = remixFrame && template && selection ? (
       <GameRemixFrame
         // The original side of the comparison plays the template's own untouched files.
@@ -433,6 +492,7 @@ export function GameRemixHost({
         template={template}
         selection={showOriginal ? defaultSelection(template) : selection}
         revision={showOriginal ? '' : revision}
+        selectedRevision={showOriginal ? undefined : ownedGame?.shelfRevision || selectedRevision}
         reloadKey={reloadKey}
         audio={audio}
         autoStart={inPlayRef.current}
@@ -442,17 +502,16 @@ export function GameRemixHost({
       />
   ) : null;
 
-  const handleMakeMine = () => {
-    if (!template || replayBlocked) return;
-    reportGameRemixClick('make_mine', templateGame ?? null, selection?.skinId);
+  const handleMakeMine = (firstPrompt?: string) => {
+    if (!template || makeState === 'busy' || replayBlocked) return;
+    reportGameRemixClick('make_mine', templateGame ?? gameId, selection?.skinId);
     if (!signedIn) {
-      setPendingMakeMine(template.id);
+      setPendingMakeMine(template.id, firstPrompt);
       return;
     }
-    void runMakeMine();
+    void runMakeMine(firstPrompt);
   };
 
-  const showPanel = !handedToAgent && (!inFeed || panelOpen);
   const reskinToggle = inFeed && template && !handedToAgent
     ? { open: panelOpen, onToggle: () => setPanelOpen(open => !open) }
     : undefined;
@@ -484,11 +543,13 @@ export function GameRemixHost({
             if (!template) return;
             inPlayRef.current = true;
             setCompare('mine');
-            if (mode === 'copy') {
-              const nextAgentHero = Boolean(copy?.agentHero && copy.skinId === next.skinId && !next.hero);
-              legacySyncedRef.current.add(gameId);
+            if (mode === 'copy' && ownedGame) {
+              const agentHero = Boolean(copy?.agentHero && copy.skinId === next.skinId && !next.hero);
+              backfilled.current.add(gameId);
+              const customization = buildRemixCustomization(template, next, { agentHero, copyId: gameId });
               updateGameCopy(gameId, next);
-              void persistGameCopy(gameId, buildRemixStateInput(template, next, { aiThemes: remix.aiThemes, agentHero: nextAgentHero, copyId: gameId }));
+              void persistGameCopy(ownedGame, customization)
+                .catch(error => onNotify?.(error.message, 'error'));
             } else {
               setSkinSelection(template.id, next);
             }
@@ -496,6 +557,7 @@ export function GameRemixHost({
           resumedAfterSignIn={resumed && makeState !== 'error'}
           makeMineState={pendingHere && !signedIn ? 'needs-sign-in' : makeState}
           onMakeMine={handleMakeMine}
+          drawWithAgent={cloud}
           account={{ signedIn, onSignIn, onOpenCardSettings }}
           compare={compare}
           onCompare={side => { inPlayRef.current = true; setCompare(side); }}

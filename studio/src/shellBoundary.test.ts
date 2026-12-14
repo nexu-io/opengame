@@ -118,12 +118,24 @@ function collectStaticImportGraph(entryFile: string): {
 }
 
 describe("Studio entry shell dependency boundary", () => {
+  it("keeps early Explore discovery independent of React, the page and the routing catalog", () => {
+    const graph = collectStaticImportGraph(path.resolve(studioSrcDir, "startStudio.ts"));
+    for (const file of ["main.tsx", "motion/ExploreStudios.tsx", "router/lazyPages.ts", "../../shared/studio-catalog.ts"]) {
+      expect(graph.files.has(path.resolve(studioSrcDir, file)), file).toBe(false);
+    }
+    expect(graph.externals.has("react")).toBe(false);
+    const i18nDir = path.resolve(studioSrcDir, "i18n") + path.sep;
+    for (const file of graph.files) {
+      expect(file.startsWith(i18nDir) && file.endsWith(".json"), file).toBe(false);
+    }
+  });
+
   it("keeps @hyperframes/parsers barrel, heavy editor helpers, and lazy workspace pages out of main.tsx static graph", () => {
     const mainEntry = path.resolve(studioSrcDir, "main.tsx");
     const graph = collectStaticImportGraph(mainEntry);
 
     // Positive traversal controls so a broken resolver cannot make negative assertions pass vacuously.
-    expect(graph.files.has(path.resolve(studioSrcDir, "motion/StudioShellHost.tsx"))).toBe(true);
+    expect(graph.files.has(path.resolve(studioSrcDir, "motion/MotionAppShell.tsx"))).toBe(true);
     expect(graph.files.has(path.resolve(studioSrcDir, "motion/MotionApp.tsx"))).toBe(true);
     expect(graph.files.has(path.resolve(studioSrcDir, "motion/WorkspaceFrame.tsx"))).toBe(true);
     expect(graph.files.has(path.resolve(studioSrcDir, "router/RouteViewport.tsx"))).toBe(true);
@@ -138,22 +150,37 @@ describe("Studio entry shell dependency boundary", () => {
       "acorn",
       "cssomnom",
       "linkedom",
+      "@mcp-b/global",
     ];
     for (const pkg of forbiddenExternals) {
       expect(graph.externals.has(pkg), `main.tsx must not statically import ${pkg}`).toBe(false);
     }
+    const hyperframesImports = [...graph.externals].filter((pkg) => pkg.startsWith("@hyperframes/"));
+    expect(hyperframesImports, `main.tsx must not statically import @hyperframes/* runtime packages`).toEqual([]);
 
     const forbiddenEditorModules = [
+      "motion/MotionStudioHost.tsx",
+      "motion/WorkspaceSearchResults.tsx",
+      "motion/ImageMegaMenu.tsx",
+      "motion/VideoMegaMenu.tsx",
+      "motion/AudioNavMenu.tsx",
+      "motion/ScenarioMegaMenu.tsx",
+      "motion/skillCatalog.ts",
+      "motion/model-hubs/gemini-4/videos.json",
+      "../../shared/black-friday-references.json",
+      "player/store/playerStore.ts",
+      "player/lib/thumbnailPageLifecycle.ts",
+      "webmcp/polyfill.ts",
       "utils/sourcePatcher.ts",
       "utils/studioHelpers.ts",
       "i18n/sourceCatalog.ts",
       "i18n/skill-library/index.ts",
+      "i18n/mcp-ui/index.ts",
       "motion/skills.css",
       "motion/assets.css",
       "motion/sceneDiscovery.css",
       "motion/WorkspaceSearch.tsx",
       "motion/workspace-search.css",
-      "motion/skillCatalog.ts",
       "motion/cinemaTemplates.ts",
       "motion/sceneShowcase.ts",
       "motion/modelHubs.ts",
@@ -238,17 +265,48 @@ describe("Studio entry shell dependency boundary", () => {
     }
   });
 
-  it("keeps ExploreStudios decoupled from heavy ModelHub showcase catalogs", () => {
+  it("keeps ExploreStudios, HomeLanding, and BriefStep decoupled from heavy ModelHub showcase catalogs", () => {
+    const nanoBananaCatalog = "motion/model-hubs/nano-banana-3/catalog.json";
+    const hubGraph = collectStaticImportGraph(path.resolve(studioSrcDir, "motion/ModelHub.tsx"));
+    expect(hubGraph.files.has(path.resolve(studioSrcDir, nanoBananaCatalog))).toBe(true);
     const explore = path.resolve(studioSrcDir, "motion/ExploreStudios.tsx");
-    const graph = collectStaticImportGraph(explore);
-    expect(graph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
-    expect(graph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
+    const exploreGraph = collectStaticImportGraph(explore);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreYearEndArcadeHero.tsx"))).toBe(true);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
     for (const heavyModule of [
       "motion/modelHubs.ts",
       "motion/gemini4Videos.ts",
       "motion/model-hubs/curatedCases.ts",
+      nanoBananaCatalog,
+      "motion/model-hubs/happywanCases.ts",
     ]) {
-      expect(graph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
+      expect(exploreGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
+    }
+
+    const homeLanding = path.resolve(studioSrcDir, "motion/HomeLanding.tsx");
+    const homeGraph = collectStaticImportGraph(homeLanding);
+    expect(homeGraph.files.has(path.resolve(studioSrcDir, "motion/modelHubCards.ts"))).toBe(true);
+    expect(homeGraph.files.has(path.resolve(studioSrcDir, "motion/HorizontalRail.tsx"))).toBe(true);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/gemini4Videos.ts",
+      "motion/model-hubs/curatedCases.ts",
+      nanoBananaCatalog,
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(homeGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeLanding must not statically import ${heavyModule}`).toBe(false);
+    }
+
+    const briefStep = path.resolve(studioSrcDir, "scenario/steps/BriefStep.tsx");
+    const briefGraph = collectStaticImportGraph(briefStep);
+    expect(briefGraph.files.has(path.resolve(studioSrcDir, "motion/gemini4Spotlight.ts"))).toBe(true);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/model-hubs/curatedCases.ts",
+      nanoBananaCatalog,
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
     }
   });
 
@@ -284,18 +342,33 @@ describe("Studio entry shell dependency boundary", () => {
     const [
       { cinemaTemplates },
       { modelHubs },
+      { modelHubCards },
       { scenarioCategories, scenarioDefinitions },
       { scenarioStudio },
       { blackFridaySkillIds },
       { sceneExamples },
+      { MEGA_MENU_DEMO_POSTERS },
     ] = await Promise.all([
       import("./motion/cinemaTemplates"),
       import("./motion/modelHubs"),
+      import("./motion/modelHubCards"),
       import("../../shared/scenarios"),
       import("./scenario/scenarioStudios"),
       import("../../shared/black-friday-collection"),
       import("./motion/sceneShowcase"),
+      import("./motion/skillCoverMedia"),
     ]);
+
+    expect(modelHubCards).toEqual(
+      modelHubs.map((hub) => ({
+        id: hub.id,
+        ...(hub.kind ? { kind: hub.kind } : {}),
+        title: hub.title,
+        latestModel: hub.latestModel,
+        vendor: hub.vendor,
+        poster: hub.poster,
+      })),
+    );
 
     expect(routingMeta.CINEMA_TEMPLATE_SCENES).toEqual(
       Object.fromEntries(cinemaTemplates.map((tpl) => [tpl.id, tpl.scene])),
@@ -314,7 +387,7 @@ describe("Studio entry shell dependency boundary", () => {
       })),
     );
     expect(routingMeta.BLACK_FRIDAY_SKILL_IDS).toEqual(blackFridaySkillIds);
-    expect(routingMeta.MEGA_MENU_DEMO_POSTERS).toEqual({
+    expect(MEGA_MENU_DEMO_POSTERS).toEqual({
       "text-to-image": sceneExamples["text-to-image"][0].poster,
       "text-to-video": sceneExamples["text-to-video"][0].poster,
       "image-to-video": sceneExamples["image-to-video"][0].poster,
@@ -418,6 +491,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialRoutePreloadKey("/", "?page=ads")).toBe("scenarioHub");
     expect(resolveInitialRoutePreloadKey("/settings/general", "")).toBe("settings");
     expect(resolveInitialRoutePreloadKey("/mcp-setup", "")).toBe("mcp");
+    expect(resolveInitialRoutePreloadKey("/plugins", "")).toBe("plugins");
   });
 
   it("maps initial URLs to minimal route-scoped i18n namespaces", () => {
@@ -428,6 +502,7 @@ describe("workspace route registry", () => {
     expect(resolveInitialI18nNamespaces("/skills", "")).toEqual(["skills", "assets"]);
     expect(resolveInitialI18nNamespaces("/settings/general", "")).toEqual(["settings", "super-agent"]);
     expect(resolveInitialI18nNamespaces("/mcp-setup", "")).toEqual(["mcp", "settings"]);
+    expect(resolveInitialI18nNamespaces("/plugins", "")).toEqual(["mcp", "skills", "settings", "assets"]);
     expect(resolveInitialI18nNamespaces("/agent", "")).toEqual(["super-agent", "game", "settings"]);
     expect(resolveInitialI18nNamespaces("/studios/ads", "")).toEqual(["scenario"]);
     expect(resolveInitialI18nNamespaces("/model-hub/seedance-2-5", "")).toEqual(["model-hub", "game"]);

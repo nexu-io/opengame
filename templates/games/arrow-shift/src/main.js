@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DIRECTIONS, LEVELS, SETTINGS } from './config.js';
 import { Puzzle, verifyPuzzle } from './game.js';
 import { Renderer } from './renderer.js';
@@ -47,7 +48,7 @@ let showingGoal = false;
 
 function readProgress() {
   try {
-    const stored = JSON.parse(localStorage.getItem(SETTINGS.storageSlot)) || {};
+    const stored = JSON.parse(sdkStorage.getItem(SETTINGS.storageSlot)) || {};
     return {
       stars: LEVELS.map((_, index) => {
         const stars = stored.stars?.[index];
@@ -61,7 +62,7 @@ function readProgress() {
 }
 
 function saveProgress() {
-  try { localStorage.setItem(SETTINGS.storageSlot, JSON.stringify(progress)); }
+  try { sdkStorage.setItem(SETTINGS.storageSlot, JSON.stringify(progress)); }
   catch { /* The game also runs in frames without storage. */ }
 }
 
@@ -349,3 +350,4 @@ const resize = () => {
 };
 window.addEventListener('resize', resize);
 requestAnimationFrame(frame);
+bootstrapGameSdk('arrow-shift');

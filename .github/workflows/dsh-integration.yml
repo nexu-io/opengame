@@ -70,12 +70,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            integrations/dsh/package-lock.json
+          package-manager-cache: false
       - name: Install application build tools
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        shell: bash
+        env:
+          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
+        run: sh scripts/cloud-npm-ci.sh --ignore-scripts
       - name: Install optional host dependencies
         run: npm ci --prefix integrations/dsh --ignore-scripts --no-audit --no-fund
       - name: Check and package the optional plugin

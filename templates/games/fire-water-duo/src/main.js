@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, LEVELS, STEP, WIDTH } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -306,3 +307,4 @@ new ResizeObserver(resize).observe(canvas);
 resize();
 paintUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('fire-water-duo');

@@ -136,9 +136,10 @@ it('reports Super Agent game market open, filter, search, and remix events match
   ]);
 
   const showcaseTabs = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-game-showcase-tabs [role="tab"]')];
-  expect(showcaseTabs.map(tab => tab.textContent)).toEqual(['Leaderboards', 'Templates', 'News', 'Free assets']);
+  expect(showcaseTabs.map(tab => tab.textContent)).toEqual(['Leaderboards', 'Templates', 'Community', 'Free assets']);
   const leaderboardTab = showcaseTabs.find(tab => tab.textContent === 'Leaderboards');
   const templatesTab = showcaseTabs.find(tab => tab.textContent === 'Templates');
+  const communityTab = showcaseTabs.find(tab => tab.textContent === 'Community');
   expect(templatesTab?.getAttribute('aria-selected')).toBe('true');
 
   // Visiting Leaderboards must not reset the template query or emit another search result.
@@ -184,6 +185,12 @@ it('reports Super Agent game market open, filter, search, and remix events match
   });
   await act(async () => { vi.advanceTimersByTime(1600); });
   expect(sent.filter(row => row.event === 'game_search_result')).toHaveLength(searches.length + 1);
+
+  await act(async () => { communityTab!.click(); });
+  expect(communityTab?.getAttribute('aria-selected')).toBe('true');
+  expect(sent.filter(row => row.event === 'ui_click').map(row => row.properties)).toContainEqual(
+    expect.objectContaining({ area: 'game_market', element: 'category_select', filter_value: 'news' }),
+  );
 
   for (const row of sent) {
     expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);

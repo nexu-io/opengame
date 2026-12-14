@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DIRECTIONS, MODES, SETTINGS, STAGES } from './config.js';
 import { PipeGame, runSelfTests } from './game.js';
 import { PipeRenderer } from './renderer.js';
@@ -237,3 +238,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('pipe-twist-flow');

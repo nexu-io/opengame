@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CHAT, HOSTS, money, RULES, short, STAGES, UPGRADES } from './config.js';
 import { StudioGame, runSelfTests } from './game.js';
 import { StudioRenderer } from './renderer.js';
@@ -228,3 +229,4 @@ function frame(now) {
 syncHUD();
 renderer.measure();
 requestAnimationFrame(frame);
+bootstrapGameSdk('livestream-tycoon');

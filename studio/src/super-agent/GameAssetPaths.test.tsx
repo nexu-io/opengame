@@ -59,7 +59,7 @@ it.each(['ctrlKey', 'metaKey'] as const)('keeps %s navigation outside the right 
       expect(link.querySelector('svg')).toBeNull();
     }
     const raw = new URL(workspace.href);
-    expect(raw.pathname).toBe('/motion-api/super-agent/file-content');
+    expect(raw.pathname).toBe('/cloud-api/super-agent/file-content');
     expect(Object.fromEntries(raw.searchParams)).toEqual({ path: 'notes.txt', raw: '1', chatId: 'my-chat', rootKey: 'game:hero' });
     expect(pinned.getAttribute('href')).toBe('/motion-api/assets/hero/versions/v2/file');
     for (const bridge of [undefined, {} as DesktopBridgeApi]) {

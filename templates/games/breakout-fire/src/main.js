@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, WEAPONS } from './config.js';
 import { clamp, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -194,3 +195,4 @@ try {
   ui.start.disabled = true;
   console.error(error);
 }
+bootstrapGameSdk('breakout-fire');

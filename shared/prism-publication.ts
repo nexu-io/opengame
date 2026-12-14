@@ -1,3 +1,5 @@
+import { RuntimeEnv, runtimeEnv } from './runtime-env.ts';
+
 export function prismPublicOrigin(environment: string) {
   return environment === 'dev' ? 'https://r.powerformer.net' : 'https://r.open-design.ai';
 }
@@ -13,15 +15,15 @@ export function matchesPrismPublication(publication: Identity, environment: stri
 }
 
 export function optionalPrismInternalOrigin() {
-  const configured = process.env.OPENGAME_PRISM_INTERNAL_ORIGIN;
+  const configured = runtimeEnv.raw('prismInternalOrigin');
   if (!configured) return undefined;
   const url = new URL(configured);
-  if (url.protocol !== 'https:' || url.href !== url.origin + '/') throw new Error('Invalid OPENGAME_PRISM_INTERNAL_ORIGIN');
+  if (url.protocol !== 'https:' || url.href !== url.origin + '/') throw new Error(`Invalid ${RuntimeEnv.nameOf('prismInternalOrigin')}`);
   return url.origin;
 }
 
 export function prismInternalOrigin() {
   const origin = optionalPrismInternalOrigin();
-  if (!origin) throw new Error('Set OPENGAME_PRISM_INTERNAL_ORIGIN to the internal Prism HTTPS origin');
+  if (!origin) throw new Error(`Set ${RuntimeEnv.nameOf('prismInternalOrigin')} to the internal Prism HTTPS origin`);
   return origin;
 }

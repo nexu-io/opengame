@@ -21,6 +21,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import {
   genreFigures,
   genreLabels,
@@ -32,6 +33,7 @@ import {
 } from '../motion/game/gameCatalog';
 import { providerRank, providerReady } from '../motion/imageMenuModels';
 import { ModelAvatar } from '../motion/settingsPrimitives';
+import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
 import {
@@ -72,6 +74,8 @@ export type VisualizationEngine = 'html-svg' | 'd3' | 'webgl';
 export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'bento';
 
 export type ModeComposerOptions = {
+  /** GUI choices confirmed by the user, including choices equal to their defaults. */
+  explicitOptionKeys?: string[];
   // Design Studio (unified Image design + HTML Design)
   designFormat: DesignModeFormat;
   designScenario: DesignScenarioId;
@@ -127,7 +131,7 @@ export type ModeComposerOptions = {
   // Motion Video (also supports switching directly to AI Video models like Seedance)
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
-  motionDuration: '10s' | '15s' | '20s' | '30s';
+  motionDuration: '5s' | '10s' | '15s' | '20s' | '30s';
   motionFps: '30fps' | '60fps';
   motionStyle: 'kinetic' | 'product' | 'editorial' | 'minimal';
 
@@ -154,6 +158,32 @@ export type ModeComposerOptions = {
   codingFocus: 'general' | 'debug' | 'refactor' | 'test' | 'review';
 };
 
+/** Preserve direct choices until a dependent control replaces or clears their value. */
+export function applyModeOptionPatch(
+  previous: ModeComposerOptions,
+  patch: Partial<ModeComposerOptions>,
+  explicitKeys: readonly string[],
+): ModeComposerOptions {
+  const next = { ...previous, ...patch };
+  const selected = new Set(previous.explicitOptionKeys);
+  for (const key of selected) {
+    const group = key.split('.', 1)[0] as keyof ModeComposerOptions;
+    if (!(group in patch)) continue;
+    if (group === 'imageParams' || group === 'videoParams' || group === 'audioParams') {
+      const field = key.slice(group.length + 1);
+      if (!Object.is(previous[group][field], next[group][field])) selected.delete(key);
+    } else if (previous[group] !== next[group]) {
+      selected.delete(key);
+    }
+  }
+  for (const key of explicitKeys) {
+    const value = next[key as keyof ModeComposerOptions];
+    if (value === null || value === '') selected.delete(key);
+    else selected.add(key);
+  }
+  return { ...next, explicitOptionKeys: [...selected] };
+}
+
 /** A local template is copied as it is (remix takes only its id), so the ad option cannot apply to it. */
 export function canChoosePlayableAd(options: Partial<Pick<ModeComposerOptions, 'gameTemplate'>>): boolean {
   return !options.gameTemplate || Boolean(options.gameTemplate.external);
@@ -172,12 +202,21 @@ export function isPlayableAd(options: Pick<ModeComposerOptions, 'gameOrientation
   return portrait && options.gamePlayableAd && canChoosePlayableAd(options);
 }
 
+function gameTypeHint(options: ModeComposerOptions): string {
+  if (!canChoosePlayableAd(options)) return '';
+  const type = options.gamePlayableAd ? 'Ad-revenue game' : 'Viral game';
+  const source = options.explicitOptionKeys?.includes('gamePlayableAd') ? 'user selection' : 'UI default, non-binding';
+  return `Game type: ${type} (${source})`;
+}
+
 /**
  * Follow-up turns (an existing chat or an attached game) keep the game's own layout and format:
  * only an explicit portrait choice turns the playable ad on there, never the new-brief default.
  */
 export function withoutImplicitPlayableAd(options: ModeComposerOptions): ModeComposerOptions {
-  return options.gameOrientation !== 'portrait' && options.gamePlayableAd ? { ...options, gamePlayableAd: false } : options;
+  return options.gameOrientation !== 'portrait' && options.gamePlayableAd && !options.explicitOptionKeys?.includes('gamePlayableAd')
+    ? { ...options, gamePlayableAd: false }
+    : options;
 }
 
 /** The layout a brief is built with: a playable ad is always portrait even before a layout is picked. */
@@ -640,11 +679,9 @@ export function buildModeHiddenDirective(
       options.gameStyle ? `style="${options.gameStyle}"` : '',
       options.gameSetting ? `setting="${options.gameSetting}"` : '',
       layout ? `orientation="${layout}"` : '',
-      isPlayableAd(options)
-        ? 'formatHint="playable-ad (UI default, non-binding)"'
-        : 'goal=publishable mini-game with monetization potential',
+      gameTypeHint(options),
     ].filter(Boolean);
-    return `Game Studio mode${details.length ? ` (${details.join(', ')})` : ''}: prioritize the user's explicit request over neutral UI composer metadata—if the user is asking a question, comparing templates, inspecting local code, or asking to align before building, answer or inspect first without creating a game project. When building a new game (and no game-project is already attached), read opendesign://workflow/game/start via opendesign_catalog(kind="workflows", action="get", id="game/start"), create the workspace game via opendesign_project_write(action="create", studio="game"), write and verify its files, and finish by calling opendesign_present(target="artifact", studio="game", projectId=...) so the playable game opens in the Browser Artifact Viewer; if a game-project is already attached or open in this conversation, edit that existing game directly instead of creating a duplicate.`;
+    return `Game Studio mode${details.length ? ` (${details.join(', ')})` : ''}: prioritize the user's explicit request over neutral UI composer metadata—if the user is asking a question, comparing templates or named games, inspecting local code, or asking to align before building, answer or inspect first without creating a game project: for named games or template/genre references, search opendesign_catalog(kind="templates", action="search", studio="game") and inspect matches via action="get", referencePath="original" for original-game questions before answering from memory (retry 0 hits once with split/alternate English/Chinese terms, fetch paged candidates before summarizing, use official localized titles, never fabricate unverified tech stacks or suggest APK unpacking, and mention single-player or paid-generation limits only when multiplayer or paid generation is asked). When building a new game (and no game-project is already attached), read opendesign://workflow/game/start via opendesign_catalog(kind="workflows", action="get", id="game/start"), create the workspace game via opendesign_project_write(action="create", studio="game"), write and verify its files, and finish by calling opendesign_present(target="artifact", studio="game", projectId=...) so the playable game opens in the Browser Artifact Viewer; if a game-project is already attached or open in this conversation, edit that existing game directly instead of creating a duplicate.`;
   }
   if (mode.id === 'image') {
     const imageFilter = preferredImageModelFilters(options.imageScene, Boolean(extra?.hasInputImage));
@@ -762,6 +799,8 @@ export function getModeComposerPlaceholder(
         return t('Describe the slide deck topic, key narrative, and slide count…');
       case 'document':
         return t('Describe the document, resume, or visual report you want to create…');
+      case 'poster':
+        return t('Describe the promotional poster, key visual, or social card layout you want to design…');
       case 'web-clone':
         return t('Paste a website URL or describe the page layout you want to rebuild in editable HTML…');
       case 'live-artifact':
@@ -832,8 +871,7 @@ export function formatModePromptPrefix(
       preferredFilter,
       extra?.providers,
     );
-    const modelLabel = findModelLabel(selectedId)
-      ?? (effectiveModel ? `${effectiveModel.label} (${effectiveModel.id})` : null);
+    const modelLabel = effectiveModel ? `${effectiveModel.label} (${effectiveModel.id})` : findModelLabel(selectedId);
     const labelKey = modality === 'image' ? 'Image Model' : modality === 'video' ? 'Video Model' : 'Audio Model';
     if (modelLabel) parts.push(`${labelKey}: ${modelLabel}`);
 
@@ -985,11 +1023,9 @@ export function formatModePromptPrefix(
     if (layout) {
       parts.push(`Layout: ${layout === 'portrait' ? 'Portrait (9:16)' : 'Landscape (16:9)'}`);
     }
-    parts.push('Players: Single player');
-    if (isPlayableAd(options)) parts.push('Format hint: Playable ad (UI default, non-binding)');
-    else if (layout === 'landscape' && options.gamePlayableAd && canChoosePlayableAd(options)) {
-      parts.push('Goal: Publishable mini-game with monetization potential (UI preference, non-binding)');
-    }
+    parts.push('Players: Single player (UI default, non-binding)');
+    const typeHint = gameTypeHint(options);
+    if (typeHint) parts.push(typeHint);
     if (options.gameTemplate) parts.push(`Template: ${options.gameTemplate.title}`);
   } else {
     parts.push(`Mode: ${mode.label}`);
@@ -1006,207 +1042,149 @@ export function buildModeContextTags(
   locale = 'en',
   extra?: MediaPromptExtra,
 ): SuperAgentContextTag[] {
-  const findModelLabel = (id: string) => {
-    if (!id || id === 'auto') return null;
-    const found = mediaModels.find(item => item.id === id);
-    return found ? found.label : id;
+  const selected = new Set(options.explicitOptionKeys);
+  const source = (key: string): 'explicit' | 'default' => selected.has(key) ? 'explicit' : 'default';
+  const useVideoModel = (mode.id === 'media' && options.mediaSubMode === 'video')
+    || (mode.id === 'motion' && options.motionEngine === 'video-model');
+  const videoEntry = mode.id === 'motion' || mode.id === 'media';
+  const modeLabels: Partial<Record<SuperAgentCreationModeId, string>> = {
+    game: 'Game', research: 'Research a topic', image: 'Image', audio: 'Audio',
   };
-  const tags: SuperAgentContextTag[] = [];
-  const appendMediaContextTags = (
-    modality: Modality,
-    selectedId: string,
-    rawValues: Record<string, unknown>,
+  const tags: SuperAgentContextTag[] = [{
+    kind: 'mode', optionKey: 'mode', source: source('mode'),
+    label: t(videoEntry ? (useVideoModel ? 'Video' : 'Motion') : modeLabels[mode.id] ?? mode.label),
+    icon: videoEntry ? (useVideoModel ? 'clapperboard-line' : 'movie-line') : mode.icon,
+    tone: mode.tone,
+    ...(mode.id === 'design' && options.designFormat === 'html' ? { designScenario: options.designScenario } : {}),
+  }];
+  const add = (optionKey: string, label: string) => {
+    if (label) tags.push({ kind: 'param', optionKey, label, source: source(optionKey) });
+  };
+  const addChoice = (key: keyof ModeComposerOptions, label: string) => {
+    if (options[key] !== 'auto' || selected.has(key)) add(key, t(label));
+  };
+  const addReference = () => add('webReferenceUrl', options.webReferenceUrl.trim());
+  const addMedia = (
+    modality: 'image' | 'video' | 'audio',
     preferredFilter?: ModelFilter | readonly ModelFilter[],
-    audioType?: 'music' | 'voiceover' | 'sfx',
   ) => {
-    const effectiveModel = resolveEffectiveMediaModel(
-      mediaModels,
-      extra?.routes,
-      modality,
-      selectedId,
-      preferredFilter,
-      extra?.providers,
-    );
-    const modelLabel = findModelLabel(selectedId) ?? effectiveModel?.label;
-    if (modelLabel) tags.push({ kind: 'param', label: modelLabel });
-
+    const modelKey = `${modality}ModelId` as const;
+    const paramsKey = `${modality}Params` as const;
+    const modelId = options[modelKey];
+    const effective = resolveEffectiveMediaModel(mediaModels, extra?.routes, modality, modelId, preferredFilter, extra?.providers);
+    if (modelId === 'auto' && selected.has(modelKey)) {
+      add(modelKey, t('Auto'));
+    } else {
+      const label = modelId === 'auto' ? effective?.label : mediaModels.find(model => model.id === modelId)?.label ?? modelId;
+      if (label) add(modelKey, label);
+    }
     const submitted = resolveSubmittedMediaParameters(
-      effectiveModel,
-      rawValues,
-      modality,
-      Boolean(extra?.hasInputImage),
-      audioType,
+      effective, options[paramsKey], modality, Boolean(extra?.hasInputImage), modality === 'audio' ? options.audioType : undefined,
     );
-    if (submitted.schema.inputImageRatioLocked) {
-      tags.push({ kind: 'param', label: t('Follows first frame') });
+    if (submitted.schema.inputImageRatioLocked) add(`${paramsKey}.inputImageRatioLocked`, t('Follows first frame'));
+    for (const entry of submitted.entries) {
+      const key = `${paramsKey}.${entry.key}`;
+      if (!entry.isOverride && entry.tier !== 'primary' && !selected.has(key)) continue;
+      const value = ['Auto', 'On', 'Off', 'Custom'].includes(entry.displayValue) ? t(entry.displayValue) : entry.displayValue;
+      const label = entry.standardKey === 'count' ? `${entry.value}×`
+        : typeof entry.value === 'boolean' || entry.tier === 'advanced' ? `${t(entry.label)}: ${value}` : value;
+      add(key, label);
     }
-    const ordered = [
-      ...submitted.entries.filter(entry => entry.isOverride),
-      ...submitted.entries.filter(entry => !entry.isOverride && entry.tier === 'primary'),
-    ];
-    let added = 0;
-    for (const entry of ordered) {
-      if (added >= 4) break;
-      const valText = ['Auto', 'On', 'Off', 'Custom'].includes(entry.displayValue)
-        ? t(entry.displayValue)
-        : entry.displayValue;
-      const compactLabel = entry.standardKey === 'count'
-        ? `${entry.value}×`
-        : typeof entry.value === 'boolean' || entry.tier === 'advanced'
-          ? `${t(entry.label)}: ${valText}`
-          : valText;
-      tags.push({ kind: 'param', label: compactLabel });
-      added += 1;
-    }
+    return submitted.schema;
   };
 
   if (mode.id === 'game') {
-    tags.push({ kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' });
-    if (options.gameGenre) tags.push({ kind: 'param', label: t(genreLabels[options.gameGenre]) });
-    if (options.gameStyle) tags.push({ kind: 'param', label: t(styleLabels[options.gameStyle]) });
-    if (options.gameSetting) tags.push({ kind: 'param', label: t(worldSettingLabels[options.gameSetting]) });
+    if (options.gameGenre) add('gameGenre', t(genreLabels[options.gameGenre]));
+    if (options.gameStyle) add('gameStyle', t(styleLabels[options.gameStyle]));
+    if (options.gameSetting) add('gameSetting', t(worldSettingLabels[options.gameSetting]));
     const layout = effectiveGameOrientation(options);
-    if (layout) {
-      tags.push({ kind: 'param', label: layout === 'portrait' ? '9:16' : '16:9' });
-    }
-    const playableAd = canChoosePlayableAd(options) ? isPlayableAd(options) : options.gameTemplate?.playableAd;
-    tags.push({
-      kind: 'param',
-      label: t(playableAd ? 'Ad-revenue game' : 'Single player'),
-    });
+    if (layout) add('gameOrientation', layout === 'portrait' ? '9:16' : '16:9');
+    if (canChoosePlayableAd(options)) add('gamePlayableAd', t(options.gamePlayableAd ? 'Ad-revenue game' : 'Viral game'));
     if (options.gameTemplate) {
-      const tplTitle = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
-      tags.push({ kind: 'param', label: `${t('Remix', undefined, 'game')} · ${tplTitle}` });
+      const title = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
+      add('gameTemplate', `${t('Remix', undefined, 'game')} · ${title}`);
     }
-    return tags;
-  }
-
-  if (mode.id === 'design') {
-    tags.push({
-      kind: 'mode',
-      label: t('Design Studio'),
-      icon: 'palette-line',
-      tone: 'image',
-      ...(options.designFormat === 'html' ? { designScenario: options.designScenario } : {}),
-    });
-    if (options.designFormat === 'image') {
-      tags.push({ kind: 'param', label: t('Image design') });
-      const sceneChoice = IMAGE_SCENE_CHOICES.find(item => item.id === options.imageScene);
-      if (sceneChoice && sceneChoice.id !== 'text-to-image') {
-        tags.push({ kind: 'param', label: t(sceneChoice.label) });
+  } else if (mode.id === 'design' && options.designFormat === 'html') {
+    const scenario = findDesignScenario(options.designScenario);
+    if (selected.has('designFormat')) add('designFormat', t('HTML Design'));
+    if (scenario) add('designScenario', t(scenario.label));
+    if (options.designScenario === 'deck' || options.designScenario === 'document') {
+      if (options.designScenario === 'deck') {
+        addChoice('deckSlides', options.deckSlides);
+        add('deckSpeakerNotes', `${t('Speaker notes')}: ${t(options.deckSpeakerNotes ? 'Included' : 'Off')}`);
+      } else {
+        add('docPaper', t(DOC_PAPER_LABELS[options.docPaper]));
       }
-      appendMediaContextTags(
-        'image',
-        options.imageModelId,
-        options.imageParams,
-        preferredImageModelFilters(options.imageScene, Boolean(extra?.hasInputImage)),
-      );
+      add('deckDensity', t(DECK_DENSITY_LABELS[options.deckDensity]));
     } else {
-      const scenario = findDesignScenario(options.designScenario);
-      if (scenario) tags.push({ kind: 'param', label: t(scenario.label) });
-      if (options.designStyle !== 'auto') {
-        tags.push({ kind: 'param', label: t(HTML_DESIGN_STYLE_LABELS[options.designStyle]) });
-      }
-      if (options.designTheme !== 'auto') {
-        tags.push({ kind: 'param', label: t(options.designTheme === 'dark' ? 'Dark' : 'Light') });
+      add('designViewport', t(DESIGN_VIEWPORT_LABELS[options.designViewport]));
+      if (options.designScenario === 'prototype' || options.designScenario === 'mobile-app') {
+        add('designInteraction', t(HTML_DESIGN_INTERACTION_LABELS[options.designInteraction]));
+        add('designMotion', t(HTML_DESIGN_MOTION_LABELS[options.designMotion]));
+      } else if (options.designScenario === 'web-clone') {
+        add('cloneFidelity', t(CLONE_FIDELITY_LABELS[options.cloneFidelity]));
+      } else if (options.designScenario === 'live-artifact') {
+        add('liveDataView', t(LIVE_DATA_VIEW_LABELS[options.liveDataView]));
+      } else if (options.designScenario === 'webgl') {
+        add('webglScene', t(WEBGL_SCENE_LABELS[options.webglScene]));
+        add('webglInteraction', t(WEBGL_INTERACTION_LABELS[options.webglInteraction]));
       }
     }
-    return tags;
-  }
-
-  if (mode.id === 'research') {
-    const fmtMeta = RESEARCH_FORMAT_CHOICES.find(item => item.id === options.researchFormat) ?? RESEARCH_FORMAT_CHOICES[0];
-    const depthMeta = RESEARCH_DEPTH_CHOICES.find(item => item.id === options.researchDepth) ?? RESEARCH_DEPTH_CHOICES[1];
-    tags.push({ kind: 'mode', label: t('Research a topic'), icon: 'book-open-line', tone: 'agent' });
-    tags.push({ kind: 'param', label: t(fmtMeta.label) });
-    tags.push({ kind: 'param', label: t(depthMeta.label) });
-    return tags;
-  }
-
-  if (mode.id === 'visualization') {
-    const vizMeta = VIZ_TYPE_CHOICES.find(item => item.id === options.vizType) ?? VIZ_TYPE_CHOICES[0];
-    tags.push({ kind: 'mode', label: t('Visualization'), icon: 'bar-chart-box-line', tone: 'coding' });
-    tags.push({ kind: 'param', label: t(vizMeta.label) });
-    tags.push({ kind: 'param', label: t(VIZ_ENGINE_LABELS[options.vizEngine]) });
-    return tags;
-  }
-
-  if (mode.id === 'image') {
-    tags.push({ kind: 'mode', label: t('Image'), icon: 'image-line', tone: 'image' });
-    appendMediaContextTags(
-      'image',
-      options.imageModelId,
-      options.imageParams,
-      preferredImageModelFilters(options.imageScene, Boolean(extra?.hasInputImage)),
-    );
-    return tags;
-  }
-
-  if (mode.id === 'media' || mode.id === 'motion') {
-    const useVideoModel = (mode.id === 'media' && options.mediaSubMode === 'video')
-      || (mode.id === 'motion' && options.motionEngine === 'video-model');
+    addChoice('designStyle', HTML_DESIGN_STYLE_LABELS[options.designStyle]);
+    addChoice('designTheme', HTML_DESIGN_THEME_LABELS[options.designTheme]);
+    addReference();
+  } else if (mode.id === 'design' || mode.id === 'image') {
+    if (mode.id === 'design') add('designFormat', t('Image design'));
+    const scene = IMAGE_SCENE_CHOICES.find(item => item.id === options.imageScene);
+    if (scene) add('imageScene', t(scene.label));
+    const schema = addMedia('image', preferredImageModelFilters(options.imageScene, Boolean(extra?.hasInputImage)));
+    if (mode.id === 'design') {
+      addChoice('imageStyle', IMAGE_STYLE_LABELS[options.imageStyle]);
+      addChoice('imageLighting', IMAGE_LIGHTING_LABELS[options.imageLighting]);
+      if (!schema.fields.some(field => field.standardKey === 'background' || field.key === 'background')) {
+        addChoice('imageBackground', IMAGE_BACKGROUND_LABELS[options.imageBackground]);
+      }
+    }
+  } else if (videoEntry) {
+    add(mode.id === 'media' ? 'mediaSubMode' : 'motionEngine', t(useVideoModel ? 'AI Video' : 'Motion graphics'));
     if (useVideoModel) {
-      tags.push({ kind: 'mode', label: t('Video'), icon: 'clapperboard-line', tone: 'video' });
-      appendMediaContextTags('video', options.videoModelId, options.videoParams, preferredVideoModelFilter(Boolean(extra?.hasInputImage)));
+      addMedia('video', preferredVideoModelFilter(Boolean(extra?.hasInputImage)));
     } else {
-      tags.push({ kind: 'mode', label: t('Motion'), icon: 'movie-line', tone: 'video' });
-      tags.push({ kind: 'param', label: options.motionAspect });
-      tags.push({ kind: 'param', label: options.motionDuration });
-      tags.push({ kind: 'param', label: options.motionFps });
-      tags.push({ kind: 'param', label: t(MOTION_STYLE_LABELS[options.motionStyle]) });
+      add('motionAspect', options.motionAspect);
+      add('motionDuration', options.motionDuration);
+      add('motionFps', options.motionFps);
+      add('motionStyle', t(MOTION_STYLE_LABELS[options.motionStyle]));
     }
-    return tags;
+  } else if (mode.id === 'audio') {
+    add('audioType', t(AUDIO_TYPE_LABELS[options.audioType]));
+    addMedia('audio', preferredAudioModelFilters(options.audioType));
+  } else if (mode.id === 'research') {
+    const format = RESEARCH_FORMAT_CHOICES.find(item => item.id === options.researchFormat);
+    const depth = RESEARCH_DEPTH_CHOICES.find(item => item.id === options.researchDepth);
+    if (format) add('researchFormat', t(format.label));
+    if (depth) add('researchDepth', t(depth.label));
+    add('researchVisuals', t(options.researchVisuals ? 'Charts & matrices' : 'Text focused'));
+    add('researchCitations', `${t('Citations')}: ${t(options.researchCitations ? 'Included' : 'Minimal')}`);
+    addReference();
+  } else if (mode.id === 'visualization') {
+    const type = VIZ_TYPE_CHOICES.find(item => item.id === options.vizType);
+    if (type) add('vizType', t(type.label));
+    add('vizEngine', t(VIZ_ENGINE_LABELS[options.vizEngine]));
+    add('vizStyle', t(VIZ_STYLE_LABELS[options.vizStyle]));
+    add('vizLiveData', `${t('Live data.json')}: ${t(options.vizLiveData ? 'On' : 'Off')}`);
+    addChoice('designTheme', HTML_DESIGN_THEME_LABELS[options.designTheme]);
+    addReference();
+  } else if (mode.id === 'deck') {
+    add('deckFormat', t(DECK_FORMAT_LABELS[options.deckFormat]));
+    addChoice('deckSlides', options.deckSlides);
+    add('deckDensity', t(DECK_DENSITY_LABELS[options.deckDensity]));
+  } else if (mode.id === 'website') {
+    add('webTarget', t(WEB_TARGET_LABELS[options.webTarget]));
+    addReference();
+  } else if (mode.id === 'coding') {
+    add('codingFocus', t(CODING_FOCUS_LABELS[options.codingFocus]));
+    add('codingWorkdir', options.codingWorkdir.trim());
   }
-
-  if (mode.id === 'audio') {
-    tags.push({ kind: 'mode', label: t('Audio'), icon: 'music-2-line', tone: 'audio' });
-    tags.push({ kind: 'param', label: t(AUDIO_TYPE_LABELS[options.audioType]) });
-    appendMediaContextTags(
-      'audio',
-      options.audioModelId,
-      options.audioParams,
-      preferredAudioModelFilters(options.audioType),
-      options.audioType,
-    );
-    return tags;
-  }
-
-  if (mode.id === 'deck') {
-    tags.push({ kind: 'mode', label: t('Slides & Docs'), icon: 'slideshow-line', tone: 'audio' });
-    tags.push({ kind: 'param', label: t(DECK_FORMAT_LABELS[options.deckFormat]) });
-    if (options.deckSlides !== 'auto') tags.push({ kind: 'param', label: options.deckSlides });
-    tags.push({ kind: 'param', label: t(DECK_DENSITY_LABELS[options.deckDensity]) });
-    return tags;
-  }
-
-  if (mode.id === 'website') {
-    tags.push({ kind: 'mode', label: t('Website & App'), icon: 'layout-line', tone: 'agent' });
-    tags.push({ kind: 'param', label: t(WEB_TARGET_LABELS[options.webTarget]) });
-    if (options.webReferenceUrl.trim()) {
-      try {
-        const host = new URL(options.webReferenceUrl.trim()).hostname;
-        if (host) tags.push({ kind: 'param', label: host });
-      } catch {
-        tags.push({ kind: 'param', label: options.webReferenceUrl.trim().slice(0, 40) });
-      }
-    }
-    return tags;
-  }
-
-  if (mode.id === 'coding') {
-    tags.push({ kind: 'mode', label: t('Coding'), icon: 'code-s-slash-line', tone: 'coding' });
-    if (options.codingFocus !== 'general') {
-      tags.push({ kind: 'param', label: t(CODING_FOCUS_LABELS[options.codingFocus]) });
-    }
-    if (options.codingWorkdir.trim()) {
-      const clean = options.codingWorkdir.trim().replace(/[\\/]+$/, '');
-      const base = clean.split(/[\\/]/).pop();
-      if (base) tags.push({ kind: 'param', label: base });
-    }
-    return tags;
-  }
-
-  tags.push({ kind: 'mode', label: t(mode.label), icon: mode.icon, tone: mode.tone });
   return tags;
 }
 
@@ -1248,13 +1226,14 @@ export function ModeComposerTopBar({
   showPlayableAdSwitch?: boolean;
   /** Splits Design Studio controls into top-left inner header pill vs bottom toolbar controls. */
   designSlot?: 'all' | 'header' | 'footer';
-  onChange: (patch: Partial<ModeComposerOptions>) => void;
+  onChange: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onCatalogModelsChange?: (models: Model[]) => void;
   onCatalogChange?: (catalog: { models: Model[]; routes: GatewayStatus['routes']; providers?: GatewayStatus['providers'] }) => void;
   onOpenResourcePicker: (category: ResourceCategoryTab) => void;
   onOpenModelSettings: () => void;
 }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const needsMediaCatalog = active && (
     modeId === 'image'
     || modeId === 'media'
@@ -1397,6 +1376,30 @@ export function ModeComposerTopBar({
     field => field.standardKey === 'background' || field.key === 'background',
   );
 
+  // A model change can rename a compatible wire field and fill in required sibling values.
+  const changeMediaSelection = (
+    modality: 'image' | 'video' | 'audio',
+    from: Model | undefined,
+    to: Model | undefined,
+    patch: Partial<ModeComposerOptions>,
+    selectedKey: keyof ModeComposerOptions,
+  ) => {
+    const group = `${modality}Params` as const;
+    const previouslySelected = new Set(options.explicitOptionKeys);
+    const transferred = new Map<string, unknown>();
+    const values = migrateModelParameters(
+      from, to, options[group], modality, modality !== 'audio' && hasInputImage, patch.audioType ?? options.audioType,
+      (oldKey, newKey, value) => {
+        if (previouslySelected.has(`${group}.${oldKey}`)) transferred.set(newKey, value);
+      },
+    );
+    const explicitKeys: string[] = [selectedKey];
+    for (const [key, value] of transferred) {
+      if (values[key] === value) explicitKeys.push(`${group}.${key}`);
+    }
+    onChange({ ...patch, [group]: values }, explicitKeys);
+  };
+
   const renderFloatingModelPill = ({
     menuKey,
     modality,
@@ -1425,10 +1428,10 @@ export function ModeComposerTopBar({
       preferredFilter,
       providers,
     );
-    const selectedModel = selectedId !== 'auto' ? list.find(item => item.id === selectedId) : undefined;
+    const selectedModel = selectedId !== 'auto' ? findPreferredTemplateModel(list, selectedId, undefined, providers) : undefined;
     const displayModel = selectedModel ?? defaultRouteModel;
     const label = displayModel?.label ?? fallbackLabel;
-    const autoSelected = modelsActive && selectedId === 'auto';
+    const autoSelected = modelsActive && !selectedModel;
 
     return (
       <Popover
@@ -1497,7 +1500,7 @@ export function ModeComposerTopBar({
             </Button>
 
             {list.map(model => {
-              const isSelected = modelsActive && selectedId === model.id;
+              const isSelected = modelsActive && selectedModel?.id === model.id;
               const ready = isModelRunnableOnProvider(model, providers);
               return (
                 <Button
@@ -1530,25 +1533,27 @@ export function ModeComposerTopBar({
 
             {list.length === 0 && (
               <div className="om-sa-model-unavailable">
-                <p className="om-muted">{t('No configured models yet. Connect a provider in Settings.')}</p>
+                <p className="om-muted">{t(modelProvidersEnabled ? 'No configured models yet. Connect a provider in Settings.' : 'No models available')}</p>
               </div>
             )}
           </div>
-          <div className="om-sa-model-menu-foot">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-popover-link-row"
-              onClick={() => {
-                setOpenMenu(null);
-                onOpenModelSettings();
-              }}
-            >
-              <RemixIcon name="settings-3-line" size={15} />
-              <span>{t('Manage providers')}</span>
-              <RemixIcon name="arrow-right-up-line" size={14} />
-            </Button>
-          </div>
+          {modelProvidersEnabled && (
+            <div className="om-sa-model-menu-foot">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-popover-link-row"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenModelSettings();
+                }}
+              >
+                <RemixIcon name="settings-3-line" size={15} />
+                <span>{t('Manage providers')}</span>
+                <RemixIcon name="arrow-right-up-line" size={14} />
+              </Button>
+            </div>
+          )}
         </div>
       </Popover>
     );
@@ -1798,17 +1803,10 @@ export function ModeComposerTopBar({
                     const nextModelId = incompatibleExplicit ? 'auto' : options.imageModelId;
                     const nextModel = nextModelId === 'auto' ? nextAuto : effectiveImageModel;
                     if (nextModel?.id !== effectiveImageModel?.id || nextModelId !== options.imageModelId) {
-                      onChange({
+                      changeMediaSelection('image', effectiveImageModel, nextModel, {
                         imageScene: sc.id,
                         ...(nextModelId !== options.imageModelId ? { imageModelId: nextModelId } : {}),
-                        imageParams: migrateModelParameters(
-                          effectiveImageModel,
-                          nextModel,
-                          options.imageParams,
-                          'image',
-                          hasInputImage,
-                        ),
-                      });
+                      }, 'imageScene');
                     } else {
                       onChange({ imageScene: sc.id });
                     }
@@ -1907,7 +1905,7 @@ export function ModeComposerTopBar({
                   data-active={selected || undefined}
                   className="om-sa-game-choice-row"
                   onClick={() => {
-                    onChange(designScenarioOptionsPatch(sc.id));
+                    onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                     setOpenMenu(null);
                   }}
                 >
@@ -1963,16 +1961,9 @@ export function ModeComposerTopBar({
                   imageFilter,
                   providers,
                 );
-                onChange({
+                changeMediaSelection('image', effectiveImageModel, resolvedNext, {
                   imageModelId: id,
-                  imageParams: migrateModelParameters(
-                    effectiveImageModel,
-                    resolvedNext,
-                    options.imageParams,
-                    'image',
-                    hasInputImage,
-                  ),
-                });
+                }, 'imageModelId');
               },
             })}
 
@@ -1986,7 +1977,7 @@ export function ModeComposerTopBar({
               openMenu={openMenu}
               disabled={disabled}
               onOpenMenuChange={next => setOpenMenu(next)}
-              onChange={nextParams => onChange({ imageParams: nextParams })}
+              onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
 
             <Popover
@@ -2187,7 +2178,7 @@ export function ModeComposerTopBar({
                           className="om-sa-popover-pill"
                           aria-pressed={options.docPaper === paper}
                           data-active={options.docPaper === paper || undefined}
-                          onClick={() => onChange({ docPaper: paper, deckFormat: paper === 'report' ? 'report' : 'document' })}
+                          onClick={() => onChange({ docPaper: paper, deckFormat: paper === 'report' ? 'report' : 'document' }, ['docPaper'])}
                         >
                           {t(DOC_PAPER_LABELS[paper])}
                         </Button>
@@ -2705,7 +2696,7 @@ export function ModeComposerTopBar({
                         data-active={selected || undefined}
                         className="om-sa-game-choice-row"
                         onClick={() => {
-                          onChange(designScenarioOptionsPatch(sc.id));
+                          onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                           setOpenMenu(null);
                         }}
                       >
@@ -2811,7 +2802,7 @@ export function ModeComposerTopBar({
                             className="om-sa-popover-pill"
                             aria-pressed={options.docPaper === paper}
                             data-active={options.docPaper === paper || undefined}
-                            onClick={() => onChange({ docPaper: paper, deckFormat: paper === 'report' ? 'report' : 'document' })}
+                            onClick={() => onChange({ docPaper: paper, deckFormat: paper === 'report' ? 'report' : 'document' }, ['docPaper'])}
                           >
                             {t(DOC_PAPER_LABELS[paper])}
                           </Button>
@@ -3146,17 +3137,10 @@ export function ModeComposerTopBar({
                           const nextModelId = incompatibleExplicit ? 'auto' : options.imageModelId;
                           const nextModel = nextModelId === 'auto' ? nextAuto : effectiveImageModel;
                           if (nextModel?.id !== effectiveImageModel?.id || nextModelId !== options.imageModelId) {
-                            onChange({
+                            changeMediaSelection('image', effectiveImageModel, nextModel, {
                               imageScene: sc.id,
                               ...(nextModelId !== options.imageModelId ? { imageModelId: nextModelId } : {}),
-                              imageParams: migrateModelParameters(
-                                effectiveImageModel,
-                                nextModel,
-                                options.imageParams,
-                                'image',
-                                hasInputImage,
-                              ),
-                            });
+                            }, 'imageScene');
                           } else {
                             onChange({ imageScene: sc.id });
                           }
@@ -3200,16 +3184,9 @@ export function ModeComposerTopBar({
                   imageFilter,
                   providers,
                 );
-                onChange({
+                changeMediaSelection('image', effectiveImageModel, resolvedNext, {
                   imageModelId: id,
-                  imageParams: migrateModelParameters(
-                    effectiveImageModel,
-                    resolvedNext,
-                    options.imageParams,
-                    'image',
-                    hasInputImage,
-                  ),
-                });
+                }, 'imageModelId');
               },
             })}
 
@@ -3306,7 +3283,7 @@ export function ModeComposerTopBar({
               openMenu={openMenu}
               disabled={disabled}
               onOpenMenuChange={next => setOpenMenu(next)}
-              onChange={nextParams => onChange({ imageParams: nextParams })}
+              onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
 
             {/* Reference image shortcut pill */}
@@ -3571,7 +3548,7 @@ export function ModeComposerTopBar({
                     data-active={selected || undefined}
                     className="om-sa-game-choice-row"
                     onClick={() => {
-                      onChange(visualizationOptionsPatch(item.id));
+                      onChange(visualizationOptionsPatch(item.id), ['vizType']);
                       setOpenMenu(null);
                     }}
                   >
@@ -3818,19 +3795,12 @@ export function ModeComposerTopBar({
                   videoFilter,
                   providers,
                 );
-                onChange({
+                changeMediaSelection('video', effectiveVideoModel, resolvedNext, {
                   ...(modeId === 'motion'
                     ? { motionEngine: 'video-model' as const }
                     : { mediaSubMode: 'video' as const }),
                   videoModelId: id,
-                  videoParams: migrateModelParameters(
-                    effectiveVideoModel,
-                    resolvedNext,
-                    options.videoParams,
-                    'video',
-                    hasInputImage,
-                  ),
-                });
+                }, 'videoModelId');
               },
             })}
 
@@ -3842,7 +3812,7 @@ export function ModeComposerTopBar({
               openMenu={openMenu}
               disabled={disabled}
               onOpenMenuChange={next => setOpenMenu(next)}
-              onChange={nextParams => onChange({ videoParams: nextParams })}
+              onChange={(nextParams, field) => onChange({ videoParams: nextParams }, field ? [`videoParams.${field}`] : [])}
             />
 
             <Button
@@ -3933,19 +3903,10 @@ export function ModeComposerTopBar({
                     const nextModel = keepExplicit
                       ? effectiveAudioModel
                       : resolveEffectiveMediaModel(nextList, catalog?.status.routes, 'audio', 'auto', nextFilters, providers);
-                    const migrated = migrateModelParameters(
-                      effectiveAudioModel,
-                      nextModel,
-                      options.audioParams,
-                      'audio',
-                      false,
-                      kind.id,
-                    );
-                    onChange({
+                    changeMediaSelection('audio', effectiveAudioModel, nextModel, {
                       audioType: kind.id,
                       ...(nextModelId !== options.audioModelId ? { audioModelId: nextModelId } : {}),
-                      audioParams: migrated,
-                    });
+                    }, 'audioType');
                     setOpenMenu(null);
                   }}
                 >
@@ -3973,17 +3934,9 @@ export function ModeComposerTopBar({
               audioFilter,
               providers,
             );
-            onChange({
+            changeMediaSelection('audio', effectiveAudioModel, resolvedNext, {
               audioModelId: id,
-              audioParams: migrateModelParameters(
-                effectiveAudioModel,
-                resolvedNext,
-                options.audioParams,
-                'audio',
-                false,
-                options.audioType,
-              ),
-            });
+            }, 'audioModelId');
           },
         })}
 
@@ -3995,7 +3948,7 @@ export function ModeComposerTopBar({
           openMenu={openMenu}
           disabled={disabled}
           onOpenMenuChange={next => setOpenMenu(next)}
-          onChange={nextParams => onChange({ audioParams: nextParams })}
+          onChange={(nextParams, field) => onChange({ audioParams: nextParams }, field ? [`audioParams.${field}`] : [])}
         />
       </div>
     );
@@ -4020,16 +3973,9 @@ export function ModeComposerTopBar({
               imageFilter,
               providers,
             );
-            onChange({
+            changeMediaSelection('image', effectiveImageModel, resolvedNext, {
               imageModelId: id,
-              imageParams: migrateModelParameters(
-                effectiveImageModel,
-                resolvedNext,
-                options.imageParams,
-                'image',
-                hasInputImage,
-              ),
-            });
+            }, 'imageModelId');
           },
         })}
 
@@ -4041,7 +3987,7 @@ export function ModeComposerTopBar({
           openMenu={openMenu}
           disabled={disabled}
           onOpenMenuChange={next => setOpenMenu(next)}
-          onChange={nextParams => onChange({ imageParams: nextParams })}
+          onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
         />
 
         {renderReferenceImagePill()}
@@ -4422,7 +4368,7 @@ export function ModeComposerTopBar({
                   type="button"
                   className="om-sa-popover-pill"
                   onClick={() => {
-                    onChange({ gameOrientation: null });
+                    onChange({ gameOrientation: null }, []);
                     setOpenMenu(null);
                   }}
                 >
@@ -4456,7 +4402,7 @@ export function ModeComposerTopBar({
                     data-active={selected || undefined}
                     className="om-sa-game-choice-row"
                     onClick={() => {
-                      if (!selected || !options.gamePlayableAd) onChange({ gameOrientation: selected ? null : item.id });
+                      onChange({ gameOrientation: selected && !options.gamePlayableAd ? null : item.id });
                       setOpenMenu(null);
                     }}
                   >
@@ -4522,7 +4468,7 @@ export function ModeComposerControls({
   modeId: SuperAgentCreationModeId;
   options: ModeComposerOptions;
   disabled?: boolean;
-  onChange: (patch: Partial<ModeComposerOptions>) => void;
+  onChange: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
 }) {
   const { t } = useI18n();
   const [openMenu, setOpenMenu] = useState<'params' | null>(null);
@@ -4595,7 +4541,7 @@ export function ModeComposerControls({
           <div className="om-sa-mode-field">
             <span className="om-sa-popover-label">{t('Duration')}</span>
             <div className="om-sa-popover-pills">
-              {(['10s', '15s', '20s', '30s'] as const).map(dur => (
+              {(['5s', '10s', '15s', '20s', '30s'] as const).map(dur => (
                 <Button
                   key={dur}
                   variant="plain"

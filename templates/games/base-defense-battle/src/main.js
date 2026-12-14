@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CORE_HP, FIELD, LEVELS, PADS, TURRETS } from './config.js';
 import { Battle, applyAction, padCost, readState, readStats, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -198,3 +199,4 @@ drawScreen();
 drawHud();
 renderer.draw(battle, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('base-defense-battle');

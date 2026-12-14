@@ -5,17 +5,50 @@ import mvpUi from './mvp-ui.json';
 import errorUi from './error-ui.json';
 import settingsUi from './settings-ui.json';
 import templateUi from './template-ui.json';
-import superAgentUi from './super-agent-ui.json';
-import mcpUi from './mcp-ui.json';
+import mcpUi from './mcp-ui';
 import studioNavigationUi from './studio-navigation-ui.json';
 import gameStudioUi from './game-studio-ui.json';
 import { gameGenreLabels } from '../../../shared/game-contract';
+import editorLoadingUi from './editor-loading-ui.json';
+import authRecoveryUi from './auth-recovery-ui.json';
 import { mcpFaq } from '../motion/mcpCapabilities';
+import { cloudMcpCapabilities, cloudMcpFaq } from '../motion/mcpCloudGuide';
 import { creativeStudios } from '../../../shared/studio-catalog';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { historyEntryLabel } from './historyMessages';
 
+const superAgentUi = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
+
 describe('editor language resources', () => {
+  it('localizes all authentication recovery and embedded sign-in messages in every supported locale', () => {
+    const keys = Object.keys(authRecoveryUi['zh-CN']).sort();
+    // These form and modal labels include shared core messages outside this resource.
+    const embeddedFormLabels = [
+      'Email', 'Password', 'Verify', 'and', 'Your name', 'Change', 'Continue', 'Sign in',
+      'Continue with', 'Opens provider page', 'Choose a provider on OpenDesign to continue.',
+      'Verification code', 'Enter the verification code sent to your email.', 'Resend code',
+      'Hide password', 'Show password', 'Start again', 'Set password', 'Create account',
+      'Continue on OpenDesign', 'By continuing, you agree to the', 'Terms of Service', 'Privacy Policy',
+      'Close', 'Welcome to OpenDesign', 'Turn your ideas into designs.', 'Connecting…',
+      'Sign-in failed. Please try again or choose another sign-in method.',
+      'Email sign-in continues on OpenDesign.', 'Google may open an account selection or provider window.',
+    ];
+    for (const { locale } of languages) {
+      if (locale === 'en') continue;
+      const entries: Record<string, string> = authRecoveryUi[locale];
+      expect(Object.keys(entries).sort(), locale).toEqual(keys);
+      for (const [message, translation] of Object.entries(entries)) {
+        expect(translation.trim(), `${locale}: ${message}`).not.toBe('');
+        expect(translation, `${locale}: ${message}`).not.toBe(message);
+        expect(translate(locale, message), `${locale}: ${message}`).not.toBe(message);
+      }
+      for (const message of embeddedFormLabels) {
+        expect(translate(locale, message).trim(), `${locale}: ${message}`).not.toBe('');
+        expect(translate(locale, message), `${locale}: ${message}`).not.toBe(message);
+      }
+    }
+  });
+
   it('uses the generation offer upgrade label only in locales that need different copy', () => {
     for (const { locale } of languages) {
       const upgrade = translate(locale, 'Upgrade');
@@ -74,7 +107,7 @@ describe('editor language resources', () => {
     const allowedIdentical: Record<string, Set<string>> = {
       '*': new Set(['OpenDesign API Key', 'OpenAds']),
       de: new Set(['Studios', 'Transparent', 'Details', 'Workflows', 'Inpaint']),
-      fr: new Set(['Studios', 'Transparent']),
+      fr: new Set(['Studios', 'Transparent', 'Documentation']),
       es: new Set(['Popular', 'Roles']),
       'pt-BR': new Set(['Popular', 'Zoom 100%']),
     };
@@ -106,14 +139,26 @@ describe('editor language resources', () => {
     }
   });
 
-  it('translates the current recreation FAQ without retaining its superseded answer', () => {
-    const answer = mcpFaq.find(([question]) => question === 'Can I recreate a reference video?')![1];
+  it('localizes the component placement example and preserves the public field names', () => {
+    const prompt = cloudMcpCapabilities.find(item => item.id === 'motion-components')!.prompt;
+    for (const { locale } of languages.filter(language => language.locale !== 'en')) {
+      const translation = translate(locale, prompt);
+      expect(translation, locale).not.toBe(prompt);
+      for (const field of ['hostFile', 'baseVersion', 'compositionFile']) expect(translation, locale).toContain(field);
+    }
+  });
+
+  it('translates the active local and cloud recreation answers across supported locales', () => {
+    const answers = [mcpFaq, cloudMcpFaq].map(faq => faq.find(([question]) => question === 'Can I recreate a reference video?')![1]);
+    expect(new Set(answers).size).toBe(2);
     for (const { locale } of languages.filter(language => language.locale !== 'en')) {
       const messages = mcpUi[locale as keyof typeof mcpUi] as Record<string, string>;
-      expect(Object.keys(messages).filter(key => key.startsWith('Yes. Give your Agent the reference and your brand.')), locale).toEqual([answer]);
-      expect(messages[answer]?.trim(), locale).toBeTruthy();
-      expect(translate(locale, answer), locale).toBe(messages[answer]);
-      expect(translate(locale, answer), locale).not.toBe(answer);
+      expect(Object.keys(messages).filter(key => key.startsWith('Yes. Give your Agent the reference and your brand.')).sort(), locale).toEqual([...answers].sort());
+      for (const answer of answers) {
+        expect(messages[answer]?.trim(), locale).toBeTruthy();
+        expect(translate(locale, answer), locale).toBe(messages[answer]);
+        expect(translate(locale, answer), locale).not.toBe(answer);
+      }
     }
   });
 
@@ -167,10 +212,12 @@ describe('editor language resources', () => {
 });
 
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
-  const otherLocales = languages.filter(({ locale }) => locale !== 'zh-CN').map(({ locale }) => ({
-    locale,
-    additions: { ...errorUi[locale as keyof typeof errorUi], ...templateUi[locale as keyof typeof templateUi], ...settingsUi[locale as keyof typeof settingsUi], ...superAgentUi[locale as keyof typeof superAgentUi] } as Record<string, string>,
-  }));
+  const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
+    const entries = [errorUi, templateUi, settingsUi].map(resource =>
+      resource[locale as keyof typeof resource]);
+    const additions: Record<string, string> = Object.assign({}, ...entries, superAgentUi[`./super-agent-ui/${locale}.json`]);
+    return { locale, additions };
+  });
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {
     expect(isKnownMessage(source)).toBe(true);
     expect(typeof translated).toBe('string');
@@ -281,6 +328,34 @@ it('localizes game template filters across all supported locales', () => {
     for (const label of [...Object.values(gameGenreLabels), 'Top earning']) {
       expect(entries[label]?.trim(), `${locale}: ${label}`).toBeTruthy();
       expect(translate(locale, label), `${locale}: ${label}`).toBe(entries[label]);
+    }
+  }
+});
+
+it('keeps editor asset-loading messages complete and placeholder-safe across all locales', () => {
+  const keys = Object.keys(editorLoadingUi['zh-CN']).sort();
+  for (const { locale } of languages) {
+    if (locale === 'en') continue;
+    const entries = editorLoadingUi[locale];
+    expect(Object.keys(entries).sort(), locale).toEqual(keys);
+    for (const [source, translation] of Object.entries(entries)) {
+      expect(translation.trim(), `${locale}: ${source}`).not.toBe('');
+      if (locale === 'zh-CN') expect(translation, source).not.toContain('工程');
+      const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map(m => m[0]).sort();
+      expect(placeholders(translation), `${locale}: ${source}`).toEqual(placeholders(source));
+    }
+  }
+});
+
+it('localizes the game, design and workflow browsing entry points', () => {
+  for (const { locale } of languages) {
+    if (locale === 'en') continue;
+    for (const label of ['Explore games', 'Open Game Studio', 'Design Studio', 'Workflows', 'Continue in Super Agent']) {
+      expect(isKnownMessage(label), label).toBe(true);
+      const entries = label === 'Continue in Super Agent' ? gameStudioUi[locale] : studioNavigationUi[locale];
+      const translated = (entries as Record<string, string>)[label];
+      expect(translated?.trim(), `${locale}: ${label}`).toBeTruthy();
+      expect(translate(locale, label), `${locale}: ${label}`).toBe(translated);
     }
   }
 });

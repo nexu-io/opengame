@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, SKILLS, STAGES, UPGRADES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -251,3 +252,4 @@ function frame(now) {
 syncHud();
 renderer.render(game.state, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('hero-duel-rpg');

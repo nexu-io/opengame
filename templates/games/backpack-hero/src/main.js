@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CLASSES, DIFFICULTIES, ITEMS, RULES, TIERS, UI, VIEW, WAVES } from './config.js';
 import { autoBuy, battle, createGame, dropItem, getSource, itemAt, nextWave, priceOf, refreshShop, updateGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -420,3 +421,4 @@ function frame(now) {
 updateHud();
 renderer.draw(game, input, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('backpack-hero');

@@ -1,5 +1,6 @@
 import { createPreviewGestureStarts } from "./previewGestureStarts";
 import { trackPreviewEditResult } from "../../utils/previewFeatureUsage";
+import { isStudioConflictReported } from "../../utils/studioSaveDiagnostics";
 // fallow-ignore-file code-duplication
 /**
  * Gesture handling for DomEditOverlay.
@@ -355,7 +356,8 @@ export function createDomEditOverlayGestureHandlers(opts: UseDomEditOverlayGestu
         groupEdit.adopt(() => opts.onGroupPathOffsetCommitRef.current(updates)),
       )
         .then((result) => trackPreviewEditResult("move", "drag", result))
-        .catch(() => {
+        .catch((error) => {
+          if (isStudioConflictReported(error)) return;
           for (const member of groupG.members) {
             if (
               member.gestureToken &&
@@ -441,6 +443,7 @@ export function createDomEditOverlayGestureHandlers(opts: UseDomEditOverlayGestu
         .catch((error) => {
           logGestureCommitFailure("rotate commit failed", error);
           if (
+            !isStudioConflictReported(error) &&
             g.manualEditDragToken &&
             isStudioManualEditGestureCurrent(sel.element, g.manualEditDragToken)
           )
@@ -483,8 +486,9 @@ export function createDomEditOverlayGestureHandlers(opts: UseDomEditOverlayGestu
         ),
       )
         .then((result) => trackPreviewEditResult("move", "drag", result))
-        .catch(() => {
+        .catch((error) => {
           if (
+            !isStudioConflictReported(error) &&
             g.pathOffsetMember?.gestureToken &&
             isStudioManualEditGestureCurrent(sel.element, g.pathOffsetMember.gestureToken)
           )

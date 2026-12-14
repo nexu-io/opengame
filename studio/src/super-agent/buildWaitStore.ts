@@ -1,11 +1,14 @@
 // The one game build a player left to play community games. Kept in localStorage so the
 // "your game is ready" notice survives route changes, reloads and closed tabs.
 import { useSyncExternalStore } from 'react';
+import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import type { GameBuildWaitPhase } from './GameBuildWait';
 
 export interface BuildWaitRecord {
   chatId: string;
-  artifactId: string;
+  artifactId: string | null;
   title: string;
   startedAt: number | null;
   phase: GameBuildWaitPhase;
@@ -19,6 +22,11 @@ export interface BuildWaitRecord {
 }
 
 const STORAGE_KEY = 'opengame.build-wait.v1';
+function storageKey(): string | null {
+  if (!getCachedCloudDisklessMode()) return STORAGE_KEY;
+  const owner = getPrivateSwrIdentity();
+  return owner ? `${STORAGE_KEY}:${owner}` : null;
+}
 /** A build left untouched this long is stale (the run surely ended or was abandoned). */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const listeners = new Set<() => void>();
@@ -26,13 +34,14 @@ let cachedRaw: string | null | undefined;
 let cachedRecord: BuildWaitRecord | null = null;
 /** Used instead of localStorage once a write to it failed (private mode, full quota). */
 let memoryOnly = false;
+let memoryKey: string | null = null;
 
 function parse(raw: string | null): BuildWaitRecord | null {
   if (!raw) return null;
   try {
     const value = JSON.parse(raw) as Partial<BuildWaitRecord>;
     if (typeof value.chatId !== 'string' || !value.chatId) return null;
-    if (typeof value.artifactId !== 'string' || !value.artifactId) return null;
+    if (value.artifactId !== null && (typeof value.artifactId !== 'string' || !value.artifactId)) return null;
     if (value.phase !== 'building' && value.phase !== 'ready' && value.phase !== 'stopped') return null;
     const updatedAt = typeof value.updatedAt === 'number' ? value.updatedAt : 0;
     if (Date.now() - updatedAt > MAX_AGE_MS) return null;
@@ -52,9 +61,9 @@ function parse(raw: string | null): BuildWaitRecord | null {
   }
 }
 
-function readRaw(): string | null {
+function readRaw(key: string): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
@@ -62,8 +71,14 @@ function readRaw(): string | null {
 
 export function readBuildWait(): BuildWaitRecord | null {
   if (typeof window === 'undefined') return null;
-  if (memoryOnly) return cachedRecord;
-  const raw = readRaw();
+  const key = storageKey();
+  if (!key) return null;
+  if (memoryOnly) {
+    if (memoryKey === key) return cachedRecord;
+    memoryOnly = false;
+    cachedRaw = undefined;
+  }
+  const raw = readRaw(key);
   if (raw !== cachedRaw) {
     cachedRaw = raw;
     cachedRecord = parse(raw);
@@ -73,13 +88,17 @@ export function readBuildWait(): BuildWaitRecord | null {
 
 export function writeBuildWait(next: BuildWaitRecord | null): void {
   if (typeof window === 'undefined') return;
+  const key = storageKey();
+  if (!key) return;
   try {
-    if (next) window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...next, updatedAt: Date.now() }));
-    else window.localStorage.removeItem(STORAGE_KEY);
+    if (next) window.localStorage.setItem(key, JSON.stringify({ ...next, updatedAt: Date.now() }));
+    else window.localStorage.removeItem(key);
     memoryOnly = false;
   } catch {
     // Storage can be unavailable (private mode); the in-memory copy still drives this tab.
     memoryOnly = true;
+    memoryKey = key;
+    cachedRaw = undefined;
     cachedRecord = next ? { ...next, updatedAt: Date.now() } : null;
   }
   for (const listener of listeners) listener();
@@ -93,17 +112,25 @@ export function updateBuildWait(patch: Partial<BuildWaitRecord>): void {
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === STORAGE_KEY) listener();
+    if (event.key === null || event.key === storageKey()) listener();
   };
   window.addEventListener('storage', onStorage);
+  window.addEventListener('motion:account-changed', listener);
   return () => {
     listeners.delete(listener);
     window.removeEventListener('storage', onStorage);
+    window.removeEventListener('motion:account-changed', listener);
   };
 }
 
 export function useBuildWait(): BuildWaitRecord | null {
   return useSyncExternalStore(subscribe, readBuildWait, () => null);
+}
+
+export function findBuildWaitArtifact(artifacts: readonly SuperAgentArtifact[], artifactId: string | null) {
+  return artifactId
+    ? artifacts.find(item => item.id === artifactId)
+    : artifacts.findLast(item => item.kind === 'game-project');
 }
 
 /**

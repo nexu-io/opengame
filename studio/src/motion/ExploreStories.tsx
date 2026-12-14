@@ -10,9 +10,13 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { ModelStoryGallery, StoryCard } from './ModelStoryGallery';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { useMediaCatalog } from './useMediaCatalog';
 import { storyModels, type ModelStory } from './exploreModelStories';
-import { reportCreativeClick } from './exploreTracking';
+import { reportCreativeClick, reportExploreCollectionBannerView } from './exploreTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { useCardImpressions } from './useTemplateImpressions';
 import { mediaEditorDestination, supportsScene, type StudioDestination } from './creativeStudios';
 import { bundledGames, communityGames, coverUrl, gameApi, genreLabels, isMarketGame } from './game/gameCatalog';
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
@@ -42,6 +46,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   story: ModelStory; gateway: ReturnType<typeof useMediaCatalog>;
 } & Pick<StoryActions, 'onNavigate' | 'onModel'>) {
   const { t } = useI18n(), { openModelSettings } = useWorkspaceChrome();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const models = storyModels(story, gateway.catalog);
   const loading = !gateway.catalog && !gateway.failed;
   const previewStory = story.wideCase ? { ...story, cases: [...story.cases, story.wideCase] } : story;
@@ -50,8 +55,26 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   const action = loading ? <Skeleton className="om-story-action-skeleton" />
     : gateway.failed ? <Button type="button" variant="secondary" className="om-button" onClick={gateway.retry}>{t('Retry loading models')}</Button>
       : featured
-        ? <Button type="button" variant="ghost" size="lg" className="text-step-14" onClick={() => onModel(featured.id)}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
-        : <Button type="button" variant="secondary" className="om-button" onClick={openModelSettings}>{t('Manage providers')}<RemixIcon name="arrow-right-line" size={16} /></Button>;
+        ? <Button type="button" variant="ghost" size="lg" className="text-step-14" onClick={() => {
+          trackV2ElementClicked({
+            page: 'explore',
+            area: 'explore_collection',
+            element: 'open',
+            option_value: sanitizeSnakeEnum(story.id),
+            nav_target: 'explore',
+          });
+          onModel(featured.id);
+        }}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
+        : modelProvidersEnabled ? <Button type="button" variant="secondary" className="om-button" onClick={() => {
+          trackV2ElementClicked({
+            page: 'explore',
+            area: 'explore_collection',
+            element: 'connect_provider',
+            option_value: sanitizeSnakeEnum(story.id),
+            nav_target: 'settings',
+          });
+          openModelSettings();
+        }}>{t('Manage providers')}<RemixIcon name="arrow-right-line" size={16} /></Button> : null;
   return <ModelFeature heading={'explore-' + story.id} title={story.title} tone={story.modality} description={t(story.description)} action={action}>
     <ModelStoryGallery story={previewStory} models={models} loading={loading} onNavigate={onNavigate} brandedFallback showLabels={false} preview />
   </ModelFeature>;
@@ -69,21 +92,21 @@ const loadingGameCards = Array.from({ length: exploreGameLimit }, (_, index) => 
 export const ExploreGameTemplates = memo(function ExploreGameTemplates({ onOpenGame }: { onOpenGame: (id?: string, view?: 'templates') => void }) {
   const { t, locale } = useI18n();
   const [catalog, setCatalog] = useState<typeof fallbackGameCatalog | null>(null);
-  const loadedRef = useRef(false);
+  const loadedLocaleRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (loadedRef.current) return;
+    if (loadedLocaleRef.current === locale) return;
     let active = true;
-    void gameApi.catalog().then(({ games, templateSource }) => {
+    void gameApi.catalog(locale).then(({ games, templateSource }) => {
       if (active) {
-        loadedRef.current = true;
+        loadedLocaleRef.current = locale;
         setCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallbackGameCatalog);
       }
     }).catch(() => {
       if (active) setCatalog(fallbackGameCatalog);
     });
     return () => { active = false; };
-  }, []);
+  }, [locale]);
 
   const gamesByTab = useMemo(() => {
     if (!catalog) return null;
@@ -96,7 +119,21 @@ export const ExploreGameTemplates = memo(function ExploreGameTemplates({ onOpenG
   }, [catalog]);
 
   return <section aria-labelledby="explore-game-templates">
-    <Tabs defaultValue="money" className="om-explore-shelf">
+    <Tabs
+      defaultValue="money"
+      className="om-explore-shelf"
+      onValueChange={next => {
+        trackV2ElementClicked(
+          {
+            page: 'explore',
+            area: 'explore_collection',
+            element: 'leaderboard_tab',
+            option_value: sanitizeSnakeEnum(String(next)),
+          },
+          { studio: 'game', workType: 'game' },
+        );
+      }}
+    >
       <header className="om-discovery-heading">
         <h2 id="explore-game-templates">{t('Game leaderboards')}</h2>
       </header>
@@ -109,12 +146,39 @@ export const ExploreGameTemplates = memo(function ExploreGameTemplates({ onOpenG
         const games = gamesByTab?.[tab.id];
         return <TabPanel key={tab.id} value={tab.id} className="om-route-surface" aria-busy={!games}>
           {games?.length === 0 && <p className="om-muted">{t('No games yet')}</p>}
-          <ExploreGridPreview sectionLabel="Game templates" className="om-explore-cover-preview" onViewAll={() => onOpenGame(undefined, 'templates')}
+          <ExploreGridPreview
+            sectionLabel="Game templates"
+            className="om-explore-cover-preview"
+            onViewAll={() => {
+              trackV2ElementClicked(
+                {
+                  page: 'explore',
+                  area: 'explore_collection',
+                  element: 'view_all',
+                  option_value: sanitizeSnakeEnum(tab.id),
+                },
+                { studio: 'game', workType: 'game' },
+              );
+              onOpenGame(undefined, 'templates');
+            }}
             cards={games?.map((game, index) => (
-              <StoryCard key={game.id} title={localizedGameTitle(game, locale)} labels={[t(genreLabels[game.genre])]}
+              <StoryCard key={game.id} title={localizedGameTitle(game, locale)} labels={[t(genreLabels[game.genre], undefined, 'game genre')]}
                 featureLabel={!game.multiplayer && isReadyBuiltInTemplate(game) ? '1-Click Remix' : undefined}
                 poster={coverUrl(game) ?? ''} rank={index < 3 ? index + 1 : undefined} coverCaption tryGame
-                onClick={() => onOpenGame(game.id)} />
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'explore',
+                      area: 'explore_collection',
+                      element: 'open',
+                      work_id: sanitizeV2EntityId(game.id),
+                      position: index + 1,
+                      option_value: sanitizeSnakeEnum(tab.id),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
+                  onOpenGame(game.id);
+                }} />
             )) ?? loadingGameCards} />
         </TabPanel>;
       })}
@@ -133,11 +197,17 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
 }) {
   const { t, locale } = useI18n();
   const sectionRef = useRef<HTMLElement | null>(null);
+  const bannerRef = useRef<HTMLElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const hoveredRef = useRef(false);
   const focusedRef = useRef(false);
   const manualPauseUntilRef = useRef(0);
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useCardImpressions(bannerRef, FABLE_5_2_HUB_ID, true, FABLE_5_2_HUB_ID, id => {
+    reportExploreCollectionBannerView(id);
+    return true;
+  }, 'data-collection-banner');
 
   useEffect(() => {
     void ensureLocaleNamespaces(locale, ['game', 'model-hub']);
@@ -214,7 +284,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
     onOpenCollection(FABLE_5_2_HUB_ID);
   };
 
-  const renderCard = (game: typeof fableShowcaseGames[number], clone: boolean) => {
+  const renderCard = (game: typeof fableShowcaseGames[number], index: number, clone: boolean) => {
     const poster = coverUrl(game);
     const title = localizedGameTitle(game, locale);
     return (
@@ -226,7 +296,19 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
         data-marquee-clone={clone ? 'true' : undefined}
         aria-hidden={clone || undefined}
         tabIndex={clone ? -1 : undefined}
-        onClick={() => onOpenGame(game.id)}
+        onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'explore_fable',
+              element: 'open',
+              work_id: sanitizeV2EntityId(game.id),
+              position: index + 1,
+            },
+            { studio: 'game', workType: 'game' },
+          );
+          onOpenGame(game.id);
+        }}
       >
         <span className="om-fable-marquee-media">
           {poster ? (
@@ -239,7 +321,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
         <span className="om-fable-marquee-play" aria-hidden="true">{playLabel}</span>
         <span className="om-fable-marquee-caption">
           <strong>{title}</strong>
-          <span className="om-fable-marquee-chip">{t(genreLabels[game.genre])}</span>
+          <span className="om-fable-marquee-chip">{t(genreLabels[game.genre], undefined, 'game genre')}</span>
         </span>
       </Button>
     );
@@ -248,7 +330,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
   return (
     <section ref={sectionRef} className="om-fable-marquee-banner" aria-labelledby="explore-claude">
       <div className="om-fable-marquee-grid-bg" aria-hidden="true" />
-      <header className="om-fable-marquee-head">
+      <header ref={bannerRef} data-collection-banner={FABLE_5_2_HUB_ID} className="om-fable-marquee-head">
         <div className="om-fable-marquee-center">
           <h2 id="explore-claude" tabIndex={-1} className="sr-only">{t('Fable 5.2 Game Showcase')}</h2>
           <div className="om-fable-marquee-emblem" lang="en" aria-hidden="true">
@@ -291,8 +373,8 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
 
         <div ref={scrollerRef} className="om-fable-marquee-scroller">
           <div className="om-fable-marquee-track">
-            {fableShowcaseGames.map(game => renderCard(game, false))}
-            {fableShowcaseGames.map(game => renderCard(game, true))}
+            {fableShowcaseGames.map((game, index) => renderCard(game, index, false))}
+            {fableShowcaseGames.map((game, index) => renderCard(game, index, true))}
           </div>
         </div>
 
@@ -383,11 +465,21 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
 }) {
   const { t, locale } = useI18n();
   const sectionRef = useRef<HTMLElement | null>(null);
+  const bannerRef = useRef<HTMLElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const hoveredRef = useRef(false);
   const focusedRef = useRef(false);
   const manualPauseUntilRef = useRef(0);
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
+
+  useCardImpressions(bannerRef, SEEDANCE_2_5_HUB_ID, true, SEEDANCE_2_5_HUB_ID, id => {
+    trackV2ElementViewed(
+      { page: 'explore', area: 'explore_seedance', element: 'banner' },
+      { viewKey: sanitizeSnakeEnum(id) },
+    );
+    return true;
+  }, 'data-collection-banner');
 
   useEffect(() => {
     void ensureLocaleNamespaces(locale, ['model-hub']);
@@ -467,45 +559,64 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
     onOpenCollection(SEEDANCE_2_5_HUB_ID);
   };
 
-  const renderCard = (clip: typeof seedanceShowcaseClips[number], clone: boolean) => (
-    <Button
-      key={clone ? `${clip.id}-clone` : clip.id}
-      type="button"
-      variant="plain"
-      className="om-fable-marquee-card"
-      data-marquee-clone={clone ? 'true' : undefined}
-      aria-hidden={clone || undefined}
-      tabIndex={clone ? -1 : undefined}
-      onClick={() => onNavigate(clip.destination, clip.prompt)}
-    >
-      <span className="om-fable-marquee-media">
-        {inView && !reducedMotion ? (
-          <video
-            src={clip.video}
-            poster={clip.poster}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-          />
-        ) : (
-          <img src={clip.poster} alt="" loading="lazy" decoding="async" />
-        )}
-      </span>
-      <span className="om-fable-marquee-scrim" aria-hidden="true" />
-      <span className="om-fable-marquee-play" aria-hidden="true">{actionLabel}</span>
-      <span className="om-fable-marquee-caption">
-        <strong>{t(clip.title)}</strong>
-        <span className="om-fable-marquee-chip">{t(clip.category)}</span>
-      </span>
-    </Button>
-  );
+  const renderCard = (clip: typeof seedanceShowcaseClips[number], index: number, clone: boolean) => {
+    const playClip = !clone && inView && !reducedMotion && activeClipId === clip.id;
+    return (
+      <Button
+        key={clone ? `${clip.id}-clone` : clip.id}
+        type="button"
+        variant="plain"
+        className="om-fable-marquee-card"
+        data-marquee-clone={clone ? 'true' : undefined}
+        aria-hidden={clone || undefined}
+        tabIndex={clone ? -1 : undefined}
+        onPointerEnter={clone ? undefined : () => setActiveClipId(clip.id)}
+        onPointerLeave={clone ? undefined : () => setActiveClipId(current => (current === clip.id ? null : current))}
+        onFocus={clone ? undefined : () => setActiveClipId(clip.id)}
+        onBlur={clone ? undefined : () => setActiveClipId(current => (current === clip.id ? null : current))}
+        onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: 'explore',
+              area: 'explore_seedance',
+              element: 'try_prompt',
+              template_id: sanitizeV2EntityId(clip.id),
+              position: index + 1,
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
+          onNavigate(clip.destination, clip.prompt);
+        }}
+      >
+        <span className="om-fable-marquee-media">
+          {playClip ? (
+            <video
+              src={clip.video}
+              poster={clip.poster}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+            />
+          ) : (
+            <img src={clip.poster} alt="" loading="lazy" decoding="async" />
+          )}
+        </span>
+        <span className="om-fable-marquee-scrim" aria-hidden="true" />
+        <span className="om-fable-marquee-play" aria-hidden="true">{actionLabel}</span>
+        <span className="om-fable-marquee-caption">
+          <strong>{t(clip.title)}</strong>
+          <span className="om-fable-marquee-chip">{t(clip.category)}</span>
+        </span>
+      </Button>
+    );
+  };
 
   return (
     <section ref={sectionRef} className="om-fable-marquee-banner" data-theme="seedance" aria-labelledby="explore-seedance-banner">
       <div className="om-fable-marquee-grid-bg" aria-hidden="true" />
-      <header className="om-fable-marquee-head">
+      <header ref={bannerRef} data-collection-banner={SEEDANCE_2_5_HUB_ID} className="om-fable-marquee-head">
         <div className="om-fable-marquee-center">
           <h2 id="explore-seedance-banner" tabIndex={-1} className="sr-only">Seedance 2.5</h2>
           <div className="om-fable-marquee-emblem" lang="en" aria-hidden="true">
@@ -548,8 +659,8 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
 
         <div ref={scrollerRef} className="om-fable-marquee-scroller">
           <div className="om-fable-marquee-track">
-            {seedanceShowcaseClips.map(clip => renderCard(clip, false))}
-            {seedanceShowcaseClips.map(clip => renderCard(clip, true))}
+            {seedanceShowcaseClips.map((clip, index) => renderCard(clip, index, false))}
+            {seedanceShowcaseClips.map((clip, index) => renderCard(clip, index, true))}
           </div>
         </div>
 

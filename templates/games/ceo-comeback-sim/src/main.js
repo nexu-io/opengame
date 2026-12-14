@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from "./config.js";
 import { createGame, runSelfTests } from "./game.js";
 import { createRenderer } from "./renderer.js";
@@ -219,3 +220,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ceo-comeback-sim');

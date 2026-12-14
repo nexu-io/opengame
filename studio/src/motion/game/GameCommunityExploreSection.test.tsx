@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { validProperties } from '../../../../tracking/core';
 import { studioEvents } from '../../../../tracking/events';
 import { trackMotion } from '../tracking';
+import { NewsColumn } from '../HomeNews';
+import { exploreCommunityCards } from './gameCommunityExplore';
 import { GameCommunityExploreSection } from './GameCommunityExploreSection';
-import { consumeCommunityEntryTarget, consumeCommunityTabRequest } from './gameCommunityFeedData';
+import { bundledCommunityItems, consumeCommunityEntryTarget, consumeCommunityTabRequest, replaceCommunityItems } from './gameCommunityFeedData';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('../../i18n/I18n', () => ({
@@ -88,4 +90,40 @@ it('drops a card whose picture fails and fills the row with the next post', () =
   const after = ids();
   expect(after).not.toContain(before[0]);
   expect(after.length).toBe(before.length);
+});
+
+it('renders clean English news sources in HomeNews and Explore community cards without Chinese leakage', () => {
+  const cjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+  const topIds = exploreCommunityCards(bundledCommunityItems, 60, 6).slice(0, 2).map(card => card.item.id);
+  expect(topIds).toHaveLength(2);
+  const legacyRemote = bundledCommunityItems.map(entry => (
+    entry.id === topIds[0]
+      ? { ...entry, lang: 'en', sourceSite: 'steam', sourceName: 'Steam · Probably Stolen 开发团队公告' }
+      : entry.id === topIds[1]
+        ? { ...entry, lang: 'en', sourceSite: 'official', sourceName: 'Roblox 开发者论坛官方公告' }
+        : entry
+  ));
+
+  try {
+    replaceCommunityItems(legacyRemote);
+    act(() => root.render(
+      <div>
+        <NewsColumn onOpen={() => {}} />
+        <GameCommunityExploreSection onOpen={() => {}} />
+      </div>,
+    ));
+
+    const homeSources = [...host.querySelectorAll('.om-home-news-item small')].map(el => el.textContent ?? '');
+    const exploreSources = [...host.querySelectorAll('.om-explore-community-source')].map(el => el.textContent ?? '');
+    expect(homeSources).toContain('Steam · Probably Stolen Dev Team');
+    expect(homeSources).toContain('Roblox DevForum');
+    expect(exploreSources).toContain('Steam · Probably Stolen Dev Team');
+    expect(exploreSources).toContain('Roblox DevForum');
+    for (const label of [...homeSources, ...exploreSources]) {
+      expect(label.trim().length).toBeGreaterThan(0);
+      expect(label).not.toMatch(cjk);
+    }
+  } finally {
+    replaceCommunityItems(bundledCommunityItems);
+  }
 });

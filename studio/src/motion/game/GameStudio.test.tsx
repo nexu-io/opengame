@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
 import type { AccountSummary } from '../../../../shared/provider-directory';
@@ -125,7 +126,7 @@ describe('GameStudio error classifiers', () => {
       modality: 'video',
     });
     expect(detectGameMonetizationGate(Object.assign(new Error('Requires OpenDesign Plus'), { status: 403, code: 'PLAN_REQUIRED' }))).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
@@ -187,7 +188,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
         };
         return jsonResponse(currentAccount);
       }
-      if (url === '/motion-api/games' && method === 'GET') {
+      if (url === '/cloud-api/games' && method === 'GET') {
         return jsonResponse({ games: [templateGame, myGame] });
       }
       if (/^\/motion-api\/games\/[^/]+\/preview-url/.test(url) && method === 'GET') {
@@ -261,7 +262,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
 
   it('renders StudioFreeGateCard with opengame-* attribution for Free accounts and opens MonetizationGateModal from real HTTP 402 responses through motionApi', async () => {
     customFetchHandler = (url, method) => {
-      if (url === '/motion-api/games' && method === 'POST') {
+      if (url === '/cloud-api/games' && method === 'POST') {
         return jsonResponse({ error: 'Insufficient balance', code: 'BALANCE_LOW' }, 402);
       }
       return null;
@@ -292,14 +293,9 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
     expect(url.searchParams.has('utm_source')).toBe(false);
 
-    // Manage subscription forwards to workspace subscription settings.
-    const manageBtn = [...freeGate!.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.includes('Manage subscription'),
-    )!;
-    await act(async () => {
-      manageBtn.click();
-    });
-    expect(chrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+    // Proactive inline bar omits redundant "Signed in;" and "Manage subscription" chrome.
+    expect(freeGate!.textContent).not.toContain('Signed in;');
+    expect(freeGate!.textContent).not.toContain('Manage subscription');
 
     // Submitting a game that hits real HTTP 402 through motionApi opens MonetizationGateModal with studioId='game'.
     const sendBtn = container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!;
@@ -319,6 +315,50 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('in the cloud, sends the brief and its options to the Agent instead of creating a game first', async () => {
+    const posts: string[] = [];
+    customFetchHandler = (url, method) => {
+      if (method === 'POST') posts.push(url);
+      return null;
+    };
+    setCachedCloudDisklessMode(true);
+    try {
+      const chrome = makeChrome();
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      const textarea = container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')!;
+      await act(async () => {
+        // Confirm the preselected landscape ratio without changing its value.
+        container.querySelector<HTMLButtonElement>('.om-game-hero [role=radio][aria-checked=true]')!.click();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Dodge falling stars');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!.click();
+      });
+      await flushUi();
+      expect(posts.filter(url => url === '/cloud-api/games')).toEqual([]);
+      expect(chrome.openInSuperAgent).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: 'Dodge falling stars', mode: 'game', newChat: true, autoSend: true,
+        contextTags: expect.arrayContaining([
+          expect.objectContaining({ label: 'Shooter', source: 'default' }),
+          expect.objectContaining({ label: '16:9', source: 'explicit' }),
+          expect.objectContaining({ label: 'Single player', source: 'default' }),
+        ]),
+      }));
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('opens the sign-in modal on real HTTP 401 AUTH_REQUIRED, refreshes billing via useAccountSignIn to reveal Free plan gate, and retries create', async () => {
     currentAccount = { state: 'signed-out', consoleUrl: 'https://open-design.ai' };
     refreshedAccount = {
@@ -333,7 +373,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     };
     let createAttempts = 0;
     customFetchHandler = (url, method) => {
-      if (url === '/motion-api/games' && method === 'POST') {
+      if (url === '/cloud-api/games' && method === 'POST') {
         createAttempts += 1;
         if (createAttempts === 1) {
           return jsonResponse({ error: 'Authentication required', code: 'AUTH_REQUIRED' }, 401);
@@ -400,7 +440,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
   it('opens the sign-in modal when favorite fails with real HTTP 401 AUTH_REQUIRED inside GameProject', async () => {
     currentAccount = { state: 'signed-out', consoleUrl: 'https://open-design.ai' };
     customFetchHandler = (url, method) => {
-      if (url === `/motion-api/games/${templateGame.id}/favorite` && method === 'POST') {
+      if (url === `/cloud-api/games/${templateGame.id}/favorite` && method === 'POST') {
         return jsonResponse({ error: 'AUTH_REQUIRED', code: 'AUTH_REQUIRED' }, 401);
       }
       return null;
@@ -566,7 +606,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
   it('opens MonetizationGateModal with plan-upgrade copy (not depleted credits) on HTTP 403 PLAN_REQUIRED remix and never copies localhost when offline', async () => {
     const chrome = makeChrome();
     customFetchHandler = (url, method) => {
-      if (url === `/motion-api/games/${templateGame.id}/remix` && method === 'POST') {
+      if (url === `/cloud-api/games/${templateGame.id}/remix` && method === 'POST') {
         return jsonResponse({ error: 'Requires OpenDesign Plus', code: 'PLAN_REQUIRED' }, 403);
       }
       return null;
@@ -593,14 +633,14 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     await flushUi();
 
     expect(getMonetizationGateSnapshot()).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
       studioId: 'game',
       modality: 'all',
     });
-    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const dialog = document.querySelector('[data-testid="plan-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
     expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
@@ -609,13 +649,14 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
     expect(cta.textContent).toContain('Upgrade plan');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
+    expect(new URL(cta.href).searchParams.get('plan')).toBe('plus');
 
     // When the local service is offline, Share notifies instead of copying a localhost URL.
     await act(async () => {
       closeMonetizationGate();
     });
     customFetchHandler = (url, method) => {
-      if (url === '/motion-api/games' && method === 'GET') {
+      if (url === '/cloud-api/games' && method === 'GET') {
         return Promise.reject(new TypeError('Failed to fetch'));
       }
       return null;
@@ -655,7 +696,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       consoleUrl: 'https://open-design.ai',
     };
     customFetchHandler = (url, method) => {
-      if (url === '/motion-api/games' && method === 'POST') {
+      if (url === '/cloud-api/games' && method === 'POST') {
         return jsonResponse({ error: 'Authentication required', code: 'AUTH_REQUIRED' }, 401);
       }
       if (url === '/motion-api/settings/account/cancel' && method === 'POST') {

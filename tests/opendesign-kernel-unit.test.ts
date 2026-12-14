@@ -263,6 +263,45 @@ test('Kernel 1-hop schema recovery, explicit studio enforcement, flat create par
   });
   const designId = designCreated.project?.id ?? designCreated.id;
 
+  // Design create supports poster, document, and slides/ppt aliases while rejecting invalid scenario enums
+  const posterCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-poster',
+    scenario: 'poster',
+    title: 'Campaign Poster',
+  });
+  assert.equal(posterCreated.project?.scenario, 'poster');
+
+  const docCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-doc',
+    scenario: 'document',
+    title: 'Architecture Doc',
+  });
+  assert.equal(docCreated.project?.scenario, 'document');
+
+  const slidesAliasCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-slides-alias',
+    scenario: 'slides',
+    title: 'Slides Deck',
+  });
+  assert.equal(slidesAliasCreated.project?.scenario, 'deck');
+
+  await assert.rejects(
+    phase1.callKernel('opendesign_project_write', {
+      action: 'create',
+      studio: 'design',
+      requestId: 'd-create-invalid',
+      scenario: 'spaceship',
+      title: 'Invalid Scenario',
+    }),
+    /scenario/i,
+  );
+
   // Missing explicit studio on file_write MUST fail at validation boundary (no cross-store scan)
   await assert.rejects(
     phase1.callKernel('opendesign_file_write', {
@@ -342,6 +381,35 @@ test('phase1TransportTool preserves protocol 1 downgrade safety against older ba
   const oldBackendHealth = { mcp: { protocol: 1, tools: phase1Tools.map(t => t.name) } };
   assert.equal(phase1TransportTool(oldBackendHealth, 'opendesign_discover'), undefined);
   assert.equal(phase1TransportTool(oldBackendHealth, 'openmotion_get_project'), 'openmotion_get_project');
+});
+
+test('local Kernel v2 game creation replays the original receipt and preserves later edits', async t => {
+  const { phase1, dir } = await createIsolatedService(t);
+  const create = (fields: Record<string, unknown>) => phase1.callKernel('opendesign_project_write', {
+    action: 'create', studio: 'game', prompt: 'A racing game', ...fields,
+  }) as Promise<any>;
+  const requestId = 'kernel-game-replay';
+  const created = await create({ requestId, title: '  Star Racer  ' });
+  assert.equal(created.title, 'Star Racer');
+  assert.equal(created.game.title, created.title);
+  const project = { studio: 'game', projectId: created.game.id };
+  await phase1.callKernel('opendesign_project_write', { ...project, action: 'update_meta', title: 'Final Lap' });
+  const replay = await create({ requestId, params: { title: 'Star Racer' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(replay)), JSON.parse(JSON.stringify(created)));
+  const current: any = await phase1.callKernel('opendesign_project_read', { ...project, action: 'get' });
+  assert.equal(current.title, 'Final Lap');
+  for (const changed of [{ title: 'Other' }, {}, { title: 'Star Racer', prompt: 'A different brief' }]) {
+    await assert.rejects(create({ requestId, ...changed }), { status: 409 });
+  }
+
+  const untitled = await create({ requestId: 'kernel-game-no-title' });
+  assert.equal(untitled.game.title, 'A racing game');
+  assert.equal(Object.hasOwn(untitled, 'title'), false);
+  const stored = JSON.parse(readFileSync(path.join(dir, 'games', untitled.game.id, 'game.json'), 'utf8'));
+  assert.equal(stored.createRequest, '3aaa19ecfa9213170ee81cd36850e807', 'existing untitled creation fingerprint');
+  const blank = await create({ requestId: 'kernel-game-no-title', title: ' ' });
+  assert.equal(blank.game.id, untitled.game.id);
+  assert.equal(Object.hasOwn(blank, 'title'), false);
 });
 
 test('OpenDesign single top-level Skill references serve Kernel v2 workflow resources and game create accepts flat fields', async t => {
@@ -1417,11 +1485,11 @@ test('opendesign_job_read & opendesign_job_write support Motion export listing a
 test('kernel catalogs cover texture downloads and source-only audio packs', async t => {
   const { store, phase1 } = await createIsolatedService(t);
   resetModelCatalogCacheForTests();
-  const previousEnv = process.env.OPENGAME_PRISM_ASSETS_ENV;
-  process.env.OPENGAME_PRISM_ASSETS_ENV = 'dev';
+  const previousEnv = process.env.APP_PRISM_ASSETS_ENV;
+  process.env.APP_PRISM_ASSETS_ENV = 'dev';
   t.after(() => {
-    if (previousEnv === undefined) delete process.env.OPENGAME_PRISM_ASSETS_ENV;
-    else process.env.OPENGAME_PRISM_ASSETS_ENV = previousEnv;
+    if (previousEnv === undefined) delete process.env.APP_PRISM_ASSETS_ENV;
+    else process.env.APP_PRISM_ASSETS_ENV = previousEnv;
     resetModelCatalogCacheForTests();
   });
   const entries = [
@@ -1468,6 +1536,9 @@ test('kernel catalogs cover texture downloads and source-only audio packs', asyn
   const audio: any = await phase1.callKernel('opendesign_catalog', { kind: 'audio', action: 'search', query: 'footsteps' });
   assert.equal(audio.models[0].downloadable, false);
   assert.equal(audio.models[0].sourceUrl, 'https://kenney.nl/assets/footsteps');
+  await assert.rejects(phase1.callKernel('opendesign_catalog', {
+    kind: 'audio', action: 'get', id: audio.models[0].id,
+  }), /source-only.*sourceUrl/);
   await assert.rejects(phase1.callKernel('opendesign_asset_write', {
     action: 'acquire_catalog', catalogId: audio.models[0].id, dimension: 'audio', params,
   }), /CMS asset not directly downloadable/);
@@ -1667,6 +1738,117 @@ test('opendesign_catalog fixes workflow documentId round-trip, opendesign skill 
   assert.equal(allSkillsTruncated.game.workflowsTotal, gameSkills.workflows.length);
   assert.ok(allSkillsTruncated.game.skills.length <= 3);
   assert.ok(allSkillsTruncated.game.workflows.length <= 3);
+});
+
+test('OpenDesign Kernel v2 slims design catalog get responses and applies design systems server-side via acquire_catalog', async t => {
+  const { phase1 } = await createIsolatedService(t);
+
+  // 1. templates get omits raw entryContent by default, serving a file only when referencePath is requested.
+  const tplSlim: any = await phase1.callKernel('opendesign_catalog', {
+    studio: 'design',
+    kind: 'templates',
+    action: 'get',
+    id: 'dashboard',
+  });
+  assert.equal(tplSlim.template.id, 'dashboard');
+  assert.equal('dir' in tplSlim.template, false);
+  assert.equal('entryContent' in tplSlim, false);
+  assert.ok(Array.isArray(tplSlim.files) && tplSlim.files.some((f: any) => f.path === 'example.html' && f.size > 0));
+  assert.match(tplSlim.hint, /templateId="dashboard"/);
+
+  const tplExplicit: any = await phase1.callKernel('opendesign_catalog', {
+    studio: 'design',
+    kind: 'templates',
+    action: 'get',
+    id: 'dashboard',
+    referencePath: 'example.html',
+  });
+  assert.equal(tplExplicit.referencePath, 'example.html');
+  assert.match(tplExplicit.referenceContent, /<html|<!DOCTYPE/i);
+
+  // 2. design_systems get omits raw tokensCss and full designMd by default, serving explicit referencePath only.
+  const sysSlim: any = await phase1.callKernel('opendesign_catalog', {
+    studio: 'design',
+    kind: 'design_systems',
+    action: 'get',
+    id: 'stripe',
+  });
+  assert.equal(sysSlim.system.id, 'stripe');
+  assert.equal('tokensCss' in sysSlim.system, false);
+  assert.equal('designMd' in sysSlim.system, false);
+  assert.deepEqual(sysSlim.system.files, ['DESIGN.md', 'tokens.css']);
+  assert.ok(sysSlim.system.tokenSummary && sysSlim.system.tokenSummary.totalTokens > 0);
+  assert.match(sysSlim.system.installHint, /design-system:stripe/);
+
+  const sysTokens: any = await phase1.callKernel('opendesign_catalog', {
+    studio: 'design',
+    kind: 'design_systems',
+    action: 'get',
+    id: 'stripe',
+    referencePath: 'tokens.css',
+  });
+  assert.equal(sysTokens.referencePath, 'tokens.css');
+  assert.match(sysTokens.content, /:root/);
+
+  // 3. acquire_catalog(catalogId="design-system:<id>", params={ projectId }) writes files directly on disk without echoing CSS/markdown.
+  const created: any = await phase1.callKernel('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'kernel-design-create-1',
+    params: { scenario: 'prototype', title: 'Local Kernel Design' },
+  });
+  const projectId = created.project.id as string;
+  const customHtml = '<!doctype html><html><head><title>Keep Me</title></head><body><main>Kernel Custom</main></body></html>';
+  const written: any = await phase1.callKernel('opendesign_file_write', {
+    studio: 'design',
+    action: 'write',
+    projectId,
+    requestId: 'kernel-design-write-1',
+    expectedRevision: created.project.revision,
+    files: [{ path: 'index.html', content: customHtml }],
+  });
+
+  const applied: any = await phase1.callKernel('opendesign_asset_write', {
+    action: 'acquire_catalog',
+    catalogId: 'design-system:stripe',
+    requestId: 'kernel-design-apply-1',
+    params: { projectId, expectedRevision: written.project.revision },
+  });
+  assert.equal(applied.catalogId, 'design-system:stripe');
+  assert.equal(applied.projectId, projectId);
+  assert.equal(applied.designSystemId, 'stripe');
+  assert.ok(applied.files.includes('DESIGN.md'));
+  assert.ok(applied.files.includes('tokens.css'));
+  assert.ok(applied.files.includes('index.html'));
+  assert.equal(applied.linkedEntry, 'index.html');
+  assert.ok(typeof applied.revision === 'string' && applied.revision.length > 0);
+  assert.equal('tokensCss' in applied, false);
+  assert.equal('designMd' in applied, false);
+  assert.ok(JSON.stringify(applied).length < 1_000);
+
+  const indexRead: any = await phase1.callKernel('opendesign_file_read', {
+    studio: 'design',
+    projectId,
+    path: 'index.html',
+  });
+  assert.match(indexRead.content, /Kernel Custom/);
+  assert.match(indexRead.content, /href="\.\/tokens\.css"/);
+
+  const tokensRead: any = await phase1.callKernel('opendesign_file_read', {
+    studio: 'design',
+    projectId,
+    path: 'tokens.css',
+  });
+  assert.match(tokensRead.content, /:root/);
+
+  await assert.rejects(
+    () => phase1.callKernel('opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'design-system:stripe',
+      params: {},
+    }),
+    /projectId/,
+  );
 });
 
 test('opendesign://workflow/game/start matches gameStyles contract and single-player authoring constraint', async () => {

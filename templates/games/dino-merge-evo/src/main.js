@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, DINOS, MODES, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -242,3 +243,4 @@ try {
 }
 updateHUD();
 requestAnimationFrame(frame);
+bootstrapGameSdk('dino-merge-evo');

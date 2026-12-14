@@ -907,6 +907,51 @@ test('opendesign_verify verifier="verify" runs DS audit alongside headless Chrom
   }
 });
 
+test('auditDesignSystem follows local @import edges in tokens.css before flagging TOKENS_EMPTY', () => {
+  const importedTokens = auditDesignSystem({
+    designSystemId: 'imported-ds',
+    entry: 'index.html',
+    files: {
+      'index.html': `<!doctype html><html><head><link rel="stylesheet" href="./tokens.css" /></head><body><main style="color: var(--text)">Hi</main></body></html>`,
+      'tokens.css': `@import "./base/tokens.css";\n`,
+      'base/tokens.css': `:root { --bg: #0f172a; --surface: #1e293b; --text: #f8fafc; --accent: #38bdf8; }\n`,
+    },
+  });
+  assert.equal(importedTokens.ok, true);
+  assert.equal(importedTokens.tokensLinked, true);
+  assert.equal(importedTokens.definedTokenCount, 4);
+  assert.deepEqual(importedTokens.hardDiagnostics, []);
+  assert.deepEqual(importedTokens.softWarnings, []);
+
+  // Explicit emptying override in tokens.css must wipe the imported core token.
+  const emptiedOverride = auditDesignSystem({
+    designSystemId: 'imported-wiped-ds',
+    entry: 'index.html',
+    files: {
+      'index.html': `<!doctype html><html><head><link rel="stylesheet" href="./tokens.css" /></head><body><main style="color: var(--text)">Hi</main></body></html>`,
+      'tokens.css': `@import "./base/tokens.css";\n:root { --bg: ; }\n`,
+      'base/tokens.css': `:root { --bg: #0f172a; --surface: #1e293b; --text: #f8fafc; --accent: #38bdf8; }\n`,
+    },
+  });
+  assert.equal(emptiedOverride.ok, false);
+  assert.equal(emptiedOverride.definedTokenCount, 3);
+  assert.ok(emptiedOverride.hardDiagnostics.some(d => d.code === 'CORE_TOKENS_WIPED' && d.missingTokens?.includes('--bg')));
+
+  // Cyclic empty @import still fails with TOKENS_EMPTY without looping.
+  const cyclicEmpty = auditDesignSystem({
+    designSystemId: 'cyclic-empty-ds',
+    entry: 'index.html',
+    files: {
+      'index.html': `<!doctype html><html><head><link rel="stylesheet" href="./tokens.css" /></head><body></body></html>`,
+      'tokens.css': `@import "./base/a.css";\n`,
+      'base/a.css': `@import "../tokens.css";\n`,
+    },
+  });
+  assert.equal(cyclicEmpty.ok, false);
+  assert.equal(cyclicEmpty.definedTokenCount, 0);
+  assert.ok(cyclicEmpty.hardDiagnostics.some(d => d.code === 'TOKENS_EMPTY'));
+});
+
 test('Design Studio start.md includes concise cross-turn DS adherence rules without legacy openmotion_* tool names', async () => {
   const startDoc = await readFile(path.resolve('skills/opendesign/references/design/start.md'), 'utf8');
   assert.match(startDoc, /tokens\.css/);

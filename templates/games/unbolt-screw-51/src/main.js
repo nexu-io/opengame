@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { HEIGHT, HIT_RADIUS, LEVELS, MAX_STEP, SOCKETS, STAGES, WIDTH } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { BenchAudio } from './audio.js';
@@ -17,9 +18,9 @@ const STORAGE_SLOT = 'screw-unbolt-51';
 const pad = (value) => String(value).padStart(2, '0');
 
 let saved = {};
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
 function saveSound() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ sound: audio.enabled })); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ sound: audio.enabled })); } catch {}
 }
 
 const renderer = new Renderer(canvas);
@@ -273,3 +274,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('unbolt-screw-51');

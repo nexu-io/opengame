@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, ISLANDS, LEVELS, MAX_DT, MOVES, WIDTH } from './config.js';
 import { YarnGame, runSelfTests } from './game.js';
 import { YarnRenderer } from './renderer.js';
@@ -311,3 +312,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('yarnglen');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, MODES, RULES, STAGES, TOWERS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -205,3 +206,4 @@ renderer.resize();
 renderer.draw(game, 0);
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('village-guard-td');

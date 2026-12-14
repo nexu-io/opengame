@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, dispatch, advance, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -25,7 +26,7 @@ const format = value => number.format(value);
 const stageNumber = index => String(index + 1).padStart(2, '0');
 
 let saved = {};
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
 const unlocked = Number.isInteger(saved.unlocked) ? Math.max(0, Math.min(LEVELS.length - 1, saved.unlocked)) : 0;
 const game = createGame({ unlocked });
 let muted = saved.muted === true;
@@ -35,7 +36,7 @@ const renderer = createRenderer(canvas, matchMedia('(prefers-reduced-motion: red
 const audio = createAudio(muted);
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ unlocked: game.unlocked, muted })); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ unlocked: game.unlocked, muted })); } catch {}
 }
 
 for (const [index, level] of LEVELS.entries()) {
@@ -223,3 +224,4 @@ renderer.resize();
 setSound();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('mandarin-star-pop');

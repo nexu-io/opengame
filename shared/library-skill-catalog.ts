@@ -10,7 +10,30 @@ export const skillUsage = 'This ID is a library Skill, not a template. Read it w
 
 // Cards are build-time Studio sources with media imports, not a Node module.
 function fields(source: string): Record<string, string> {
-  return Object.fromEntries([...source.matchAll(/\b(id|title|useWhen|repository|license|category):\s*'((?:\\.|[^'\\])*)'/g)].map(m => [m[1], m[2].replace(/\\'/g, "'").replace(/\\\\/g, '\\')]));
+  return Object.fromEntries([...source.matchAll(/\b(id|title|useWhen|repository|license|category):\s*'((?:\\.|[^'\\])*)'/g)].map(m => [m[1], unescape(m[2])]));
+}
+/** Skills page cards by ID; `technique` is the brief of a card without a library SKILL.md. */
+export type SkillCard = Record<string, string> & { technique?: string };
+function unescape(value: string): string {
+  return value.replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+}
+function skillCards(cards: string): Map<string, SkillCard> {
+  const starts = [...cards.matchAll(/\{ id: '[^\n]+/g)];
+  return new Map(starts.map((m, i) => {
+    const card: SkillCard = fields(m[0].split('cover:')[0]);
+    const block = cards.slice(m.index, starts[i + 1]?.index ?? cards.length).split('\n];')[0];
+    const technique = /\btechnique:\s*'((?:\\.|[^'\\])*)'/.exec(block)?.[1];
+    if (technique) card.technique = unescape(technique);
+    return [card.id, card];
+  }));
+}
+async function readSkillCards(appRoot: string): Promise<string> {
+  try { return await readFile(path.join(appRoot, 'studio/src/motion/skillCatalog.ts'), 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return '';
+}
+/** The Skills page cards, including technique cards that have no library SKILL.md (OPEND-6350). */
+export async function loadSkillCards(appRoot = root): Promise<Map<string, SkillCard>> {
+  return skillCards(await readSkillCards(appRoot));
 }
 function frontmatter(content: string, key: string): string {
   const header = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? '';
@@ -26,9 +49,7 @@ export async function loadLibrarySkills(appRoot = root, local = true): Promise<L
   const directory = path.join(appRoot, 'library/skills');
   let entries;
   try { entries = await readdir(directory, { withFileTypes: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
-  let cards = '';
-  try { cards = await readFile(path.join(appRoot, 'studio/src/motion/skillCatalog.ts'), 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  const metadata = new Map([...cards.matchAll(/\{ id: '[^\n]+/g)].map(m => { const f = fields(m[0].split('cover:')[0]); return [f.id, f]; }));
+  const metadata = skillCards(await readSkillCards(appRoot));
   const result: LibrarySkill[] = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory()) continue;

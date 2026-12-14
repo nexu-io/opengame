@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD as F, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -291,3 +292,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('bubble-key-shooter');

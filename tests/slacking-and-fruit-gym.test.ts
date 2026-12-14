@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { HostedGameTemplates } from '../shared/hosted-game-templates.ts';
+
+const cache = await mkdtemp(path.join(tmpdir(), 'opengame-playtest-'));
+after(() => rm(cache, { recursive: true, force: true }));
+const hosted = new HostedGameTemplates(path.resolve('templates/game-downloads.json'), cache);
 
 function makeCanvasContextStub() {
   const grad = { addColorStop() {} };
@@ -29,7 +35,11 @@ function makeCanvasContextStub() {
 }
 
 async function bootTemplateInJsdom(templateDir: string, scriptPaths: string[], initialStorage?: Record<string, string>) {
-  const html = await readFile(path.join(templateDir, 'index.html'), 'utf8');
+  const html = await readFile(path.join(templateDir, 'index.html'), 'utf8').catch(async error => {
+    if (error.code !== 'ENOENT') throw error;
+    templateDir = await hosted.directory(path.basename(templateDir), templateDir);
+    return readFile(path.join(templateDir, 'index.html'), 'utf8');
+  });
   // Strip script tags so we execute local scripts in controlled order with stubbed canvas/timers.
   const cleanHtml = html.replace(/<script\b[^>]*><\/script>/gi, '');
   const dom = new JSDOM(cleanHtml, {

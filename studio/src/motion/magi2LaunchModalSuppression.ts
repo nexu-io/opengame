@@ -2,7 +2,7 @@ import type { WorkspacePage } from './workspacePageRouting';
 
 /** The route facts that decide whether the first-visit MAGI-2 launch modal may take over the screen. */
 export type Magi2ModalRouteState = Pick<WorkspacePage, 'settings' | 'superAgentChat' | 'scenarioRun'>
-  & Partial<Pick<WorkspacePage, 'gameId' | 'designProject'>>;
+  & Partial<Pick<WorkspacePage, 'gameId' | 'designProject' | 'plugins'>>;
 
 /**
  * The full-screen autoplay launch modal must not hijack a page where the user came to get something done:
@@ -18,6 +18,7 @@ export type Magi2ModalRouteState = Pick<WorkspacePage, 'settings' | 'superAgentC
 export function isMagi2ModalRouteSuppressed(page: Magi2ModalRouteState, editorRoute: boolean): boolean {
   return Boolean(page.settings)
     || editorRoute
+    || Boolean(page.plugins)
     || Boolean(page.superAgentChat)
     || Boolean(page.gameId)
     || Boolean(page.designProject)

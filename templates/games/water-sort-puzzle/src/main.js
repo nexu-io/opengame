@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTE, PROTOCOL_PHASES, STEP_LIMIT } from './config.js';
 import { Game, pure, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -254,3 +255,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('water-sort-puzzle');

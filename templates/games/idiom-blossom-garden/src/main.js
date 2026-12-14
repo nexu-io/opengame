@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BLOOMS, LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, drawBloom } from './renderer.js';
@@ -13,7 +14,7 @@ const announcement = get('announcement');
 
 function readSave() {
   try {
-    return JSON.parse(localStorage.getItem(RULES.storageSlot)) || {};
+    return JSON.parse(sdkStorage.getItem(RULES.storageSlot)) || {};
   } catch {
     return {};
   }
@@ -37,7 +38,7 @@ audio.setMuted(muted);
 function save() {
   try {
     const { level, garden } = game.view();
-    localStorage.setItem(RULES.storageSlot, JSON.stringify({ level, garden, muted }));
+    sdkStorage.setItem(RULES.storageSlot, JSON.stringify({ level, garden, muted }));
   } catch {
     // A blocked or full storage area does not interrupt the puzzle.
   }
@@ -366,3 +367,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('idiom-blossom-garden');

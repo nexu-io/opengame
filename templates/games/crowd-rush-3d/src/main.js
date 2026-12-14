@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { clamp, LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -260,3 +261,4 @@ try {
 }
 loadStage(0, 'ready');
 requestAnimationFrame(frame);
+bootstrapGameSdk('crowd-rush-3d');

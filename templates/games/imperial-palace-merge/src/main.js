@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD, COSTUMES, HEIGHT, LEVELS, RANKS, STORAGE_SLOT, WIDTH } from './config.js';
 import { Palace, runSelfTests } from './game.js';
 import { CourtRenderer, cellAt, paintPortrait } from './renderer.js';
@@ -51,7 +52,7 @@ window.__omGame = {
 
 function loadProfile() {
   let stored;
-  try { stored = JSON.parse(localStorage.getItem(STORAGE_SLOT)); } catch { stored = null; }
+  try { stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); } catch { stored = null; }
   const integer = value => Number.isSafeInteger(value) && value >= 0;
   const list = (values, catalog) => Array.isArray(values)
     ? [...new Set(values.filter(value => integer(value) && catalog[value]))] : [];
@@ -67,7 +68,7 @@ function loadProfile() {
 }
 
 function saveProfile() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(profile)); } catch { /* Embedded storage may be unavailable. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(profile)); } catch { /* Embedded storage may be unavailable. */ }
 }
 
 function announce(message) {
@@ -441,3 +442,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('imperial-palace-merge');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RIDE, clamp } from './config.js';
 import { createRide, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -77,7 +78,7 @@ window.__omGame = { getState, getStats, sendAction: dispatch, runSelfTests };
 renderer = createRenderer(canvas);
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && typeof saved === 'object') {
     best = Object.fromEntries(LEVELS.flatMap(({ index }) =>
       Number.isFinite(saved.best?.[index]) ? [[index, saved.best[index]]] : []));
@@ -86,7 +87,7 @@ try {
 } catch { /* An embedded preview may disable storage. */ }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted })); }
   catch { /* The current session still works without storage. */ }
 }
 
@@ -327,3 +328,4 @@ function frame(timestamp) {
 
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('stickman-bike');

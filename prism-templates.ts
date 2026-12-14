@@ -61,7 +61,7 @@ export class TemplateCatalog {
   constructor(dataDirectory: string, options: { environment?: string; resourceId?: string; locale?: string; fetch?: typeof fetch; source?: 'repository' | 'hosted' | 'cms'; repositoryRoot?: string } = {}) {
     const config = templateConfig();
     this.environment = options.environment ?? config.environment;
-    if (!['dev', 'prod'].includes(this.environment)) throw new Error('MOTION_TEMPLATE_ENV must be dev or prod');
+    if (!['dev', 'prod'].includes(this.environment)) throw new Error('APP_TEMPLATE_ENV must be dev or prod');
     this.resourceId = options.resourceId ?? config.resourceId;
     this.locale = options.locale ?? config.locale;
     this.source = options.source ?? config.source;

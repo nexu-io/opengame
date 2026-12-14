@@ -125,9 +125,9 @@ test('published repository files serve the HTTP gallery, public MCP and arbitrar
     assert(bytes, 'Unexpected network access: ' + input);
     return new Response(new Uint8Array(bytes));
   });
-  const previous = process.env.MOTION_TEMPLATE_SOURCE;
-  process.env.MOTION_TEMPLATE_SOURCE = 'hosted';
-  t.after(() => { if (previous === undefined) delete process.env.MOTION_TEMPLATE_SOURCE; else process.env.MOTION_TEMPLATE_SOURCE = previous; });
+  const previous = process.env.APP_TEMPLATE_SOURCE;
+  process.env.APP_TEMPLATE_SOURCE = 'hosted';
+  t.after(() => { if (previous === undefined) delete process.env.APP_TEMPLATE_SOURCE; else process.env.APP_TEMPLATE_SOURCE = previous; });
   const store = new WorkspaceStore(path.join(work, 'data')), request = transport(store);
   const page = await (await request('/motion-api/template-catalog?category=all&locale=en&covered=true')).json();
   assert.equal(page.source, 'hosted');

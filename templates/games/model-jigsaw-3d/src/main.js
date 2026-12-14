@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Jigsaw, runSelfTests } from './game.js';
 import { DioramaView } from './renderer.js';
@@ -366,3 +367,4 @@ function init() {
 }
 
 init();
+bootstrapGameSdk('model-jigsaw-3d');

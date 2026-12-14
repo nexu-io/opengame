@@ -2,6 +2,7 @@ import type { EventFields } from '../../../tracking/core.ts';
 import { slug, uuid } from '../../../tracking/core.ts';
 import { studioEvents } from '../../../tracking/events.ts';
 import type { StudioEvent } from '../../../tracking/events.ts';
+import { trackV2ElementClicked } from './trackingV2';
 
 type Send = <E extends StudioEvent>(event: E, properties: EventFields<typeof studioEvents[E]>) => unknown;
 let send: Send | undefined;
@@ -97,8 +98,23 @@ export function reportTemplateEvent(event: TemplateEvent, projectId?: string | n
       ...templateFields(event.templateId), ...projectFields(projectId ?? activeProjectId) });
     return;
   }
-  if (event.kind === 'category') return trackStudioClick('templates', 'template_category', projectId, undefined, clickOption(event.category));
+  if (event.kind === 'category') {
+    trackV2ElementClicked(
+      { page: 'explore', area: 'template_library', element: 'filter' },
+      { studio: 'motion', workType: 'motion' },
+    );
+    return trackStudioClick('templates', 'template_category', projectId, undefined, clickOption(event.category));
+  }
   if (event.kind === 'search') return trackStudioClick('templates', 'template_search', projectId);
+  trackV2ElementClicked(
+    {
+      page: 'explore',
+      area: 'template_library',
+      element: event.kind === 'copy_click' ? 'copy_instruction' : event.kind === 'preview' ? 'open_template' : 'use_template',
+      ...(slug.test(event.templateId) ? { template_id: event.templateId } : {}),
+    },
+    { studio: 'motion', workType: 'motion' },
+  );
   trackStudioClick('templates', event.kind === 'copy_click' ? 'copy_template' : event.kind === 'preview' ? 'preview_template' : 'use_template',
     projectId, undefined, undefined, event.templateId);
 }

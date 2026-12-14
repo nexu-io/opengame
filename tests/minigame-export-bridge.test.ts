@@ -410,6 +410,34 @@ test('WechatMinigame persists ad units passed to preview and auto-bundles openga
     assert.equal(receivedUnitId, 'adunit-wx-888');
     assert.equal(res.rewarded, true);
     assert.equal(res.provider, 'wechat');
+
+    // status().adsConfig reflects persisted units and declared placements from game.json
+    const st = await wechat.status('wx-demo');
+    assert.equal(st.adsConfig?.interstitialUnitId, 'adunit-wx-int-999');
+    assert.deepEqual(
+      st.adsConfig?.declaredPlacements.map((p) => `${p.id}:${p.kind}`),
+      ['revive:rewarded', 'level_clear:interstitial'],
+    );
+
+    // Explicit empty string clears the saved default interstitial unit and its inherited placement,
+    // while preserving the explicit per-placement rewarded override (`revive`).
+    await wechat.action({
+      id: 'wx-demo',
+      action: 'preview',
+      interstitialUnitId: '',
+    });
+    const clearedCfg = JSON.parse(await fs.readFile(path.join(gameDir, MINIGAME_ADS_CONFIG_FILE), 'utf8'));
+    assert.equal(clearedCfg.defaults.interstitial, undefined);
+    assert.equal(clearedCfg.placements.level_clear.adUnitId, '');
+    assert.equal(clearedCfg.placements.revive.adUnitId, 'adunit-wx-888');
+    const stAfterClear = await wechat.status('wx-demo');
+    assert.equal(stAfterClear.adsConfig?.interstitialUnitId, '');
+
+    // Rejects adUnitIds containing spaces with INVALID_REQUEST
+    await assert.rejects(
+      () => wechat.action({ id: 'wx-demo', action: 'preview', rewardedUnitId: 'adunit with space' }),
+      (err: any) => err?.code === 'INVALID_REQUEST',
+    );
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }

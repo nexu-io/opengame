@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { boardLayout, handLayout, LEVELS, RULES, VIEW } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -36,7 +37,7 @@ const { state } = game;
 
 function readRecord() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return Array.from({ length: LEVELS.length }, (_, i) => Math.max(0, Number(saved?.[i]) || 0));
   } catch {
     return LEVELS.map(() => 0);
@@ -44,7 +45,7 @@ function readRecord() {
 }
 
 function writeRecord() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); }
   catch { /* Play remains available if storage is disabled. */ }
 }
 
@@ -273,3 +274,4 @@ function loop(now) {
 sync();
 renderer.frame(0);
 requestAnimationFrame(loop);
+bootstrapGameSdk('judge-idiom-court');

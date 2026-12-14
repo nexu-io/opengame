@@ -6,7 +6,7 @@ import { validateTransport } from '../scripts/check-installed-mcp.mjs';
 const info: IntegrationInfo = {
   name: 'OpenMotion', version: '1.0.0', templateSource: 'repository',
   previewUrl: 'http://127.0.0.1:49937', dataDirectory: '/private/project-data', tools: [],
-  transport: { type: 'stdio', command: '/private/node', args: ['/private/mcp.ts'], cwd: '/private', env: { MOTION_DATA_DIR: '/private/project-data' } },
+  transport: { type: 'stdio', command: '/private/node', args: ['/private/mcp.ts'], cwd: '/private', env: { APP_DATA_DIR: '/private/project-data' } },
 };
 
 test('container setup preserves its workspace without launching container-internal paths on the host', () => {
@@ -35,8 +35,8 @@ test('container setup preserves its workspace without launching container-intern
     assert.match(setupPrompt(docker, host, 'en'), /as text only when card presentation is unsupported or fails/);
     assert.match(setupPrompt(docker, host, 'zh-CN'), /本轮完成引导.*欢迎语.*视频推荐卡片.*模板库/);
   }
-  assert.deepEqual(docker.transport.args, ['exec', '-i', '--workdir', '/private', '--env', 'MOTION_DATA_DIR=/private/project-data', 'openmotion', '/private/node', '/private/mcp.ts']);
-  assert.throws(() => containerIntegration(info, '--privileged'), /Invalid MOTION_CONTAINER_NAME/);
+  assert.deepEqual(docker.transport.args, ['exec', '-i', '--workdir', '/private', '--env', 'APP_DATA_DIR=/private/project-data', 'openmotion', '/private/node', '/private/mcp.ts']);
+  assert.throws(() => containerIntegration(info, '--privileged'), /Invalid APP_CONTAINER_NAME/);
 });
 
 test('setup works before local discovery and never copies machine-local details', () => {
@@ -72,7 +72,7 @@ test('public setup retains repository and published catalog environments', () =>
   const published: IntegrationInfo = { ...info, templateSource: 'cms' };
   assert.equal(setupGuideUrl(published), 'https://releases.open-design.ai/open-motion/install.md');
   assert.equal(setupGuideUrl({ ...published, templateEnvironment: 'dev' }), 'https://releases.open-design.ai/open-motion/dev/install.md');
-  assert.equal(setupGuideUrl({ ...published, transport: { ...info.transport, env: { ...info.transport.env, MOTION_TEMPLATE_ENV: 'dev' } } }), 'https://releases.open-design.ai/open-motion/dev/install.md');
+  assert.equal(setupGuideUrl({ ...published, transport: { ...info.transport, env: { ...info.transport.env, APP_TEMPLATE_ENV: 'dev' } } }), 'https://releases.open-design.ai/open-motion/dev/install.md');
   assert.equal(setupGuideUrl({ ...info, templateEnvironment: 'dev' }), setupGuideUrl(null));
   assert.match(setupPrompt(null, 'chatgpt', 'en'), /requires a public HTTPS MCP service/);
 });
@@ -83,7 +83,7 @@ test('template prompt uses the public GitHub link independently of setup guide e
     info,
     { ...info, templateSource: 'cms' } as IntegrationInfo,
     { ...info, templateSource: 'cms', templateEnvironment: 'dev' } as IntegrationInfo,
-    { ...info, templateSource: 'cms', transport: { ...info.transport, env: { ...info.transport.env, MOTION_TEMPLATE_ENV: 'dev' } } } as IntegrationInfo,
+    { ...info, templateSource: 'cms', transport: { ...info.transport, env: { ...info.transport.env, APP_TEMPLATE_ENV: 'dev' } } } as IntegrationInfo,
   ]) {
     for (const locale of ['en', 'zh-CN']) {
       const prompt = templatePrompt(published, 'codex', template, locale);

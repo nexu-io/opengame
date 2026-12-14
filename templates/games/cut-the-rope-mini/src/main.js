@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD, LEVELS, PHYSICS } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -17,7 +18,7 @@ const audio = new WorkshopAudio();
 
 function readProgress() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     if (Array.isArray(saved)) {
       return LEVELS.map((_, index) => Number.isInteger(saved[index]) && saved[index] >= 0 && saved[index] <= 3 ? saved[index] : null);
     }
@@ -286,7 +287,7 @@ function handleEvents() {
     if (event.type !== 'victory' || game.collected <= (best[game.levelIndex] ?? -1)) continue;
     best[game.levelIndex] = game.collected;
     try {
-      localStorage.setItem(STORAGE_SLOT, JSON.stringify(best));
+      sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(best));
     } catch {
       // Keep the in-memory result if storage is unavailable.
     }
@@ -314,3 +315,4 @@ renderer.draw(game);
 updatePicker();
 syncHud(true);
 requestAnimationFrame(frame);
+bootstrapGameSdk('cut-the-rope-mini');

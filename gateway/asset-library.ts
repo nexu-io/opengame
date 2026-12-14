@@ -13,6 +13,25 @@ import { rankSearchResults } from '../shared/fuzzy-search.ts';
 import { assetVersion, type AssetListInput, type AssetReference, type AssetVersion, type LibraryAsset, type LibraryGeneration } from '../shared/asset-library.ts';
 import { probeLibraryMedia } from './asset-probe.ts';
 
+const MEDIA_FILENAME_QUERY_RE = /\S.*\.(png|jpe?g|webp|gif|avif|svg|mp4|mov|webm|mkv|m4v|ogv|mp3|wav|m4a|aac|ogg|oga|opus|flac|glb|gltf)$/i;
+
+function normalizeExactFilename(value: string): string {
+  return value.trim().normalize('NFC').toLowerCase();
+}
+
+function filterAssetsByFilename(assets: readonly LibraryAsset[], query: string): LibraryAsset[] {
+  const needle = normalizeExactFilename(query);
+  const namesOf = (asset: LibraryAsset) => {
+    const names = [normalizeExactFilename(asset.name)];
+    for (const version of asset.versions) {
+      const versionName = version.name ? normalizeExactFilename(version.name) : '';
+      if (versionName) names.push(versionName);
+    }
+    return names;
+  };
+  return assets.filter(asset => namesOf(asset).some(name => name === needle));
+}
+
 export function assetSearchDocument(asset: LibraryAsset) {
   const current = assetVersion(asset);
   return {
@@ -22,6 +41,7 @@ export function assetSearchDocument(asset: LibraryAsset) {
     description: asset.versions.map(version => version.prompt ?? '').filter(Boolean).join(' '),
     tags: [asset.modality, current?.audioKind ?? ''],
     aliases: asset.versions.flatMap(version => [
+      version.name ?? '',
       version.model ?? '',
       version.capabilityId ?? '',
       typeof version.parameters?.voice === 'string' ? version.parameters.voice : '',
@@ -82,7 +102,11 @@ export class AssetLibrary {
         return true;
       })
       .sort((a, b) => input.sort === 'name' ? a.name.localeCompare(b.name) : input.sort === 'oldest' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt);
-    const all = query ? rankSearchResults(filtered, query, toSearchDocument).map(result => result.item) : filtered;
+    const all = query
+      ? (MEDIA_FILENAME_QUERY_RE.test(query)
+        ? filterAssetsByFilename(filtered, query)
+        : rankSearchResults(filtered, query, toSearchDocument).map(result => result.item))
+      : filtered;
     if (query && input.sort) {
       all.sort((a, b) => input.sort === 'name' ? a.name.localeCompare(b.name) : input.sort === 'oldest' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt);
     }
@@ -113,8 +137,11 @@ export class AssetLibrary {
     }
     if (input.references !== undefined && !Array.isArray(input.references)) throw new Error('Asset references must be an array');
     for (const reference of input.references ?? []) {
-      if (!reference || typeof reference !== 'object' || Array.isArray(reference) || Object.keys(reference).some(key => !['assetId', 'versionId'].includes(key))
+      if (!reference || typeof reference !== 'object' || Array.isArray(reference) || Object.keys(reference).some(key => !['assetId', 'versionId', 'role'].includes(key))
         || !libraryId(reference.assetId) || !libraryId(reference.versionId)) throw new Error('Invalid asset reference (expected { assetId, versionId })');
+      if (reference.role !== undefined && !['first_frame', 'last_frame', 'reference'].includes(reference.role)) {
+        throw new Error('Invalid asset reference role (expected first_frame, last_frame, or reference)');
+      }
       await this.resolve(reference);
     }
   }

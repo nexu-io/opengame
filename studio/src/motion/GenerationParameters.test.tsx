@@ -3,13 +3,24 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters } from './GenerationParameters';
+import { generationOptions, resolveSpeechVoice, sanitizeSpeechVoiceParameters } from '../../../shared/generation-options';
 import { SoundParameters } from './SoundParameters';
-import { generationOptions } from '../../../shared/generation-options';
 import type { Model } from '../../../shared/gateway';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { toastErrorMessage } from '../components/ui/toastErrorMessage';
 import { languages, translate } from '../i18n/messages';
 import { ResizablePane, readPaneWidth } from './ResizablePane';
+import { BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+const sentEvents = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>);
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sentEvents.push([event, properties]); return 'queued'; }) }));
+const v2 = vi.hoisted(() => ({ viewed: vi.fn(() => 'queued'), clicked: vi.fn(() => 'queued') }));
+vi.mock('./trackingV2', async importOriginal => ({
+  ...(await importOriginal<typeof import('./trackingV2')>()),
+  trackV2ElementViewed: v2.viewed,
+  trackV2ElementClicked: v2.clicked,
+}));
 it('merges advanced JSON and explicit typed controls, preserving native booleans and numbers', () => {
   expect(requestParameters({ advanced: '{"duration":8,"generate_audio":false,"seed":42}', values: { duration: 5 } })).toEqual({ duration: 5, generate_audio: false, seed: 42 });
   expect(() => requestParameters({ advanced: '[]', values: {} })).toThrow();
@@ -177,6 +188,87 @@ it('prefixes non-numeric parameter summary choices with their field label while 
   }
 });
 
+it('centralizes speech voice fallback and parameter sanitization across models and Cloud P1 gating', async () => {
+  const elevenBase: Model = {
+    id: 'opendesign:elevenlabs-v3',
+    provider: 'opendesign',
+    modelId: 'elevenlabs-v3',
+    label: 'Eleven v3',
+    modality: 'audio',
+    mode: 'text-to-speech',
+    source: 'live',
+  };
+  const eleven: Model = { ...elevenBase, generationOptions: generationOptions(elevenBase) };
+  const elevenCustomDefault: Model = { ...eleven, defaults: { voice: 'legacy_default_voice' } };
+  const kokoroBase: Model = {
+    id: 'fal:fal-ai/kokoro/american-english',
+    provider: 'fal',
+    modelId: 'fal-ai/kokoro/american-english',
+    label: 'Kokoro',
+    modality: 'audio',
+    mode: 'text-to-speech',
+    source: 'builtin',
+  };
+  const kokoro: Model = { ...kokoroBase, generationOptions: generationOptions(kokoroBase) };
+  const mockSpeechBase: Model = {
+    id: 'opendesign:mock-speech-1',
+    provider: 'opendesign',
+    modelId: 'mock-speech-1',
+    label: 'Mock Speech 1',
+    modality: 'audio',
+    mode: 'text-to-speech',
+    source: 'live',
+  };
+  const mockSpeech: Model = { ...mockSpeechBase, generationOptions: generationOptions(mockSpeechBase) };
+
+  // When custom voice IDs are disallowed, unrecognized voices fall back to the canonical preset default.
+  expect(resolveSpeechVoice(eleven, 'custom_speaker_42', false)).toBe('21m00Tcm4TlvDq8ikWAM');
+  expect(resolveSpeechVoice(elevenCustomDefault, undefined, false)).toBe('21m00Tcm4TlvDq8ikWAM');
+  expect(resolveSpeechVoice(eleven, 'JBFqnCBsd6RMkjVDRZzb', false)).toBe('JBFqnCBsd6RMkjVDRZzb');
+  expect(sanitizeSpeechVoiceParameters(eleven, { voice: 'custom_speaker_42', speed: 1.1 }, false)).toEqual({ speed: 1.1 });
+  expect(sanitizeSpeechVoiceParameters(eleven, { voice: 'JBFqnCBsd6RMkjVDRZzb', speed: 1.1 }, false)).toEqual({ voice: 'JBFqnCBsd6RMkjVDRZzb', speed: 1.1 });
+
+  // When custom voices are allowed, only models with allowCustom accept arbitrary IDs; free-text models keep their ID.
+  expect(resolveSpeechVoice(eleven, 'custom_speaker_42', true)).toBe('custom_speaker_42');
+  expect(resolveSpeechVoice(kokoro, 'custom_speaker_42', true)).toBe('af_heart');
+  expect(resolveSpeechVoice(mockSpeech, 'default', false)).toBe('default');
+  expect(sanitizeSpeechVoiceParameters(mockSpeech, { voice: 'default' }, false)).toEqual({ voice: 'default' });
+
+  // GenerationParameters allows custom voice IDs on Cloud by default and falls back when customVoiceId is disabled.
+  setCachedCloudDisklessMode(true);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <GenerationParameters
+        model={eleven}
+        draft={{ values: {}, advanced: '{"voice":"custom_speaker_42"}' }}
+        appearance="boxed"
+        onChange={vi.fn()}
+      />,
+    ));
+    expect(container.querySelector('.om-generation-summary')?.textContent).toContain('custom_speaker_42');
+
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
+    await act(async () => root.render(
+      <GenerationParameters
+        model={eleven}
+        draft={{ values: {}, advanced: '{"voice":"custom_speaker_42"}' }}
+        appearance="boxed"
+        onChange={vi.fn()}
+      />,
+    ));
+    expect(container.querySelector('.om-generation-summary')?.textContent).toContain('Rachel');
+    expect(container.querySelector('.om-generation-summary')?.textContent).not.toContain('custom_speaker_42');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    setCloudFeatureOverridesForTest(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
 it('renders a required Voice ID input in SoundParameters for compatible custom audio models', async () => {
   const base: Model = {
     id: 'custom-tts:tts-1',
@@ -193,7 +285,7 @@ it('renders a required Voice ID input in SoundParameters for compatible custom a
   const root = createRoot(container);
   try {
     await act(async () => root.render(
-      <SoundParameters model={model} draft={emptyParameters} onChange={vi.fn()} />,
+      <SoundParameters tabId="speech" model={model} draft={emptyParameters} onChange={vi.fn()} />,
     ));
     const input = container.querySelector<HTMLInputElement>('input[aria-label="Voice ID"]');
     expect(input).not.toBeNull();
@@ -379,5 +471,49 @@ it('clears stale popover state when a quick picker field disappears and later re
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it('passes the Year-End resolution hint entry from its exposure through its click to the resolution gate (v1 and v2)', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  sentEvents.length = 0;
+  v2.viewed.mockClear();
+  v2.clicked.mockClear();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  try {
+    await act(async () => root.render(
+      <GenerationParameters model={gptImage2ProfiledModel} draft={emptyParameters} appearance="boxed"
+        isLockedResolution={value => value === '2k'} onLockedResolutionClick={onLocked} onChange={vi.fn()} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
+    expect(hint).not.toBeNull();
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')![1];
+    expect(view).toMatchObject({ area: 'generation_params', element: 'upgrade', hook_id: 'studio_res_gate', plan_tier_target: 'pro', campaign_id: 'year_end_2026', entry_id: expect.any(String) });
+    expect(v2.viewed).toHaveBeenCalledWith(
+      { page: 'studio', area: 'asset_create', element: 'upgrade', hook_id: 'plan_tier_gate', entry_id: view.entry_id },
+      { viewKey: view.entry_id },
+    );
+    await act(async () => hint!.click());
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')![1];
+    expect(click).toMatchObject({ area: 'generation_params', element: 'open_upgrade', entry_id: view.entry_id });
+    expect(v2.clicked).toHaveBeenCalledWith({ page: 'studio', area: 'asset_create', element: 'upgrade', hook_id: 'plan_tier_gate', entry_id: view.entry_id }, {});
+    // The gate it opens (touchpoint 11) reports its view and Pricing click under the same entry.
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view.entry_id);
+    // The click closes the popover and then rotates the entry: the closing hint does not report the new entry.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(sentEvents.filter(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toHaveLength(1);
+    expect(v2.viewed.mock.calls.filter(([props]) => (props as { area?: string }).area === 'asset_create')).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
   }
 });

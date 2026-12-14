@@ -106,3 +106,22 @@ it('keeps audio, ripple and remaining audited feedback readable in Chinese and E
     expect(help).toContain('关闭此功能可保留空隙');
   }
 });
+
+it('OPEND-6653: translates cloud agent turn-start failures without collapsing into generic retry fallback', () => {
+  const cloudMessages = [
+    'Finish an active conversation before starting another',
+    'The cloud Agent session could not be restored. Try again.',
+    "Could not find this conversation's game.",
+    'A non-empty message is required.',
+    'This message is too long for the cloud Agent. Shorten it and try again.',
+    'The cloud Agent could not accept this message. Try again.',
+    'The cloud Agent is not configured.',
+  ];
+  for (const key of cloudMessages) {
+    expect(toastErrorMessage(key)).toBe(key);
+    for (const { locale } of languages) {
+      const localized = systemMessage(key, (source, values) => translate(locale, source, values));
+      if (locale !== 'en') expect(localized).not.toBe(key);
+    }
+  }
+});

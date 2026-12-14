@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, LEVELS, PALETTE, RULES, WIDTH } from './config.js';
 import { createGame, routePreview, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -238,3 +239,4 @@ document.addEventListener('visibilitychange', () => {
 rebuildPreview();
 updatePhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('cargo-train-puzzle');

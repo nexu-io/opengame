@@ -12,7 +12,7 @@ import { APP_COMMIT, normalizeAppCommit, resolveAppCommit, resolveFullAppCommit 
 import { buildUnifiedAiGenerationEvent, deliverSessionEventsInChunks, loadSessionTrackingContext } from '../shared/session-trace-common.ts';
 import { omEvents, studioEvents, superAgentFeedbackReasons } from '../tracking/events.ts';
 import { SUPER_AGENT_FEEDBACK_REASONS } from '../shared/super-agent.ts';
-import { assetActions, gameResultStatusIsLifecycle, gameToolFields, superAgentError, superAgentErrorAttribution, superAgentErrorCodes, superAgentErrorSignature, superAgentFailedStages, toolFailureFields, toolInputFields } from '../tracking/tool-fields.ts';
+import { assetActions, gameResultStatusIsLifecycle, gameToolFields, superAgentError, superAgentErrorAttribution, superAgentErrorCodes, superAgentErrorSignature, superAgentFailedStages, toolFailureFields, toolInputFields, webLoginStages } from '../tracking/tool-fields.ts';
 import { closeTracking, createAppTracking, resolvePosthogConfig, resolveTracertConfig, saveTrackingPreference, trackingError } from '../shared/tracking.ts';
 import { Phase1Service } from '../phase1.ts';
 import { cancelExport, renderNext, technicalCheckResult, trackExportTerminal } from '../server.ts';
@@ -34,15 +34,15 @@ const core = (send: Parameters<typeof createTracker>[0]['send'], maxQueue = 64) 
   createTracker({ registry: omEvents, entrypoint: 'mcp', enabled: true, flushIntervalMs: 0, maxQueue, send });
 
 async function withTelemetryEnvUnlocked<T>(fn: () => Promise<T>): Promise<T> {
-  const prevTelemetry = process.env.OPENMOTION_TELEMETRY;
+  const prevTelemetry = process.env.APP_TELEMETRY;
   const prevDnt = process.env.DO_NOT_TRACK;
-  delete process.env.OPENMOTION_TELEMETRY;
+  delete process.env.APP_TELEMETRY;
   delete process.env.DO_NOT_TRACK;
   try {
     return await fn();
   } finally {
-    if (prevTelemetry === undefined) delete process.env.OPENMOTION_TELEMETRY;
-    else process.env.OPENMOTION_TELEMETRY = prevTelemetry;
+    if (prevTelemetry === undefined) delete process.env.APP_TELEMETRY;
+    else process.env.APP_TELEMETRY = prevTelemetry;
     if (prevDnt === undefined) delete process.env.DO_NOT_TRACK;
     else process.env.DO_NOT_TRACK = prevDnt;
   }
@@ -449,7 +449,7 @@ test('DO_NOT_TRACK creates no identity and sends nothing', () => fixture(async s
 }, false));
 
 test('default configuration reports without opt-in; saved opt-out covers runtimes, restart and re-enable', t => fixture(async store => {
-  const keys = ['OPENMOTION_TELEMETRY', 'DO_NOT_TRACK', 'OPENMOTION_POSTHOG_HOST', 'OPENMOTION_POSTHOG_KEY', 'OPENMOTION_TRACERT_ENDPOINT', 'OPENMOTION_TRACERT_SPM_A', 'OPENMOTION_TRACKING_ENV', 'OPENMOTION_TRACKING_TEST_RUN_ID'];
+  const keys = ['APP_TELEMETRY', 'DO_NOT_TRACK', 'APP_POSTHOG_HOST', 'APP_POSTHOG_KEY', 'APP_TRACKING_ENV', 'APP_TRACKING_TEST_RUN_ID'];
   const before = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   const bodies: any[] = [];
   const tracertBodies: any[] = [];
@@ -469,7 +469,7 @@ test('default configuration reports without opt-in; saved opt-out covers runtime
   const runtimes: Awaited<ReturnType<typeof createAppTracking>>[] = [];
   try {
     for (const key of keys) delete process.env[key];
-    process.env.OPENMOTION_TRACKING_ENV = 'test'; process.env.OPENMOTION_TRACKING_TEST_RUN_ID = crypto.randomUUID();
+    process.env.APP_TRACKING_ENV = 'test'; process.env.APP_TRACKING_TEST_RUN_ID = crypto.randomUUID();
     const mcp = await createAppTracking(store.directory, 'mcp'), worker = await createAppTracking(store.directory, 'worker'); runtimes.push(mcp, worker);
     assert.equal(mcp.enabled(), true); assert.equal(worker.enabled(), true);
     mcp.ingest(packet()); assert.equal(await mcp.flush(), 'accepted');
@@ -505,8 +505,8 @@ test('default configuration reports without opt-in; saved opt-out covers runtime
     assert.equal(new Set(bodies.flatMap(body => body.batch.map((event: any) => event.properties.installation_id))).size, 1);
     assert.equal(new Set(tracertBodies.flatMap(body => body.batch.map((event: any) => event.identity.anonymous_id))).size, 1);
     assert.equal(restarted.enabled(), true);
-    process.env.OPENMOTION_TELEMETRY = '0'; assert.equal(restarted.ingest(packet()), 'disabled');
-    assert.equal((await set(true)).status, 403); delete process.env.OPENMOTION_TELEMETRY;
+    process.env.APP_TELEMETRY = '0'; assert.equal(restarted.ingest(packet()), 'disabled');
+    assert.equal((await set(true)).status, 403); delete process.env.APP_TELEMETRY;
     await writeFile(path.join(store.directory, 'tracking/preferences.json'), 'corrupted');
     assert.equal(restarted.ingest(packet()), 'disabled');
   } finally {
@@ -1132,6 +1132,12 @@ test('super_agent_turn_result classifies granular failure codes and rejects arbi
   });
   assert.equal(superAgentErrorAttribution('Agent reached its turn limit before finishing. Click Continue to keep going.').error_detail, 'model_context_limit');
   // Billing keeps its error_code; only the detail now says the user's own Agent quota ran out.
+  assert.deepEqual(superAgentErrorAttribution(Object.assign(new Error('Plan quota is used up'), { code: 'quota_exceeded' })), {
+    error_code: 'TURN_FAILED', error_domain: 'user_env', error_detail: 'quota_exhausted',
+  });
+  assert.deepEqual(superAgentErrorAttribution(Object.assign(new Error('Model request was rejected'), { code: 'model_not_entitled' })), {
+    error_code: 'MODEL_ERROR', error_domain: 'user_env', error_detail: 'unknown',
+  });
   assert.deepEqual(superAgentErrorAttribution('Credit balance is too low'), {
     error_code: 'TURN_FAILED', error_domain: 'user_env', error_detail: 'quota_exhausted',
   });
@@ -1345,8 +1351,8 @@ test('PostHog sender, createAppTracking, and session traces stamp validated 7-ch
   assert.equal(sent[1].batch[0].properties.app_version, '0.0.1');
   assert.equal(Object.hasOwn(sent[1].batch[0].properties, 'app_commit'), false);
 
-  // createAppTracking automatically stamps APP_COMMIT on live events for both PostHog and Tracert
-  const keys = ['OPENMOTION_TELEMETRY', 'DO_NOT_TRACK', 'OPENMOTION_POSTHOG_HOST', 'OPENMOTION_POSTHOG_KEY', 'OPENMOTION_TRACERT_ENDPOINT', 'OPENMOTION_TRACERT_SPM_A', 'OPENMOTION_TRACKING_ENV', 'OPENMOTION_TRACKING_TEST_RUN_ID'];
+  // createAppTracking automatically stamps APP_COMMIT on live events
+  const keys = ['APP_TELEMETRY', 'DO_NOT_TRACK', 'APP_TRACKING_ENV', 'APP_TRACKING_TEST_RUN_ID'];
   const before = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   const appBatches: any[] = [];
   const tracertBatches: any[] = [];
@@ -1366,8 +1372,8 @@ test('PostHog sender, createAppTracking, and session traces stamp validated 7-ch
   let tracking: Awaited<ReturnType<typeof createAppTracking>> | undefined;
   try {
     for (const key of keys) delete process.env[key];
-    process.env.OPENMOTION_TRACKING_ENV = 'test';
-    process.env.OPENMOTION_TRACKING_TEST_RUN_ID = crypto.randomUUID();
+    process.env.APP_TRACKING_ENV = 'test';
+    process.env.APP_TRACKING_TEST_RUN_ID = crypto.randomUUID();
     tracking = await createAppTracking(store.directory, 'mcp');
     tracking.ingest(packet());
     assert.equal(await tracking.flush(), 'accepted');
@@ -1690,12 +1696,12 @@ test('dual-write isolates custom collector overrides and keeps PostHog non-block
   assert(bothTracert && bothTracert.url.href === 'https://tracert-analytics.com/t/events' && bothTracert.spmA === 3);
 
   // Custom PostHog only -> Tracert disabled (no leak to live tracert-analytics.com)
-  const phOnlyEnv = cleanEnv({ OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:19999', OPENMOTION_POSTHOG_KEY: 'phc_local_test' });
+  const phOnlyEnv = cleanEnv({ APP_POSTHOG_HOST: 'http://127.0.0.1:19999', APP_POSTHOG_KEY: 'phc_local_test' });
   assert(resolvePosthogConfig(phOnlyEnv)?.url.href === 'http://127.0.0.1:19999/');
   assert.equal(resolveTracertConfig(phOnlyEnv), null);
 
   // Custom Tracert only -> PostHog disabled (no leak to live us.i.posthog.com)
-  const trOnlyEnv = cleanEnv({ OPENMOTION_TRACERT_ENDPOINT: 'http://127.0.0.1:19998/t/events', OPENMOTION_TRACERT_SPM_A: '3' });
+  const trOnlyEnv = cleanEnv({ APP_TRACERT_ENDPOINT: 'http://127.0.0.1:19998/t/events', APP_TRACERT_SPM_A: '3' });
   assert.equal(resolvePosthogConfig(trOnlyEnv), null);
   assert.equal(resolveTracertConfig(trOnlyEnv)?.url.href, 'http://127.0.0.1:19998/t/events');
 
@@ -1733,12 +1739,12 @@ test('dual-write isolates custom collector overrides and keeps PostHog non-block
 test('session trace delivery dual-writes $ai_generation to PostHog and Tracert and compacts oversized Tracert envelopes', () => withTelemetryEnvUnlocked(() => fixture(async store => {
   const testRunId = crypto.randomUUID();
   const env: NodeJS.ProcessEnv = {
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:19991',
-    OPENMOTION_POSTHOG_KEY: 'phc_session_test',
-    OPENMOTION_TRACERT_ENDPOINT: 'http://127.0.0.1:19992/t/events',
-    OPENMOTION_TRACERT_SPM_A: '3',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: testRunId,
+    APP_POSTHOG_HOST: 'http://127.0.0.1:19991',
+    APP_POSTHOG_KEY: 'phc_session_test',
+    APP_TRACERT_ENDPOINT: 'http://127.0.0.1:19992/t/events',
+    APP_TRACERT_SPM_A: '3',
   };
   const ctx = await loadSessionTrackingContext(store.directory, env);
   assert(ctx && ctx.endpoint.posthog && ctx.endpoint.tracert);
@@ -1886,3 +1892,372 @@ test('session trace delivery dual-writes $ai_generation to PostHog and Tracert a
   assert.equal(midTr[0].batch[0].properties.$ai_input[0].content.length, 4_096);
   assert(Buffer.byteLength(JSON.stringify(midTr[0].batch[0])) <= TRACERT_EVENT_BYTES);
 }, false)));
+
+test('account_sign_in_result admits api producer with closed web failure and silent_sync cancel attribution while remaining non-studio', () => {
+  assert.deepEqual(omEvents.account_sign_in_result.producers, ['mcp', 'api']);
+  assert.equal(Object.hasOwn(studioEvents, 'account_sign_in_result'), false);
+
+  const sent: PendingEvent[] = [];
+  const apiTracker = createTracker({
+    registry: omEvents,
+    entrypoint: 'api',
+    enabled: true,
+    flushIntervalMs: 0,
+    maxQueue: 16,
+    send: async (events) => {
+      sent.push(...events);
+      return 'accepted';
+    },
+  });
+
+  const base = {
+    attempt_id: crypto.randomUUID(),
+    source_product: 'opengame',
+    source_detail: 'silent_sync',
+    hook_id: 'silent_sync',
+    connector_version: 'web-oidc',
+    resumed: false,
+    duration_ms: 42,
+  } as const;
+
+  assert.equal(apiTracker.track('account_sign_in_result', { ...base, outcome: 'success', is_new_user: true }), 'queued');
+  assert.equal(apiTracker.track('account_sign_in_result', { ...base, outcome: 'cancelled', cancel_source: 'silent_sync' }), 'queued');
+  for (const stage of webLoginStages) {
+    assert.equal(validProperties(omEvents, 'account_sign_in_result', {
+      ...base,
+      outcome: 'failure',
+      web_failed_stage: stage,
+      error_code: 'credentials_rejected',
+      error_kind: 'invalid_state',
+      http_status: 401,
+    }), true, stage);
+  }
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', { ...base, outcome: 'failure', web_failed_stage: 'RAW_STAGE' }), false);
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', { ...base, outcome: 'cancelled', cancel_source: 'other' }), false);
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', { ...base, outcome: 'success', is_new_user: 'yes' }), false);
+  assert.equal(sent.length, 0);
+});
+
+test('OpenDesign Tracking v2 — DesignProjects Gate 1 (verify + delivery) and Pilot media generation dedup', async () => {
+  const {
+    designProjectsFor,
+    hasPersistedDesignEntry,
+    isAuthoredDesignProject,
+  } = await import('../design-projects.ts');
+  const { browserExecutable } = await import('../browser.ts');
+  const { setChatProjectStore } = await import('../gateway/chat-project-bindings.ts');
+  const {
+    clearCloudTrackingActorCacheForTests,
+    installCloudTrackingBridgeHooks,
+    runWithCloudTrackingActor,
+  } = await import('../gateway/cloud-tracking-context.ts');
+  const { superAgentConversations } = await import('../gateway/super-agent.ts');
+  const { WorkspaceStore } = await import('../workspace.ts');
+  const { PILOT_RUNTIME_ID } = await import('../shared/agent-runtimes.ts');
+
+  // Gate 1 pure helpers: persisted non-empty entry + authored-content check
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'style.css', size: 120 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'index.html', size: 0 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: '', files: [{ path: 'index.html', size: 120 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'index.html', size: 256 }] }), true);
+
+  assert.equal(
+    isAuthoredDesignProject({
+      source: 'blank',
+      versionCount: 1,
+      versionLabel: 'v1',
+      currentRevision: 'rev-initial',
+      initialVersionRevision: 'rev-initial',
+    }),
+    false,
+    'untouched blank v1 starter must fail Gate 1',
+  );
+  assert.equal(
+    isAuthoredDesignProject({
+      source: 'blank',
+      versionCount: 1,
+      versionLabel: 'v1',
+      currentRevision: 'rev-edited-on-disk',
+      initialVersionRevision: 'rev-initial',
+    }),
+    true,
+    'blank project modified on disk must pass Gate 1',
+  );
+  assert.equal(
+    isAuthoredDesignProject({ source: 'blank', versionCount: 2, versionLabel: 'v2' }),
+    true,
+  );
+  assert.equal(
+    isAuthoredDesignProject({ source: 'template', versionCount: 1, versionLabel: 'v1' }),
+    true,
+  );
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'od-tracking-design-int-'));
+  const createdEvents: Array<{ actor: any; event: any }> = [];
+  const usableEvents: Array<{ actor: any; event: any }> = [];
+  const genEvents: Array<{ actor: any; event: any }> = [];
+  clearCloudTrackingActorCacheForTests();
+  installCloudTrackingBridgeHooks({
+    onWorkCreated(actor, event) {
+      createdEvents.push({ actor, event });
+    },
+    onWorkUsableReached(actor, event) {
+      usableEvents.push({ actor, event });
+    },
+    async onTurnStarted() {
+      return { isWorkUsableBeforeTurn: false };
+    },
+    onTurnFinished() {},
+    onFeedbackSubmitted() {},
+    onGenerationFinished(actor, event) {
+      genEvents.push({ actor, event });
+    },
+  });
+
+  try {
+    const store = new WorkspaceStore(dir);
+    const designs = designProjectsFor(dir);
+    const agentActor = {
+      accountId: 'acc-design-1',
+      externalWorkspaceId: 'ws-design-1',
+      workspaceType: 'personal' as const,
+      caller: 'own_agent' as const,
+      chatId: 'chat-design-1',
+      turnId: 'og-turn:chat-design-1:req-1',
+      traceId: 'trace-design-1',
+    };
+    const userActor = {
+      accountId: 'acc-design-1',
+      externalWorkspaceId: 'ws-design-1',
+      workspaceType: 'personal' as const,
+      caller: 'user' as const,
+      traceId: 'trace-design-2',
+    };
+
+    const ppt = await runWithCloudTrackingActor(agentActor, dir, () =>
+      designs.create({ requestId: 'req-ppt-1', scenario: 'deck', title: 'Pitch Deck' }),
+    );
+    const proto = await runWithCloudTrackingActor(userActor, dir, () =>
+      designs.create({ requestId: 'req-proto-1', scenario: 'prototype', title: 'CRM Mockup' }),
+    );
+    const copy = await runWithCloudTrackingActor(userActor, dir, () =>
+      designs.duplicate(ppt.id, { requestId: 'req-ppt-dup-1' }),
+    );
+
+    assert.equal(createdEvents.length, 3);
+    assert.equal(createdEvents[0]!.event.workId, ppt.id);
+    assert.equal(createdEvents[0]!.event.workType, 'ppt');
+    assert.equal(createdEvents[0]!.event.studio, 'design');
+    assert.equal(createdEvents[0]!.event.createMode, 'brief');
+    assert.equal(createdEvents[0]!.event.caller, 'own_agent');
+    assert.equal(createdEvents[0]!.event.chatId, 'chat-design-1');
+
+    assert.equal(createdEvents[1]!.event.workId, proto.id);
+    assert.equal(createdEvents[1]!.event.workType, 'prototype');
+    assert.equal(createdEvents[1]!.event.createMode, 'blank');
+    assert.equal(createdEvents[1]!.event.caller, 'user');
+
+    assert.equal(createdEvents[2]!.event.workId, copy.id);
+    assert.equal(createdEvents[2]!.event.workType, 'ppt');
+    assert.equal(createdEvents[2]!.event.createMode, 'remix');
+    assert.equal(createdEvents[2]!.event.sourceWorkId, ppt.id);
+
+    // Gate 1 on verify(): verifying an untouched blank starter project must emit ZERO work_usable_reached events.
+    if (browserExecutable()) {
+      const blankVerify = await runWithCloudTrackingActor(userActor, dir, () =>
+        designs.verify(proto.id),
+      );
+      assert.equal(blankVerify.ok, true, 'blank starter HTML passes headless visual verify');
+      assert.equal(usableEvents.length, 0, 'verify() on untouched blank starter must not emit work_usable_reached');
+    }
+
+    // Exercise deliverPilotDesigns 3-gate checks
+    let currentBoundProjects: Array<{
+      studio: 'game' | 'motion' | 'design';
+      projectId: string;
+      shelfProjectId?: string;
+      access: 'rw' | 'ro';
+      addedAt: number;
+    }> = [
+      { studio: 'design', projectId: ppt.id, shelfProjectId: 'shelf-ppt-1', access: 'rw', addedAt: Date.now() },
+      { studio: 'design', projectId: proto.id, shelfProjectId: 'shelf-proto-1', access: 'rw', addedAt: Date.now() },
+    ];
+    setChatProjectStore(dir, {
+      list: async () => currentBoundProjects,
+      add: async () => {},
+      remove: async () => {},
+    });
+
+    const conversations = superAgentConversations(store) as unknown as {
+      create: (input?: Record<string, unknown>) => Promise<{ id: string; messages: Array<Record<string, unknown>>; artifacts: Array<Record<string, unknown>>; updatedAt: number; runtimeId?: string }>;
+      deliverPilotDesigns: (active: Record<string, unknown>, outcome: Record<string, unknown>) => Promise<void>;
+      runEventHandler: (
+        active: Record<string, unknown>,
+        runtime: Record<string, unknown>,
+      ) => { handle: (ev: Record<string, unknown>) => Promise<void> };
+    };
+
+    // Case 1: Unedited blank starter stub -> must NOT emit work_usable_reached
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(
+        {
+          chat: { id: 'chat-design-1', artifacts: [], messages: [] },
+          v2Actor: agentActor,
+          v2TurnId: 'og-turn:chat-design-1:req-1',
+          v2TraceId: 'trace-design-1',
+        },
+        { state: 'idle', revisions: {} },
+      ),
+    );
+    assert.equal(usableEvents.length, 0, 'unedited blank starter stubs must not emit work_usable_reached');
+
+    // Case 2: Edited PPT whose revision failed visual verification -> Gate 2 blocks work_usable_reached
+    await writeFile(path.join(ppt.path, 'index.html'), '<!doctype html><html><body><section>Slide 1 broken</section></body></html>');
+    const brokenDetail = await designs.get(ppt.id);
+    const verifyDir = path.join(dir, 'design', 'diagnostics', ppt.id);
+    await mkdir(verifyDir, { recursive: true });
+    await writeFile(
+      path.join(verifyDir, 'last-verify.json'),
+      JSON.stringify({ revision: brokenDetail.revision, verifiedAt: Date.now(), status: 'verified', ok: false }),
+    );
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(
+        {
+          chat: { id: 'chat-design-1', artifacts: [], messages: [] },
+          v2Actor: agentActor,
+          v2TurnId: 'og-turn:chat-design-1:req-2',
+          v2TraceId: 'trace-design-2',
+        },
+        { state: 'idle', revisions: { 'shelf-ppt-1': 'rev-broken' } },
+      ),
+    );
+    assert.equal(usableEvents.length, 0, 'revision with failed visual verification must not emit work_usable_reached');
+
+    // Case 3: Edited PPT with passing verification + delivered card -> all 3 gates pass
+    await writeFile(path.join(ppt.path, 'index.html'), '<!doctype html><html><body><section>Slide 1 clean</section></body></html>');
+    const fixedDetail = await designs.get(ppt.id);
+    await writeFile(
+      path.join(verifyDir, 'last-verify.json'),
+      JSON.stringify({ revision: fixedDetail.revision, verifiedAt: Date.now(), status: 'verified', ok: true }),
+    );
+    const activePassed = {
+      chat: { id: 'chat-design-1', artifacts: [] as Array<Record<string, unknown>>, messages: [] as Array<Record<string, unknown>> },
+      v2Actor: agentActor,
+      v2TurnId: 'og-turn:chat-design-1:req-3',
+      v2TraceId: 'trace-design-3',
+    };
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(activePassed, { state: 'idle', revisions: { 'shelf-ppt-1': 'rev-clean' } }),
+    );
+    assert.equal(usableEvents.length, 1);
+    assert.equal(usableEvents[0]!.event.workId, ppt.id);
+    assert.equal(usableEvents[0]!.event.workType, 'ppt');
+    assert.equal(usableEvents[0]!.event.studio, 'design');
+    assert.equal(usableEvents[0]!.event.verification, 'preview_verified');
+    assert.equal(usableEvents[0]!.event.dedupKey, `design:${fixedDetail.revision}`);
+    assert.ok(activePassed.chat.artifacts.some(a => a.kind === 'design-project' && a.projectId === ppt.id));
+
+    // Exercise live Pilot media generation tracking & deduplication (generate_media + Kernel v2 opendesign_job_read)
+    currentBoundProjects = [];
+    const chat = await conversations.create({});
+    chat.runtimeId = PILOT_RUNTIME_ID;
+    const activeMedia = {
+      stage: 'turn',
+      runtimeId: PILOT_RUNTIME_ID,
+      writes: Promise.resolve(),
+      chat,
+      v2Actor: agentActor,
+      v2TurnId: `og-turn:${chat.id}:req-media-1`,
+      v2TraceId: 'trace-pilot-media-1',
+      v2EmittedGenerationCallIds: new Set<string>(),
+    };
+    const handler = conversations.runEventHandler(activeMedia, { origin: 'https://apps.open-design.ai' });
+
+    await runWithCloudTrackingActor(agentActor, dir, async () => {
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-standalone-1',
+        tool: 'generate_media',
+        args: { kind: 'image', model: 'google/imagen-4', prompt: 'snowy mountain' },
+        output: { path: 'exports/mountain.png', bytes: 15000, mimeType: 'image/png', format: 'png', kind: 'image', model: 'google/imagen-4' },
+        ok: true,
+        durationMs: 2400,
+      });
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-standalone-1',
+        tool: 'generate_media',
+        args: { kind: 'image', model: 'google/imagen-4', prompt: 'snowy mountain' },
+        output: { path: 'exports/mountain.png', bytes: 15000, mimeType: 'image/png', format: 'png', kind: 'image', model: 'google/imagen-4' },
+        ok: true,
+        durationMs: 2400,
+      });
+    });
+
+    currentBoundProjects = [
+      { studio: 'design', projectId: ppt.id, shelfProjectId: 'shelf-ppt', access: 'rw', addedAt: Date.now() },
+    ];
+    await runWithCloudTrackingActor(agentActor, dir, async () => {
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-k2-wait-1',
+        tool: 'opendesign_job_read',
+        args: { action: 'wait_all', jobIds: ['job-ppt-cover-1'] },
+        output: {
+          ok: true,
+          jobs: [
+            {
+              id: 'job-ppt-cover-1',
+              state: 'completed',
+              modality: 'image',
+              capabilityId: 'text-to-image',
+              model: 'google/imagen-4',
+              path: `/workspace/projects/${ppt.id}/assets/hero.png`,
+              mimeType: 'image/png',
+            },
+          ],
+        },
+        ok: true,
+        durationMs: 3100,
+      });
+      // Polling the same completed job ID again must not double-emit.
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-k2-status-2',
+        tool: 'opendesign_job_read',
+        args: { action: 'status', jobId: 'job-ppt-cover-1' },
+        output: {
+          ok: true,
+          job: {
+            id: 'job-ppt-cover-1',
+            state: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            model: 'google/imagen-4',
+            path: `/workspace/projects/${ppt.id}/assets/hero.png`,
+            mimeType: 'image/png',
+          },
+        },
+        ok: true,
+        durationMs: 80,
+      });
+    });
+
+    assert.equal(genEvents.length, 2);
+    assert.equal(genEvents[0]!.event.generationId, 'pilot:pilot-call-standalone-1');
+    assert.equal(genEvents[0]!.event.workType, 'none');
+    assert.equal(genEvents[0]!.event.studio, 'super_agent');
+
+    assert.equal(genEvents[1]!.event.generationId, 'pilot:job:job-ppt-cover-1');
+    assert.equal(genEvents[1]!.event.workId, ppt.id);
+    assert.equal(genEvents[1]!.event.workType, 'ppt');
+    assert.equal(genEvents[1]!.event.studio, 'design');
+    await activeMedia.writes;
+  } finally {
+    setChatProjectStore(dir, null);
+    installCloudTrackingBridgeHooks(null);
+    clearCloudTrackingActorCacheForTests();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

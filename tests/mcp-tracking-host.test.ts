@@ -37,9 +37,9 @@ test('real stdio asset read calls retain action, success/failure and duration th
     ];
     async function run() {
       child = spawn(process.execPath, ['--experimental-strip-types', 'mcp.ts'], { cwd: pluginRoot,
-        env: { ...process.env, MOTION_DATA_DIR: store.directory, OPENMOTION_TELEMETRY: '1', DO_NOT_TRACK: '0',
-          OPENMOTION_TRACKING_ENV: 'test', OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-          OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, OPENMOTION_POSTHOG_KEY: 'phc_test' }, stdio: ['pipe', 'pipe', 'pipe'] });
+        env: { ...process.env, APP_DATA_DIR: store.directory, APP_TELEMETRY: '1', DO_NOT_TRACK: '0',
+          APP_TRACKING_ENV: 'test', APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+          APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, APP_POSTHOG_KEY: 'phc_test' }, stdio: ['pipe', 'pipe', 'pipe'] });
       let output = '', error = '';
       child.stdout!.on('data', data => { output += data; }); child.stderr!.on('data', data => { error += data; });
       const completed = new Promise<void>((resolve, reject) => {
@@ -91,9 +91,9 @@ test('real stdio connections sharing an installation retain independent declared
   try {
     async function run(name: string, directory = store.directory) {
       const child = spawn(process.execPath, ['--experimental-strip-types', 'mcp.ts'], { cwd: pluginRoot,
-        env: { ...process.env, MOTION_DATA_DIR: directory, OPENMOTION_TELEMETRY: '1', DO_NOT_TRACK: '0',
-          OPENMOTION_TRACKING_ENV: 'test', OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-          OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, OPENMOTION_POSTHOG_KEY: 'phc_test' },
+        env: { ...process.env, APP_DATA_DIR: directory, APP_TELEMETRY: '1', DO_NOT_TRACK: '0',
+          APP_TRACKING_ENV: 'test', APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+          APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, APP_POSTHOG_KEY: 'phc_test' },
         stdio: ['pipe', 'pipe', 'pipe'] });
       let output = '', error = '';
       child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { error += data; });
@@ -140,7 +140,7 @@ test('real stdio connections sharing an installation retain independent declared
   } finally { await new Promise<void>(resolve => collector.close(() => resolve())); }
 }, false));
 
-test('real stdio openmotion-cli bridge attributes host_agent from OPENMOTION_HOST_AGENT while preserving mcp_client_name', () => fixture(async store => {
+test('real stdio openmotion-cli bridge attributes host_agent from APP_HOST_AGENT while preserving mcp_client_name', () => fixture(async store => {
   const events: any[] = [];
   const collector = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -152,10 +152,10 @@ test('real stdio openmotion-cli bridge attributes host_agent from OPENMOTION_HOS
   const address = collector.address(); assert(address && typeof address !== 'string');
   try {
     const child = spawn(process.execPath, ['--experimental-strip-types', 'mcp.ts'], { cwd: pluginRoot,
-      env: { ...process.env, MOTION_DATA_DIR: store.directory, OPENMOTION_HOST_AGENT: 'workbuddy',
-        OPENMOTION_TELEMETRY: '1', DO_NOT_TRACK: '0',
-        OPENMOTION_TRACKING_ENV: 'test', OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-        OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, OPENMOTION_POSTHOG_KEY: 'phc_test' },
+      env: { ...process.env, APP_DATA_DIR: store.directory, APP_HOST_AGENT: 'workbuddy',
+        APP_TELEMETRY: '1', DO_NOT_TRACK: '0',
+        APP_TRACKING_ENV: 'test', APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+        APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, APP_POSTHOG_KEY: 'phc_test' },
       stdio: ['pipe', 'pipe', 'pipe'] });
     let error = '';
     child.stderr.on('data', data => { error += data; });
@@ -192,10 +192,10 @@ test('real stdio MCP suppresses telemetry for internalProbe preflights and attri
   const address = collector.address(); assert(address && typeof address !== 'string');
   try {
     const child = spawn(process.execPath, ['--experimental-strip-types', 'mcp.ts'], { cwd: pluginRoot,
-      env: { ...process.env, MOTION_DATA_DIR: store.directory, OPENMOTION_HOST_AGENT: 'workbuddy',
-        OPENMOTION_TELEMETRY: '1', DO_NOT_TRACK: '0',
-        OPENMOTION_TRACKING_ENV: 'test', OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-        OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, OPENMOTION_POSTHOG_KEY: 'phc_test' },
+      env: { ...process.env, APP_DATA_DIR: store.directory, APP_HOST_AGENT: 'workbuddy',
+        APP_TELEMETRY: '1', DO_NOT_TRACK: '0',
+        APP_TRACKING_ENV: 'test', APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+        APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`, APP_POSTHOG_KEY: 'phc_test' },
       stdio: ['pipe', 'pipe', 'pipe'] });
     let error = '', output = '';
     child.stdout.on('data', data => { output += data; });

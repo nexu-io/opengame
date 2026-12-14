@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MAX_FRAME_TIME, SIZE, STAGES } from './config.js';
 import { advance, completedLines, createGame, fits, place, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -348,3 +349,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('block-gem-clear');

@@ -1,18 +1,29 @@
+import { supportsOrderedTextEdits } from "../utils/confirmedTextSources";
 import { splitFailureMessage } from "../i18n/editorErrors";
 import { useCallback, useRef } from "react";
 import type { TimelineElement } from "../player";
 import { usePlayerStore } from "../player";
 import { getTimelineElementLabel } from "../utils/studioHelpers";
 import { trackStudioRazorSplit } from "../telemetry/events";
-import { canSplitElementAt, selectSplittableElements, selectPlayheadSplitElements } from "../utils/timelineElementSplit";
+import {
+  CANVAS_SPLIT_UNSUPPORTED_MESSAGE,
+  canSplitElementAt,
+  isSplitTimeWithinBounds,
+  isUnsplittableCanvasElement,
+  selectSplittableElements,
+  selectPlayheadSplitElements,
+} from "../utils/timelineElementSplit";
 import { linkedMembersOf } from "../player/components/audioClipLink";
 import { isLinkedSelectionOn } from "../utils/linkedClipPreferences";
 import { buildAtomicCutIntents, runAtomicCutTransaction } from "../utils/razorSplitTransaction";
 import type { RecordEditInput } from "./timelineEditingHelpers";
+import { projectPendingStructure } from "../player/lib/peerTimeline";
 import { useFreezeFrame } from "./useFreezeFrame";
 import { useMvpEditor } from "../motion/StudioHost";
+import { isolatedStructureRefresh } from "./timelineTimingSync";
 
 interface UseRazorSplitOptions {
+  previewIframeRef?: React.RefObject<HTMLIFrameElement | null>;
   projectId: string | null;
   // fallow-ignore-next-line code-duplication
   activeCompPath: string | null;
@@ -20,13 +31,14 @@ interface UseRazorSplitOptions {
   writeProjectFile: (path: string, content: string, expectedContent?: string) => Promise<void>;
   observeProjectFileVersion?: (path: string, version: string | null) => void;
   recordEdit: (input: RecordEditInput) => Promise<void>;
-  reloadPreview: () => void;
+  reloadPreview: (path?: string | readonly string[]) => void;
   forceReloadSdkSession?: () => void;
   isRecordingRef?: React.RefObject<boolean>;
 }
 
 export function useRazorSplit({
   projectId,
+  previewIframeRef,
   activeCompPath,
   showToast,
   writeProjectFile,
@@ -40,7 +52,7 @@ export function useRazorSplit({
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
 
-  const synchronize = useCallback(() => {
+  const synchronize = useCallback((path?: string, previewScheduled?: boolean) => {
     let failure: unknown;
     try {
       forceReloadSdkSession?.();
@@ -48,7 +60,7 @@ export function useRazorSplit({
       failure = error;
     }
     try {
-      reloadPreview();
+      if (!previewScheduled) reloadPreview(path);
     } catch (error) {
       failure ??= error;
     }
@@ -73,7 +85,12 @@ export function useRazorSplit({
         writeProjectFile,
         recordEdit,
         observeProjectFileVersion,
-        synchronize,
+        projectPending: files => {
+          const path = activeCompPath ?? "index.html";
+          if (pid === projectIdRef.current) return projectPendingStructure(pid, path, previewIframeRef?.current ?? null, files);
+        },
+        onSaved: isolatedStructureRefresh(previewIframeRef?.current, activeCompPath ?? "index.html", pid, reloadPreview),
+        synchronize: scheduled => synchronize(intents.length === 1 ? intents[0].path : undefined, scheduled),
       });
       trackStudioRazorSplit({ mode, count: result.splitCount });
       if (result.syncFailed) {
@@ -93,6 +110,7 @@ export function useRazorSplit({
     [
       activeCompPath,
       observeProjectFileVersion,
+      previewIframeRef,
       recordEdit,
       showToast,
       synchronize,
@@ -104,6 +122,10 @@ export function useRazorSplit({
     async (element: TimelineElement, splitTime: number) => {
       if (isRecordingRef?.current) {
         showToast("Cannot edit timeline while recording", "error");
+        return;
+      }
+      if (isUnsplittableCanvasElement(element)) {
+        showToast(CANVAS_SPLIT_UNSUPPORTED_MESSAGE, "info");
         return;
       }
       if (!canSplitElementAt(element, splitTime)) return;
@@ -136,8 +158,17 @@ export function useRazorSplit({
         showToast("Cannot edit timeline while recording", "error");
         return;
       }
-      const splittable = selectSplittableElements(usePlayerStore.getState().elements, splitTime);
-      if (splittable.length === 0) return;
+      const allElements = usePlayerStore.getState().elements;
+      const splittable = selectSplittableElements(allElements, splitTime);
+      if (splittable.length === 0) {
+        const hasCanvasAtSplit = allElements.some(
+          (el) =>
+            isUnsplittableCanvasElement(el) &&
+            isSplitTimeWithinBounds(splitTime, el.start, el.duration),
+        );
+        if (hasCanvasAtSplit) showToast(CANVAS_SPLIT_UNSUPPORTED_MESSAGE, "info");
+        return;
+      }
       try {
         const result = await runCut(splittable, splitTime, "all");
         if (!result) return;
@@ -155,7 +186,8 @@ export function useRazorSplit({
   const playheadCutPendingRef = useRef(false);
   const handleSplitAtPlayhead = useCallback(
     async (splitTime: number) => {
-      if (playheadCutPendingRef.current) return;
+      const ordered = projectIdRef.current && supportsOrderedTextEdits(projectIdRef.current);
+      if (!ordered && playheadCutPendingRef.current) return;
       if (isRecordingRef?.current) {
         showToast("Cannot edit timeline while recording", "error");
         return;
@@ -173,8 +205,19 @@ export function useRazorSplit({
         return;
       }
       const targets = selectPlayheadSplitElements(state, splitTime);
-      if (targets.length === 0) return;
-      playheadCutPendingRef.current = true;
+      if (targets.length === 0) {
+        const selectedIds = new Set(state.selectedElementIds);
+        if (selectedElementId) selectedIds.add(selectedElementId);
+        const hasSelectedCanvas = state.elements.some(
+          (el) =>
+            (selectedIds.size === 0 || selectedIds.has(el.key ?? el.id)) &&
+            isUnsplittableCanvasElement(el) &&
+            isSplitTimeWithinBounds(splitTime, el.start, el.duration),
+        );
+        if (hasSelectedCanvas) showToast(CANVAS_SPLIT_UNSUPPORTED_MESSAGE, "info");
+        return;
+      }
+      if (!ordered) playheadCutPendingRef.current = true;
       try {
         const result = await runCut(targets, splitTime, targets.length === 1 ? "single" : "all");
         if (result && !result.syncFailed) {
@@ -184,7 +227,7 @@ export function useRazorSplit({
         console.warn("Timeline split failed", error);
         showToast(splitFailureMessage(error), "error");
       } finally {
-        playheadCutPendingRef.current = false;
+        if (!ordered) playheadCutPendingRef.current = false;
       }
     },
     [isRecordingRef, mvpEditor, runCut, showToast],

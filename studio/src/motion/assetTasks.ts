@@ -12,6 +12,16 @@ export interface AssetTask {
 export const isActiveAssetTask = (task: AssetTask) => ['queued', 'running', 'waiting'].includes(task.state);
 const taskPriority = (task: AssetTask) => task.state === 'waiting' ? 2 : isActiveAssetTask(task) ? 1 : 0;
 
+export function hasSavedGeneration(job: GenerationJob): job is GenerationJob & { libraryAssets: NonNullable<GenerationJob['libraryAssets']> } {
+  return job.state === 'completed' && !job.savePending && Boolean(job.libraryAssets?.length);
+}
+
+export function matchesGenerationQuery(job: GenerationJob, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  return !needle || [job.library?.title, job.prompt, job.model.id, job.model.modelId, job.model.label]
+    .some(value => value?.toLowerCase().includes(needle));
+}
+
 /** A view over persisted records, never a second execution or history store. */
 export function assetTasks(jobs: GenerationJob[], conversations: AssetChatSummary[]): AssetTask[] {
   const tasks: AssetTask[] = [];

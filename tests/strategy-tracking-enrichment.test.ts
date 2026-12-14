@@ -526,8 +526,8 @@ test('P1-D: SuperAgentConversations emits super_agent_approval_result and super_
 
 test('P2-E: Codex LLM trace sampling is deterministic per device and always retains failed/error turns', () => {
   assert.equal(resolveCodexTraceSampleRate({ environment: {} }), 1);
-  assert.equal(resolveCodexTraceSampleRate({ environment: { OPENMOTION_LLM_TRACE_SAMPLE_RATE: '0.2' } }), 0.2);
-  assert.equal(resolveCodexTraceSampleRate({ environment: { OPENMOTION_LLM_TRACE_SAMPLE_RATE: 'invalid' } }), 1);
+  assert.equal(resolveCodexTraceSampleRate({ environment: { APP_LLM_TRACE_SAMPLE_RATE: '0.2' } }), 0.2);
+  assert.equal(resolveCodexTraceSampleRate({ environment: { APP_LLM_TRACE_SAMPLE_RATE: 'invalid' } }), 1);
   assert.equal(resolveCodexTraceSampleRate({ sampleRate: -0.5 }), 0);
   assert.equal(resolveCodexTraceSampleRate({ sampleRate: 2.5 }), 1);
 

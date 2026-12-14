@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MOTION, STAGES, VIEW } from './config.js';
 import { clamp, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -235,3 +236,4 @@ syncScreen();
 drawHud();
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('stickman-race');

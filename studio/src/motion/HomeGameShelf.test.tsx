@@ -192,7 +192,8 @@ describe('HomeGameShelf component', () => {
     });
 
     const pills = [...container.querySelectorAll<HTMLButtonElement>('.om-filter-pill')];
-    expect(pills.map(pill => pill.textContent)).toContain('All');
+    expect(pills[0]?.textContent).toMatch(/^All\d+$/);
+    expect(pills[0]?.querySelector('.om-filter-pill-count')?.getAttribute('aria-hidden')).toBe('true');
     expect(pills.map(pill => pill.textContent)).not.toContain('Hot');
     expect(pills.map(pill => pill.textContent)).toContain('Puzzle');
     expect(pills.map(pill => pill.textContent)).toContain('Simulation');

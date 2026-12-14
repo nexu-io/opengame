@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MODES, SETTINGS } from './config.js';
 import { createGame, COW, MARK, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -55,7 +56,7 @@ let winPending = false;
 
 function load() {
   try {
-    const store = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const store = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     const done = Array.isArray(store?.done) ? store.done.filter(i => Number.isInteger(i) && LEVELS[i]) : [];
     return { done: [...new Set(done)], muted: Boolean(store?.muted) };
   } catch {
@@ -64,7 +65,7 @@ function load() {
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(saved)); } catch { /* Play continues when storage is unavailable. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(saved)); } catch { /* Play continues when storage is unavailable. */ }
 }
 
 function stageOptions() {
@@ -312,3 +313,4 @@ stageOptions();
 updateView();
 sizeCanvas();
 requestAnimationFrame(frame);
+bootstrapGameSdk('find-the-cow');

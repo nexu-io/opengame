@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ART, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -235,3 +236,4 @@ new ResizeObserver(() => renderer.measure()).observe(ui.game);
 sync();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('meme-spot-diff-3x');

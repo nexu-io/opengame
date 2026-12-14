@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, MODES } from './config.js';
 import { createGame, runSimulationTests, setTarget, stepGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -259,3 +260,4 @@ function frame(now) {
 
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('tiny-war-commander');

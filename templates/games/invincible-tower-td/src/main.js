@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, MODES, TOWERS } from './config.js';
 import { Game, runGameChecks, upgradeCost } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -370,3 +371,4 @@ function frame(now) {
 reset('title');
 if (location.hash === '#start') sendAction('start');
 requestAnimationFrame(frame);
+bootstrapGameSdk('invincible-tower-td');

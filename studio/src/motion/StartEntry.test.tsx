@@ -6,11 +6,13 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import * as platformHost from '../utils/platformHost';
 import { gatewayRequest } from './gatewayClient';
 import { resetStartEntrySession, StartEntry } from './StartEntry';
 import { trackMotion } from './tracking';
 
-vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: () => false }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,6 +53,40 @@ async function startHere(waiting: Omit<AccountSummary, 'state' | 'signInEntryId'
   render(account);
   return account;
 }
+
+it.each(['browser', 'desktop'] as const)('opens hosted %s sign-in with the game deep link and the original click attribution', async host => {
+  const originalUrl = window.location.href;
+  const gamePath = '/agent?mode=game&game=feed-runner#preview';
+  window.history.replaceState(null, '', gamePath);
+  setCachedCloudDisklessMode(true);
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  vi.spyOn(platformHost, 'isDesktopApp').mockReturnValue(host === 'desktop');
+  const desktopLogin = vi.spyOn(platformHost, 'startDesktopBrowserLogin').mockResolvedValue({ ok: true, mode: 'desktop-account' });
+  try {
+    const openAccount = render({ state: 'signed-out', consoleUrl: '' });
+    await act(async () => button().click());
+    const click = vi.mocked(trackMotion).mock.calls.find(([event]) => event === 'ui_click')![1] as Record<string, unknown>;
+    if (host === 'desktop') {
+      expect(desktopLogin).toHaveBeenCalledWith({ loginUrl: expect.any(String), returnTo: gamePath });
+      expect(assign).not.toHaveBeenCalled();
+    } else {
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(desktopLogin).not.toHaveBeenCalled();
+    }
+    const login = new URL(String(host === 'desktop' ? desktopLogin.mock.calls[0]?.[0]?.loginUrl : assign.mock.calls[0]?.[0]), window.location.origin);
+    expect(login.pathname).toBe('/auth/login');
+    expect(login.searchParams.get('returnTo')).toBe(gamePath);
+    expect(login.searchParams.get('hook_id')).toBe('header_signin');
+    expect(login.searchParams.get('entry_id')).toBe(click.entry_id);
+    expect(login.searchParams.get('device_id')).toBeTruthy();
+    expect(gatewayRequest).not.toHaveBeenCalled();
+    expect(openAccount).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
 
 it('starts the OpenDesign sign-in in one click and stays on the current page', async () => {
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'authorizing' });

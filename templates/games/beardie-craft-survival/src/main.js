@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GRID, LEVELS, RULES, formatStage } from './config.js';
 import { advance, command, createGame, runSelfTests, tileAt } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -234,3 +235,4 @@ new ResizeObserver(() => renderer.resize()).observe(scene);
 renderer.resize();
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('beardie-craft-survival');

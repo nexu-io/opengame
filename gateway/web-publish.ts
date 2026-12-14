@@ -22,6 +22,7 @@ import type {
 } from '../shared/web-publish.ts';
 import { OpenDesignAccount, type OpenDesignWorkspaceInfo } from './account.ts';
 import { buildPublishBundle, stagePublishFiles, type PublishBundle } from './web-publish-bundle.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 type ShareReservation = {
   slug: string;
@@ -261,7 +262,7 @@ export function parseShareLinkFromRecord(
     const verified = verifiedShareUrl(candidate, projectId, slug);
     if (verified) return verified;
   }
-  const overrideOrigin = (env.OD_SHARE_VIEWER_URL || env.OM_CLOUD_SHARE_VIEWER_ORIGIN)?.trim();
+  const overrideOrigin = (env.OD_SHARE_VIEWER_URL || runtimeEnv.with(env).raw('cloudShareViewerOrigin'))?.trim();
   if (overrideOrigin && overrideOrigin.toLowerCase().startsWith('https://')) {
     try {
       const originUrl = new URL(overrideOrigin);

@@ -136,6 +136,26 @@ test('design project lifecycle: create blank/template, revision conflict, idempo
   } finally { await cleanup(); }
 });
 
+test('files an Agent changed in place become one Agent version, and unchanged files add none (OPEND-6489)', async () => {
+  const { service, cleanup } = await tempService();
+  try {
+    const created = await service.create({ requestId: 'req-agent', title: 'Deck' });
+    assert.equal((await service.recordAgentChange(created.id)).version, null, 'nothing changed since creation');
+
+    await writeFile(path.join(service.projectDir(created.id), created.entry), '<!doctype html><html><body><h1>Agent edit</h1></body></html>');
+    const recorded = await service.recordAgentChange(created.id);
+    assert.equal(recorded.version?.source, 'agent');
+    assert.equal(recorded.project.revision, (await service.get(created.id)).revision);
+    assert.equal((await service.listVersions(created.id)).currentVersionId, recorded.version?.id);
+
+    assert.equal((await service.recordAgentChange(created.id)).version, null, 'the same files are not recorded twice');
+    assert.equal(await service.shelfProject(created.id), undefined, 'a project kept on disk has no Shelf project');
+    await assert.rejects(service.recordAgentChange('00000000-0000-4000-8000-0000000000ff'), (e: unknown) => e instanceof DesignError && e.code === 'NOT_FOUND');
+  } finally {
+    await cleanup();
+  }
+});
+
 test('version restore switches between distinct snapshots with identical files and entry', async () => {
   const { service, cleanup } = await tempService();
   try {
@@ -1174,7 +1194,7 @@ test('launchDesignHeadlessBrowser keeps sandbox enabled by default and allows do
   assert.deepEqual(probes, []);
 
   for (const mode of ['cloud', 'hybrid', 'unknown']) {
-    const env = { MOTION_DEPLOYMENT_MODE: mode, OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT: '1' };
+    const env = { APP_DEPLOYMENT_MODE: mode, OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT: '1' };
     assert.match(designExportSandboxWarning(env, 'linux') ?? '', /WARNING: Ignoring/);
     assert.equal(allowDesignExportNoSandbox(env, 'linux'), false);
     launched.length = 0;
@@ -1403,6 +1423,224 @@ test('exportProject reports an accurate blocked-resource count above the stored 
   } finally {
     await new Promise<void>(resolve => apiServer.close(() => resolve()));
     await new Promise<void>(resolve => probe.close(() => resolve()));
+    await cleanup();
+  }
+});
+
+test('poster and document scenarios scaffold, normalize aliases, filter lists, and round-trip via Open Design ZIP (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  try {
+    const poster = await service.create({ requestId: 'poster-create-1', scenario: 'poster', title: 'Summer Launch' });
+    assert.equal(poster.scenario, 'poster');
+    assert.equal(poster.entry, 'index.html');
+    const posterHtml = (await service.readFile(poster.id, 'index.html')).content;
+    assert.match(posterHtml, /data-scenario="poster"/);
+    assert.match(posterHtml, /Summer Launch/);
+
+    const doc = await service.create({ requestId: 'doc-create-1', scenario: 'document', title: 'Q3 Strategy' });
+    assert.equal(doc.scenario, 'document');
+    assert.equal(doc.entry, 'index.html');
+    const docHtml = (await service.readFile(doc.id, 'index.html')).content;
+    assert.match(docHtml, /<article>/);
+    assert.match(docHtml, /@media print/);
+
+    const fromSlides = await service.create({ requestId: 'slides-alias-1', scenario: 'slides', title: 'Weekly Sync' });
+    assert.equal(fromSlides.scenario, 'deck');
+    const fromPpt = await service.create({ requestId: 'ppt-alias-1', scenario: 'ppt', title: 'Investor Pitch' });
+    assert.equal(fromPpt.scenario, 'deck');
+    const fromDocAlias = await service.create({ requestId: 'doc-alias-1', scenario: 'doc', title: 'Spec Draft' });
+    assert.equal(fromDocAlias.scenario, 'document');
+
+    assert.equal((await service.list({ scenario: 'poster' })).length, 1);
+    assert.equal((await service.list({ scenario: 'document' })).length, 2);
+    assert.equal((await service.list({ scenario: 'slides' })).length, 2);
+
+    const exportedPoster = await service.exportProject(poster.id, { format: 'open-design' });
+    const posterZip = path.join(dir, 'poster-roundtrip.zip');
+    await writeFile(posterZip, exportedPoster.data);
+    const importedPoster = await service.importPath(posterZip);
+    assert.equal(importedPoster.length, 1);
+    assert.equal(importedPoster[0].scenario, 'poster');
+
+    const exportedDoc = await service.exportProject(doc.id, { format: 'open-design' });
+    const docZip = path.join(dir, 'doc-roundtrip.zip');
+    await writeFile(docZip, exportedDoc.data);
+    const importedDoc = await service.importPath(docZip);
+    assert.equal(importedDoc.length, 1);
+    assert.equal(importedDoc[0].scenario, 'document');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('create rejects unknown design scenarios across service and HTTP API (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  const apiServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const readBody = async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    };
+    const handled = await designHttp(req, res, url, dir, 'http://127.0.0.1', readBody);
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(resolve => apiServer.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = apiServer.address() as { port: number };
+  try {
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-1', scenario: 'spaceship' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-blank', scenario: '   ' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/design/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: 'spaceship', title: 'Bad Scenario' }),
+    });
+    assert.equal(res.status, 400);
+    const payload = await res.json() as { error?: { code?: string; message?: string } };
+    assert.equal(payload.error?.code, 'INVALID_ARGUMENT');
+    assert.match(payload.error?.message ?? '', /spaceship/);
+    assert.equal((await service.list()).length, 0);
+  } finally {
+    await new Promise<void>(resolve => apiServer.close(() => resolve()));
+    await cleanup();
+  }
+});
+
+test('applyDesignSystem writes DESIGN.md + tokens.css + link onto existing projects, preserves HTML, and keeps catalog HTTP routes intact', async () => {
+  const { dir, service, cleanup } = await tempService();
+  const apiServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const handled = await designHttp(req, res, url, dir, 'http://127.0.0.1', async () => ({}));
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(resolve => apiServer.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = apiServer.address() as { port: number };
+  try {
+    // 1. Create a blank project without a design system and author custom HTML content.
+    const created = await service.create({ requestId: 'apply-ds-create', scenario: 'prototype', title: 'Custom App' });
+    assert.equal(created.designSystemId, null);
+    const customHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Custom App</title><style>body { color: var(--fg); background: var(--bg); }</style></head><body><main id="app"><h1>Hand-crafted UI</h1></main><script>window.__custom = 42;</script></body></html>';
+    const authored = await service.write(created.id, {
+      requestId: 'apply-ds-write',
+      expectedRevision: created.revision,
+      files: [{ path: 'index.html', content: customHtml }],
+      summary: 'Author custom prototype',
+    });
+
+    // 2. Apply 'stripe' design system to the existing project.
+    const applied = await service.applyDesignSystem(created.id, 'stripe', {
+      requestId: 'apply-ds-stripe',
+      expectedRevision: authored.project.revision,
+    });
+    assert.equal(applied.designSystemId, 'stripe');
+    assert.equal(applied.project.designSystemId, 'stripe');
+    assert.equal(applied.version.label, 'v3');
+    assert.equal(applied.linkedEntry, 'index.html');
+    assert.deepEqual(applied.files.sort(), ['DESIGN.md', 'index.html', 'tokens.css']);
+
+    const htmlAfter = (await service.readFile(created.id, 'index.html')).content;
+    assert.ok(htmlAfter.includes('<link rel="stylesheet" href="./tokens.css" />'));
+    assert.ok(htmlAfter.includes('Hand-crafted UI'));
+    assert.ok(htmlAfter.includes('window.__custom = 42;'));
+    const tokensAfter = (await service.readFile(created.id, 'tokens.css')).content;
+    assert.ok(tokensAfter.includes('--bg'));
+    const mdAfter = (await service.readFile(created.id, 'DESIGN.md')).content;
+    assert.ok(mdAfter.length > 50);
+
+    // Deterministic Design System audit passes immediately after server-side apply.
+    const checkResult = await service.check(created.id);
+    assert.equal(checkResult.ok, true, JSON.stringify(checkResult.issues));
+    assert.equal(checkResult.designSystemAudit?.ok, true);
+    assert.equal(checkResult.designSystemAudit?.designSystemId, 'stripe');
+
+    // Replaying with the same requestId is idempotent.
+    const replayed = await service.applyDesignSystem(created.id, 'stripe', {
+      requestId: 'apply-ds-stripe',
+      expectedRevision: authored.project.revision,
+    });
+    assert.equal(replayed.revision, applied.revision);
+    assert.equal(replayed.version.id, applied.version.id);
+
+    // Stale expectedRevision fails with 409 VERSION_CONFLICT.
+    await assert.rejects(
+      () => service.applyDesignSystem(created.id, 'apple', {
+        requestId: 'apply-ds-stale',
+        expectedRevision: authored.project.revision,
+      }),
+      (err: unknown) => err instanceof DesignError && err.code === 'VERSION_CONFLICT',
+    );
+
+    // 3. Switch to 'apple' — updates DESIGN.md + tokens.css without duplicating <link>.
+    const switched = await service.applyDesignSystem(created.id, 'apple', {
+      requestId: 'apply-ds-apple',
+    });
+    assert.equal(switched.designSystemId, 'apple');
+    assert.equal(switched.project.designSystemId, 'apple');
+    assert.deepEqual(switched.files.sort(), ['DESIGN.md', 'tokens.css']);
+    const htmlSwitched = (await service.readFile(created.id, 'index.html')).content;
+    assert.equal((htmlSwitched.match(/tokens\.css/g) ?? []).length, 1);
+    assert.ok(htmlSwitched.includes('Hand-crafted UI'));
+
+    // 4. Legacy MCP catalog tool omits entryContent and tokensCss by default, uses phase1 hints, and serves explicit referencePath.
+    const tplSlim = await dispatchDesignTool('motion_design_catalog', { action: 'get_template', id: 'dashboard' }, dir, '') as Record<string, any>;
+    assert.equal('entryContent' in tplSlim, false);
+    assert.equal('dir' in tplSlim.template, false);
+    assert.ok(Array.isArray(tplSlim.files) && tplSlim.files.length > 0);
+    assert.match(tplSlim.hint, /openmotion_design_project/);
+    assert.doesNotMatch(tplSlim.hint, /opendesign_/);
+    const tplRef = await dispatchDesignTool('motion_design_catalog', { action: 'get_template', id: 'dashboard', referencePath: tplSlim.entry }, dir, '') as Record<string, any>;
+    assert.equal('entryContent' in tplRef, false);
+    assert.ok(typeof tplRef.referenceContent === 'string' && tplRef.referenceContent.length > 20);
+
+    const sysSlim = await dispatchDesignTool('motion_design_catalog', { action: 'get_design_system', id: 'stripe' }, dir, '') as Record<string, any>;
+    assert.equal('tokensCss' in sysSlim.system, false);
+    assert.equal('designMd' in sysSlim.system, false);
+    assert.deepEqual(sysSlim.system.files, ['DESIGN.md', 'tokens.css']);
+    assert.match(sysSlim.system.installHint, /openmotion_design_project\(action="apply_design_system"/);
+    assert.doesNotMatch(sysSlim.system.installHint, /opendesign_/);
+    const sysRef = await dispatchDesignTool('motion_design_catalog', { action: 'get_design_system', id: 'stripe', referencePath: 'tokens.css' }, dir, '') as Record<string, any>;
+    assert.equal(sysRef.referencePath, 'tokens.css');
+    assert.equal(sysRef.content, tokensAfter);
+
+    // Phase1 MCP project tool action=apply_design_system writes files server-side without echoing raw CSS/markdown.
+    const phase1Applied = await dispatchDesignTool('motion_design_project', {
+      action: 'apply_design_system',
+      projectId: created.id,
+      designSystemId: 'stripe',
+      expectedRevision: switched.revision,
+      requestId: 'phase1-apply-ds-1',
+    }, dir, '') as Record<string, any>;
+    assert.equal(phase1Applied.projectId, created.id);
+    assert.equal(phase1Applied.designSystemId, 'stripe');
+    assert.deepEqual((phase1Applied.files as string[]).sort(), ['DESIGN.md', 'tokens.css']);
+    assert.equal('tokensCss' in phase1Applied, false);
+    assert.equal('designMd' in phase1Applied, false);
+    assert.ok(JSON.stringify(phase1Applied).length < 1_000);
+
+    // 5. Studio HTTP catalog routes continue serving full system detail and template preview files directly.
+    const httpSys = await fetch(`http://127.0.0.1:${port}/api/design/catalog/systems/stripe`);
+    assert.equal(httpSys.status, 200);
+    const httpSysJson = await httpSys.json() as { system: { id: string; designMd: string; tokensCss: string } };
+    assert.equal(httpSysJson.system.id, 'stripe');
+    assert.ok(httpSysJson.system.designMd.length > 50);
+    assert.ok(httpSysJson.system.tokensCss.includes('--bg'));
+
+    const httpTpl = await fetch(`http://127.0.0.1:${port}/api/design/catalog/templates/dashboard`);
+    assert.equal(httpTpl.status, 200);
+    const httpTplJson = await httpTpl.json() as { template: { id: string; entry: string; files: string[] } };
+    assert.equal(httpTplJson.template.id, 'dashboard');
+    const httpPreview = await fetch(`http://127.0.0.1:${port}/api/design/catalog/templates/dashboard/preview/${httpTplJson.template.entry}`);
+    assert.equal(httpPreview.status, 200);
+    assert.ok((await httpPreview.text()).length > 20);
+  } finally {
+    await new Promise<void>(resolve => apiServer.close(() => resolve()));
     await cleanup();
   }
 });

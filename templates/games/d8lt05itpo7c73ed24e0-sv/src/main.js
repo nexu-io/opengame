@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, STAGES, STORAGE_SLOT } from './config.js';
 import { act, createGame, progress, selectCourse, selfTests, step } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -29,7 +30,7 @@ let tapRemaining = 0;
 
 function readBest() {
   try {
-    const value = Number(localStorage.getItem(STORAGE_SLOT));
+    const value = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   } catch {
     return 0;
@@ -39,7 +40,7 @@ function readBest() {
 function finishRun() {
   if (game.score > best) {
     best = game.score;
-    try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage may be unavailable in embeds. */ }
+    try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage may be unavailable in embeds. */ }
   }
   console.info('Amama final score', game.score);
 }
@@ -250,3 +251,4 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('d8lt05itpo7c73ed24e0-sv');

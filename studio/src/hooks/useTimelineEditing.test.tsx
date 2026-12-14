@@ -1,8 +1,13 @@
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
+import { applyLegacyClipMove } from "../../../packages/edit-core";
+import { applyTimelineCommand } from "../../../packages/edit-core/timeline-commands";
 // fallow-ignore-file code-duplication
 // @vitest-environment happy-dom
 
 import React, { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { useProjectFileWriter } from "./useProjectFileWriter";
+import { setCachedCloudDisklessMode } from "../utils/cloudRuntime";
 import { openComposition } from "@hyperframes/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePlayerStore, type TimelineElement } from "../player";
@@ -10,6 +15,11 @@ import { jsonResponse, requestUrl } from "./fetchStubTestUtils";
 import { useElementLifecycleOps } from "./useElementLifecycleOps";
 import { useTimelineEditing } from "./useTimelineEditing";
 import { parseTimelineFromDOM } from "../player/lib/timelineDOM";
+import { openTimelineSource } from "../player/lib/peerTimeline";
+import { hasPendingHistoryTimeline } from "../player/timelineRestorePending";
+import { parseAuthoredTimeline } from "../player/lib/authoredTimeline";
+import { displayAuthoredTimelineLanes } from "../player/components/timelineZones";
+import { observePendingSourceRead, rememberSource } from "../utils/confirmedTextSources";
 import { computeResizePreview } from "../player/components/timelineClipDragPreview";
 import {
   buildTimelineGroupResizeMembers,
@@ -124,6 +134,7 @@ function renderTimelineEditingHook(input: {
   iframe: HTMLIFrameElement;
   onZIndexCommit: (entries: ZIndexEntry[]) => Promise<void>;
   projectId?: string | null;
+  useFileWriter?: boolean;
   writeProjectFile?: (path: string, content: string) => Promise<void>;
   recordEdit?: (input: {
     label: string;
@@ -168,12 +179,13 @@ function renderTimelineEditingHook(input: {
   function Harness() {
     const commitRef = useRef(input.onZIndexCommit);
     commitRef.current = input.onZIndexCommit;
+    const writer = useProjectFileWriter({ projectId: input.projectId ?? null });
     const hook = useTimelineEditing({
       projectId: input.projectId ?? null,
       activeCompPath: input.activeCompPath ?? "index.html",
       timelineElements: input.timelineElements,
       showToast: input.showToast ?? vi.fn(),
-      writeProjectFile: input.writeProjectFile ?? vi.fn(),
+      writeProjectFile: input.writeProjectFile ?? (input.useFileWriter ? writer.writeProjectFile : vi.fn()),
       recordEdit: input.recordEdit ?? vi.fn(),
       reloadPreview: input.reloadPreview ?? vi.fn(),
       previewIframeRef: { current: input.iframe },
@@ -480,6 +492,27 @@ function expectRootDurationExtendedViaFallback(
   );
 }
 
+async function setupPendingResize(source: string, beforeCommit: () => Promise<Response | void>) {
+  const path = "index.html";
+  const projectId = "pending-resize";
+  setCachedCloudDisklessMode(true);
+  const iframe = createPreviewIframe();
+  iframe.contentDocument!.body.innerHTML = source;
+  const parsed = parseAuthoredTimeline(source, path, projectId)!;
+  const elements = displayAuthoredTimelineLanes(parsed.elements);
+  const duration = parsed.duration;
+  usePlayerStore.setState({ timelineProjectId: projectId, elements, duration });
+  const close = openTimelineSource(projectId, path);
+  const server = orderedEditFixture(projectId, { [path]: source }, beforeCommit);
+  rememberSource(projectId, path, { content: source, version: (await server.getVersion(path))! });
+  const history = vi.fn(async () => {});
+  const hook = renderTimelineEditingHook({ timelineElements: elements, iframe, projectId,
+    useFileWriter: true, onZIndexCommit: vi.fn(), recordEdit: history });
+  return { ...hook, server, projectId, history, elements, iframe, cleanup() {
+    hook.unmount(); close(); setCachedCloudDisklessMode(null);
+  } };
+}
+
 describe("useTimelineEditing timeline z-index reorder", () => {
   it.each([
     { edge: "left", updates: { start: 4, duration: 6, playbackStart: 4 } },
@@ -500,6 +533,157 @@ describe("useTimelineEditing timeline z-index reorder", () => {
     expect(write).toHaveBeenCalled();
     expect(usePlayerStore.getState().elements[0]).toMatchObject({ start: updates.start, duration: updates.duration });
     hook.unmount();
+  });
+
+  it("preserves descendant tween offsets with either single-clip or batch move commands", async () => {
+    const source = ROOT_DURATION_FALLBACK_SOURCE.replace("</div>\n</div>",
+      '<span class="word"></span></div><script>const tl=gsap.timeline();tl.to(".word",{x:20},0.5);</script></div>');
+    const legacy = await applyLegacyClipMove(source, { kind: "moveClip", hfId: "hf-clip", start: 1 });
+    expect(legacy).toContain('tl.to(".word",{x:20},1.5)');
+    expect(legacy).toBe(applyTimelineCommand(source, {kind: "moveClips", changes: [{hfId: "hf-clip", start: 1}]}));
+  });
+
+  it("commits an older clip's cross-track drag and the canvas order in one write", async () => {
+    const source = '<div data-composition-id="s" data-duration="5"><div id="back" data-start="0" data-duration="2" data-track-index="2"></div><div id="front" data-start="0" data-duration="2" data-track-index="1"></div></div>';
+    const iframe = createPreviewIframe();
+    iframe.contentDocument!.body.innerHTML = source;
+    const clip = { ...timelineElement({ id: "back", track: 2, zIndex: 0 }), hfId: undefined, duration: 2 };
+    const other = { ...timelineElement({ id: "front", track: 1, zIndex: 1 }), hfId: undefined, duration: 2 };
+    usePlayerStore.setState({elements:[clip, other], duration:5});
+    const zWrite = vi.fn();
+    let fail = false;
+    const server = orderedEditFixture("p1", { "index.html": source }, () => fail ? new Response("save failed", {status:400}) : undefined);
+    const history = vi.fn(async () => {});
+    setCachedCloudDisklessMode(true);
+    const hook = renderTimelineEditingHook({timelineElements:[clip,other], iframe, projectId:"p1", useFileWriter: true, recordEdit:history, onZIndexCommit:zWrite});
+    try {
+      await act(() => hook.move(clip, {start: 1, track: 0, stackingReorder:{contextKey:"root",placement:{type:"above",layerId:"front"},zIndexChanges:[{key:"back",zIndex:2}]}}));
+      expect(zWrite).not.toHaveBeenCalled();
+      expect(server.packets).toHaveLength(1);
+      const after = server.files["index.html"]!;
+      expect(history).toHaveBeenCalledWith(expect.objectContaining({files: {"index.html": {before:source,after}}}));
+      const saved = new DOMParser().parseFromString(after, "text/html").querySelector("#back") as HTMLElement;
+      expect(saved.style.zIndex).toBe("2");
+      expect(saved.getAttribute("data-track-index")).toBe("0");
+      expect(saved.getAttribute("data-start")).toBe("1");
+      expect(history).toHaveBeenCalledTimes(1);
+      fail = true;
+      const live = iframe.contentDocument!.querySelector("#back") as HTMLElement;
+      live.style.zIndex = "2";
+      const failed = hook.move(clip, { start:1, track:0, stackingReorder: {contextKey:"root", placement:{type:"above",layerId:"front"}, zIndexChanges:[{key:"back", zIndex:7}]} });
+      expect(live.style.zIndex).toBe("7");
+      await expect(failed).rejects.toThrow();
+      expect(live.style.zIndex).toBe("2");
+      await expect(hook.move({...clip,domId:"preview-only", selector:undefined}, {start:2,track:0})).rejects.toThrow(/preview-only/);
+      expect(server.packets).toHaveLength(2);
+      expect(history).toHaveBeenCalledTimes(1);
+    } finally {
+      hook.unmount();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it.each([
+    { edge: "left", start: 1, duration: 3, offset: 3 },
+    { edge: "right", start: 0, duration: 2, offset: 1 },
+  ])("shows the $edge trim and media in-point before the ordered write returns", async ({start, duration, offset}) => {
+    const source = '<div data-composition-id="scene" data-duration="4"><video id="clip" data-hf-id="hf-clip" src="a.mp4" data-start="0" data-duration="4" data-media-start="1" data-playback-rate="2"></video></div>';
+    const receipt = Promise.withResolvers<void>();
+    const { server, elements, projectId, history, resize, cleanup, iframe } = await setupPendingResize(source, () => receipt.promise);
+    // A warm composition must also paint through an unrelated outstanding SDK read.
+    const read = observePendingSourceRead(projectId, "index.html", receipt.promise);
+    let saving: Promise<void>;
+    act(() => { saving = resize(elements[0]!, { start, duration }); });
+    try {
+      await act(async () => { await vi.waitFor(() => expect(server.packets).toHaveLength(1)); });
+      expect(usePlayerStore.getState().elements[0]).toMatchObject({ start, duration, playbackStart: offset });
+      expect(history).not.toHaveBeenCalled();
+      expect(server.request).toHaveBeenCalledTimes(1);
+      expect(hasPendingHistoryTimeline(iframe)).toBe(false);
+      receipt.resolve();
+      await act(() => saving);
+      expect(server.packets[0]).toHaveLength(1);
+      expect(server.files["index.html"]).toContain(`data-media-start="${offset}"`);
+      expect(history).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        files: { "index.html": { before: source, after: server.files["index.html"] } },
+      }));
+    } finally {
+      receipt.resolve();
+      await act(async () => { await Promise.all([saving, read]); });
+      cleanup();
+    }
+  });
+
+  it("projects a second ripple trim while the first receipt is held and restores the accepted prefix on rejection", async () => {
+    const source = '<div data-composition-id="scene" data-duration="8"><div id="a" data-hf-id="hf-a" data-start="0" data-duration="4" data-track-index="1"></div><div id="b" data-hf-id="hf-b" data-start="4" data-duration="4" data-track-index="1"></div></div>';
+    const receipt = Promise.withResolvers<void>();
+    let requests = 0;
+    const h = await setupPendingResize(source, async () => {
+      if (++requests === 1) await receipt.promise;
+      else return new Response("Refused", { status: 400 });
+    });
+    usePlayerStore.setState({ rippleEditEnabled: true });
+    const rows = () => usePlayerStore.getState().elements.map(({start, duration}) => [start, duration]);
+    let first: Promise<void>;
+    let second: Promise<unknown> | undefined;
+    try {
+      act(() => { first = h.resize(h.elements[0]!, { start: 0, duration: 3 }); });
+      await act(async () => { await vi.waitFor(() => expect(h.server.packets).toHaveLength(1)); });
+      expect(rows()).toEqual([[0, 3], [3, 4]]);
+      act(() => {
+        second = expect(h.resize(usePlayerStore.getState().elements[0]!, { start: 0, duration: 2 })).rejects.toThrow();
+      });
+      await act(async () => { await vi.waitFor(() => expect(rows()).toEqual([[0, 2], [2, 4]])); });
+      expect(h.server.packets).toHaveLength(1);
+      expect(h.history).not.toHaveBeenCalled();
+      receipt.resolve();
+      await act(async () => { await Promise.all([first, second]); });
+      expect(rows()).toEqual([[0, 3], [3, 4]]);
+      expect(h.history).toHaveBeenCalledTimes(1);
+      expect(h.server.packets).toHaveLength(2);
+    } finally {
+      receipt.resolve();
+      await act(async () => { await Promise.allSettled([first, second]); });
+      usePlayerStore.setState({ rippleEditEnabled: false });
+      h.cleanup();
+    }
+  });
+
+  it("shows the exact audio seam before the cloud save completes and preserves the authored lane and media offset", async () => {
+    setCachedCloudDisklessMode(true);
+    const source = `<div data-composition-id="main" data-duration="42">
+      <audio id="first" data-hf-id="hf-first" data-start="0" data-duration="10.733" data-track-index="1" src="track.mp3"></audio>
+      <audio id="clip" data-hf-id="hf-clip" data-start="14.72" data-duration="26.567" data-media-start="10.733" data-track-index="1" src="track.mp3"></audio>
+    </div>`;
+    const iframe = createPreviewIframe();
+    iframe.contentDocument!.body.innerHTML = source;
+    const clip = { ...timelineElement({ id: "clip", tag: "audio", start: 14.72, duration: 26.567, track: 0, zIndex: 0 }), authoredTrack: 1, playbackStart: 10.733 };
+    usePlayerStore.setState({ elements: [clip], duration: 42 });
+    const session = await openComposition(source);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const server = orderedEditFixture("p1", {"index.html": source}, () => pending);
+    const history = vi.fn(async () => {});
+    const hook = renderTimelineEditingHook({ timelineElements: [clip], iframe, projectId: "p1", useFileWriter: true,
+      onZIndexCommit: vi.fn(), recordEdit: history, sdkSession: session,
+      publishSdkSession: () => "rejected-active-target" });
+    try {
+      const saving = hook.move(clip, { start: 10.733, track: clip.track });
+      expect(iframe.contentDocument!.getElementById("clip")!.getAttribute("data-start")).toBe("10.733");
+      await vi.waitFor(() => expect(server.packets).toHaveLength(1));
+      expect(history).not.toHaveBeenCalled();
+      release();
+      await act(() => saving);
+      expect(history).toHaveBeenCalledTimes(1);
+      const saved = new DOMParser().parseFromString(server.files["index.html"], "text/html");
+      expect(saved.getElementById("first")!.getAttribute("data-duration")).toBe("10.733");
+      expect(saved.getElementById("clip")!.dataset).toMatchObject({ start: "10.733", duration: "26.567", trackIndex: "1", mediaStart: "10.733" });
+    } finally {
+      release();
+      hook.unmount();
+      session.dispose();
+      setCachedCloudDisklessMode(null);
+    }
   });
 
   it("extends root duration through the fallback path when an SDK-backed move passes the end", async () => {
@@ -2015,13 +2199,13 @@ describe("useTimelineEditing: nested rows write composition-local starts", () =>
     expect(logo.start).toBe(5);
 
     await act(async () => {
-      await h.move(logo, { start: 6, track: logo.track });
+      await h.move(logo, { start: 6.733, track: logo.track });
     });
 
-    expect(h.written("compositions/intro.html", "logo", "data-start")).toBe("4");
-    expect(h.doc.getElementById("logo")?.getAttribute("data-start")).toBe("4");
-    expect(h.row("logo").start).toBe(6);
-    expect(h.playsAt("logo")).toBe(6);
+    expect(h.written("compositions/intro.html", "logo", "data-start")).toBe("4.733");
+    expect(h.doc.getElementById("logo")?.getAttribute("data-start")).toBe("4.733");
+    expect(h.row("logo").start).toBe(6.733);
+    expect(h.playsAt("logo")).toBe(6.733);
     expect(h.writtenRootDuration("compositions/intro.html")).toBe("10");
     h.unmount();
   });

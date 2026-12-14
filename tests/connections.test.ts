@@ -9,7 +9,7 @@ import { transport } from './http.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { integrationConfig, manualConnection } from '../shared/integration.ts';
 
-test('MCP connection configs launch the native tools in the exact workspace and safely quote shell paths', async () => {
+test('MCP connection configs launch the native tools in the exact workspace and safely quote shell paths', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), "motion ' $(literal) "));
   try {
     const store = new WorkspaceStore(directory), request = transport(store);
@@ -21,7 +21,7 @@ test('MCP connection configs launch the native tools in the exact workspace and 
     assert.equal(info.name, 'OpenDesign');
     assert.equal(info.kernelMode, 'v2');
     assert.equal(info.mcpProfile, 'opendesign');
-    assert.equal(config.env.MOTION_DATA_DIR, directory);
+    assert.equal(config.env.APP_DATA_DIR, directory);
     assert.equal(config.env.OPENDESIGN_MCP_KERNEL, 'v2');
     assert.ok(path.isAbsolute(config.command)); assert.ok(path.isAbsolute(config.args[1]));
     const messages = [
@@ -56,19 +56,24 @@ test('MCP connection configs launch the native tools in the exact workspace and 
       const capture = spawnSync('/bin/sh', ['-c', `${host}() { printf '%s\\000' "$@"; }; ${command}`], { encoding: 'utf8', timeout: 5000 });
       assert.equal(capture.status, 0, capture.stderr);
       const args = capture.stdout.split('\0');
-      assert.ok(args.includes(`MOTION_DATA_DIR=${directory}`)); assert.ok(args.includes(config.command)); assert.ok(args.includes(config.args[1]));
+      assert.ok(args.includes(`APP_DATA_DIR=${directory}`)); assert.ok(args.includes(config.command)); assert.ok(args.includes(config.args[1]));
     }
     const download = await request('/connect/config?host=claude');
-    assert.equal(JSON.parse(await download.text()).mcpServers.openmotion.env.MOTION_DATA_DIR, directory);
+    assert.equal(JSON.parse(await download.text()).mcpServers.openmotion.env.APP_DATA_DIR, directory);
     const yaml = await (await request('/connect/config?host=deepseek')).text();
     assert.match(yaml, /^- insert:\n    - id: mcp-openmotion/);
     assert.match(yaml, /name: '@deepseek-ai\/dsh-mcp-client'/);
-    assert.ok(yaml.includes(`MOTION_DATA_DIR: ${JSON.stringify(directory)}`));
+    assert.ok(yaml.includes(`APP_DATA_DIR: ${JSON.stringify(directory)}`));
     for (const host of ['codex', 'claude', 'deepseek', 'chatgpt', 'mcp']) {
       const redirect = await request('/connect?host=' + host);
       assert.equal(redirect.status, 302); assert.equal(redirect.headers.get('Location'), '/?panel=connections&host=' + host);
       assert.equal((await request('/connect/guide?host=' + host)).status, 200);
     }
+    const kernelGuide = await (await request('/connect/guide?host=codex')).text();
+    assert.match(kernelGuide, /opendesign_discover/);
+    assert.match(kernelGuide, /opendesign_catalog/);
+    assert.doesNotMatch(kernelGuide, /openmotion_edit_project/);
+    t.mock.property(process, 'env', { ...process.env, OPENDESIGN_MCP_KERNEL: 'legacy' });
     const guide = await (await request('/connect/guide?host=codex')).text();
     assert.match(guide, /openmotion_edit_project/); assert.match(guide, /Hyperframes/);
     assert.match(guide, /resources\/read/); assert.match(guide, /openmotion_export_request/);

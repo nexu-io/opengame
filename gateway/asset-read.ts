@@ -3,12 +3,12 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/pr
 import path from 'node:path';
 import { execute, pluginRoot } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
-import type { AssetReadBatchItem, AssetReadResult, AssetReference } from '../shared/asset-library.ts';
+import { selectAssetRead, type AssetReadBatchItem, type AssetReadResult, type AssetReference } from '../shared/asset-library.ts';
 import type { AssetLibrary } from './asset-library.ts';
 import { probeLibraryMedia } from './asset-probe.ts';
 
 const maxPreviewBytes = 4 * 1024 * 1024, maxReadBytes = 8 * 1024 * 1024;
-const defaultMaxEdge = 1024, minMaxEdge = 128, maxBatchItems = 12, maxVideoFrames = 4;
+const defaultMaxEdge = 1024, minMaxEdge = 128, maxBatchItems = 12;
 
 type ReadInput = {
   assetId?: string;
@@ -32,19 +32,6 @@ function parseMaxEdge(value: unknown, modality: string): { maxEdge: number; warn
     throw new Error(`INVALID_ARGUMENT: maxEdge must be an integer between ${minMaxEdge} and ${defaultMaxEdge}`);
   }
   return { maxEdge: value };
-}
-
-function uniformSampleTimestamps(timestamps: number[], maxCount = maxVideoFrames): { sampled: number[]; warning?: string } {
-  if (timestamps.length <= maxCount) return { sampled: timestamps };
-  const sampled: number[] = [];
-  for (let i = 0; i < maxCount; i += 1) {
-    const idx = Math.round((i * (timestamps.length - 1)) / (maxCount - 1));
-    sampled.push(timestamps[idx]);
-  }
-  return {
-    sampled,
-    warning: `Sampled ${sampled.length} of ${timestamps.length} requested video timestamps (${sampled.join(', ')}s); at most ${maxCount} frames are decoded per read.`,
-  };
 }
 
 function previewHash(value: unknown): string {
@@ -207,21 +194,8 @@ export async function readLibraryAsset(library: AssetLibrary, input: ReadInput):
   const { asset, version, filename } = await library.resolve({ assetId: input.assetId, versionId: input.versionId }, true);
   const warnings: string[] = [];
 
-  let effectiveTimestamps: number[] | undefined;
-  if (input.timestamps !== undefined) {
-    if (
-      asset.modality !== 'video'
-      || !Array.isArray(input.timestamps)
-      || !input.timestamps.length
-      || input.timestamps.some(time => typeof time !== 'number' || !Number.isFinite(time) || time < 0 || version.duration !== undefined && time >= version.duration)
-    ) {
-      throw new Error('INVALID_ARGUMENT: timestamps must select available video frames');
-    }
-    const sampled = uniformSampleTimestamps(input.timestamps, maxVideoFrames);
-    effectiveTimestamps = sampled.sampled;
-    if (sampled.warning) warnings.push(sampled.warning);
-  }
-  if ((input.start !== undefined || input.duration !== undefined) && asset.modality !== 'audio') throw new Error('INVALID_ARGUMENT: start and duration are audio-only');
+  const selection = selectAssetRead(asset.modality, version.duration, input);
+  if (selection.warning) warnings.push(selection.warning);
   if (asset.modality === '3d') {
     const prepared = await library.prepare(filename);
     try {
@@ -248,16 +222,14 @@ export async function readLibraryAsset(library: AssetLibrary, input: ReadInput):
   const parsedMaxEdge = parseMaxEdge(input.maxEdge, asset.modality);
   const maxEdge = parsedMaxEdge.maxEdge;
   if (parsedMaxEdge.warning) warnings.push(parsedMaxEdge.warning);
-  const start = input.start ?? 0, duration = input.duration ?? 10;
-  if (asset.modality === 'audio' && (!Number.isFinite(start) || start < 0 || version.duration !== undefined && start >= version.duration
-    || !Number.isFinite(duration) || duration < 0.1 || duration > 15)) throw new Error('INVALID_ARGUMENT: audio start must be available and duration must be 0.1–15 seconds');
+  const start = selection.start ?? 0, duration = selection.duration ?? 10;
   // Snapshot once so hashing and every preview decode use the same bytes even during external writes.
   const prepared = await library.prepare(filename);
   let directory: string | undefined;
   try {
     if (prepared.sha256 !== version.sha256 || prepared.bytes !== version.bytes || prepared.media.modality !== asset.modality) throw new Error('ASSET_CONTENT_CHANGED: bytes no longer match the pinned version');
     directory = await mkdtemp(path.join(path.dirname(prepared.file), 'read-'));
-    const times = asset.modality === 'video' ? effectiveTimestamps ?? [0] : [0];
+    const times = asset.modality === 'video' ? selection.timestamps ?? [0] : [0];
     const result: AssetReadResult = {
       assetId: asset.id,
       versionId: version.id,

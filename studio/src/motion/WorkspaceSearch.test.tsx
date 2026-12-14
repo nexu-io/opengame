@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { loadWorkspaceSearchResults } from './workspaceFeatureImports';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { SuperAgentChatSummary, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
@@ -38,6 +39,7 @@ vi.mock('../super-agent/superAgentClient', () => ({
 }));
 vi.mock('../utils/clipboard', () => ({ copyTextToClipboard: vi.fn() }));
 
+beforeAll(() => loadWorkspaceSearchResults());
 beforeEach(() => {
   vi.mocked(useCoveredTemplates).mockReturnValue({
     catalog: null,

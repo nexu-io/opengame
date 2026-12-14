@@ -5,6 +5,8 @@ import {
   AGENT_RUNTIMES_API,
   BRIDGE_SCRIPT_VERSION,
   LOCAL_DIRECT_RUNTIME_ID,
+  PILOT_AGENT_ID,
+  PILOT_RUNTIME_ID,
   isBridgeRuntimeId,
   isServiceRuntimeId,
   normalizeRuntimeLabel,
@@ -31,8 +33,19 @@ import {
   validateServiceEndpoint,
   type RemoteServiceConnectionConfig,
 } from './agent-service-adapter.ts';
+import type { PilotAccess } from './cloud/pilot/authorization.ts';
+import {
+  CloudTurnError,
+  cloudRuntimeDirectory,
+  listCloudModels,
+  listGrantedCloudModels,
+  listPublicCloudModels,
+} from './cloud/pilot/models.ts';
 import { localAgentsFor } from './local-agents.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
+
+export { cloudRuntimeDirectory };
 
 const BRIDGE_ONLINE_TTL_MS = 45_000;
 const INSPECT_TIMEOUT_MS = 20_000;
@@ -115,17 +128,15 @@ function shellSingleQuote(value: string): string {
 }
 
 export function deploymentMode(env: NodeJS.ProcessEnv = process.env): DeploymentMode {
-  const raw = env.MOTION_DEPLOYMENT_MODE?.trim().toLowerCase();
-  if (raw === 'cloud' || raw === 'hybrid' || raw === 'local') return raw;
-  return 'local';
+  return runtimeEnv.with(env).deploymentMode();
 }
 
 export function isLocalDirectEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return deploymentMode(env) !== 'cloud' && env.MOTION_DISABLE_LOCAL_DIRECT !== '1';
+  return deploymentMode(env) !== 'cloud' && runtimeEnv.with(env).get('disableLocalDirect') !== '1';
 }
 
 export function resolvePublicOrigin(fallbackOrigin: string, env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.MOTION_PUBLIC_ORIGIN?.trim();
+  const raw = runtimeEnv.with(env).get('publicOrigin');
   if (raw) {
     try {
       const parsed = new URL(raw);
@@ -141,7 +152,7 @@ export function resolvePublicOrigin(fallbackOrigin: string, env: NodeJS.ProcessE
 
 export function allowedHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
   const hosts = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-  const extra = env.MOTION_ALLOWED_HOSTS?.trim();
+  const extra = runtimeEnv.with(env).get('allowedHosts');
   if (extra) {
     for (const part of extra.split(',')) {
       const trimmed = part.trim();
@@ -154,7 +165,7 @@ export function allowedHosts(env: NodeJS.ProcessEnv = process.env): Set<string> 
       }
     }
   }
-  const publicRaw = env.MOTION_PUBLIC_ORIGIN?.trim();
+  const publicRaw = runtimeEnv.with(env).get('publicOrigin');
   if (publicRaw) {
     try {
       const parsed = new URL(publicRaw);
@@ -211,6 +222,10 @@ function sanitizeBridgeAgents(rawList: unknown): LocalAgent[] {
 function sanitizeSingleBridgeAgent(raw: unknown): LocalAgent | null {
   const list = sanitizeBridgeAgents(raw ? [raw] : []);
   return list[0] ?? null;
+}
+
+function hasStaticPilotTicket(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.PILOT_TICKET_FILE?.trim() || env.PILOT_TICKET?.trim());
 }
 
 export class AgentRuntimeRegistry {
@@ -329,7 +344,41 @@ export class AgentRuntimeRegistry {
     };
   }
 
-  async directory(fallbackOrigin: string): Promise<AgentRuntimeDirectory> {
+  async directory(fallbackOrigin: string, pilotAccess?: PilotAccess): Promise<AgentRuntimeDirectory> {
+    if (deploymentMode() === 'cloud') {
+      if (pilotAccess) {
+        // Signed-in cloud users must read per-user entitled models through their AMR grant (never the shared
+        // public guest cache). Retry once on transient 503 and degrade cleanly to offline rather than throwing.
+        const { withPilotGrant } = await import('./cloud/pilot/authorization.ts');
+        const readGranted = () => withPilotGrant(pilotAccess, listGrantedCloudModels);
+        let models = null;
+        try {
+          models = await readGranted();
+        } catch (error) {
+          const transient = !(error instanceof CloudTurnError) || error.status >= 500;
+          if (transient) {
+            try {
+              models = await readGranted();
+            } catch (retryError) {
+              console.warn(
+                '[agent-runtimes] Granted cloud model list unavailable after retry; degrading cleanly:',
+                retryError instanceof Error ? retryError.message : retryError,
+              );
+            }
+          } else {
+            console.warn(
+              '[agent-runtimes] Granted cloud model list unavailable; degrading cleanly:',
+              error instanceof Error ? error.message : error,
+            );
+          }
+        }
+        return cloudRuntimeDirectory(models, resolvePublicOrigin(fallbackOrigin));
+      }
+      const models = hasStaticPilotTicket()
+        ? await listCloudModels()
+        : await listPublicCloudModels();
+      return cloudRuntimeDirectory(models, resolvePublicOrigin(fallbackOrigin));
+    }
     const state = await this.loadState();
     const localDirectAvailable = isLocalDirectEnabled();
     const runtimes: AgentRuntimeInfo[] = [];

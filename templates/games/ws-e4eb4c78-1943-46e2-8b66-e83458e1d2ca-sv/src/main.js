@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CRITTERS, STAGES, WORLD } from './config.js';
 import { createGame, startRound, step, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -330,3 +331,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ws-e4eb4c78-1943-46e2-8b66-e83458e1d2ca-sv');

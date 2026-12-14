@@ -1,23 +1,271 @@
+import type { BrowserPickedElement } from './browser.ts';
 import { DESIGN_ANNOTATION_BRIDGE } from './design-annotation-bridge.ts';
 import { DESIGN_DECK_BRIDGE } from './design-deck-bridge.ts';
+import { localGamePreviewHostPattern } from './local-game-preview.ts';
+import type { SuperAgentBrowserAnnotation, SuperAgentResourceAttachment } from './super-agent.ts';
 
 const BRIDGE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+export const PREVIEW_CAPTURE_MAX_EDGE = 1600;
+// Signed preview paths: a game's `/play/~t/<token>/` (or `/play/t/om_gpt_.../`) and a cloud design project's
+// `/design/raw/<id>/~t/<token>/` (OPEND-6489). Redaction keeps the prefix and drops the token segment.
+const PREVIEW_PATH_TOKEN_RE = /(\/play\/|\/design\/raw\/[^/\s?#)'"]+\/)(?:~t\/[^/\s?#)'"]+|t\/om_gpt_[^/\s?#)'"]+)(?:\/|$)/g;
+const PREVIEW_PATH_HAS_TOKEN_RE = /(?:\/play\/|\/design\/raw\/[^/?#]+\/)(?:~t\/[^/?#]+|t\/om_gpt_[^/?#]+)(?:\/|$)/;
+const PREVIEW_ROUTE_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/(?:games\/[^/]+\/play|design\/raw\/[^/]+)(?:\/|$)/;
+const RAW_PREVIEW_TOKEN_RE = /\bom_(?:gpt|dpt)_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g;
+const CLOUDFLARE_BEACON_SCRIPT_RE = /^https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js(?:\/v[0-9a-fA-F]+)?(?:[?#]|$)/;
 
 export function isValidPreviewBridgeToken(raw: unknown): raw is string {
   return typeof raw === 'string' && BRIDGE_TOKEN_RE.test(raw);
 }
 
-export function buildPreviewBridgeScript(token: string, designAnnotations = false): string {
+function normalizeOrigin(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return '';
+  }
+}
+
+function stripBridgeQueryParams(input: string): string {
+  let out = input;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = out.replace(
+      /([?&])(?:omBridge|gpt)=[A-Za-z0-9_.~%-]*(&)?/g,
+      (_match, prefix: string, trailingAmp?: string) => {
+        if (prefix === '?') return trailingAmp ? '?' : '';
+        return trailingAmp ? '&' : '';
+      },
+    );
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * Redact signed game and design preview path tokens (`/~t/om_gpt_.../`, `/t/om_gpt_.../` or
+ * `/design/raw/<id>/~t/om_dpt_.../`), query tokens (`omBridge`, `gpt`), and raw `om_gpt_`/`om_dpt_`
+ * strings from console messages and stack traces before persisting or forwarding them to an Agent.
+ */
+export function sanitizePreviewBridgeText(text: string, isolatedOrigin?: string | null): string {
+  if (!text) return text;
+  let out = text.replace(PREVIEW_PATH_TOKEN_RE, '$1');
+  const normalizedIsolated = normalizeOrigin(isolatedOrigin);
+  if (normalizedIsolated) {
+    const escapedOrigin = normalizedIsolated.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`${escapedOrigin}(?=/(?:motion-api|cloud-api|api)/(?:games/[^/\\s]+/play|design/raw/[^/\\s]+)(?:/|$))`, 'g'), '');
+  }
+  out = out.replace(/http:\/\/opengame-preview-[a-f0-9]{24}\.localhost:\d+(?=\/(?:motion-api|cloud-api|api)\/games\/[^/\s]+\/play(?:\/|$))/gi, '');
+  const withoutQueryTokens = stripBridgeQueryParams(out);
+  return withoutQueryTokens.replace(RAW_PREVIEW_TOKEN_RE, '[redacted]');
+}
+
+/**
+ * Redact signed preview tokens (`/~t/om_gpt_.../`) and bridge query parameters (`omBridge`, `gpt`)
+ * from preview URLs, and strip isolated preview origins down to canonical app-relative paths
+ * before persisting into annotations, UI subtitles, or snapshot requests.
+ */
+export function sanitizePreviewPageUrl(rawUrl: string, isolatedOrigin?: string | null): string {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  const isAbsolute = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  if (isAbsolute && !/^https?:/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const base = typeof window !== 'undefined' && window.location?.href ? window.location.href : 'http://localhost';
+    const parsed = new URL(trimmed, base);
+    const hadPathToken = PREVIEW_PATH_HAS_TOKEN_RE.test(parsed.pathname);
+    const normalizedIsolated = normalizeOrigin(isolatedOrigin);
+    const isIsolatedOrigin = Boolean(
+      isAbsolute && (
+        (normalizedIsolated && parsed.origin === normalizedIsolated)
+        || localGamePreviewHostPattern.test(parsed.hostname)
+        || (hadPathToken && PREVIEW_ROUTE_PATH_RE.test(parsed.pathname))
+      ),
+    );
+    parsed.pathname = parsed.pathname.replace(PREVIEW_PATH_TOKEN_RE, '$1');
+    parsed.searchParams.delete('gpt');
+    parsed.searchParams.delete('omBridge');
+    if (!isAbsolute || isIsolatedOrigin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.href;
+  } catch {
+    return sanitizePreviewBridgeText(trimmed, isolatedOrigin);
+  }
+}
+
+/** Redact preview origins and signed tokens across every string field of a picked DOM element. */
+export function sanitizePickedElement(
+  element: BrowserPickedElement,
+  isolatedOrigin?: string | null,
+): BrowserPickedElement {
+  const cleanStyles: Record<string, string> = {};
+  if (element.styles && typeof element.styles === 'object') {
+    for (const [key, value] of Object.entries(element.styles)) {
+      cleanStyles[key] = typeof value === 'string'
+        ? sanitizePreviewBridgeText(value, isolatedOrigin)
+        : String(value);
+    }
+  }
+  return {
+    ...element,
+    selector: sanitizePreviewBridgeText(element.selector, isolatedOrigin),
+    label: sanitizePreviewBridgeText(element.label, isolatedOrigin),
+    ...(element.text !== undefined ? { text: sanitizePreviewBridgeText(element.text, isolatedOrigin) } : {}),
+    htmlPreview: sanitizePreviewBridgeText(element.htmlPreview, isolatedOrigin),
+    styles: cleanStyles,
+    pageUrl: sanitizePreviewPageUrl(element.pageUrl, isolatedOrigin),
+    ...(element.pageTitle !== undefined ? { pageTitle: sanitizePreviewBridgeText(element.pageTitle, isolatedOrigin) } : {}),
+    ...(element.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(element.sourceFile, isolatedOrigin) } : {}),
+  };
+}
+
+/** Redact preview origins, `om_gpt_*`, and `omBridge` tokens across an entire browser annotation payload. */
+export function sanitizeBrowserAnnotation(
+  annotation: SuperAgentBrowserAnnotation,
+  isolatedOrigin?: string | null,
+): SuperAgentBrowserAnnotation {
+  return {
+    ...annotation,
+    pageUrl: sanitizePreviewPageUrl(annotation.pageUrl, isolatedOrigin),
+    ...(annotation.pageTitle !== undefined ? { pageTitle: sanitizePreviewBridgeText(annotation.pageTitle, isolatedOrigin) } : {}),
+    ...(annotation.comment !== undefined ? { comment: sanitizePreviewBridgeText(annotation.comment, isolatedOrigin) } : {}),
+    ...(annotation.element ? { element: sanitizePickedElement(annotation.element, isolatedOrigin) } : {}),
+    ...(annotation.compositionPath !== undefined
+      ? { compositionPath: sanitizePreviewBridgeText(annotation.compositionPath, isolatedOrigin) }
+      : {}),
+    ...(annotation.selectedElements?.length
+      ? {
+          selectedElements: annotation.selectedElements.map(item => ({
+            ...item,
+            label: sanitizePreviewBridgeText(item.label, isolatedOrigin),
+            selector: sanitizePreviewBridgeText(item.selector, isolatedOrigin),
+            ...(item.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(item.sourceFile, isolatedOrigin) } : {}),
+            ...(item.text !== undefined ? { text: sanitizePreviewBridgeText(item.text, isolatedOrigin) } : {}),
+          })),
+        }
+      : {}),
+    ...(annotation.timelineClips?.length
+      ? {
+          timelineClips: annotation.timelineClips.map(item => ({
+            ...item,
+            label: sanitizePreviewBridgeText(item.label, isolatedOrigin),
+            ...(item.sourceFile !== undefined ? { sourceFile: sanitizePreviewBridgeText(item.sourceFile, isolatedOrigin) } : {}),
+            ...(item.selector !== undefined ? { selector: sanitizePreviewBridgeText(item.selector, isolatedOrigin) } : {}),
+            ...(item.src !== undefined ? { src: sanitizePreviewBridgeText(item.src, isolatedOrigin) } : {}),
+          })),
+        }
+      : {}),
+    ...(annotation.consoleErrors?.length
+      ? { consoleErrors: annotation.consoleErrors.map(line => sanitizePreviewBridgeText(line, isolatedOrigin)) }
+      : {}),
+    ...(annotation.filePath !== undefined ? { filePath: sanitizePreviewBridgeText(annotation.filePath, isolatedOrigin) } : {}),
+    ...(annotation.codeSnippet !== undefined ? { codeSnippet: sanitizePreviewBridgeText(annotation.codeSnippet, isolatedOrigin) } : {}),
+  };
+}
+
+/**
+ * A browser annotation subtitle is either a preview URL or plain text (an element selector or a page title), so a
+ * subtitle only goes through URL normalization when it actually starts an absolute or app-relative URL. Anything else
+ * keeps its literal text and only loses embedded tokens.
+ */
+function sanitizeAnnotationSubtitle(subtitle: string, isolatedOrigin?: string | null): string {
+  const trimmed = subtitle.trim();
+  if (trimmed && (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/'))) {
+    return sanitizePreviewPageUrl(trimmed, isolatedOrigin);
+  }
+  return sanitizePreviewBridgeText(subtitle, isolatedOrigin);
+}
+
+/** Redact preview tokens inside browser-annotation attachments before persisting or forwarding them. */
+export function sanitizeResourceAttachment(
+  attachment: SuperAgentResourceAttachment,
+  isolatedOrigin?: string | null,
+): SuperAgentResourceAttachment {
+  if (!attachment || attachment.kind !== 'browser-annotation' || !attachment.annotation) {
+    return attachment;
+  }
+  return {
+    ...attachment,
+    title: sanitizePreviewBridgeText(attachment.title, isolatedOrigin),
+    ...(attachment.subtitle !== undefined ? { subtitle: sanitizeAnnotationSubtitle(attachment.subtitle, isolatedOrigin) } : {}),
+    annotation: sanitizeBrowserAnnotation(attachment.annotation, isolatedOrigin),
+  };
+}
+
+export function buildPreviewBridgeScript(token: string, designAnnotations = false, parentOrigin?: string): string {
   const safeToken = JSON.stringify(token);
+  const safeParentOrigin = JSON.stringify(normalizeOrigin(parentOrigin));
   return `<script data-om-preview-bridge>
 (function(){
   if (window.__omPreviewBridgeInstalled) return;
   window.__omPreviewBridgeInstalled = true;
   var TOKEN = ${safeToken};
+  var PARENT_ORIGIN = ${safeParentOrigin};
+  var TARGET_ORIGIN = PARENT_ORIGIN || '*';
 ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
   var pick = false;
   var consoleSent = 0;
   var MAX_CONSOLE = 200;
+
+  try {
+    var CanvasProto = typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype : null;
+    var origGetContext = CanvasProto && CanvasProto.getContext;
+    if (typeof origGetContext === 'function') {
+      CanvasProto.getContext = function(type, attrs) {
+        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+          var merged = {};
+          if (attrs && typeof attrs === 'object') {
+            var keys = Object.keys(attrs);
+            for (var ki = 0; ki < keys.length; ki++) merged[keys[ki]] = attrs[keys[ki]];
+          }
+          merged.preserveDrawingBuffer = true;
+          try {
+            var ctx = origGetContext.call(this, type, merged);
+            if (ctx) return ctx;
+          } catch (e) {}
+        }
+        return origGetContext.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+
+  function sanitizeText(raw) {
+    var out = String(raw || '').replace(/(\\/play\\/|\\/design\\/raw\\/[^/\\s?#)'"]+\\/)(?:~t\\/[^/\\s?#)'"]+|t\\/om_gpt_[^/\\s?#)'"]+)(?:\\/|$)/g, '$1');
+    if (PARENT_ORIGIN && location && location.origin && location.origin !== 'null') {
+      var escapedLoc = location.origin.replace(/[.*+?^$\{\}()|[\\]\\\\]/g, '\\\\$&');
+      out = out.replace(new RegExp(escapedLoc + '(?=\\/(?:motion-api|cloud-api|api)\\/(?:games\\/[^/\\\\s]+\\/play|design\\/raw\\/[^/\\\\s]+)(?:\\/|$))', 'g'), '');
+    }
+    for (var pass = 0; pass < 4; pass++) {
+      var next = out.replace(/([?&])(?:omBridge|gpt)=[A-Za-z0-9_.~%-]*(&)?/g, function(_, p, amp) {
+        if (p === '?') return amp ? '?' : '';
+        return amp ? '&' : '';
+      });
+      if (next === out) break;
+      out = next;
+    }
+    return out.replace(/\\bom_(?:gpt|dpt)_[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g, '[redacted]');
+  }
+
+  function sanitizeUrl(raw) {
+    if (!raw) return '';
+    try {
+      var parsed = new URL(String(raw), location.href);
+      var hadToken = /(?:\\/play\\/|\\/design\\/raw\\/[^/?#]+\\/)(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/.test(parsed.pathname);
+      parsed.pathname = parsed.pathname.replace(/(\\/play\\/|\\/design\\/raw\\/[^/?#]+\\/)(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/g, '$1');
+      parsed.searchParams.delete('omBridge');
+      parsed.searchParams.delete('gpt');
+      if (hadToken && /^\\/(?:motion-api|cloud-api|api)\\/(?:games\\/[^/]+\\/play|design\\/raw\\/[^/]+)(?:\\/|$)/.test(parsed.pathname)) {
+        return parsed.pathname + parsed.search + parsed.hash;
+      }
+      return parsed.href;
+    } catch (e) {
+      return sanitizeText(raw);
+    }
+  }
 
   function safeSerialize(val) {
     if (typeof val === 'string') return val;
@@ -29,18 +277,19 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
   function postConsole(level, text, url, line) {
     if (consoleSent >= MAX_CONSOLE) return;
     consoleSent++;
-    var clean = String(text || '').replace(/\\s+/g, ' ').trim().slice(0, 600);
+    var clean = sanitizeText(String(text || '')).replace(/\\s+/g, ' ').trim().slice(0, 600);
     if (!clean) return;
+    var cleanUrl = url ? sanitizeUrl(url).slice(0, 400) : undefined;
     try {
       window.parent.postMessage({
         type: 'om:preview-console',
         token: TOKEN,
         level: level,
         text: clean,
-        url: url ? String(url).slice(0, 400) : undefined,
+        url: cleanUrl,
         line: typeof line === 'number' && isFinite(line) ? line : undefined,
         timestamp: Date.now()
-      }, '*');
+      }, TARGET_ORIGIN);
     } catch (e) {}
   }
 
@@ -61,6 +310,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
   window.addEventListener('error', function(e) {
     if (e && e.target && e.target !== window) {
       var t = e.target;
+      if (t.localName === 'script' && ${CLOUDFLARE_BEACON_SCRIPT_RE}.test(t.src)) return;
       var src = t.src || t.href || '';
       if (src) postConsole('error', 'Failed to load resource: ' + src, src);
       return;
@@ -79,7 +329,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
     if (userInteractedSent) return;
     userInteractedSent = true;
     try {
-      window.parent.postMessage({ type: 'om:preview-user-interacted', token: TOKEN }, '*');
+      window.parent.postMessage({ type: 'om:preview-user-interacted', token: TOKEN }, TARGET_ORIGIN);
     } catch (e) {}
     window.removeEventListener('pointerdown', notifyUserInteracted, true);
     window.removeEventListener('keydown', notifyUserInteracted, true);
@@ -212,9 +462,12 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
 
     var tagName = el.tagName.toLowerCase();
     var classes = cleanClasses(el);
-    var rawText = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
-    var label = (el.getAttribute('aria-label') || '').trim() || (rawText ? rawText.slice(0, 48) : tagName);
-    var htmlPreview = (el.outerHTML || '').replace(/\\s+/g, ' ').trim().slice(0, 400);
+    var rawText = sanitizeText(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 240);
+    var ariaLabel = sanitizeText(el.getAttribute('aria-label') || '').trim();
+    var label = ariaLabel || (rawText ? rawText.slice(0, 48) : tagName);
+    var htmlPreview = sanitizeText(el.outerHTML || '').replace(/\\s+/g, ' ').trim().slice(0, 400);
+    var safeSourceFile = sourceFile ? sanitizeText(sourceFile) : undefined;
+    var safeTitle = sanitizeText(document.title || '').slice(0, 300);
     return {
       tagName: tagName,
       selector: selectorFor(el),
@@ -226,10 +479,10 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       styles: styles,
       rect: { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
       viewport: { width: innerWidth, height: innerHeight },
-      pageUrl: location.href,
-      pageTitle: (document.title || '').slice(0, 300),
+      pageUrl: sanitizeUrl(location.href),
+      pageTitle: safeTitle,
       componentName: componentName,
-      sourceFile: sourceFile,
+      sourceFile: safeSourceFile,
       sourceLine: sourceLine,
       sourceColumn: sourceColumn
     };
@@ -271,7 +524,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       element: described,
       viewport: described.viewport,
       rect: described.rect${designAnnotations ? ',\n      scroll: designAnnotationScroll(el.parentElement)' : ''}
-    }, '*');
+    }, TARGET_ORIGIN);
   }, true);
 
   function canvasHasVisiblePixels(canvas) {
@@ -292,6 +545,357 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
     }
   }
 
+  function isNonTransparentColor(color) {
+    if (!color || color === 'transparent') return false;
+    var m = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i.exec(String(color).trim());
+    if (m && parseFloat(m[1]) <= 0.001) return false;
+    return true;
+  }
+
+  function traceRoundedRect(ctx, x, y, w, h, radius) {
+    var r = Math.max(0, Math.min(radius || 0, w / 2, h / 2));
+    ctx.beginPath();
+    if (r <= 0.5) {
+      ctx.rect(x, y, w, h);
+      return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function fillBackgroundGradient(ctx, bgImage, x, y, w, h) {
+    if (!bgImage || bgImage === 'none' || bgImage.indexOf('gradient(') === -1) return false;
+    var colorMatches = bgImage.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g);
+    if (!colorMatches || colorMatches.length < 2) return false;
+    try {
+      var grad = ctx.createLinearGradient(x, y, x, y + h);
+      for (var i = 0; i < colorMatches.length; i++) {
+        grad.addColorStop(i / (colorMatches.length - 1), colorMatches[i]);
+      }
+      ctx.fillStyle = grad;
+      ctx.fill();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isSkippedCaptureTag(tag) {
+    return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'HEAD' || tag === 'META' || tag === 'LINK';
+  }
+
+  function hasVisibleDomOverlay(primaryCanvas) {
+    try {
+      if (!document || !document.body || typeof getComputedStyle !== 'function') return false;
+      var vw = innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+      var vh = innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+      if (vw <= 0 || vh <= 0) return false;
+      var nodes = document.body.querySelectorAll('*');
+      var limit = Math.min(nodes.length, 400);
+      for (var i = 0; i < limit; i++) {
+        var el = nodes[i];
+        if (!el || el === primaryCanvas || el === box || (box && box.contains && box.contains(el))) continue;
+        var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+        if (isSkippedCaptureTag(tag) || tag === 'CANVAS') continue;
+        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
+        var cs = getComputedStyle(el);
+        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+        var isCanvasAncestor = Boolean(primaryCanvas && el.contains && el.contains(primaryCanvas));
+        if (!isCanvasAncestor) {
+          if (tag === 'IMG' || tag === 'SVG' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA') return true;
+          if (isNonTransparentColor(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== 'none')) return true;
+          if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none' && isNonTransparentColor(cs.borderTopColor)) return true;
+        }
+        for (var ci = 0; ci < el.childNodes.length; ci++) {
+          var cn = el.childNodes[ci];
+          if (cn && cn.nodeType === 3 && String(cn.nodeValue || '').trim()) return true;
+        }
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function captureDomViewport() {
+    try {
+      if (!document || !document.body || typeof document.createElement !== 'function' || typeof getComputedStyle !== 'function') {
+        return null;
+      }
+      var vw = Math.max(0, innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0);
+      var vh = Math.max(0, innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0);
+      if (vw <= 0 || vh <= 0) return null;
+      var maxEdge = ${PREVIEW_CAPTURE_MAX_EDGE};
+      var dpr = Math.min(typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1, 2);
+      var scale = Math.min(dpr, maxEdge / Math.max(vw, vh));
+      if (!isFinite(scale) || scale <= 0) scale = 1;
+      var outW = Math.max(1, Math.min(maxEdge, Math.round(vw * scale)));
+      var outH = Math.max(1, Math.min(maxEdge, Math.round(vh * scale)));
+
+      function renderPass(includeExternalMedia) {
+        var offscreen = document.createElement('canvas');
+        offscreen.width = outW;
+        offscreen.height = outH;
+        var ctx = offscreen.getContext('2d');
+        if (!ctx) return null;
+        ctx.save();
+        ctx.scale(outW / vw, outH / vh);
+
+        var htmlStyle = document.documentElement ? getComputedStyle(document.documentElement) : null;
+        var bodyStyle = getComputedStyle(document.body);
+        var rootBg = (bodyStyle && isNonTransparentColor(bodyStyle.backgroundColor) && bodyStyle.backgroundColor)
+          || (htmlStyle && isNonTransparentColor(htmlStyle.backgroundColor) && htmlStyle.backgroundColor)
+          || '';
+        var rootBgImage = (bodyStyle && bodyStyle.backgroundImage && bodyStyle.backgroundImage !== 'none' && bodyStyle.backgroundImage)
+          || (htmlStyle && htmlStyle.backgroundImage && htmlStyle.backgroundImage !== 'none' && htmlStyle.backgroundImage)
+          || '';
+        if (rootBg) {
+          ctx.fillStyle = rootBg;
+          ctx.fillRect(0, 0, vw, vh);
+        }
+        if (rootBgImage) {
+          traceRoundedRect(ctx, 0, 0, vw, vh, 0);
+          fillBackgroundGradient(ctx, rootBgImage, 0, 0, vw, vh);
+        }
+
+        var visualCount = 0;
+        var visited = 0;
+        var MAX_NODES = 1200;
+
+        // Paint visible <canvas> elements first so DOM HUD siblings placed earlier in markup stay visible above the game surface.
+        var allCanvases = document.body.querySelectorAll ? document.body.querySelectorAll('canvas') : [];
+        for (var ci0 = 0; ci0 < Math.min(allCanvases.length, 32); ci0++) {
+          var canvasEl = allCanvases[ci0];
+          if (!canvasEl || canvasEl.width <= 0 || canvasEl.height <= 0) continue;
+          var ccs = getComputedStyle(canvasEl);
+          if (!ccs || ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+          var calpha = parseFloat(ccs.opacity);
+          if (isNaN(calpha)) calpha = 1;
+          if (calpha <= 0.01) continue;
+          var cr = canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+          if (!cr || cr.width <= 0 || cr.height <= 0 || cr.right <= 0 || cr.bottom <= 0 || cr.left >= vw || cr.top >= vh) continue;
+          if (canvasHasVisiblePixels(canvasEl)) {
+            try {
+              if (includeExternalMedia || isCanvasUntainted(canvasEl)) {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, calpha));
+                ctx.drawImage(canvasEl, cr.left, cr.top, cr.width, cr.height);
+                ctx.restore();
+                visualCount++;
+              }
+            } catch (e) {}
+          }
+        }
+
+        function paintElement(el, parentAlpha) {
+          if (!el || visited >= MAX_NODES) return;
+          if (el === box || (box && box.contains && box.contains(el))) return;
+          var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+          if (isSkippedCaptureTag(tag)) return;
+          visited++;
+
+          var cs = getComputedStyle(el);
+          if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return;
+          var opacity = parseFloat(cs.opacity);
+          if (isNaN(opacity)) opacity = 1;
+          var alpha = parentAlpha * Math.max(0, Math.min(1, opacity));
+          if (alpha <= 0.01) return;
+
+          var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          var inView = Boolean(r && r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh);
+
+          if (inView) {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            var radius = parseFloat(cs.borderTopLeftRadius || cs.borderRadius) || 0;
+            var isRoot = el === document.body || el === document.documentElement;
+            if (!isRoot) {
+              var hasBgColor = isNonTransparentColor(cs.backgroundColor);
+              var hasBgImage = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none');
+              var hasBgGrad = hasBgImage && cs.backgroundImage.indexOf('gradient(') !== -1;
+              if (hasBgColor || hasBgGrad) {
+                traceRoundedRect(ctx, r.left, r.top, r.width, r.height, radius);
+                if (hasBgColor) {
+                  ctx.fillStyle = cs.backgroundColor;
+                  ctx.fill();
+                  visualCount++;
+                }
+                if (hasBgGrad && fillBackgroundGradient(ctx, cs.backgroundImage, r.left, r.top, r.width, r.height)) {
+                  visualCount++;
+                }
+              } else if (hasBgImage) {
+                // Non-gradient CSS background-image (e.g. url(...)) still marks visible DOM art.
+                visualCount++;
+              }
+              var bw = parseFloat(cs.borderTopWidth) || 0;
+              if (bw > 0 && cs.borderTopStyle !== 'none' && isNonTransparentColor(cs.borderTopColor)) {
+                traceRoundedRect(ctx, r.left + bw / 2, r.top + bw / 2, Math.max(0, r.width - bw), Math.max(0, r.height - bw), radius);
+                ctx.lineWidth = bw;
+                ctx.strokeStyle = cs.borderTopColor;
+                ctx.stroke();
+                visualCount++;
+              }
+            }
+
+            if (tag === 'CANVAS') {
+              // Already painted in the base canvas pass above so DOM HUD overlays stay on top.
+            } else if (tag === 'IMG' && el.complete && el.naturalWidth > 0) {
+              if (includeExternalMedia) {
+                try {
+                  ctx.drawImage(el, r.left, r.top, r.width, r.height);
+                  visualCount++;
+                } catch (e) {}
+              }
+            } else if (tag === 'SVG') {
+              var svgShapes = el.querySelectorAll ? el.querySelectorAll('rect,circle,ellipse,path,polygon,polyline,line,text') : [];
+              for (var si = 0; si < Math.min(svgShapes.length, 60); si++) {
+                var shape = svgShapes[si];
+                var sr = shape.getBoundingClientRect ? shape.getBoundingClientRect() : null;
+                if (!sr || sr.width <= 0 || sr.height <= 0) continue;
+                var scs = getComputedStyle(shape);
+                var shapeTag = String(shape.tagName || '').toLowerCase();
+                var fill = (scs && scs.fill && scs.fill !== 'none' && isNonTransparentColor(scs.fill)) ? scs.fill : '';
+                var stroke = (scs && scs.stroke && scs.stroke !== 'none' && isNonTransparentColor(scs.stroke)) ? scs.stroke : '';
+                if (shapeTag === 'text') {
+                  var svgTxt = String(shape.textContent || '').replace(/\\s+/g, ' ').trim();
+                  if (svgTxt) {
+                    ctx.font = ((parseFloat(scs && scs.fontSize) || 14) + 'px sans-serif');
+                    ctx.fillStyle = fill || (scs && isNonTransparentColor(scs.color) ? scs.color : '#ffffff');
+                    ctx.textBaseline = 'middle';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(svgTxt.slice(0, 120), sr.left, sr.top + sr.height / 2, Math.max(8, sr.width));
+                    visualCount++;
+                  }
+                  continue;
+                }
+                if (!fill && !stroke) continue;
+                if (shapeTag === 'circle' || shapeTag === 'ellipse') {
+                  ctx.beginPath();
+                  ctx.ellipse(sr.left + sr.width / 2, sr.top + sr.height / 2, sr.width / 2, sr.height / 2, 0, 0, Math.PI * 2);
+                  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+                  if (stroke) { ctx.strokeStyle = stroke; ctx.stroke(); }
+                } else {
+                  if (fill) { ctx.fillStyle = fill; ctx.fillRect(sr.left, sr.top, sr.width, sr.height); }
+                  if (stroke) { ctx.strokeStyle = stroke; ctx.strokeRect(sr.left, sr.top, sr.width, sr.height); }
+                }
+                visualCount++;
+              }
+            }
+
+            if (tag !== 'SVG') {
+              var fontSize = parseFloat(cs.fontSize) || 14;
+              var fontStyle = cs.fontStyle && cs.fontStyle !== 'normal' ? cs.fontStyle + ' ' : '';
+              var fontWeight = cs.fontWeight && cs.fontWeight !== 'normal' && cs.fontWeight !== '400' ? cs.fontWeight + ' ' : '';
+              var fontFamily = cs.fontFamily || 'sans-serif';
+              var textColor = isNonTransparentColor(cs.color) ? cs.color : '#111111';
+              var align = cs.textAlign || 'left';
+              ctx.font = fontStyle + fontWeight + fontSize + 'px ' + fontFamily;
+              ctx.fillStyle = textColor;
+              ctx.textBaseline = 'middle';
+
+              for (var ni = 0; ni < el.childNodes.length; ni++) {
+                var child = el.childNodes[ni];
+                if (!child || child.nodeType !== 3) continue;
+                var text = String(child.nodeValue || '').replace(/\\s+/g, ' ').trim();
+                if (!text) continue;
+                var tx = r.left + (parseFloat(cs.paddingLeft) || 0);
+                var ty = r.top + r.height / 2;
+                var textAlignMode = 'left';
+                if (typeof document.createRange === 'function') {
+                  try {
+                    var range = document.createRange();
+                    range.selectNodeContents(child);
+                    var rects = range.getClientRects ? range.getClientRects() : null;
+                    if (rects && rects.length > 0 && rects[0].width > 0 && rects[0].height > 0) {
+                      tx = rects[0].left;
+                      ty = rects[0].top + rects[0].height / 2;
+                    } else if (align === 'center') {
+                      tx = r.left + r.width / 2;
+                      textAlignMode = 'center';
+                    } else if (align === 'right' || align === 'end') {
+                      tx = r.right - (parseFloat(cs.paddingRight) || 0);
+                      textAlignMode = 'right';
+                    }
+                  } catch (e) {}
+                } else if (align === 'center') {
+                  tx = r.left + r.width / 2;
+                  textAlignMode = 'center';
+                } else if (align === 'right' || align === 'end') {
+                  tx = r.right - (parseFloat(cs.paddingRight) || 0);
+                  textAlignMode = 'right';
+                }
+                ctx.textAlign = textAlignMode;
+                ctx.fillText(text.slice(0, 120), tx, ty, Math.max(8, r.width));
+                visualCount++;
+              }
+
+              if ((tag === 'INPUT' || tag === 'TEXTAREA') && typeof el.value === 'string') {
+                var fieldText = (el.value || el.placeholder || '').trim();
+                if (fieldText) {
+                  ctx.textAlign = 'left';
+                  ctx.fillText(fieldText.slice(0, 120), r.left + (parseFloat(cs.paddingLeft) || 6), r.top + r.height / 2, Math.max(8, r.width - 8));
+                  visualCount++;
+                }
+              }
+            }
+            ctx.restore();
+          }
+
+          if (tag !== 'SVG') {
+            for (var ci = 0; ci < el.children.length; ci++) {
+              paintElement(el.children[ci], alpha);
+            }
+          }
+        }
+
+        paintElement(document.body, 1);
+        ctx.restore();
+        if (visualCount === 0) return null;
+        var url = offscreen.toDataURL('image/png');
+        if (typeof url === 'string' && url.indexOf('data:image/png;base64,') === 0) {
+          return { dataUrl: url, width: outW, height: outH };
+        }
+        return null;
+      }
+
+      try {
+        return renderPass(true);
+      } catch (e) {
+        try {
+          return renderPass(false);
+        } catch (e2) {
+          return null;
+        }
+      }
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function isCanvasUntainted(canvas) {
+    try {
+      var probe = document.createElement('canvas');
+      probe.width = 2;
+      probe.height = 2;
+      var pctx = probe.getContext('2d');
+      if (!pctx) return false;
+      pctx.drawImage(canvas, 0, 0, 2, 2);
+      pctx.getImageData(0, 0, 1, 1);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function captureLargestCanvas(requestId) {
     requestAnimationFrame(function() {
       try {
@@ -304,14 +908,56 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
           var area = (r.width > 0 ? r.width : c.width) * (r.height > 0 ? r.height : c.height);
           if (area > bestArea) { best = c; bestArea = area; }
         }
-        if (!best || bestArea <= 0 || !canvasHasVisiblePixels(best)) {
-          window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: null, width: innerWidth, height: innerHeight }, '*');
+        var hasDrawnCanvas = Boolean(best && bestArea > 0 && canvasHasVisiblePixels(best));
+        if (!hasDrawnCanvas || (typeof hasVisibleDomOverlay === 'function' && hasVisibleDomOverlay(best))) {
+          var domShot = typeof captureDomViewport === 'function' ? captureDomViewport() : null;
+          if (domShot && domShot.dataUrl) {
+            window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: domShot.dataUrl, width: domShot.width, height: domShot.height }, TARGET_ORIGIN);
+            return;
+          }
+          if (!hasDrawnCanvas) {
+            window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: null, width: innerWidth, height: innerHeight }, TARGET_ORIGIN);
+            return;
+          }
+        }
+        var srcW = best.width || 0;
+        var srcH = best.height || 0;
+        var outW = srcW || innerWidth;
+        var outH = srcH || innerHeight;
+        var dataUrl = null;
+        if (srcW > ${PREVIEW_CAPTURE_MAX_EDGE} || srcH > ${PREVIEW_CAPTURE_MAX_EDGE}) {
+          try {
+            var scale = ${PREVIEW_CAPTURE_MAX_EDGE} / Math.max(srcW, srcH);
+            var targetW = Math.max(1, Math.min(${PREVIEW_CAPTURE_MAX_EDGE}, Math.round(srcW * scale)));
+            var targetH = Math.max(1, Math.min(${PREVIEW_CAPTURE_MAX_EDGE}, Math.round(srcH * scale)));
+            var offscreen = document.createElement('canvas');
+            offscreen.width = targetW;
+            offscreen.height = targetH;
+            var octx = offscreen.getContext('2d');
+            if (octx) {
+              octx.imageSmoothingEnabled = true;
+              if ('imageSmoothingQuality' in octx) octx.imageSmoothingQuality = 'high';
+              octx.drawImage(best, 0, 0, targetW, targetH);
+              var scaledUrl = offscreen.toDataURL('image/png');
+              if (typeof scaledUrl === 'string' && scaledUrl.indexOf('data:image/png;base64,') === 0) {
+                dataUrl = scaledUrl;
+                outW = targetW;
+                outH = targetH;
+              }
+            }
+          } catch (e) {}
+        }
+        if (!dataUrl) {
+          dataUrl = best.toDataURL('image/png');
+        }
+        window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: dataUrl, width: outW, height: outH }, TARGET_ORIGIN);
+      } catch (e) {
+        var fallbackShot = typeof captureDomViewport === 'function' ? captureDomViewport() : null;
+        if (fallbackShot && fallbackShot.dataUrl) {
+          window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: fallbackShot.dataUrl, width: fallbackShot.width, height: fallbackShot.height }, TARGET_ORIGIN);
           return;
         }
-        var dataUrl = best.toDataURL('image/png');
-        window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: dataUrl, width: best.width || innerWidth, height: best.height || innerHeight }, '*');
-      } catch (e) {
-        window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: null, width: innerWidth, height: innerHeight }, '*');
+        window.parent.postMessage({ type: 'om:preview-capture-result', token: TOKEN, requestId: requestId, dataUrl: null, width: innerWidth, height: innerHeight }, TARGET_ORIGIN);
       }
     });
   }
@@ -362,7 +1008,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       var current;
       try { current = typeof hook.get === 'function' ? hook.get() : undefined; } catch (e) {}
       try {
-        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: true, current: current }, '*');
+        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: true, current: current }, TARGET_ORIGIN);
       } catch (e) {}
     }
     return true;
@@ -405,7 +1051,8 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
   }
 
   window.addEventListener('message', function(e) {
-    if (window.parent && e.source && e.source !== window.parent) return;
+    if (e.source !== window.parent) return;
+    if (PARENT_ORIGIN && e.origin !== PARENT_ORIGIN) return;
     var m = e.data;
     if (!m || typeof m !== 'object' || m.token !== TOKEN) return;
     if (m.type === 'om:preview-mode' || m.type === 'om:design-mode') {
@@ -437,7 +1084,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
         try { current = typeof hook.get === 'function' ? hook.get() : undefined; } catch (e) {}
       }
       try {
-        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: Boolean(hook), current: current }, '*');
+        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: Boolean(hook), current: current }, TARGET_ORIGIN);
       } catch (e) {}
     }
   });
@@ -575,9 +1222,12 @@ function injectHeadScriptHtml(rawHtml: Buffer | string, script: string): Buffer 
   return Buffer.from(out, 'utf8');
 }
 
-export function buildGameAudioBridgeScript(): string {
+export function buildGameAudioBridgeScript(parentOrigin?: string): string {
+  const safeParentOrigin = JSON.stringify(normalizeOrigin(parentOrigin));
   return `<script data-om-game-audio-bridge>
 (function(){if(window.__omGameAudioBridgeInstalled)return;window.__omGameAudioBridgeInstalled=true;
+var parentOrigin=${safeParentOrigin};
+var targetOrigin=parentOrigin||'*';
 var startMuted=/[?&]audioStartMuted=1(?:&|$)/.test(location.search);
 var state={muted:startMuted,volume:startMuted?0:1,hidden:document.visibilityState==='hidden'};
 var extMutes=Object.create(null);
@@ -666,7 +1316,7 @@ var userInteractedReported=false;
 function wakeOnGesture(){
   if(!userInteractedReported){
     userInteractedReported=true;
-    try{window.parent.postMessage({type:'om:preview-user-interacted'},'*');}catch(_){}
+    try{window.parent.postMessage(bridgeToken?{type:'om:preview-user-interacted',token:bridgeToken}:{type:'om:preview-user-interacted'},targetOrigin);}catch(_){}
   }
   if(isEffMuted())return;
   contexts.forEach(function(ctx){
@@ -695,6 +1345,7 @@ try{
 }catch(_){}
 window.addEventListener('message',function(ev){
   if(ev.source!==window.parent)return;
+  if(parentOrigin&&ev.origin!==parentOrigin)return;
   var d=ev.data;
   if(!d||typeof d!=='object')return;
   if(d.type==='om:preview-audio'){
@@ -711,14 +1362,14 @@ window.__OM_AUDIO_GUARD_CTRL__={
   releaseMute:function(src){var k=String(src||'default');if(extMutes[k]>1){extMutes[k]-=1;}else{delete extMutes[k];}applyAudio();},
   isMuted:function(){return isEffMuted();}
 };
-try{window.parent.postMessage({type:'vela:game-audio-ready'},'*');}catch(_){}
-try{window.parent.postMessage({type:'om:audio-guard-ready'},'*');}catch(_){}
+try{window.parent.postMessage(bridgeToken?{type:'vela:game-audio-ready',token:bridgeToken}:{type:'vela:game-audio-ready'},targetOrigin);}catch(_){}
+try{window.parent.postMessage(bridgeToken?{type:'om:audio-guard-ready',token:bridgeToken}:{type:'om:audio-guard-ready'},targetOrigin);}catch(_){}
 })();
 </script>`;
 }
 
-export function injectGameAudioBridgeHtml(rawHtml: Buffer | string): Buffer {
-  return injectHeadScriptHtml(rawHtml, buildGameAudioBridgeScript());
+export function injectGameAudioBridgeHtml(rawHtml: Buffer | string, parentOrigin?: string): Buffer {
+  return injectHeadScriptHtml(rawHtml, buildGameAudioBridgeScript(parentOrigin));
 }
 
 export function injectViewportGuardHtml(rawHtml: Buffer | string): Buffer {
@@ -731,11 +1382,14 @@ export function injectViewportGuardHtml(rawHtml: Buffer | string): Buffer {
  * private master GainNode) and HTMLMediaElement (<audio>, <video>, new Audio()) so Studio can
  * mute/unmute and scale game volume cleanly even when a game provides no in-game sound toggle.
  */
-export function buildAudioGuardScript(): string {
+export function buildAudioGuardScript(parentOrigin?: string): string {
+  const safeParentOrigin = JSON.stringify(normalizeOrigin(parentOrigin));
   return `<script data-om-audio-guard="1">
 (() => {
   if (window.__OM_AUDIO_GUARD__) return;
   window.__OM_AUDIO_GUARD__ = true;
+  var parentOrigin = ${safeParentOrigin};
+  var targetOrigin = parentOrigin || '*';
 
   var bridgeToken = '';
   try {
@@ -994,6 +1648,7 @@ export function buildAudioGuardScript(): string {
 
   window.addEventListener('message', function(event) {
     if (!event || event.source !== window.parent) return;
+    if (parentOrigin && event.origin !== parentOrigin) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object' || msg.type !== 'om:preview-audio') return;
     if (bridgeToken && msg.token !== bridgeToken) return;
@@ -1006,18 +1661,18 @@ export function buildAudioGuardScript(): string {
     document.addEventListener('DOMContentLoaded', scanDomMedia, { once: true });
   }
   try {
-    parent.postMessage(bridgeToken ? { type: 'om:audio-guard-ready', token: bridgeToken } : { type: 'om:audio-guard-ready' }, '*');
+    parent.postMessage(bridgeToken ? { type: 'om:audio-guard-ready', token: bridgeToken } : { type: 'om:audio-guard-ready' }, targetOrigin);
   } catch {}
 })();
 </script>`;
 }
 
-export function injectAudioGuardHtml(rawHtml: Buffer | string): Buffer {
-  return injectHeadScriptHtml(rawHtml, buildAudioGuardScript());
+export function injectAudioGuardHtml(rawHtml: Buffer | string, parentOrigin?: string): Buffer {
+  return injectHeadScriptHtml(rawHtml, buildAudioGuardScript(parentOrigin));
 }
 
-export function injectPreviewBridgeHtml(rawHtml: Buffer | string, token: string, designAnnotations = false): Buffer {
+export function injectPreviewBridgeHtml(rawHtml: Buffer | string, token: string, designAnnotations = false, parentOrigin?: string): Buffer {
   const buf = Buffer.isBuffer(rawHtml) ? rawHtml : Buffer.from(rawHtml, 'utf8');
   if (!isValidPreviewBridgeToken(token)) return buf;
-  return injectHeadScriptHtml(buf, buildPreviewBridgeScript(token, designAnnotations));
+  return injectHeadScriptHtml(buf, buildPreviewBridgeScript(token, designAnnotations, parentOrigin));
 }

@@ -6,7 +6,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { capabilityScene, sceneDestination, studioScenes, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { generationMenuModels, imageModelBadge, isOpenDesignProvider } from './imageMenuModels';
 import { MegaMenuColumn } from './ImageMegaMenu';
-import { MEGA_MENU_DEMO_POSTERS } from './routingMeta';
+import { isUnifiedCloudGateway } from './ProviderSetupNotice';
+import { MEGA_MENU_DEMO_POSTERS } from './skillCoverMedia';
 import { ModelAvatar } from './settingsPrimitives';
 import type { useMediaCatalog } from './useMediaCatalog';
 import speakerRoom from './scene-art/speaker-room.webp';
@@ -73,7 +74,8 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
 
   const anyOpenDesignReady = providers.some(provider => isOpenDesignProvider(provider.id) && provider.available && provider.mediaEntitlement !== 'not-included');
   const presentModelIds = new Set(families.flatMap(family => family.variants.map(variant => variant.modelId)));
-  const pendingOpenDesign = openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));
+  const unifiedCloudEmpty = isUnifiedCloudGateway(providers) && !anyOpenDesignReady;
+  const pendingOpenDesign = unifiedCloudEmpty ? [] : openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));
   const modelItems = [
     ...families.map(family => {
       const pending = anyOpenDesignReady && !family.ready;

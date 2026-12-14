@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BALLS_PER_TABLE, STEP, levels, physics } from './config.js';
 import { PinballGame } from './game.js';
 import { PinballRenderer } from './renderer.js';
@@ -21,7 +22,7 @@ const leftCodes = ['ArrowLeft', 'KeyA'];
 const rightCodes = ['ArrowRight', 'KeyD'];
 
 let best = 0;
-try { best = Math.max(0, Number(localStorage.getItem(storageSlot)) || 0); } catch { /* Storage can be disabled in embeds. */ }
+try { best = Math.max(0, Number(sdkStorage.getItem(storageSlot)) || 0); } catch { /* Storage can be disabled in embeds. */ }
 let hudSignature = '';
 let visiblePhase = '';
 let visibleBallMode = '';
@@ -32,7 +33,7 @@ const game = new PinballGame(event => {
   audio.play(event);
   if (event.points && game.score > best) {
     best = game.score;
-    try { localStorage.setItem(storageSlot, String(best)); } catch { /* The session record still works. */ }
+    try { sdkStorage.setItem(storageSlot, String(best)); } catch { /* The session record still works. */ }
   }
 });
 
@@ -312,3 +313,4 @@ function frame(now) {
 }
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('pinball-rush');

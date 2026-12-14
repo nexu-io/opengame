@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, SYMBOLS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -19,7 +20,7 @@ const muteSlot = 'zen-tile-triple:muted';
 
 let muted = false;
 try {
-  muted = localStorage.getItem(muteSlot) === '1';
+  muted = sdkStorage.getItem(muteSlot) === '1';
 } catch {
   // Settings remain available for the session when storage is unavailable.
 }
@@ -183,7 +184,7 @@ sound.addEventListener('click', () => {
   syncSound();
   audio.unlock();
   try {
-    localStorage.setItem(muteSlot, audio.muted ? '1' : '0');
+    sdkStorage.setItem(muteSlot, audio.muted ? '1' : '0');
   } catch {
     // Keep the current sound setting in memory.
   }
@@ -266,3 +267,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('zen-tile-triple');

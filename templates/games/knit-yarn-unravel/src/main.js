@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES, STORAGE_SLOT, VIEW, YARN } from './config.js';
 import { YarnGame, runSelfTests } from './game.js';
 import { YarnRenderer, geometry, stitchPoint } from './renderer.js';
@@ -19,7 +20,7 @@ const audio = new YarnAudio();
 const renderer = new YarnRenderer(canvas, matchMedia('(prefers-reduced-motion: reduce)'));
 
 try {
-  audio.setMuted(localStorage.getItem(STORAGE_SLOT) === 'muted');
+  audio.setMuted(sdkStorage.getItem(STORAGE_SLOT) === 'muted');
 } catch {
   // Audio preferences are optional in sandboxed embeds.
 }
@@ -111,7 +112,7 @@ function sendAction(action, payload = {}) {
     audio.setMuted(!audio.muted);
     if (!audio.muted) audio.unlock();
     try {
-      localStorage.setItem(STORAGE_SLOT, audio.muted ? 'muted' : 'on');
+      sdkStorage.setItem(STORAGE_SLOT, audio.muted ? 'muted' : 'on');
     } catch {
       // Playback still works when storage is unavailable.
     }
@@ -236,3 +237,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('knit-yarn-unravel');

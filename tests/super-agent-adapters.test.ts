@@ -13,8 +13,14 @@ import {
   detectIntentFromPrompt,
   generateSuperAgentTitle,
   inferSuperAgentIntent,
+  isGreetingOrSmallTalkPrompt,
   modeToSuperAgentIntent,
   normalizeOpenMotionToolName,
+  resolveArtifactChatIntent,
+  resolveSuperAgentTurnTrack,
+  resolveTurnChatIntent,
+  resolveTurnContextClarification,
+  superAgentChatPresentation,
   superAgentIntentMeta,
 } from '../shared/super-agent.ts';
 import { SuperAgentConversations, extractActionCardFromTool } from '../gateway/super-agent.ts';
@@ -776,7 +782,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(modeToSuperAgentIntent('visualization'), 'visualization');
   assert.equal(modeToSuperAgentIntent('motion'), 'video');
   assert.equal(modeToSuperAgentIntent('deck'), 'slides');
-  assert.equal(modeToSuperAgentIntent('document'), 'slides');
+  assert.equal(modeToSuperAgentIntent('document'), 'document');
+  assert.equal(modeToSuperAgentIntent('poster'), 'poster');
 
   assert.equal(detectIntentFromPrompt('Fix the bug in dashboard.tsx'), 'coding');
   assert.equal(detectIntentFromPrompt('帮我写个单元测试检查 parser.ts'), 'coding');
@@ -785,7 +792,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('[Mode: Visualization | Visual type: KPI Dashboard] Build telemetry view'), 'visualization');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Prototype] Create a fintech landing page'), 'design');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Slide deck] Create a 6-slide deck'), 'slides');
-  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'slides');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'document');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Poster] Design an event poster'), 'poster');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · Image Artwork] Generate a neon hero banner'), 'image');
   assert.equal(detectIntentFromPrompt('Build a retro arcade shooter game'), 'game');
   assert.equal(detectIntentFromPrompt('帮我写一个贪吃蛇小游戏'), 'game');
@@ -793,9 +801,163 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('Create a 6-slide pitch deck'), 'slides');
   assert.equal(detectIntentFromPrompt('Create a 15s motion video launch reel'), 'video');
   assert.equal(detectIntentFromPrompt('Generate a poster image for autumn coffee'), 'image');
+  assert.equal(detectIntentFromPrompt('Generate a cover image for a cozy farming game'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a game cover'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a poster for my game'), 'image');
+  assert.equal(detectIntentFromPrompt('create a cover image for the game'), 'image');
+  assert.equal(detectIntentFromPrompt('make a poster for a music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('A poster for a weekend music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('Build a 2D game and generate a cover image for it'), 'game');
+  assert.equal(detectIntentFromPrompt('帮我生成一张游戏封面图'), 'image');
+  assert.equal(detectIntentFromPrompt('做一张游戏海报'), 'image');
+  assert.equal(detectIntentFromPrompt('画一只橘猫'), 'image');
   assert.equal(detectIntentFromPrompt('Compose ambient synth music soundtrack'), 'audio');
   assert.equal(detectIntentFromPrompt('Create a brand kit for our studio'), 'brand');
+  assert.equal(detectIntentFromPrompt('A cover letter for my application'), 'chat');
   assert.equal(detectIntentFromPrompt('What is the capital of France?'), 'chat');
+
+  // Pure greetings vs creative briefs
+  assert.equal(isGreetingOrSmallTalkPrompt('你好'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('hi!'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('在吗？'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('你好，帮我做个贪吃蛇小游戏'), false);
+  assert.equal(isGreetingOrSmallTalkPrompt('太空像素风生存挑战'), false);
+
+  // Explicit-signal turn intent resolution: never hijack neutral or studio turns via prompt regex (OPEND-6880)
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '你好' }), 'chat');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '帮我生成一张猫的图片' }), 'game');
+  assert.equal(resolveTurnChatIntent({ mode: 'image', text: 'A poster for a weekend music festival' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '太空像素风生存挑战' }), 'game');
+  assert.equal(resolveTurnChatIntent({ mode: 'design', text: '帮我做一个独立游戏官网' }), 'design');
+  assert.equal(resolveTurnChatIntent({ mode: 'design', text: '帮我做一个 15 秒动效宣传片' }), 'design');
+  assert.equal(resolveTurnChatIntent({ mode: 'motion', text: '帮我写一个贪吃蛇小游戏' }), 'video');
+  assert.equal(resolveTurnChatIntent({ mode: 'coding', text: 'hello', workingDir: '/tmp/repo' }), 'coding');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'image', text: 'make it warmer and higher contrast' }), 'image');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'slides', text: '做两页幻灯片，标题甲、乙' }), 'slides');
+  assert.equal(
+    resolveTurnChatIntent({
+      currentIntent: 'game',
+      hasPrimaryProject: true,
+      mode: 'game',
+      text: '帮我加一段轻快背景音乐',
+    }),
+    'game',
+  );
+  // Neutral super-agent prompts stay neutral ('chat') even when mentioning games or bug fixes
+  for (const prompt of [
+    '帮我做一个游戏宣传片',
+    '做一份游戏商业计划书 PPT',
+    '帮我做一个独立游戏官网',
+    '给游戏配 BGM',
+    '修复小游戏里的报错',
+    '改 game.js bug',
+    'A 15-second launch video for my product',
+    'Create an image-based game',
+  ]) {
+    assert.equal(resolveTurnChatIntent({ text: prompt }), 'chat', `neutral prompt must stay chat: ${prompt}`);
+  }
+
+  // Project-less sessions whose prompt is a greeting or non-game standalone media downgrade cleanly
+  assert.equal(
+    resolveArtifactChatIntent('game', { kind: 'asset-image', title: 'Cat vs Dog' }, { allowDowngrade: true }),
+    'image',
+  );
+  assert.equal(
+    resolveArtifactChatIntent('game', { kind: 'asset-image', title: 'Pond Cover' }, { allowDowngrade: false }),
+    undefined,
+  );
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'game',
+      artifacts: [{ id: 'img-1', kind: 'asset-image', title: 'Cat vs Dog', createdAt: 1, updatedAt: 1 }],
+      messages: [{ id: 'm1', role: 'user', text: '猫狗大战', createdAt: 1 }],
+    }),
+    'image',
+  );
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'game',
+      artifacts: [],
+      messages: [{ id: 'm1', role: 'user', text: '你好', createdAt: 1 }],
+    }),
+    'chat',
+  );
+  assert.equal(
+    superAgentChatPresentation({
+      id: 'chat-cat-dog',
+      title: '猫狗大战',
+      intent: 'game',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', text: '猫狗大战', createdAt: 1 }],
+      artifacts: [{ id: 'img-1', kind: 'asset-image', title: 'Cat vs Dog', createdAt: 1, updatedAt: 1 }],
+      approvals: [],
+    }).intent,
+    'image',
+  );
+  assert.equal(
+    superAgentChatPresentation({
+      id: 'chat-hello',
+      title: '你好',
+      intent: 'game',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', text: '你好', createdAt: 1 }],
+      artifacts: [],
+      approvals: [],
+    }).intent,
+    'chat',
+  );
+
+  // Neutral turns without artifacts never fall back to keyword regex on reload or after Choice Card turns
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'chat',
+      artifacts: [],
+      messages: [{ id: 'm1', role: 'user', text: '帮我做一个游戏宣传片', createdAt: 1 }],
+    }),
+    'chat',
+  );
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: undefined,
+      artifacts: [],
+      messages: [{ id: 'm1', role: 'user', text: '修复小游戏里的报错', createdAt: 1 }],
+    }),
+    'chat',
+  );
+  // Standalone audio delivered for a game prompt keeps its audio presentation instead of hijacking to game
+  assert.equal(
+    superAgentChatPresentation({
+      id: 'chat-bgm',
+      title: '给游戏配 BGM',
+      intent: 'audio',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', text: '给游戏配 BGM', createdAt: 1 }],
+      artifacts: [{ id: 'bgm-1', kind: 'asset-audio', title: 'Game BGM', createdAt: 1, updatedAt: 1 }],
+      approvals: [],
+    }).intent,
+    'audio',
+  );
+  // Explicit Design Studio prior stays grounded before artifacts land even if prompt mentions "game"
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'design',
+      artifacts: [],
+      messages: [{ id: 'm1', role: 'user', text: '帮我做一个独立游戏官网', mode: 'design', createdAt: 1 }],
+    }),
+    'design',
+  );
 
   // Artifact intent overrides earlier generic chat state
   assert.equal(
@@ -1813,5 +1975,59 @@ if (args.includes('--help')) {
     await assert.rejects(runAgyPrintStreamAdapter({ ...opts, bin: nonExecutable }), { code: 'EACCES' });
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('detectIntentFromPrompt classifies standalone video briefs before audio and image-modified game builds as game', () => {
+  assert.equal(detectIntentFromPrompt('A 15-second launch video for my product'), 'video');
+  assert.equal(detectIntentFromPrompt('Make a music video'), 'video');
+  assert.equal(detectIntentFromPrompt('Create an image-based game'), 'game');
+  assert.equal(detectIntentFromPrompt('Design an image puzzle game'), 'game');
+  assert.equal(detectIntentFromPrompt('Generate a cover image for a farming game'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a game cover image'), 'image');
+  // resolveTurnChatIntent never populates neutral turns via prompt keyword regexes (OPEND-6880).
+  assert.equal(resolveTurnChatIntent({ text: 'A 15-second launch video for my product' }), 'chat');
+  assert.equal(resolveTurnChatIntent({ text: 'Create an image-based game' }), 'chat');
+});
+
+test('resolveSuperAgentTurnTrack and resolveTurnContextClarification drop classic-genre regex locks and map hard direct locks to forbid (OPEND-6880)', () => {
+  const baseInput = {
+    requestedSupportsChoiceCard: true,
+    isFollowUpTurn: false,
+    hasExternalHandoff: false,
+    isTemplateOrRemix: false,
+    hasAttachments: false,
+    hasExistingArtifacts: false,
+    isCoding: false,
+    resolvedIntent: 'chat',
+  };
+
+  // Non-game and game prompts mentioning classic board/arcade titles stay on creative-align (L1 decides).
+  for (const promptText of ['围棋文化介绍 PPT', '国际象棋比赛海报', 'sudoku strategy guide', 'snake documentary video', 'make a snake game']) {
+    const track = resolveSuperAgentTurnTrack({ ...baseInput, promptText });
+    assert.deepEqual(track, { interactionTrack: 'creative-align', supportsChoiceCard: true }, promptText);
+    assert.equal(resolveTurnContextClarification(track), undefined, promptText);
+  }
+
+  // Client without Choice Card support (and no hard lock) resolves to no_card.
+  const noCardTrack = resolveSuperAgentTurnTrack({ ...baseInput, requestedSupportsChoiceCard: false, promptText: 'Make a cozy game' });
+  assert.equal(noCardTrack.lockReason, 'client_no_choice_card');
+  assert.equal(resolveTurnContextClarification(noCardTrack), 'no_card');
+
+  // Explicit direct, failFastOnApproval, template/remix, reference URL, and explicit coding all map to forbid.
+  for (const override of [
+    { requestedTrack: 'direct' as const },
+    { failFastOnApproval: true },
+    { chatInteractionTrack: 'direct' as const },
+    { isTemplateOrRemix: true },
+    { hasExternalHandoff: true },
+    { promptText: 'Clone https://example.com/landing' },
+    { isCoding: true },
+    { mode: 'audio' },
+  ]) {
+    const track = resolveSuperAgentTurnTrack({ ...baseInput, promptText: 'Build something', ...override });
+    assert.equal(track.interactionTrack, 'direct');
+    assert.equal(track.supportsChoiceCard, false);
+    assert.equal(resolveTurnContextClarification(track), 'forbid');
   }
 });

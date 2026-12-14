@@ -162,6 +162,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .result-card p:not(.eyebrow) { margin: 2px 0 20px; color: var(--muted); font-size: 14px; }
 .result-levels { margin-top: 8px; min-height: 36px; border-radius: 9px; background: transparent; color: var(--accent); font-size: 13px; font-weight: 750; }
 .result-levels:hover { background: var(--accent-soft); }
+.reward-cta { min-height: 44px; margin-bottom: 10px; padding: 0 16px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); font-size: 14px; font-weight: 800; }
+.reward-cta:hover { filter: brightness(.97); }
+.reward-cta:disabled { opacity: .55; }
+.ad-hint { margin: 8px 0 0 !important; font-size: 12px !important; }
 
 .game:not([data-phase="title"]) .intro, .game:not([data-phase="title"]) .start-panel { display: none; }
 @media (max-height: 680px) {

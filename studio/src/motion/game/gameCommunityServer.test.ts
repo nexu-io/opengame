@@ -1,12 +1,18 @@
 // @vitest-environment happy-dom
+import { setCloudFeatureOverridesForTest } from '../../utils/cloudFeatures';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
+import { setPrivateSwrIdentity } from '../swrCache';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   bundledCommunityItems,
   communityItems,
   isDisplayableCommunityItem,
+  readCommunityReactions,
   readFollowedCommunities,
+  readFollowedTopics,
   readLikedCommunityItems,
   replaceCommunityItems,
+  writeCommunityReactions,
   writeFollowedCommunities,
   writeLikedCommunityItems,
   type CommunityFeedItem,
@@ -14,6 +20,7 @@ import {
 import {
   COMMUNITY_FEED_ENDPOINT,
   COMMUNITY_FOLLOWS_ENDPOINT,
+  canChangeCommunityMarks,
   communityServerLikes,
   communityServerReactions,
   communityServerReady,
@@ -31,7 +38,7 @@ type Call = { url: string; method: string; body?: unknown };
 let calls: Call[];
 
 /** A fake server keeping one reader's likes and follows, answering after an optional delay per request. */
-function fakeServer(initial: { liked?: string[]; follows?: { communities: string[]; topics: string[] }; items?: CommunityFeedItem[] } = {}) {
+function fakeServer(initial: { authenticated?: boolean; liked?: string[]; follows?: { communities: string[]; topics: string[] }; items?: CommunityFeedItem[] } = {}) {
   const server = {
     liked: new Set(initial.liked ?? []),
     follows: initial.follows ?? { communities: [] as string[], topics: [] as string[] },
@@ -49,7 +56,7 @@ function fakeServer(initial: { liked?: string[]; follows?: { communities: string
       if (server.feedGate) await server.feedGate;
       const recorded: Record<string, { likes: number; reactions: object }> = {};
       for (const id of snapshot.liked) recorded[id] = { likes: 1, reactions: {} };
-      return new Response(JSON.stringify({ items: server.items, recorded, viewer: { liked: snapshot.liked, reactions: {}, follows: snapshot.follows } }));
+      return new Response(JSON.stringify({ items: server.items, authenticated: initial.authenticated, recorded, viewer: { liked: snapshot.liked, reactions: {}, follows: snapshot.follows } }));
     }
     const like = /\/community-feed\/([^/]+)\/like$/.exec(url);
     if (method === 'PUT' && like) {
@@ -73,11 +80,15 @@ function fakeServer(initial: { liked?: string[]; follows?: { communities: string
 
 beforeEach(() => {
   calls = [];
+  setCloudFeatureOverridesForTest({ gameStudio: true });
   localStorage.clear();
   resetCommunityServerForTests();
   replaceCommunityItems(bundledCommunityItems);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  setCloudFeatureOverridesForTest(null);
+  vi.unstubAllGlobals();
+});
 
 it('switches to the server list and its recorded counts once it loads', async () => {
   fakeServer({ items: [extra, first, second], liked: [first.id] });
@@ -176,6 +187,144 @@ it('moves reaction counts and follows through the server', async () => {
   expect(server.follows).toEqual({ communities: ['roblox'], topics: [] });
 });
 
+it('retains only the current hosted reader’s marks on a failed refresh', async () => {
+  setCachedCloudDisklessMode(true);
+  try {
+    const viewer = {
+      liked: [first.id], reactions: { [first.id]: ['love'] },
+      follows: { communities: ['steam'], topics: ['steam-rules'] },
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [first], authenticated: true, viewer })));
+    await loadCommunityServer();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    await loadCommunityServer({ force: true });
+    expect(readLikedCommunityItems()).toEqual(new Set(viewer.liked));
+    expect(readCommunityReactions()).toEqual(viewer.reactions);
+    expect(readFollowedCommunities()).toEqual(new Set(viewer.follows.communities));
+    expect(readFollowedTopics()).toEqual(new Set(viewer.follows.topics));
+    expect(canChangeCommunityMarks()).toBe(false);
+
+    window.dispatchEvent(new Event('motion:account-changed'));
+    expect(readLikedCommunityItems().size).toBe(0);
+    await loadCommunityServer();
+    expect(readLikedCommunityItems().size).toBe(0);
+    expect(readCommunityReactions()).toEqual({});
+    expect(readFollowedCommunities().size).toBe(0);
+    expect(readFollowedTopics().size).toBe(0);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('isolates hosted marks from legacy storage, a different workspace identity and a newly known guest', async () => {
+  writeLikedCommunityItems(new Set([first.id]));
+  setCachedCloudDisklessMode(true);
+  try {
+    setPrivateSwrIdentity({ userId: 'reader-a', workspaceId: 'studio' });
+    fakeServer({ authenticated: true, liked: [second.id] });
+    await loadCommunityServer();
+    expect(readLikedCommunityItems()).toEqual(new Set([second.id]));
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    setPrivateSwrIdentity({ userId: 'reader-b', workspaceId: 'studio' });
+    expect(readLikedCommunityItems().size).toBe(0);
+    expect(canChangeCommunityMarks()).toBe(false);
+    await loadCommunityServer();
+    expect(readLikedCommunityItems().size).toBe(0);
+
+    fakeServer({ authenticated: true, liked: [second.id] });
+    await loadCommunityServer();
+    expect(readLikedCommunityItems()).toEqual(new Set([second.id]));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    setCloudAuthHint('guest');
+    expect(readLikedCommunityItems().size).toBe(0);
+    await loadCommunityServer();
+    expect(readLikedCommunityItems().size).toBe(0);
+    expect(canChangeCommunityMarks()).toBe(false);
+  } finally {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+  }
+});
+
+it('keeps hosted marks account-scoped while sessions change and never imports browser marks', async () => {
+  writeLikedCommunityItems(new Set([first.id]));
+  setCachedCloudDisklessMode(true);
+  try {
+    fakeServer({ authenticated: true, liked: [second.id] });
+    await loadCommunityServer();
+    expect(readLikedCommunityItems()).toEqual(new Set([second.id]));
+    expect(canChangeCommunityMarks()).toBe(true);
+    const next = fakeServer({ authenticated: false });
+    let finish!: () => void;
+    next.feedGate = new Promise<void>(resolve => { finish = resolve; });
+    window.dispatchEvent(new Event('motion:account-changed'));
+    expect(readLikedCommunityItems()).toEqual(new Set());
+    expect(canChangeCommunityMarks()).toBe(false);
+    await saveLike(first.id, true);
+    finish();
+    await loadCommunityServer();
+    await communityServerSettled();
+    expect(readLikedCommunityItems()).toEqual(new Set());
+    expect(canChangeCommunityMarks()).toBe(false);
+    expect(calls.filter(call => call.method === 'PUT')).toEqual([]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('finishes queued hosted writes before refreshing a feed for the same reader', async () => {
+  setCachedCloudDisklessMode(true);
+  try {
+    fakeServer({ authenticated: true });
+    await loadCommunityServer();
+    const firstWrite = saveLike(first.id, true);
+    const secondWrite = saveLike(second.id, true);
+    const refresh = loadCommunityServer({ force: true });
+    await Promise.all([firstWrite, secondWrite, refresh]);
+    expect(readLikedCommunityItems()).toEqual(new Set([first.id, second.id]));
+    expect(calls.map(call => call.method)).toEqual(['GET', 'PUT', 'PUT', 'GET']);
+    expect(canChangeCommunityMarks()).toBe(true);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('discards a late rejected write and queued marks when the hosted account changes', async () => {
+  setCachedCloudDisklessMode(true);
+  const rejected = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  try {
+    let activeReader = 'a';
+    const request = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') { started.resolve(); return rejected.promise; }
+      const liked = activeReader === 'a' ? [first.id] : [second.id];
+      return Response.json({ items: [first, second], source: 'remote', authenticated: true, viewer: { liked } });
+    });
+    vi.stubGlobal('fetch', request);
+    setPrivateSwrIdentity({ userId: activeReader, workspaceId: 'studio' });
+    await loadCommunityServer();
+    writeLikedCommunityItems(new Set());
+    const firstWrite = saveLike(first.id, false);
+    const queued = saveReaction(first.id, 'love', true);
+    await started.promise;
+
+    activeReader = 'b';
+    setPrivateSwrIdentity({ userId: activeReader, workspaceId: 'studio' });
+    window.dispatchEvent(new Event('motion:account-changed'));
+    expect(readLikedCommunityItems().size).toBe(0);
+    expect(canChangeCommunityMarks()).toBe(false);
+    rejected.resolve(new Response(null, { status: 404 }));
+    await Promise.all([firstWrite, queued, loadCommunityServer()]);
+    expect(readLikedCommunityItems()).toEqual(new Set([second.id]));
+    expect(readCommunityReactions()).toEqual({});
+    expect(request.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'PUT', 'GET']);
+  } finally {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+  }
+});
+
 it('revalidates on re-entry after TTL expires (60s for bundled fallback, 5m for remote)', async () => {
   let now = 10_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -233,6 +382,11 @@ it('rolls back optimistic likes and reactions on 4xx rejection and reconciles re
   await communityServerSettled();
   expect(readLikedCommunityItems().has(first.id)).toBe(false);
   expect(communityServerLikes(first.id)).toBe(0);
+
+  writeCommunityReactions({ [first.id]: ['love'] });
+  await saveReaction(first.id, 'love', true);
+  expect(readCommunityReactions()[first.id]).toEqual([]);
+  expect(communityServerReactions(first.id)).toEqual({});
 
   // 404 for a retired post reverts the optimistic mark and triggers a refresh dropping the post.
   putStatus = 404;

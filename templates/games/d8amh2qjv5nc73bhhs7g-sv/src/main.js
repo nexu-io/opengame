@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENDLESS, SKINS, STAGES, WORLD } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, loadArt } from './renderer.js';
@@ -19,7 +20,7 @@ const art = SKINS.map(() => ({ ready: false, failed: true }));
 const renderer = createRenderer(elements.track, art);
 let saved = 0;
 try {
-  const value = Number(localStorage.getItem(STORAGE_SLOT));
+  const value = Number(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(value) && value > 0) saved = Math.floor(value);
 } catch {
   // Storage may be blocked inside an embedded game.
@@ -92,7 +93,7 @@ elements.stage.addEventListener('change', () => sendAction({ type: 'select_stage
 function saveBest() {
   if (best <= saved) return;
   try {
-    localStorage.setItem(STORAGE_SLOT, String(best));
+    sdkStorage.setItem(STORAGE_SLOT, String(best));
     saved = best;
   } catch {
     // Keep the record for this session when persistent storage is unavailable.
@@ -227,3 +228,4 @@ new ResizeObserver(() => renderer.resize()).observe(elements.track);
 renderer.resize();
 renderUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8amh2qjv5nc73bhhs7g-sv');

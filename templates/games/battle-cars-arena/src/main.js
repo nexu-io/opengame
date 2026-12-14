@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, MODES, STAGES, TUNING, UPGRADES, WIDTH } from './config.js';
 import { Game, clamp } from './game.js';
 import { Renderer } from './renderer.js';
@@ -345,3 +346,4 @@ function frame(timestamp) {
 refreshScreen();
 refreshHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('battle-cars-arena');

@@ -5,15 +5,72 @@ import { readFileSync } from 'node:fs';
 import { mcpCapabilities, mcpScenarios, platformExportExample, mcpBenefits, mcpReviewGuide, mcpFaq, mcpClientComparison } from '../studio/src/motion/mcpCapabilities.ts';
 import { assetNamingInstruction } from '../shared/asset-names.ts';
 import { phase1Tools } from '../shared/phase1-tools.ts';
-import { agentGuide, type IntegrationInfo } from '../shared/integration.ts';
+import { cloudPhase1Tools } from '../shared/cloud-phase1-tools.ts';
+import { agentGuide, buildCloudIntegrationInfo, claudeDesktopManualConnection, integrationConfig, isIntegrationInfo, isStreamableHttpTransport, manualConnection, setupPrompt, supportsChatgptCloud, type IntegrationInfo } from '../shared/integration.ts';
 import { imageFeaturePrompt } from '../shared/image-features.ts';
 import { videoFeatureParameters, videoFeaturePrompt } from '../shared/video-features.ts';
 import { findScenario, scenarioAgentPrompt, scenarioRecipeTools } from '../shared/scenarios.ts';
+import { NON_ENGLISH_LOCALES } from '../studio/src/i18n/manifest.ts';
+
+function loadMcpUiTranslations(): Record<string, Record<string, string>> {
+  return Object.fromEntries(
+    NON_ENGLISH_LOCALES.map(locale => [
+      locale,
+      JSON.parse(readFileSync(new URL(`../studio/src/i18n/mcp-ui/${locale}.json`, import.meta.url), 'utf8')),
+    ]),
+  );
+}
 
 test('MCP onboarding covers every public domain tool and scenarios only compose real tools', () => {
   const described = mcpCapabilities.flatMap(capability => [...capability.tools]);
   assert.deepEqual([...new Set(described)].sort(), phase1Tools.map(tool => tool.name).sort());
   for (const capability of mcpCapabilities) assert.equal(new Set(capability.tools).size, capability.tools.length);
+});
+
+test('Streamable HTTP /mcp integration info validates and configures all clients including ChatGPT Cloud', () => {
+  const localHttp = buildCloudIntegrationInfo({
+    publicOrigin: 'http://127.0.0.1:4173',
+    version: '1.0.0',
+    workspaceId: 'ws-dev',
+    authMode: 'dev',
+    tools: cloudPhase1Tools('http://127.0.0.1:4173'),
+  });
+  assert.equal(isIntegrationInfo(localHttp), true);
+  assert.equal(localHttp.mcpProfile, 'phase1-cloud');
+  assert.ok(!localHttp.tools.some(tool => tool.name.startsWith('opendesign_')));
+  assert.deepEqual(localHttp.tools.filter(tool => tool.name.startsWith('openmotion_game_')).map(tool => tool.name), ['openmotion_game_community']);
+  assert.equal(isStreamableHttpTransport(localHttp.transport), true);
+  assert.equal(localHttp.transport.type === 'streamable-http' && localHttp.transport.url, 'http://127.0.0.1:4173/mcp');
+  assert.equal(supportsChatgptCloud(localHttp), false);
+  assert.throws(() => integrationConfig(localHttp, 'chatgpt'), /HTTPS/);
+  assert.match(manualConnection(localHttp, 'codex', 'en'), /codex mcp add openmotion --url 'http:\/\/127\.0\.0\.1:4173\/mcp'/);
+  assert.match(manualConnection(localHttp, 'claude', 'en'), /claude mcp add --transport http --scope user openmotion 'http:\/\/127\.0\.0\.1:4173\/mcp'/);
+  assert.match(claudeDesktopManualConnection(localHttp, 'en'), /public HTTPS Streamable HTTP URL/);
+  assert.match(integrationConfig(localHttp, 'mcp').text, /"type": "http"/);
+  assert.match(integrationConfig(localHttp, 'deepseek').text, /transport: streamable-http/);
+  assert.doesNotMatch(setupPrompt(localHttp, 'codex', 'en'), /docker exec -i/);
+  assert.match(setupPrompt(localHttp, 'codex', 'en'), /upload_ticket/);
+  assert.match(setupPrompt(localHttp, 'codex', 'en'), /Wait for my creative brief/);
+  assert.doesNotMatch(setupPrompt(localHttp, 'codex', 'en', undefined, { waitForBrief: false }), /Wait for my creative brief/);
+
+  const cloudHttps = buildCloudIntegrationInfo({
+    publicOrigin: 'https://app.open-design.ai',
+    version: '1.0.0',
+    workspaceId: 'ws-prod',
+    authMode: 'oidc',
+    oauth2Enabled: true,
+    patEnabled: true,
+    tools: cloudPhase1Tools('https://app.open-design.ai'),
+  });
+  assert.equal(isIntegrationInfo(cloudHttps), true);
+  assert.equal(supportsChatgptCloud(cloudHttps), true);
+  const chatgptCfg = integrationConfig(cloudHttps, 'chatgpt');
+  assert.equal(chatgptCfg.filename, 'openmotion-chatgpt.json');
+  assert.match(chatgptCfg.text, /"authentication": "oauth2"/);
+  assert.match(chatgptCfg.text, /https:\/\/app\.open-design\.ai\/mcp/);
+  assert.match(manualConnection(cloudHttps, 'chatgpt', 'en'), /OAuth 2\.1/);
+  assert.match(claudeDesktopManualConnection(cloudHttps, 'en'), /Settings -> Connectors -> Add custom connector/);
+  assert.match(claudeDesktopManualConnection(cloudHttps, 'en'), /https:\/\/app\.open-design\.ai\/mcp/);
 });
 
 test('every capability and benefit has a real shared icon', () => {
@@ -51,7 +108,7 @@ test('guide-draft handoff is discoverable and translated with its actual recover
   assert.match(scenario.prompt, /guideDraft.*stable requestId/);
   assert.match(scenario.prompt, /applied=false.*new requestId.*unknown outcomes/);
   assert.match(scenario.prompt, /not a reconstruction of the reference film/);
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
     for (const text of [scenario.title, scenario.description, scenario.prompt]) assert.ok(values[text]?.trim(), locale + ': ' + text);
   }
@@ -65,7 +122,7 @@ test('guide-draft handoff is discoverable and translated with its actual recover
 });
 
 test('reference-image and audio guidance is translated in every interface language', () => {
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   for (const locale of Object.values(translations) as Record<string, string>[]) {
     for (const [question, answer] of mcpFaq.slice(0, 2)) { assert.ok(locale[question]); assert.ok(locale[answer]); }
   }
@@ -79,8 +136,13 @@ test('reference-image and audio guidance is translated in every interface langua
 
 test('connection guidance exposes the maintained media workflow without asking for credentials', () => {
   const info: IntegrationInfo = { name: 'OpenMotion', version: '1.0.0', dataDirectory: '/fixture/data', previewUrl: 'http://127.0.0.1:4567', tools: phase1Tools,
-    transport: { type: 'stdio', command: 'node', args: ['/fixture/mcp.ts'], cwd: '/fixture', env: { MOTION_DATA_DIR: '/fixture/data' } } };
+    transport: { type: 'stdio', command: 'node', args: ['/fixture/mcp.ts'], cwd: '/fixture', env: { APP_DATA_DIR: '/fixture/data' } } };
   const guide = agentGuide(info, 'codex');
+  const v2Info: IntegrationInfo = { ...info, kernelMode: 'v2', mcpProfile: 'opendesign', tools: [{ name: 'opendesign_discover', description: 'Discover the workspace' }] };
+  for (const text of [agentGuide(v2Info, 'codex'), setupPrompt(v2Info, 'codex', 'en')]) {
+    assert.match(text, /opendesign_discover\(target="workspace"\)/);
+    assert.doesNotMatch(text, /openmotion_get_project|openmotion_game_create/);
+  }
   assert.ok(guide.includes(reviewCommentsPrompt({ dataDirectory: info.dataDirectory, previewUrl: info.previewUrl })));
   for (const operation of ['openmotion_capability_discover', 'openmotion_capability_run', 'openmotion_job_manage', 'openmotion_asset_manage', 'openmotion_media_use', 'inspect', 'reference', 'models', 'schema', 'generate', 'status', 'cancel', 'requestId', 'jobId']) assert.ok(guide.includes(operation), operation);
   const profiles = JSON.parse(readFileSync(new URL('../shared/mcp-profiles.json', import.meta.url), 'utf8'));
@@ -97,7 +159,7 @@ test('connection guidance exposes the maintained media workflow without asking f
 
 test('media example preserves setup and task continuation across supported languages', async () => {
   const media = mcpCapabilities.find(capability => capability.id === 'media')!;
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   assert.match(media.prompt, /inspect/);
   assert.match(media.prompt, /Plus or above/);
   assert.match(media.prompt, /settingsHandoff from inspect.*page handoff/);
@@ -138,7 +200,7 @@ test('media example preserves setup and task continuation across supported langu
 });
 
 test('asset naming scenario is localized in all eleven interface languages', () => {
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   const scenario = mcpScenarios.find(item => item.id === 'asset-naming')!;
   for (const locale of Object.values(translations) as Record<string, string>[]) {
     for (const message of [scenario.title, scenario.description, scenario.prompt]) assert.ok(locale[message], message);
@@ -148,7 +210,7 @@ test('asset naming scenario is localized in all eleven interface languages', () 
 test('final-video selection and recovery are localized throughout the handbook', () => {
   const answer = mcpFaq.find(([question]) => question === 'What if the final video cannot load?')![1];
   const matrix = mcpClientComparison.find(([capability]) => capability === 'Inline template cards and final video')!;
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   assert.match(answer, /Codex normally shows it in the final reply/);
   assert.match(answer, /never both for the same video/);
   assert.match(answer, /without rendering again/);
@@ -198,7 +260,7 @@ test('timeline hover inspection remains a localized, non-mutating preview scenar
 });
 
 test('image feature handbook scenarios cover background removal, relight and image blend with limits and recovery', () => {
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   const removeBg = mcpScenarios.find(item => item.id === 'image-remove-background')!;
   const relight = mcpScenarios.find(item => item.id === 'image-relight')!;
   const blend = mcpScenarios.find(item => item.id === 'image-blend')!;
@@ -221,7 +283,7 @@ test('image feature handbook scenarios cover background removal, relight and ima
 });
 
 test('video feature handbook scenarios cover camera control and multi-shot with limits and recovery', () => {
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   const camera = mcpScenarios.find(item => item.id === 'video-camera-control')!;
   const multiShot = mcpScenarios.find(item => item.id === 'video-multi-shot')!;
   assert.ok(camera.prompt.includes(videoFeaturePrompt('camera-control', 'A vintage camera on dark stone with warm rim lighting.', { movement: 'orbit', pace: 'slow' })));
@@ -239,7 +301,7 @@ test('video feature handbook scenarios cover camera control and multi-shot with 
 });
 
 test('Workflows capability, Black Friday recipe and design asset embedding stay aligned and localized', () => {
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   const capability = mcpCapabilities.find(item => item.id === 'scenario-workflows')!;
   const blackFriday = mcpScenarios.find(item => item.id === 'scenario-black-friday')!;
   const writeback = mcpScenarios.find(item => item.id === 'scenario-agent-writeback')!;
@@ -252,7 +314,7 @@ test('Workflows capability, Black Friday recipe and design asset embedding stay 
   assert.match(capability.prompt, /openmotion_get_skill/);
   assert.match(capability.prompt, /openmotion:\/\/workflow\/\*/);
   for (const tool of capability.tools) assert.ok(capability.prompt.includes(tool), tool);
-  assert.equal(blackFriday.title, 'Run the Black Friday campaign workflow');
+  assert.equal(blackFriday.title, 'Run the promo campaign workflow');
   assert.equal(blackFriday.prompt, scenarioAgentPrompt(findScenario('black-friday')!));
   assert.deepEqual([...blackFriday.tools], [...scenarioRecipeTools]);
   for (const tool of scenarioRecipeTools) assert.ok(blackFriday.prompt.includes(tool), tool);
@@ -327,7 +389,7 @@ test('capability-center handbook documents live sound-effects, 3d-asset (.glb), 
   assert.match(asset3d.prompt, /capabilityId="3d-asset"/);
   assert.match(asset3d.prompt, /mediaUrl, result\.boneNames and result\.rigTaskId/);
   assert.match(asset3d.prompt, /reuse the identical requestId only if the client call itself timed out/);
-  assert.match(asset3d.description, /MESHY_API_KEY.*meshy:meshy-7\.1, meshy:meshy-6 and meshy:meshy-6-lite.*not task-chain edits such as decimate, texture or segment/);
+  assert.match(asset3d.description, /APP_MESHY_API_KEY.*meshy:meshy-7\.1, meshy:meshy-6 and meshy:meshy-6-lite.*not task-chain edits such as decimate, texture or segment/);
   assert.match(asset3d.prompt, /model="meshy:meshy-7\.1"/);
 
   const faq = mcpFaq.find(([question]) => question === 'Can I generate 3D meshes (.glb), 3D worlds and sound effects via MCP?');
@@ -335,7 +397,7 @@ test('capability-center handbook documents live sound-effects, 3d-asset (.glb), 
   assert.match(faq![1], /tripo-3\.0/);
   assert.match(faq![1], /worldlabs-atlas/);
   assert.match(faq![1], /elevenlabs-sound-v3/);
-  assert.match(faq![1], /MESHY_API_KEY.*meshy:meshy-7\.1/);
+  assert.match(faq![1], /APP_MESHY_API_KEY.*meshy:meshy-7\.1/);
   assert.match(faq![1], /requestId/);
 });
 
@@ -345,11 +407,38 @@ test('export handbook localizes the guarded recovery example', () => {
   assert.match(entry.prompt, /diagnostics are unavailable, use the original error/);
   assert.match(entry.prompt, /expectedRevision and expectedVersionId/);
   assert.match(entry.prompt, /Retry once .*new requestId/);
-  const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  const translations = loadMcpUiTranslations();
   for (const locale of Object.values(translations) as Record<string, string>[]) {
     assert.ok(locale[entry.description]);
     assert.match(locale[entry.prompt], /openmotion_edit_project .*expectedRevision, expectedVersionId/);
   }
+});
+
+test('cloud Streamable HTTP guidance describes cloud media import and deferred operations', () => {
+  const cloudInfo = buildCloudIntegrationInfo({
+    publicOrigin: 'https://app.open-design.ai',
+    version: '1.0.0',
+    workspaceId: 'ws-1',
+    authMode: 'oidc',
+    tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
+  });
+  const cloudGuide = agentGuide(cloudInfo, 'codex');
+  assert.ok(cloudGuide.includes(reviewCommentsPrompt({ dataDirectory: cloudInfo.dataDirectory, previewUrl: cloudInfo.previewUrl })));
+  for (const token of [
+    'https://app.open-design.ai/mcp',
+    'prepare_upload',
+    'upload_ticket',
+    'library_asset',
+    'OpenDesign Model Gateway',
+    'openmotion_media_use',
+    'openmotion_assets_use generate',
+    'FEATURE_DEFERRED_P2',
+    'action=scenario',
+    'Game project authoring and playtesting',
+  ]) {
+    assert.ok(cloudGuide.includes(token), token);
+  }
+  assert.doesNotMatch(cloudGuide, /openmotion_game_create|action=batch|action=trigger/);
 });
 
 test('MCP handbook documents Codex bounded pause, cross-host opt-in, and recovery guidance', () => {
@@ -367,4 +456,21 @@ test('MCP handbook documents Codex bounded pause, cross-host opt-in, and recover
   assert.match(answer, /openmotion_capability_run/);
   assert.match(answer, /retry_save/);
   assert.match(answer, /recheck or save providers in Model providers/i);
+});
+
+test('Design Studio handbook documents applying a catalog design system with expectedRevision and returned revision', () => {
+  const translations = loadMcpUiTranslations();
+  const scenario = mcpScenarios.find(item => item.id === 'design-apply-system')!;
+  assert.ok(scenario, 'design-apply-system handbook scenario should exist');
+  assert.deepEqual([...scenario.tools], ['openmotion_design_catalog', 'openmotion_design_project', 'openmotion_design_edit']);
+  assert.match(scenario.prompt, /apply_design_system/);
+  assert.match(scenario.prompt, /design-system:<id>/);
+  assert.match(scenario.prompt, /expectedRevision/);
+  assert.match(scenario.prompt, /returned revision/);
+  for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
+    for (const key of [scenario.title, scenario.description]) {
+      assert.ok(values[key]?.trim(), `${locale}: missing ${key}`);
+      assert.notEqual(values[key], key, `${locale}: untranslated ${key}`);
+    }
+  }
 });

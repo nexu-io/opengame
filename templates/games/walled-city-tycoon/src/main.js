@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, SHOPS } from './config.js';
 import { Courtyard } from './game.js';
 import { CourtyardRenderer } from './renderer.js';
@@ -270,3 +271,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('walled-city-tycoon');

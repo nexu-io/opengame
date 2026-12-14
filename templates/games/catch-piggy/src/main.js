@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, TOYS, WIDTH } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -349,3 +350,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('catch-piggy');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, FLIGHT, STAGES, clamp } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -22,7 +23,7 @@ let best = loadBest();
 
 function loadBest() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return STAGES.map((_, index) => {
       const score = stored?.[index];
       return Number.isFinite(score) && score > 0 ? score : 0;
@@ -36,7 +37,7 @@ function updateBest() {
   if (game.score <= best[game.index]) return;
   best[game.index] = game.score;
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(best));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(best));
   } catch {
     // The current session still keeps its scores.
   }
@@ -249,3 +250,4 @@ syncView();
 resize();
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('sky-rocket-flyball');

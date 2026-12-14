@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BED, FLOWERS, LEVELS, VIEW, plotPosition } from './config.js';
 import { advance, createGame, play, prepare, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -25,7 +26,7 @@ let hint = defaultHint;
 let primaryAction = 'resume';
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (Array.isArray(saved)) completed = [...new Set(saved.filter(index => Number.isInteger(index) && LEVELS[index]))];
 } catch {
   // Embedded previews can disable storage.
@@ -34,7 +35,7 @@ try {
 function rememberStage() {
   if (completed.includes(game.levelIndex)) return;
   completed.push(game.levelIndex);
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(completed)); } catch {
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(completed)); } catch {
     // Progress remains available for the current session.
   }
 }
@@ -283,3 +284,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('blossom-garden-sim');

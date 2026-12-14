@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CELL_COUNT, MAX_DELTA, STAGES, STORAGE_SLOT } from './config.js';
 import { DIRECTIONS, Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -16,7 +17,7 @@ const numbers = new Intl.NumberFormat('en-US');
 
 function readSave() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
   } catch {
     return {};
   }
@@ -38,7 +39,7 @@ let gesture = null;
 
 function store() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ bestScores, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ bestScores, muted: audio.muted }));
   } catch {
     // Embedded previews can deny persistent storage.
   }
@@ -298,3 +299,4 @@ updateSound();
 updateHud();
 updateMenu();
 requestAnimationFrame(frame);
+bootstrapGameSdk('classic-2048-zen');

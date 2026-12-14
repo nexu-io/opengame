@@ -1,5 +1,5 @@
 // These fixtures exercise the published CMS contract independently of repository source.
-process.env.MOTION_TEMPLATE_SOURCE = 'cms';
+process.env.APP_TEMPLATE_SOURCE = 'cms';
 import test from 'node:test';
 import { closeFixtureEditor } from './fixtures.ts';
 import assert from 'node:assert/strict';
@@ -177,7 +177,7 @@ test('template prompts use the public repository URL in every package environmen
   const template = { id: 'exact-id', title: 'Selected template' };
   assert.ok(templatePrompt(info, 'codex', template).includes('https://github.com/nexu-io/openmotion'));
   info.templateEnvironment = 'prod';
-  info.transport.env.MOTION_TEMPLATE_ENV = 'dev';
+  info.transport.env.APP_TEMPLATE_ENV = 'dev';
   const prompt = templatePrompt(info, 'claude', template, 'en');
   assert.ok(prompt.includes('https://github.com/nexu-io/openmotion')); assert.doesNotMatch(prompt, /releases\.open-design\.ai|127\.0\.0\.1|localhost/);
   assert.match(prompt, /Selected template \(exact-id\)/); assert.match(prompt, /HTML and MP4/);

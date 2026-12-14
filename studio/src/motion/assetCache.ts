@@ -2,6 +2,7 @@ import type { LibraryAsset } from '../../../shared/asset-library';
 import type { AudioKind } from '../../../shared/audio-kind';
 import type { GenerationJob } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import type { AssetChatSummary } from './assetTasks';
 
 export type AssetListArgs = {
@@ -31,10 +32,12 @@ const ASSET_HISTORY_CACHE_TTL_MS = 10_000;
 const MAX_ASSET_LIST_CACHE = 24;
 
 let listGeneration = 0;
+let listRequestSeq = 0;
 let historyGeneration = 0;
 
 const assetListCache = new Map<string, { value: AssetListResult; expiresAt: number }>();
 const inflightAssetLists = new Map<string, Promise<AssetListResult>>();
+const latestAssetListSeq = new Map<string, number>();
 
 let cachedAssetHistory: { value: AssetHistorySnapshot; expiresAt: number } | null = null;
 let inflightAssetHistory: Promise<AssetHistorySnapshot> | null = null;
@@ -76,8 +79,7 @@ function touchAssetListCache(key: string, value: AssetListResult): void {
 }
 
 export function peekCachedAssetList(args: AssetListArgs): AssetListResult | undefined {
-  if (!isClientCacheEnabled()) return undefined;
-  return assetListCache.get(assetListCacheKey(args))?.value;
+  return getFreshCachedAssetList(args);
 }
 
 export function getFreshCachedAssetList(args: AssetListArgs): AssetListResult | undefined {
@@ -91,6 +93,7 @@ export function invalidateAssetListCache(): void {
   listGeneration++;
   assetListCache.clear();
   inflightAssetLists.clear();
+  latestAssetListSeq.clear();
 }
 
 export async function runCachedAssetList(
@@ -99,8 +102,13 @@ export async function runCachedAssetList(
   options?: { force?: boolean },
 ): Promise<AssetListResult> {
   const normalized = normalizeAssetListArgs(args);
+  const ownerEpoch = getPrivateCacheEpoch();
+  const checkedResult = (result: AssetListResult) => {
+    if (ownerEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+    return result;
+  };
   if (!isClientCacheEnabled()) {
-    return fetcher(normalized);
+    return fetcher(normalized).then(checkedResult);
   }
   const key = assetListCacheKey(normalized);
   if (!options?.force) {
@@ -113,8 +121,10 @@ export async function runCachedAssetList(
   }
 
   const gen = listGeneration;
-  const run = fetcher(normalized).then(result => {
-    if (isClientCacheEnabled() && gen === listGeneration) {
+  const seq = ++listRequestSeq;
+  latestAssetListSeq.set(key, seq);
+  const run = fetcher(normalized).then(checkedResult).then(result => {
+    if (isClientCacheEnabled() && gen === listGeneration && latestAssetListSeq.get(key) === seq) {
       touchAssetListCache(key, result);
     }
     return result;
@@ -125,12 +135,14 @@ export async function runCachedAssetList(
     if (inflightAssetLists.get(key) === run) {
       inflightAssetLists.delete(key);
     }
+    if (latestAssetListSeq.get(key) === seq) {
+      latestAssetListSeq.delete(key);
+    }
   });
 }
 
 export function peekCachedAssetHistory(): AssetHistorySnapshot | undefined {
-  if (!isClientCacheEnabled()) return undefined;
-  return cachedAssetHistory?.value;
+  return getFreshCachedAssetHistory();
 }
 
 export function getFreshCachedAssetHistory(): AssetHistorySnapshot | undefined {
@@ -175,3 +187,8 @@ export function runCachedAssetHistory(
     if (inflightAssetHistory === run) inflightAssetHistory = null;
   });
 }
+
+subscribePrivateCacheInvalidation(() => {
+  invalidateAssetListCache();
+  invalidateAssetHistoryCache();
+});

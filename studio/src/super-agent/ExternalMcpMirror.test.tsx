@@ -243,7 +243,7 @@ describe('External MCP mirror sidebar and explicit handoff', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === '/motion-api/games') {
+      if (url === '/cloud-api/games') {
         return Response.json({ games: [sampleExternalGame] });
       }
       if (url === `${SUPER_AGENT_API}/chats` && (!init?.method || init.method === 'GET')) {

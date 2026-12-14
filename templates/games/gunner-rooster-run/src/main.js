@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -254,3 +255,4 @@ window.addEventListener('resize', renderer.resize);
 updateUI();
 renderer.render(game, 0, 0, [], reducedMotion.matches);
 requestAnimationFrame(frame);
+bootstrapGameSdk('gunner-rooster-run');

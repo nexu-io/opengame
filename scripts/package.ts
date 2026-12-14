@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { distributionFiles, requireDownloadedMedia } from './distribution.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import { localPackageManifests } from './local-package-manifest.mjs';
 import { zip } from './zip.mjs';
 export { zip } from './zip.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -65,6 +66,10 @@ async function main() {
   let commit: string | null;
   try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch { commit = JSON.parse(await readFile(path.join(root, 'shared/build-info.json'), 'utf8')).commit; }
+  const { pkg, lockfile } = await localPackageManifests(
+    JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
+    JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8')),
+  );
   const mcpConfig = JSON.parse(await readFile(path.join(root, '.mcp.json'), 'utf8'));
   if (profile === 'opendesign') {
     mcpConfig.mcpServers.openmotion.env = { ...mcpConfig.mcpServers.openmotion.env, OPENDESIGN_MCP_KERNEL: 'v2' };
@@ -72,7 +77,7 @@ async function main() {
     delete mcpConfig.mcpServers.openmotion.env.OPENDESIGN_MCP_KERNEL;
     if (Object.keys(mcpConfig.mcpServers.openmotion.env).length === 0) delete mcpConfig.mcpServers.openmotion.env;
   }
-  const overrides: Record<string, unknown> = { '.mcp.json': mcpConfig, 'shared/mcp-release.json': { profile }, 'shared/template-config.json': templateConfig,
+  const overrides: Record<string, unknown> = { 'package.json': pkg, 'package-lock.json': lockfile, '.mcp.json': mcpConfig, 'shared/mcp-release.json': { profile }, 'shared/template-config.json': templateConfig,
     'shared/build-info.json': { commit, product: resolveNodeProductId() },
     'templates/game-downloads.json': { schemaVersion: 1, games } };
   const entries = await Promise.all(files.sort().map(async file => ({ name: manifest.name + '/' + file,

@@ -1183,9 +1183,9 @@ test('WebPublish deploys embeddable community games via an OpenDesign Cloud wrap
 }));
 test('shareViewerUrlForTarget marks game shares with product-aware attribution and is idempotent', () => {
   const base = 'https://open-design.app/artifact/p1/slug-1';
-  const prevProduct = process.env.OPENMOTION_PRODUCT;
+  const prevProduct = process.env.APP_PRODUCT;
   try {
-    process.env.OPENMOTION_PRODUCT = 'opengame';
+    process.env.APP_PRODUCT = 'opengame';
     const ogUrl = shareViewerUrlForTarget('game', base);
     assert.equal(ogUrl, `${base}?kind=game&product=opengame&od_entry_source=opengame_share_play`);
     assert.equal(shareViewerUrlForTarget('game', ogUrl), ogUrl);
@@ -1194,24 +1194,24 @@ test('shareViewerUrlForTarget marks game shares with product-aware attribution a
     assert.equal(shareViewerUrlForTarget('motion', base), base);
     assert.equal(shareViewerUrlForTarget('game', null), null);
 
-    process.env.OPENMOTION_PRODUCT = 'openmotion';
+    process.env.APP_PRODUCT = 'openmotion';
     const omUrl = shareViewerUrlForTarget('game', base);
     assert.equal(omUrl, `${base}?kind=game`);
     assert.equal(shareViewerUrlForTarget('game', omUrl), omUrl);
     assert.equal(new URL(omUrl!).searchParams.get('product'), null);
     assert.equal(new URL(omUrl!).searchParams.get('od_entry_source'), null);
   } finally {
-    if (prevProduct === undefined) delete process.env.OPENMOTION_PRODUCT;
-    else process.env.OPENMOTION_PRODUCT = prevProduct;
+    if (prevProduct === undefined) delete process.env.APP_PRODUCT;
+    else process.env.APP_PRODUCT = prevProduct;
   }
 });
 
 test('game publish bundles and cloud wrapper inject OG/Twitter cards, cover priority, viewport-fit=cover, product brand, and XSS escaping', async () => {
   clearPublishBundleCache();
-  const prevProduct = process.env.OPENMOTION_PRODUCT;
+  const prevProduct = process.env.APP_PRODUCT;
   const root = await mkdtemp(path.join(os.tmpdir(), 'om-web-publish-og-'));
   try {
-    process.env.OPENMOTION_PRODUCT = 'opengame';
+    process.env.APP_PRODUCT = 'opengame';
     const dataDir = path.join(root, 'data');
     const gameDir = path.join(root, 'game-og');
     await mkdir(path.join(gameDir, 'assets'), { recursive: true });
@@ -1334,8 +1334,8 @@ test('game publish bundles and cloud wrapper inject OG/Twitter cards, cover prio
     });
     assert.equal(twice, once);
   } finally {
-    if (prevProduct === undefined) delete process.env.OPENMOTION_PRODUCT;
-    else process.env.OPENMOTION_PRODUCT = prevProduct;
+    if (prevProduct === undefined) delete process.env.APP_PRODUCT;
+    else process.env.APP_PRODUCT = prevProduct;
     await rm(root, { recursive: true, force: true });
   }
 });

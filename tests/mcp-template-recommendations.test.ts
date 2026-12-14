@@ -10,6 +10,7 @@ import { cp, mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { phase1Tools } from '../shared/phase1-tools.ts';
 import { createToolRegistry } from '../shared/mcp-registry.ts';
 import { loadTemplatePresentation } from '../shared/mcp-template-recommendations.ts';
 import { inlineVideoUri } from '../shared/inline-video.ts';
@@ -27,7 +28,7 @@ test('a negotiated native presentation is discoverable, readable and project-fre
   const before = await store.get();
   await call('initialize', { protocolVersion: '2025-06-18', capabilities });
   const listed = await call('tools/list');
-  assert.equal(listed.result.tools.length, 45);
+  assert.equal(listed.result.tools.length, phase1Tools.length + 2);
   const definition = listed.result.tools.find((tool: any) => tool.name === name);
   assert.equal(definition.annotations.readOnlyHint, true);
   assert.match(definition.description, /onboarding=true/);
@@ -64,21 +65,21 @@ test('presentation capability is connection-local and cleared by reinitializatio
     (rpc as any)(message(method, params), store, registry, undefined, state, { kernelMode: 'legacy' });
   await call(a, 'initialize', { capabilities });
   const toolsA = await call(a, 'tools/list');
-  assert.equal(toolsA.result.tools.length, 45);
+  assert.equal(toolsA.result.tools.length, phase1Tools.length + 2);
   const uri = toolsA.result.tools.find((tool: any) => tool.name === name)._meta.ui.resourceUri;
-  assert.equal((await call(b, 'tools/list')).result.tools.length, 43);
+  assert.equal((await call(b, 'tools/list')).result.tools.length, phase1Tools.length);
   const denied = await call(b, 'tools/call', { name, arguments: { templateIds: ids } });
   assert.equal(denied.result.structuredContent.error.code, 'MCP_TOOL_NOT_EXPOSED');
   assert.equal(denied.result.structuredContent.error.applied, false);
   assert.equal((await call(b, 'resources/read', { uri })).error.code, -32602);
-  assert.equal((await call(a, 'tools/list', {}, mcpRegistry('legacy'))).result.tools.length, 44);
+  assert.equal((await call(a, 'tools/list', {}, mcpRegistry('legacy'))).result.tools.length, phase1Tools.length + 1);
   const baseResources = await call(b, 'resources/list');
   assert.ok(baseResources.result.resources.some((item: any) => item.uri.startsWith('openmotion://workflow/')));
   for (const invalid of [{}, { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html+skybridge'] } } }, { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: 'text/html;profile=mcp-app' } } }]) {
     await call(a, 'initialize', { capabilities });
-    assert.equal((await call(a, 'tools/list')).result.tools.length, 45);
+    assert.equal((await call(a, 'tools/list')).result.tools.length, phase1Tools.length + 2);
     await call(a, 'initialize', { capabilities: invalid });
-    assert.equal((await call(a, 'tools/list')).result.tools.length, 43);
+    assert.equal((await call(a, 'tools/list')).result.tools.length, phase1Tools.length);
     assert.equal((await call(a, 'resources/read', { uri })).error.code, -32602);
   }
 }));
@@ -152,12 +153,12 @@ test('actual stdio preserves negotiated UI state and disabling template cards re
   for (const disabled of [false, true]) {
     const child = spawnSync(process.execPath, ['--experimental-strip-types', 'mcp.ts'], {
       input, encoding: 'utf8', timeout: 10_000,
-      env: { ...process.env, MOTION_DATA_DIR: store.directory, OPENMOTION_TELEMETRY: '0',
-        OPENDESIGN_MCP_KERNEL: 'legacy', OPENMOTION_TEMPLATE_CARDS: disabled ? '0' : '1' },
+      env: { ...process.env, APP_DATA_DIR: store.directory, APP_TELEMETRY: '0',
+        OPENDESIGN_MCP_KERNEL: 'legacy', APP_TEMPLATE_CARDS: disabled ? '0' : '1' },
     });
     assert.equal(child.status, 0, child.stderr);
     const responses = child.stdout.trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(responses[1].result.tools.length, disabled ? 44 : 45);
+    assert.equal(responses[1].result.tools.length, phase1Tools.length + (disabled ? 1 : 2));
     if (disabled) assert.equal(responses[2].result.structuredContent.error.code, 'MCP_TOOL_NOT_EXPOSED');
     else assert.deepEqual(responses[2].result.structuredContent.cards.map((card: any) => card.templateId), ids);
   }
@@ -165,7 +166,7 @@ test('actual stdio preserves negotiated UI state and disabling template cards re
 
 test('actual stdio accepts stateless discovery and request-scoped MCP Apps capabilities', () => fixture(async store => {
   const child = spawn(process.execPath, ['--experimental-strip-types', 'mcp.ts'], {
-    env: { ...process.env, MOTION_DATA_DIR: store.directory, OPENMOTION_TELEMETRY: '0', OPENDESIGN_MCP_KERNEL: 'legacy', OPENMOTION_TEMPLATE_CARDS: '1' },
+    env: { ...process.env, APP_DATA_DIR: store.directory, APP_TELEMETRY: '0', OPENDESIGN_MCP_KERNEL: 'legacy', APP_TEMPLATE_CARDS: '1' },
     stdio: ['pipe', 'pipe', 'pipe'], timeout: 8_000,
   });
   child.stderr.resume();

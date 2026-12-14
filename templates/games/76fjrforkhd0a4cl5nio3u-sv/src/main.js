@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PHYSICS as P } from './config.js';
 import { createGame, clamp, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -12,11 +13,11 @@ const STORAGE_SLOT = 'golfing.v2.best';
 const SOUND_SLOT = 'golfing.v2.muted';
 
 function readPreference(slot) {
-  try { return localStorage.getItem(slot); } catch { return null; }
+  try { return sdkStorage.getItem(slot); } catch { return null; }
 }
 
 function writePreference(slot, value) {
-  try { localStorage.setItem(slot, String(value)); } catch { /* The game can run without storage. */ }
+  try { sdkStorage.setItem(slot, String(value)); } catch { /* The game can run without storage. */ }
 }
 
 let muted = readPreference(SOUND_SLOT) === 'true';
@@ -311,3 +312,4 @@ function frame(time) {
 }
 syncPanels();
 requestAnimationFrame(frame);
+bootstrapGameSdk('76fjrforkhd0a4cl5nio3u-sv');

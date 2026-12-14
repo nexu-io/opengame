@@ -293,15 +293,40 @@ test('a rejected Cloud poll is not retried', () => fixture(async store => {
   await gateway.close();
 }));
 
-test('video input stays at one first frame even when the provider advertises more', () => fixture(async store => {
-  const gateway = gatewayFor(store); gateway.options.detect = async () => [];
-  let submitted = 0; cloud(gateway, () => submitted++);
+test('video input preserves provider max_input_images and sends first_frame, last_frame, and reference roles with validation', () => fixture(async store => {
+  const gateway = gatewayFor(store); gateway.options.detect = async () => []; gateway.options.pollMs = 1;
+  const submits: [string, any][] = [];
+  cloud(gateway, (p, body) => submits.push([p, body]));
   await gateway.configureProvider('opendesign', { apiKey: 'cloud-key', baseUrl: 'https://cloud.example' });
   const video = (await gateway.listModels({ provider: 'opendesign', refresh: true })).models.find(m => m.modelId === 'multi-input-video')!;
-  assert.deepEqual([video.maxInputImages, (video.nativeOptions as any).max_input_images], [1, 2]);
-  const a = await libraryRef(store, 'a.png', 'red'), b = await libraryRef(store, 'b.png', 'blue');
-  await assert.rejects(gateway.submit({ library: { references: [a, b] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /at most 1 input image$/);
-  assert.equal(submitted, 0);
+  assert.deepEqual([video.maxInputImages, (video.nativeOptions as any).max_input_images], [2, 2]);
+  const a = await libraryRef(store, 'a.png', 'red'), b = await libraryRef(store, 'b.png', 'blue'), c = await libraryRef(store, 'c.png', 'green');
+  // Standalone last_frame and mixed frame+reference are rejected before upload.
+  await assert.rejects(gateway.submit({ library: { references: [{ ...b, role: 'last_frame' }] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /An end frame requires a first frame/);
+  await assert.rejects(gateway.submit({ library: { references: [{ ...a, role: 'first_frame' }, { ...b, role: 'reference' }] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /cannot be combined with reference images/);
+  await assert.rejects(gateway.submit({ library: { references: [{ ...a, role: 'first_frame' }, b] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /cannot be combined with reference images/);
+  await assert.rejects(gateway.submit({ library: { references: [a, b, c] }, model: 'opendesign:multi-input-video', modality: 'video', prompt: 'x' }), /at most 2 input images$/);
+  assert.equal(submits.length, 0);
+  // First + end frame submits both asset IDs with exact roles.
+  const frameJob = await finish(store, (await gateway.submit({
+    library: { references: [{ ...a, role: 'first_frame' }, { ...b, role: 'last_frame' }] },
+    model: 'opendesign:multi-input-video', modality: 'video', prompt: 'smooth bridge',
+  })).id);
+  assert.equal(frameJob.state, 'completed', frameJob.error);
+  assert.deepEqual(submits.at(-1), ['/api/v1/media/videos/tasks', {
+    model: 'multi-input-video', prompt: 'smooth bridge',
+    images: [{ asset_id: 'ma_0', role: 'first_frame' }, { asset_id: 'ma_1', role: 'last_frame' }],
+  }]);
+  // Multi-reference submits reference roles.
+  const refJob = await finish(store, (await gateway.submit({
+    library: { references: [{ ...a, role: 'reference' }, { ...b, role: 'reference' }] },
+    model: 'opendesign:multi-input-video', modality: 'video', prompt: 'style match',
+  })).id);
+  assert.equal(refJob.state, 'completed', refJob.error);
+  assert.deepEqual(submits.at(-1), ['/api/v1/media/videos/tasks', {
+    model: 'multi-input-video', prompt: 'style match',
+    images: [{ asset_id: 'ma_2', role: 'reference' }, { asset_id: 'ma_3', role: 'reference' }],
+  }]);
   await gateway.close();
 }));
 

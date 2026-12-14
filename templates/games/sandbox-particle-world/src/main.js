@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, WIDTH, STEP, WATER, LAVA, GLASS, BRICK, CLAY, levels, materials, routeX, tools } from './config.js';
 import { ParticleWorld } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -450,3 +451,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('sandbox-particle-world');

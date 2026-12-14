@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, MODES, PULSE } from './config.js';
 import { RelayGame, makeBoard, traceShot } from './game.js';
 import { RelayRenderer } from './renderer.js';
@@ -316,3 +317,4 @@ renderer.resize();
 syncHud();
 renderer.draw(game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('mr-shoot');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD as F, FRUIT, LEVELS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -52,7 +53,7 @@ for (let i = 0; i < Math.max(...LEVELS.map(level => level.misses)); i += 1) {
 
 function readBest() {
   try {
-    const number = Number(localStorage.getItem(STORAGE_SLOT));
+    const number = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : 0;
   } catch { return 0; }
 }
@@ -60,7 +61,7 @@ function readBest() {
 function updateBest() {
   if (game.score <= best) return;
   best = game.score;
-  try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage is optional. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage is optional. */ }
 }
 
 function show(id, visible) {
@@ -305,3 +306,4 @@ syncAudio();
 syncInterface();
 renderer.render(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('fruit-bubble-pop');

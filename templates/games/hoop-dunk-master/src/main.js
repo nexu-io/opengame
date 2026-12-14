@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, VIEW } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -201,3 +202,4 @@ function loop(now) {
 }
 
 requestAnimationFrame(loop);
+bootstrapGameSdk('hoop-dunk-master');

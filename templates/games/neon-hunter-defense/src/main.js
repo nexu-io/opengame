@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES, STORAGE_SLOT, TREE, TUNING } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -13,13 +14,13 @@ let renderer, audio, menu = null, pointer = null, keyboardFire = false, panelSig
 let walletDirty = false;
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { return null; }
 }
 
 function save(profile) {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
     walletDirty = false;
   } catch {
     walletDirty = true;
@@ -368,3 +369,4 @@ function frame(now) {
 
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('neon-hunter-defense');

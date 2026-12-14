@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { useState } from 'react';
 import {
+  AGENT_RUNTIMES_API,
   AGENT_SERVICE_PROTOCOL,
   type AgentRuntimeDirectory,
   type AgentRuntimeInfo,
@@ -243,7 +244,7 @@ export function AgentRuntimeSettings({
     ? scriptTab === 'curl'
       ? bundle.curlCommand
       : scriptTab === 'powershell'
-        ? bundle.powershellCommand || `irm '${bundle.installPs1Url || `${bundle.serverUrl}/motion-api/agent-runtimes/bridge/install.ps1?token=${bundle.token}`}' | iex`
+        ? bundle.powershellCommand || `irm '${bundle.installPs1Url || `${bundle.serverUrl}${AGENT_RUNTIMES_API}/bridge/install.ps1?token=${bundle.token}`}' | iex`
         : scriptTab === 'node'
           ? bundle.nodeCommand
           : bundle.localCommand

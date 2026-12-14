@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { PALETTE, RULES, STAGES } from './config.js';
 import { Race, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -26,7 +27,7 @@ const STORAGE_SLOT = 'car-circle.v2';
 
 function readRecords() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return Array.from({ length: STAGES.length }, (_, i) => {
       const score = saved?.[i];
       return Number.isFinite(score) && score >= 0 ? score : 0;
@@ -42,7 +43,7 @@ function recordScore() {
   if (race.score <= records[race.level]) return;
   records[race.level] = race.score;
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
   } catch {
     // The race can also run in previews where storage is unavailable.
   }
@@ -258,3 +259,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('car-circle');

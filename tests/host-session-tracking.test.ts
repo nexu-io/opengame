@@ -30,14 +30,14 @@ function withTrackingTestEnv(t: test.TestContext, overrides: Record<string, stri
     'CLAUDE_PROJECT_DIR',
     'WORKBUDDY_CONFIG_DIR',
     'WORKBUDDY_SESSION_ID',
-    'OPENMOTION_TELEMETRY',
+    'APP_TELEMETRY',
     'DO_NOT_TRACK',
-    'OPENMOTION_TRACKING_ENV',
-    'OPENMOTION_TRACKING_TEST_RUN_ID',
-    'OPENMOTION_POSTHOG_HOST',
-    'OPENMOTION_POSTHOG_KEY',
-    'OPENMOTION_GEOIP',
-    'OPENMOTION_LLM_TRACE_SAMPLE_RATE',
+    'APP_TRACKING_ENV',
+    'APP_TRACKING_TEST_RUN_ID',
+    'APP_POSTHOG_HOST',
+    'APP_POSTHOG_KEY',
+    'APP_GEOIP',
+    'APP_LLM_TRACE_SAMPLE_RATE',
     'CUSTOM_PROVIDER_API_KEY',
   ];
   const saved = new Map<string, string | undefined>();
@@ -56,7 +56,7 @@ function withTrackingTestEnv(t: test.TestContext, overrides: Record<string, stri
 
 test('identifyHost attributes WorkBuddy placeholder openmotion client and env markers without guessing', () => {
   assert.deepEqual(
-    identifyHost({ name: 'openmotion', version: '1.0.0' }, { OPENMOTION_HOST_AGENT: 'workbuddy' }),
+    identifyHost({ name: 'openmotion', version: '1.0.0' }, { APP_HOST_AGENT: 'workbuddy' }),
     { host_agent: 'workbuddy', host_agent_source: 'launch_environment', mcp_client_name: 'openmotion', mcp_client_version: '1.0.0' },
   );
   assert.deepEqual(
@@ -101,13 +101,13 @@ test('Claude Code session tracking activates via CLAUDE_CODE_SESSION_ID, aggrega
     CLAUDE_CONFIG_DIR: claudeDir,
     CLAUDE_CODE_SESSION_ID: activeSessionId,
     CLAUDE_PROJECT_DIR: projectDir,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59998',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_claude_session_12345',
-    OPENMOTION_GEOIP: '0',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: testRunId,
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59998',
+    APP_POSTHOG_KEY: 'phc_test_claude_session_12345',
+    APP_GEOIP: '0',
     CUSTOM_PROVIDER_API_KEY: syntheticClaudeKey,
   });
 
@@ -348,13 +348,13 @@ test('WorkBuddy session tracking resolves session by W3C traceparent via workbud
 
   withTrackingTestEnv(t, {
     WORKBUDDY_CONFIG_DIR: wbDir,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59997',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_wb_session_12345',
-    OPENMOTION_GEOIP: '0',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: testRunId,
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59997',
+    APP_POSTHOG_KEY: 'phc_test_wb_session_12345',
+    APP_GEOIP: '0',
   });
 
   const db = new DatabaseSync(path.join(wbDir, 'workbuddy.db'));
@@ -465,13 +465,13 @@ test('Studio Super Agent emits unified $ai_generation traces across engines with
 
   const syntheticSuperAgentKey = ['sk', 'sa', 'test', '778899'].join('-');
   withTrackingTestEnv(t, {
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59996',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_super_agent_12345',
-    OPENMOTION_GEOIP: '0',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: testRunId,
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59996',
+    APP_POSTHOG_KEY: 'phc_test_super_agent_12345',
+    APP_GEOIP: '0',
     CUSTOM_PROVIDER_API_KEY: syntheticSuperAgentKey,
   });
 
@@ -671,13 +671,13 @@ test('syncActiveHostSessions caches file size/mtime to skip unchanged transcript
     CLAUDE_CONFIG_DIR: claudeDir,
     CLAUDE_CODE_SESSION_ID: sessionId,
     CLAUDE_PROJECT_DIR: projectDir,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59995',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_cache_12345',
-    OPENMOTION_GEOIP: '0',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59995',
+    APP_POSTHOG_KEY: 'phc_test_cache_12345',
+    APP_GEOIP: '0',
   });
 
   const sent: any[] = [];

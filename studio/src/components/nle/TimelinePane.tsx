@@ -1,6 +1,6 @@
 import { useI18n } from "../../i18n/I18n";
 import type { ReactNode } from "react";
-import { Timeline } from "../../player";
+import { Timeline, usePlayerStore } from "../../player";
 import type { TimelineElement, TimelineTimeRange } from "../../player";
 import type { TimelineProps } from "../../player/components/TimelineTypes";
 import type { BlockedTimelineEditIntent } from "../../player/components/timelineEditing";
@@ -9,6 +9,7 @@ import { useTimelineEditContext } from "../../contexts/TimelineEditContext";
 import { useNLEContext } from "./NLEContext";
 import { useTimelineDockSizing } from "./useTimelineDockSizing";
 import { MotionTimelineMedia } from "../../motion/MotionTimelineMedia";
+import { useTimelineContentReady } from "./useTimelineContentReady";
 import { TimelineCompositionNavigation } from "./TimelineCompositionNavigation";
 
 export interface TimelinePaneProps {
@@ -77,7 +78,7 @@ export function TimelinePane({
   splitShortcut,
 }: TimelinePaneProps) {
   const { t } = useI18n();
-  const sizing = useTimelineDockSizing();
+  const context = useNLEContext();
   const {
     projectId,
     seek,
@@ -85,9 +86,16 @@ export function TimelinePane({
     compositionStack,
     handleNavigateComposition,
     updateCompositionStack,
-    timelineDisabled,
     timelineSessionEpoch,
-  } = useNLEContext();
+    initialTimelineElements,
+    initialTimelineDuration,
+    hasCachedTimelineSnapshot,
+  } = context;
+
+  const isCurrentProject = usePlayerStore(state => state.timelineProjectId === projectId);
+  const { activeSource, ready } = useTimelineContentReady(context);
+  const sizing = useTimelineDockSizing(activeSource);
+  const timelineDisabled = !ready;
 
   // Move/resize/split come from the timeline edit context, not props.
   const { onMoveElement, onMoveElements, onResizeElement, onResizeElements, onSplitElement } =
@@ -98,9 +106,13 @@ export function TimelinePane({
       className="relative flex h-full flex-col"
       data-studio-timeline="true"
       aria-disabled={timelineDisabled || undefined}
+      aria-busy={timelineDisabled || undefined}
+      onDragOver={timelineDisabled ? event => event.preventDefault() : undefined}
+      onDrop={timelineDisabled ? event => event.preventDefault() : undefined}
     >
       <div
         className="flex flex-col flex-1 min-h-0 overflow-hidden"
+        inert={timelineDisabled}
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).closest("[data-clip]")) return;
           if (timelineDisabled) return;
@@ -115,12 +127,16 @@ export function TimelinePane({
         </div>
         <div className="flex min-h-0 flex-1">
           <div className="min-w-0 flex-1">
-            <Timeline
+            {isCurrentProject && <Timeline
+              initialElements={initialTimelineElements}
+              initialDuration={initialTimelineDuration}
+              preferInitialSnapshot={Boolean(hasCachedTimelineSnapshot)}
+              readOnly={timelineDisabled}
               onContentHeightChange={sizing.onContentHeightChange}
               sessionEpoch={timelineSessionEpoch}
               onSeek={seek}
               onDrillDown={handleDrillDown}
-              renderClipContent={renderClipContent}
+              renderClipContent={timelineDisabled && !hasCachedTimelineSnapshot ? undefined : renderClipContent}
               onFileDrop={onFileDrop}
               onDeleteElement={onDeleteElement}
               onAssetDrop={onAssetDrop}
@@ -140,28 +156,16 @@ export function TimelinePane({
               canPasteClip={canPasteClip}
               clipMenuItems={clipMenuItems}
               splitShortcut={splitShortcut}
-            />
+            />}
           </div>
           <AudioMeterStrip />
         </div>
       </div>
-      {timelineFooter && <div ref={sizing.footer} className="shrink-0">{timelineFooter}</div>}
+      {timelineFooter && <div ref={sizing.footer} className="shrink-0" inert={timelineDisabled}>{timelineFooter}</div>}
       {timelineOverlay && (
         <div className="pointer-events-none absolute inset-0 z-20">{timelineOverlay}</div>
       )}
-      {timelineDisabled && (
-        <div
-          className="absolute inset-0 z-30 cursor-not-allowed bg-black/18 flex items-center justify-center"
-          data-testid="timeline-loading-disabled-overlay"
-          role="status"
-          onPointerDown={(event) => event.preventDefault()}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => event.preventDefault()}
-        >
-          <span className="rounded-md bg-neutral-900/90 px-2.5 py-1 text-[11px] text-neutral-400">
-            {t("Loading composition…")}</span>
-        </div>
-      )}
+      {timelineDisabled && <span className="sr-only" role="status">{t("Loading composition…")}</span>}
     </div>
   );
 }

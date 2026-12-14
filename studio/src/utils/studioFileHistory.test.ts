@@ -1,8 +1,69 @@
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
 import { describe, expect, it, vi } from "vitest";
-import { saveProjectFilesWithHistory } from "./studioFileHistory";
+import { setCachedCloudDisklessMode } from "./cloudRuntime";
+import { saveProjectFilesWithHistory, saveServerRewriteWithHistory, type StudioWriteHistory } from "./studioFileHistory";
 import { serializeStudioFileMutation } from "./studioFileMutationCoordinator";
 
 describe("saveProjectFilesWithHistory", () => {
+  it("projects a structural edit before its write and restores it once if that write fails", async () => {
+    const order: string[] = [];
+    const save = saveProjectFilesWithHistory({
+      projectId: "p", label: "Duplicate clip", files: { "index.html": before => before + "-copy" },
+      readFile: async () => "clip",
+      projectPending(files) {
+        expect(files["index.html"]).toEqual({ before: "clip", after: "clip-copy" });
+        order.push("show");
+        return () => { order.push("restore"); };
+      },
+      writeFile: async () => { order.push("write"); throw new Error("rejected"); },
+      recordEdit: async () => { order.push("history"); },
+    });
+    await expect(save).rejects.toThrow("rejected");
+    expect(order).toEqual(["show", "write", "restore"]);
+  });
+
+  it("passes each cloud action label and reuses a window only for the same coalescible action", async () => {
+    const writeFile = vi.fn();
+    const save = (label: string, coalesceKey?: string) => saveProjectFilesWithHistory({
+      projectId: "p", files: { "index.html": () => "edited" }, readFile: async () => "original",
+      writeFile, recordEdit: async () => {}, label, coalesceKey,
+    });
+    setCachedCloudDisklessMode(true);
+    try {
+      await save("Edit source", "source:index.html");
+      await save("Edit source", "source:index.html");
+      await save("Split clip");
+      await save("Edit source", "source:index.html");
+      const histories = writeFile.mock.calls.map(args => args[4]);
+      expect(histories[0]).toEqual({label: "Edit source", windowId: expect.any(String)});
+      expect(histories[1]).toEqual(histories[0]);
+      expect(histories[2].label).toBe("Split clip");
+      expect(new Set([histories[1].windowId, histories[2].windowId, histories[3].windowId]).size).toBe(3);
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it("allocates a single window before the rewrite and reuses it for the follow-up save", async () => {
+    setCachedCloudDisklessMode(true);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ content: "before" })));
+    try {
+      const writeFile = vi.fn();
+      const rewrite = vi.fn(async (_source: string, _history?: StudioWriteHistory) => ({ disk: "removed", after: "shrunk" }));
+      await saveServerRewriteWithHistory({
+        projectId: "p", path: "index.html", label: "Delete timeline clip",
+        writeFile, rewrite, recordEdit: vi.fn(),
+      });
+      const history = { label: "Delete timeline clip", windowId: expect.any(String) };
+      expect(rewrite).toHaveBeenCalledWith("before", history);
+      expect(writeFile).toHaveBeenCalledExactlyOnceWith("index.html", "shrunk", "removed", undefined,
+        rewrite.mock.lastCall?.[1]);
+    } finally {
+      vi.unstubAllGlobals();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it("reads before content, writes after content, and records a history entry", async () => {
     const reads: Record<string, string> = { "index.html": "before" };
     const writes: Record<string, string> = {};
@@ -233,5 +294,30 @@ describe("saveProjectFilesWithHistory", () => {
         files: { "index.html": { before: "sdk-after", after: "sdk-after+editor" } },
       }),
     );
+  });
+  it("keeps the same undo window when a repeated gesture batches two compositions", async () => {
+    const source = '<main data-composition-id="scene" data-duration="12" data-hf-id="root"><div data-hf-id="hf-clip" data-start="0" data-duration="2"></div></main>';
+    const server = orderedEditFixture("p", {"index.html": source, "child.html": source});
+    const writeFile = vi.fn();
+    const save = (start: number) => saveProjectFilesWithHistory({
+      projectId: "p", label: "Move clips", coalesceKey: "drag", continuous: true, writeFile,
+      files: Object.fromEntries(Object.keys(server.files).map(path => [path, (html: string) => html.replace(/data-start="\d+"/, 'data-start="' + start + '"')])),
+      commandForWrite: () => ({ kind: "moveClip", hfId: "hf-clip", start }),
+      readFile: async path => server.files[path]!, recordEdit: vi.fn(),
+    });
+    setCachedCloudDisklessMode(true);
+    try {
+      await save(1);
+      await save(2);
+      const operations = server.packets.flat();
+      expect(operations).toHaveLength(2);
+      expect(operations[0]?.undoGroup).toEqual(expect.any(String));
+      expect(operations[1]?.undoGroup).toBe(operations[0]?.undoGroup);
+      expect(operations.every(operation => operation.files.length === 2)).toBe(true);
+      expect(writeFile).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      setCachedCloudDisklessMode(null);
+    }
   });
 });

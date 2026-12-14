@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { GOODS, RULES, STAGES } from './config.js';
 import { ShelfGame, runSelfTests } from './game.js';
 import { ShelfRenderer, hitSlot } from './renderer.js';
@@ -30,7 +31,7 @@ let shownHud = '';
 let personalBest = 0;
 
 try {
-  const saved = Number(localStorage.getItem(STORAGE_SLOT));
+  const saved = Number(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(saved) && saved >= 0) personalBest = saved;
 } catch {
   // Scores still work when site storage is unavailable.
@@ -127,7 +128,7 @@ function readEvents() {
       if (game.score > personalBest) {
         personalBest = game.score;
         try {
-          localStorage.setItem(STORAGE_SLOT, String(personalBest));
+          sdkStorage.setItem(STORAGE_SLOT, String(personalBest));
         } catch {
           // The best score stays visible for the current session.
         }
@@ -333,3 +334,4 @@ renderer.resize();
 showBest();
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('goods-sort-master');

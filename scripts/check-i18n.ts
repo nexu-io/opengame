@@ -22,7 +22,7 @@ const LEGACY_PARTIAL_UI_FILES = new Set<string>([
   'studio/src/i18n/assets-ui.json',
   'studio/src/i18n/brand-kit-ui.json',
   'studio/src/i18n/design-ui.json',
-  'studio/src/i18n/mcp-ui.json',
+  'studio/src/i18n/mcp-ui',
   'studio/src/i18n/model-hub-ui.json',
   'studio/src/i18n/platform-export-ui.json',
   'studio/src/i18n/settings-ui.json',
@@ -107,24 +107,32 @@ export async function checkI18n(): Promise<void> {
       `Unregistered i18n JSON file "${rel}". Add it to I18N_EXTENSION_SOURCES in studio/src/i18n/manifest.ts.`,
     );
   }
-  for (const entry of await readdir(path.join(root, 'studio/src/i18n/skill-library'))) {
-    if (!entry.endsWith('.json')) continue;
-    const rel = `studio/src/i18n/skill-library/${entry}`;
-    assert.ok(
-      registeredPaths.has(rel),
-      `Unregistered skill-library locale file "${rel}".`,
-    );
+  const perLocaleDirs = I18N_EXTENSION_SOURCES
+    .filter((source): source is Extract<typeof source, { kind: 'per-locale-dir' }> => source.kind === 'per-locale-dir')
+    .map(source => source.dir);
+  for (const dir of perLocaleDirs) {
+    for (const entry of await readdir(path.join(root, dir))) {
+      if (!entry.endsWith('.json')) continue;
+      const rel = `${dir}/${entry}`;
+      assert.ok(
+        registeredPaths.has(rel),
+        `Unregistered per-locale file "${rel}".`,
+      );
+    }
   }
 
-  // 2. Validate per-locale base dictionaries and skill-library dictionaries (strict 10-locale parity)
-  for (const dir of ['studio/src/i18n', 'studio/src/i18n/skill-library']) {
+  // 2. Validate per-locale base dictionaries and per-locale extension directories
+  for (const dir of ['studio/src/i18n', ...perLocaleDirs]) {
     const zhRef = await readJson<Record<string, Message>>(`${dir}/zh-CN.json`);
     const refKeys = Object.keys(zhRef).sort();
+    const strictParity = !LEGACY_PARTIAL_UI_FILES.has(dir);
     for (const locale of NON_ENGLISH_LOCALES) {
       const file = `${dir}/${locale}.json`;
       const entries = await readJson<Record<string, Message>>(file);
-      const keys = Object.keys(entries).sort();
-      assert.deepEqual(keys, refKeys, `${file} keys diverge from ${dir}/zh-CN.json`);
+      if (strictParity) {
+        const keys = Object.keys(entries).sort();
+        assert.deepEqual(keys, refKeys, `${file} keys diverge from ${dir}/zh-CN.json`);
+      }
       validateEntries(file, locale, entries);
     }
   }
@@ -133,7 +141,19 @@ export async function checkI18n(): Promise<void> {
   const zhKeyOrigins = new Map<string, Map<string, string>>();
 
   for (const source of I18N_EXTENSION_SOURCES) {
-    if (source.kind === 'per-locale-dir') continue;
+    if (source.kind === 'per-locale-dir') {
+      const zhEntries = await readJson<Record<string, Message>>(`${source.dir}/zh-CN.json`);
+      for (const [key, value] of Object.entries(zhEntries)) {
+        const serialized = JSON.stringify(value);
+        let origins = zhKeyOrigins.get(key);
+        if (!origins) {
+          origins = new Map();
+          zhKeyOrigins.set(key, origins);
+        }
+        origins.set(source.dir, serialized);
+      }
+      continue;
+    }
 
     if (source.kind === 'mvp-split') {
       const zhEntries = await readJson<Record<string, Message>>(source.zhPath);

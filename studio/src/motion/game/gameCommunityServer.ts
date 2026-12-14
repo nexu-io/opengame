@@ -12,10 +12,13 @@
 // - Changes made while the list is loading wait, and are replayed on top of the server's state once it arrives.
 // - The server is the record. This browser's copy is only a cache, overwritten on each load; marks kept here by builds
 //   from before the server existed are uploaded once (`MIGRATED_KEY`), never again, so an undo made elsewhere sticks.
+import { isCloudFeatureEnabled } from '../../utils/cloudFeatures';
+import { getCachedCloudDisklessMode, subscribeCloudAuthHint } from '../../utils/cloudRuntime';
 import { useSyncExternalStore } from 'react';
 import {
   COMMUNITY_FOLLOW_KEY,
   COMMUNITY_REACTIONS,
+  communityViewerScope,
   readCommunityReactions,
   readFollowedCommunities,
   readFollowedTopics,
@@ -45,6 +48,7 @@ export type CommunityFeedResponse = {
   totals?: Totals;
   /** Marks recorded on this server, without presets. */
   recorded?: Totals;
+  authenticated?: boolean;
   viewer?: {
     liked?: string[];
     reactions?: Record<string, string[]>;
@@ -64,6 +68,16 @@ let state: State = { status: 'idle', totals: {}, version: 0 };
 let freshUntil = 0;
 let inflight: Promise<void> | null = null;
 let loadGeneration = 0;
+// A same-reader refresh waits for pending writes. An account switch cancels them.
+let viewerGeneration = 0;
+let loadScope: string | null | undefined;
+let authenticated: boolean | undefined;
+let listeningForAccountChanges = false;
+
+export function canChangeCommunityMarks() {
+  return !getCachedCloudDisklessMode() || (authenticated === true && state.status === 'ready' && loadScope === communityViewerScope());
+}
+
 let deferred: Change[] = [];
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
@@ -176,14 +190,17 @@ async function put(url: string, body: unknown): Promise<any> {
 
 /** Send one change; called only through the queue, so answers arrive in the order changes were made. */
 async function send(change: Change): Promise<void> {
-  const generation = loadGeneration;
+  const generation = viewerGeneration;
+  const hosted = getCachedCloudDisklessMode();
+  const sameViewer = () => generation === viewerGeneration && (!hosted || loadScope === communityViewerScope());
   try {
+    if (!sameViewer()) return;
     if (change.kind === 'like') {
       const result = await put(`${COMMUNITY_FEED_ENDPOINT}/${encodeURIComponent(change.itemId)}/like`, { liked: change.on });
-      if (generation === loadGeneration && typeof result?.recordedLikes === 'number') adjustTotals(change.itemId, entry => { entry.likes = result.recordedLikes; });
+      if (sameViewer() && typeof result?.recordedLikes === 'number') adjustTotals(change.itemId, entry => { entry.likes = result.recordedLikes; });
     } else if (change.kind === 'reaction') {
       const result = await put(`${COMMUNITY_FEED_ENDPOINT}/${encodeURIComponent(change.itemId)}/reactions`, { reaction: change.reaction, on: change.on });
-      if (generation === loadGeneration && result?.recordedReactions && typeof result.recordedReactions === 'object') {
+      if (sameViewer() && result?.recordedReactions && typeof result.recordedReactions === 'object') {
         adjustTotals(change.itemId, entry => { entry.reactions = parseReactions(result.recordedReactions); });
       }
     } else {
@@ -191,7 +208,8 @@ async function send(change: Change): Promise<void> {
       await put(COMMUNITY_FOLLOWS_ENDPOINT, { communities: [...readFollowedCommunities()], topics: [...readFollowedTopics()] });
     }
   } catch (error) {
-    if (generation === loadGeneration && error instanceof HttpStatusError && error.status >= 400 && error.status < 500) {
+    if (!sameViewer()) return;
+    if (error instanceof HttpStatusError && error.status >= 400 && error.status < 500) {
       if (change.kind === 'like') {
         applyLocally({ ...change, on: !change.on });
         adjustTotals(change.itemId, entry => { entry.likes = Math.max(0, entry.likes + (change.on ? -1 : 1)); });
@@ -203,18 +221,18 @@ async function send(change: Change): Promise<void> {
           else delete entry.reactions[change.reaction];
         });
       }
-      if (error.status === 404) {
-        freshUntil = 0;
-        // Reconcile once the queue finishes so retired posts leave the client cache.
-        void loadCommunityServer({ force: true });
-      }
     }
-    /* Network / 5xx failures leave the mark in this browser until the next load brings the server's record back. */
+    if (hosted || (error instanceof HttpStatusError && error.status === 404)) {
+      // Refresh the hosted viewer's marks and remove retired posts once queued writes finish.
+      freshUntil = 0;
+      void loadCommunityServer();
+    }
   }
 }
 
 function enqueue(change: Change): Promise<void> {
-  const next = queue.then(() => send(change));
+  const generation = viewerGeneration;
+  const next = queue.then(() => generation === viewerGeneration ? send(change) : undefined);
   queue = next.catch(() => {});
   return next;
 }
@@ -224,12 +242,14 @@ function enqueue(change: Change): Promise<void> {
  * the change waits and is replayed on top of the server's state; with the server ready it is counted at once and sent.
  */
 function record(change: Change): Promise<void> {
+  if (!canChangeCommunityMarks()) return Promise.resolve();
   if (state.status === 'loading') { deferred.push(change); return Promise.resolve(); }
   if (state.status !== 'ready') return Promise.resolve();
   if (change.kind === 'like') adjustTotals(change.itemId, entry => { entry.likes = Math.max(0, entry.likes + (change.on ? 1 : -1)); });
   if (change.kind === 'reaction') {
     adjustTotals(change.itemId, entry => { entry.reactions[change.reaction] = Math.max(0, (entry.reactions[change.reaction] ?? 0) + (change.on ? 1 : -1)); });
   }
+  if (change.kind === 'follow') publish({});
   return enqueue(change);
 }
 
@@ -275,25 +295,45 @@ function adoptServerMarks(viewer: NonNullable<CommunityFeedResponse['viewer']>) 
 
 /**
  * Load the list, recorded counts and this reader's marks. Later calls share the request; `force` loads again (after
- * sign-in changes who the reader is). A failure leaves the bundled list and this browser's marks.
+ * a failed save, for example). A failed refresh keeps the current reader's cached marks.
  */
 export function loadCommunityServer({ force = false }: { force?: boolean } = {}): Promise<void> {
-  if (!force && (inflight || (state.status === 'ready' && Date.now() < freshUntil))) return inflight ?? Promise.resolve();
+  const hosted = getCachedCloudDisklessMode();
+  if (!isCloudFeatureEnabled('gameStudio', hosted)) return Promise.resolve();
+  if (hosted && !listeningForAccountChanges && typeof window !== 'undefined') {
+    window.addEventListener('motion:account-changed', reloadCommunityForAccountChange);
+    subscribeCloudAuthHint(() => { void loadCommunityServer(); });
+    listeningForAccountChanges = true;
+  }
+  const scope = hosted ? communityViewerScope() : undefined;
+  if (!force && scope === loadScope && (inflight || (state.status === 'ready' && Date.now() < freshUntil))) return inflight ?? Promise.resolve();
+  if (scope !== loadScope) viewerGeneration++;
+  loadScope = scope;
   const generation = ++loadGeneration;
+  if (hosted) {
+    authenticated = undefined;
+    deferred = [];
+  }
   publish({ status: 'loading' });
   const task = (async () => {
     try {
       // Changes already queued finish first, so the snapshot includes them.
       await queue;
       const response = await fetch(COMMUNITY_FEED_ENDPOINT, { headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        if (hosted && generation === loadGeneration && scope === communityViewerScope() && (response.status === 401 || response.status === 403)) adoptServerMarks({});
+        throw new Error(`HTTP ${response.status}`);
+      }
       const data = (await response.json()) as CommunityFeedResponse;
       if (!data || !Array.isArray(data.items)) throw new Error('Invalid community feed');
       if (generation !== loadGeneration) return;
-      const viewer = data.viewer ?? {};
+      if (hosted && scope !== communityViewerScope()) return loadCommunityServer({ force: true });
+      // Ignore viewer fields on a public response or after the shell has confirmed sign-out.
+      authenticated = data.authenticated === true && scope !== 'guest';
+      const viewer = hosted && !authenticated ? {} : data.viewer ?? {};
       const knownIds = new Set(data.items.map(item => item.id));
-      const legacy = readMigrated() ? [] : legacyChanges(viewer, knownIds);
-      writeMigrated();
+      const legacy = hosted || typeof data.authenticated === 'boolean' || readMigrated() ? [] : legacyChanges(viewer, knownIds);
+      if (!hosted) writeMigrated();
       replaceCommunityItems(data.items);
       adoptServerMarks(viewer);
       // Legacy marks, then changes made during the load, on top of the server's record, sent in order.
@@ -317,6 +357,15 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
   return task;
 }
 
+/** Invalidate the previous hosted reader immediately, including when the next request fails. */
+export function reloadCommunityForAccountChange(): Promise<void> {
+  if (getCachedCloudDisklessMode()) {
+    viewerGeneration++;
+    adoptServerMarks({});
+  }
+  return loadCommunityServer({ force: true });
+}
+
 /** Wait until every change sent so far has been answered. */
 export function communityServerSettled(): Promise<unknown> {
   return queue;
@@ -327,7 +376,10 @@ export function resetCommunityServerForTests(): void {
   state = { status: 'idle', totals: {}, version: state.version + 1 };
   freshUntil = 0;
   inflight = null;
+  loadScope = undefined;
+  authenticated = undefined;
   deferred = [];
   queue = Promise.resolve();
   loadGeneration++;
+  viewerGeneration++;
 }

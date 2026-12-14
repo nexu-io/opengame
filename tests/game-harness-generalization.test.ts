@@ -1,3 +1,4 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -160,6 +161,7 @@ test('H1: adaptive validation supports modular solo ESM games without logic.js a
       setting: 'fantasy',
       multiplayer: false,
     });
+    await installLegacyArcade(service, game.id);
     // Replace entry with modular ESM under src/ without importing logic.js.
     await service.write(game.id, [
       {
@@ -320,18 +322,25 @@ window.__omGame = {
     assert.equal(client.screenshots?.[3].label, 'motion_2');
     assert.equal(client.authoritative?.state?.diagnosticStage, 'boss_phase2');
     assert.equal(client.authoritative?.stats?.drawCalls, 1);
-    if (client.contactSheetPath) {
-      const sheetBytes = await readFile(client.contactSheetPath);
-      assert.ok(sheetBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'contactSheetPath should be a valid PNG');
-      assert.match(client.contactSheetLegend ?? '', /r1c1=after_entry/);
-      assert.match(client.contactSheetLegend ?? '', /r1c2=boss_phase2/);
-      assert.match(client.contactSheetLegend ?? '', /r2c1=motion_1/);
-      assert.match(client.contactSheetLegend ?? '', /r2c2=motion_2/);
-    }
-    const missingSheet = await buildPlaytestContactSheet(client.screenshots!, path.join(service.root, 'missing-sheet.png'), {
+    assert.ok(client.contactSheetPath, 'playtest with >= 2 screenshots should always build an ffmpeg-free contact sheet');
+    const sheetBytes = await readFile(client.contactSheetPath!);
+    const isPng = sheetBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const isJpeg = sheetBytes[0] === 0xff && sheetBytes[1] === 0xd8;
+    assert.ok(isPng || isJpeg, 'contactSheetPath should be a valid PNG or JPEG');
+    assert.ok(sheetBytes.length <= 150 * 1024, `contactSheetPath should fit <= 150KB budget (got ${sheetBytes.length})`);
+    assert.match(client.contactSheetLegend ?? '', /r1c1=after_entry/);
+    assert.match(client.contactSheetLegend ?? '', /r1c2=boss_phase2/);
+    assert.match(client.contactSheetLegend ?? '', /r2c1=motion_1/);
+    assert.match(client.contactSheetLegend ?? '', /r2c2=motion_2/);
+    const nodeSheet = await buildPlaytestContactSheet(client.screenshots!, path.join(service.root, 'no-ffmpeg-sheet.png'), {
       ffmpeg: '/nonexistent/ffmpeg-binary',
     });
-    assert.equal(missingSheet, null, 'buildPlaytestContactSheet should degrade gracefully when ffmpeg is unavailable');
+    assert.ok(nodeSheet, 'buildPlaytestContactSheet should compose contact sheets without requiring ffmpeg');
+    const missingSheet = await buildPlaytestContactSheet(
+      [{ label: 'a', path: path.join(service.root, 'missing-a.png') }, { label: 'b', path: path.join(service.root, 'missing-b.png') }],
+      path.join(service.root, 'missing-sheet.png'),
+    );
+    assert.equal(missingSheet, null, 'buildPlaytestContactSheet should degrade gracefully when input screenshots are unreadable');
     assert.equal(client.assertions.find((a: any) => a.name === 'phase')?.passed, true);
     assert.equal(client.assertions.find((a: any) => a.name === 'scriptedMovement')?.passed, true);
     assert.equal(client.assertions.find((a: any) => a.name === 'kinematics:hero:noWalkFlicker')?.passed, true);
@@ -695,22 +704,36 @@ test('H5: HumanoidRigController eliminates 30Hz leg flicker, 1-frame joint snaps
   rig.dispose();
 });
 
-test('H6: validate detects 3D kinematics anti-patterns, scaffolds HumanoidRigController.js, and playtest validates burst + kinematics assertions', () =>
+test('H6: validate detects 3D kinematics anti-patterns, opts into HumanoidRigController.js via runtimeKits, and playtest validates burst + kinematics assertions', () =>
   withWorkspace(async (_workspace, service) => {
+    const { game: blank3d } = await service.create({
+      prompt: '3D third-person wuxia sword boss duel without kits',
+      genre: 'casual',
+      style: '3d',
+      setting: null,
+      multiplayer: false,
+    });
+    await assert.rejects(
+      readFile(path.join(service.root, blank3d.id, 'vendor/HumanoidRigController.js'), 'utf8'),
+      /ENOENT/,
+      'style: "3d" alone must stay blank unless runtimeKits includes "three-3d"',
+    );
     const { game } = await service.create({
       prompt: '3D third-person wuxia sword boss duel',
       genre: 'casual',
       style: '3d',
       setting: null,
       multiplayer: false,
+      runtimeKits: ['three-3d'],
     });
-    // style: '3d' automatically scaffolds vendor/HumanoidRigController.js alongside Three.js.
+    // Explicit runtimeKits: ['three-3d'] installs vendor/HumanoidRigController.js alongside Three.js.
     const rigController = await readFile(path.join(service.root, game.id, 'vendor/HumanoidRigController.js'), 'utf8');
     assert.match(rigController, /export function createHumanoidRig/);
 
     // Broken manual IK actor (rest-pose reset without slerp + raw frame-delta walking on 30Hz logic) triggers warnings.
     await service.write(game.id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./client.js"></script>' },
+      { path: 'logic.js', content: await readFile(path.join(service.kits, 'arcade-2d', 'logic.js'), 'utf8') },
       { path: 'client.js', content: 'import { animateActor } from "./actors.js"; import * as L from "./logic.js"; export { animateActor, L };' },
       {
         path: 'actors.js',

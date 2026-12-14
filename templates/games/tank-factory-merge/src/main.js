@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, MAX_DT, SLOTS, STAGES, SUPPLY_COST, WIDTH, slotAt } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -288,3 +289,4 @@ function frame(now) {
 }
 update();
 requestAnimationFrame(frame);
+bootstrapGameSdk('tank-factory-merge');

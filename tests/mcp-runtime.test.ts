@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { editorBuild, editorDirectory, sharedEditorEnabled } from '../editor-runtime.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { postLocalPhase1Call, resolvePhase1BridgeTimeoutMs, rpc } from '../mcp.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { resolveSpatialTaskTimeoutMs } from '../gateway/opendesign-3d.ts';
 import { copyRuntimeFixture } from './fixtures.ts';
 import { WorkspaceStore } from '../workspace.ts';
@@ -155,7 +156,7 @@ test('MCP local phase1 bridge timeout always exceeds server spatial timeout and 
   assert.ok(resolvePhase1BridgeTimeoutMs({}) >= 900_000);
   assert.ok(resolvePhase1BridgeTimeoutMs({}) > resolveSpatialTaskTimeoutMs({}));
   assert.equal(
-    resolvePhase1BridgeTimeoutMs({ OPENMOTION_TRIPO_TIMEOUT_MS: '1200000' }),
+    resolvePhase1BridgeTimeoutMs(RuntimeEnv.childEnv({ tripoTimeoutMs: '1200000' })),
     1_320_000,
   );
   assert.equal(

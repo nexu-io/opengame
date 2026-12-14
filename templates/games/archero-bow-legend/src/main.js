@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WIDTH, HEIGHT, CHAPTERS, MODES, ROOMS, SKILLS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -317,3 +318,4 @@ function frame(timestamp) {
 }
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('archero-bow-legend');

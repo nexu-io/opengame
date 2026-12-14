@@ -4,14 +4,20 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SkillsPage, skillSubmissionUrl } from './SkillsPage';
 import { SkillMedia } from './SkillMedia';
-import { motionSkills, skillPreviewSnapshot, skillPrompt, skillShortcut, studioSkillDefaults } from './skillCatalog';
+import { motionSkills, skillPrompt, skillShortcut, studioSkillDefaults } from './skillCatalog';
 import { readWorkspacePage, workspacePageHref } from './workspacePageRouting';
+import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)) }) }));
 // Keep integration discovery offline; the page uses its built-in guide fallback.
 vi.mock('./useWorkspace', () => ({ motionApi: vi.fn().mockRejectedValue(new Error('Offline test')) }));
+declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
@@ -276,26 +282,34 @@ it('opens the contribution guide section for submitting a skill, like the templa
   expect(section).toContain('draft pull request');
 });
 
-it('ships static WebP posters and waits to fetch archived video until playback starts', async () => {
-  const archived = motionSkills.filter(skill => (skill.cover?.video ?? skill.cover?.gif)?.startsWith(skillPreviewSnapshot));
-  expect(archived.length).toBeGreaterThan(100);
-  for (const skill of archived) expect(skill.cover?.poster, skill.id).toMatch(/\.webp(?:\?|$)/);
-  const skill = motionSkills.find(skill => skill.id === 'motionmaxxing')!;
-  const videoUrl = skill.cover!.video!;
-  const fetcher = vi.mocked(fetch).mockImplementation(async input => String(input) === videoUrl
-    ? new Response('sample', { headers: { 'Content-Type': 'application/octet-stream' } })
-    : new Response(null, { status: 404 }));
-  const videoRequests = () => fetcher.mock.calls.map(([input]) => String(input))
-    .filter(url => url.startsWith(skillPreviewSnapshot) && url.endsWith('.mp4'));
-  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:skill-preview');
+it('serves Skill covers from first-party assets and streams previews only during playback', async () => {
+  const locked = new Set(Object.values(__STUDIO_PREVIEW_URLS__));
+  const firstPartyMedia = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(mp4|gif|webp)$/;
+  const previews = motionSkills.flatMap(skill => [skill.cover?.video, skill.cover?.gif].filter(Boolean));
+  expect(previews.length).toBeGreaterThan(120);
+  expect(previews.every(url => firstPartyMedia.test(url!))).toBe(true);
+  for (const { cover, id } of motionSkills) {
+    if (!cover) continue;
+    for (const url of [cover.video, cover.gif, cover.poster]) {
+      if (!url) continue;
+      if (/^https?:\/\//.test(url)) {
+        expect(locked.has(url), `${id} uses a locked preview URL`).toBe(true);
+        expect(url, id).toMatch(firstPartyMedia);
+      } else expect(url, id).toMatch(/\.webp$/);
+    }
+    if (cover.video || cover.gif) expect(cover.poster, id).toMatch(/\.webp$/);
+  }
+  const skill = motionSkills.find(entry => entry.id === 'motionmaxxing')!;
   act(() => root.render(<SkillMedia skill={skill} />));
-  expect(container.querySelectorAll('img')).toHaveLength(2);
-  expect(videoRequests()).toEqual([]);
-  await act(async () => root.render(<SkillMedia skill={skill} playing />));
-  expect(create).toHaveBeenCalled();
-  expect(videoRequests()).toEqual([videoUrl]);
+  expect(container.querySelector('video')).toBeNull();
+  act(() => root.render(<SkillMedia skill={skill} playing />));
+  expect(container.querySelector('video')?.getAttribute('src')).toBe(skill.cover?.video);
+  expect(container.querySelector('img')?.getAttribute('src')).toBe(skill.cover?.poster);
+  expect(container.querySelector('video')?.style.opacity).toBe('0');
+  act(() => container.querySelector('video')!.dispatchEvent(new Event('loadeddata')));
+  expect(container.querySelector('video')?.style.opacity).toBe('1');
   act(() => root.render(<SkillMedia skill={skill} playing={false} />));
-  expect(container.querySelectorAll('video')).toHaveLength(0);
+  expect(container.querySelector('video')).toBeNull();
   expect(container.querySelectorAll('img')).toHaveLength(2);
 });
 
@@ -343,4 +357,108 @@ it.each(['image', 'video', 'audio'] as const)('carries the brief and respects a 
   expect(draft.prompt).toContain('A ceramic vase');
   expect(draft.prompt).toContain('Warm sidelight');
   expect(draft.prompt).not.toContain('openmotion_assets_use');
+});
+
+it('builds domain-owned or neutral Super Agent handoffs for three-js and openmotion-design-styles', () => {
+  const openInSuperAgent = vi.fn();
+  const chromeValue = { openInSuperAgent } as unknown as WorkspaceChrome;
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage studio={findTechniqueStudio('game')!} skillId="three-js" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  expect(openInSuperAgent).toHaveBeenLastCalledWith(expect.objectContaining({
+    mode: 'game',
+  }));
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage skillId="three-js" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  expect(openInSuperAgent).toHaveBeenLastCalledWith(expect.objectContaining({
+    mode: 'motion',
+    attachments: [expect.objectContaining({ id: 'three-js', kind: 'skill' })],
+  }));
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage skillId="openmotion-design-styles" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  const lastCall = openInSuperAgent.mock.calls.at(-1)![0];
+  expect(lastCall.mode).toBeUndefined();
+  expect(lastCall.hiddenInstructions).toContain('Make a motion video with OpenMotion');
+});
+
+it('preserves aspect ratio, duration, style, and pinned reference asset when running a skill in Super Agent on cloud', () => {
+  const studio = findTechniqueStudio('shorts')!;
+  const skill = studio.techniques[0];
+  const openInSuperAgent = vi.fn<(payload: SuperAgentHandoffPayload) => void>();
+  const reference = { assetId: 'asset-star', versionId: 'ver-pinned-2', label: 'Blue Star · V2', modality: 'image' as const };
+  const brief = { ...studioSkillDefaults(studio.id), subject: 'Star spotlight', aspect: '9:16' as const, duration: 5 as const, style: 'Neon noir', reference };
+  const chrome = { openInSuperAgent, openAssets: vi.fn(), openConnections: vi.fn() } as unknown as WorkspaceChrome;
+  setCachedCloudDisklessMode(true);
+  try {
+    act(() => root.render(
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <SkillsPage studio={studio} briefs={new Map([[skill, brief]])} skillId={skill} onSkillChange={vi.fn()} />
+      </WorkspaceChromeContext.Provider>,
+    ));
+    act(() => button('Run in Super Agent').click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    const payload = openInSuperAgent.mock.calls[0][0];
+    expect(payload.mode).toBe('motion');
+    expect(payload.prompt).toBe('Star spotlight');
+    expect(payload.motionOptions).toEqual({ aspect: '9:16', duration: '5s' });
+    expect(payload.attachments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'skill', id: skill }),
+      expect.objectContaining({
+        kind: 'asset',
+        id: 'asset-star',
+        assetId: 'asset-star',
+        versionId: 'ver-pinned-2',
+        modality: 'image',
+        title: 'Blue Star · V2',
+      }),
+    ]));
+    expect(payload.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionAspect', source: 'default' }),
+      expect.objectContaining({ optionKey: 'motionDuration', source: 'default' }),
+    ]));
+    expect(payload.hiddenInstructions).toContain('9:16');
+    expect(payload.hiddenInstructions).toContain('5s');
+    expect(payload.hiddenInstructions).toContain('Neon noir');
+    expect(payload.hiddenInstructions).toContain('asset-star');
+    expect(payload.hiddenInstructions).toContain('ver-pinned-2');
+    expect(payload.hiddenInstructions).not.toContain('install.md');
+
+    // Standalone /skills/openmotion-ad-script route without studio still forwards chosen aspect & duration
+    openInSuperAgent.mockClear();
+    act(() => root.render(
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <SkillsPage skillId="openmotion-ad-script" onSkillChange={vi.fn()} />
+      </WorkspaceChromeContext.Provider>,
+    ));
+    act(() => button('9:16').click());
+    act(() => button('5s').click());
+    act(() => button('Run in Super Agent').click());
+    expect(openInSuperAgent).toHaveBeenCalledTimes(1);
+    const adPayload = openInSuperAgent.mock.calls[0][0];
+    expect(adPayload.mode).toBe('motion');
+    expect(adPayload.motionOptions).toEqual({ aspect: '9:16', duration: '5s' });
+    expect(adPayload.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionAspect', source: 'explicit' }),
+      expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit' }),
+    ]));
+    expect(adPayload.hiddenInstructions).toContain('9:16');
+    expect(adPayload.hiddenInstructions).toContain('5s');
+    expect(adPayload.attachments).toEqual([expect.objectContaining({ kind: 'skill', id: 'openmotion-ad-script' })]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
 });

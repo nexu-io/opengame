@@ -1,5 +1,7 @@
 {
   "zh-CN": {
+    "Follow (game community)": "关注",
+    "Unfollow (game community)": "取消关注",
     "Community (game community)": "社区",
     "All regions (game community)": "全部地区",
     "Region (game community)": "地区",
@@ -72,6 +74,8 @@
     "Add a reaction": "添加表情"
   },
   "ja": {
+    "Follow (game community)": "フォロー",
+    "Unfollow (game community)": "フォロー解除",
     "Community (game community)": "コミュニティ",
     "All regions (game community)": "すべての地域",
     "Region (game community)": "地域",
@@ -144,6 +148,8 @@
     "Add a reaction": "リアクションを追加"
   },
   "ko": {
+    "Follow (game community)": "팔로우",
+    "Unfollow (game community)": "팔로우 취소",
     "Community (game community)": "커뮤니티",
     "All regions (game community)": "모든 지역",
     "Region (game community)": "지역",
@@ -216,6 +222,8 @@
     "Add a reaction": "반응 추가"
   },
   "de": {
+    "Follow (game community)": "Folgen",
+    "Unfollow (game community)": "Nicht mehr folgen",
     "Community (game community)": "Community",
     "All regions (game community)": "Alle Regionen",
     "Region (game community)": "Region",
@@ -288,6 +296,8 @@
     "Add a reaction": "Reaktion hinzufügen"
   },
   "fr": {
+    "Follow (game community)": "Suivre",
+    "Unfollow (game community)": "Ne plus suivre",
     "Community (game community)": "Communauté",
     "All regions (game community)": "Toutes les régions",
     "Region (game community)": "Région",
@@ -360,6 +370,8 @@
     "Add a reaction": "Ajouter une réaction"
   },
   "ru": {
+    "Follow (game community)": "Подписаться",
+    "Unfollow (game community)": "Отписаться",
     "Community (game community)": "Сообщество",
     "All regions (game community)": "Все регионы",
     "Region (game community)": "Регион",
@@ -432,6 +444,8 @@
     "Add a reaction": "Добавить реакцию"
   },
   "es": {
+    "Follow (game community)": "Seguir",
+    "Unfollow (game community)": "Dejar de seguir",
     "Community (game community)": "Comunidad",
     "All regions (game community)": "Todas las regiones",
     "Region (game community)": "Región",
@@ -504,6 +518,8 @@
     "Add a reaction": "Añadir reacción"
   },
   "pt-BR": {
+    "Follow (game community)": "Seguir",
+    "Unfollow (game community)": "Deixar de seguir",
     "Community (game community)": "Comunidade",
     "All regions (game community)": "Todas as regiões",
     "Region (game community)": "Região",
@@ -576,6 +592,8 @@
     "Add a reaction": "Adicionar reação"
   },
   "it": {
+    "Follow (game community)": "Segui",
+    "Unfollow (game community)": "Smetti di seguire",
     "Community (game community)": "Community",
     "All regions (game community)": "Tutte le regioni",
     "Region (game community)": "Regione",
@@ -648,6 +666,8 @@
     "Add a reaction": "Aggiungi reazione"
   },
   "tr": {
+    "Follow (game community)": "Takip et",
+    "Unfollow (game community)": "Takibi bırak",
     "Community (game community)": "Topluluk",
     "All regions (game community)": "Tüm bölgeler",
     "Region (game community)": "Bölge",

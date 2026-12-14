@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MODES, PALETTE, RULES } from './config.js';
 import { createGame, EDITIONS, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -214,3 +215,4 @@ syncUI(false);
 resize();
 new ResizeObserver(resize).observe(stage);
 requestAnimationFrame(frame);
+bootstrapGameSdk('fix-the-typo');

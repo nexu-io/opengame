@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PALETTES, STORAGE_SLOT, WORLD } from './config.js';
 import { Mine, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -7,7 +8,7 @@ const mine = new Mine();
 const audio = new MineAudio();
 const phaseNames = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
 let best = 0;
-try { best = Math.max(0, Number.parseInt(localStorage.getItem(STORAGE_SLOT), 10) || 0); } catch {}
+try { best = Math.max(0, Number.parseInt(sdkStorage.getItem(STORAGE_SLOT), 10) || 0); } catch {}
 
 window.__omGame = {
   getState() {
@@ -240,7 +241,7 @@ function keyboardTarget() {
 function saveBest() {
   if (mine.score <= best) return;
   best = mine.score;
-  try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch {}
 }
 
 function simulate(dt) {
@@ -294,3 +295,4 @@ renderer.resize();
 renderer.reset(mine);
 showPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('i5ehxmqmnywnsz6n4io7eg-sv');

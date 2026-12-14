@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { EXIT_POSITION, LEVELS, MAX_FRAME, STORAGE_SLOT } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -15,7 +16,7 @@ let nextPopup = 0;
 let bests = {};
 let muted = false;
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   bests = saved?.bests ?? {};
   muted = saved?.muted === true;
 } catch {
@@ -31,7 +32,7 @@ const label = index => index === 0 ? 'Red car' :
 LEVELS.forEach((level, index) => selector.add(new Option(`${pad(index + 1)} · ${level.name}`, index)));
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ bests, muted: audio.muted })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ bests, muted: audio.muted })); }
   catch { /* Play remains available without storage. */ }
 }
 
@@ -297,3 +298,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('car-klotski-3d');

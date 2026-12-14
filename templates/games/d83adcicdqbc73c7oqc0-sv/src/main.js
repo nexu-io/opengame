@@ -1,10 +1,11 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PALETTES, PIECES, RULES, levelHint, makeLevel } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
 import { createAudio } from './audio.js';
 
 function availableStorage() {
-  try { return window.localStorage; } catch { return null; }
+  try { return sdkStorage; } catch { return null; }
 }
 
 const game = createGame(availableStorage());
@@ -293,3 +294,4 @@ async function registerOfflineCache() {
 }
 
 registerOfflineCache();
+bootstrapGameSdk('d83adcicdqbc73c7oqc0-sv');

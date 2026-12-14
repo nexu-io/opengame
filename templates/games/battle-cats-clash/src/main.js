@@ -2,6 +2,21 @@ import { CANNON, CATS, MODES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { drawFighter, Renderer } from './renderer.js';
 import { BattlefieldAudio } from './audio.js';
+import {
+  canOfferFortressReviveAd,
+  initSdk,
+  loadSave,
+  showFortressReviveAd,
+  showStageClearAd,
+  signalReady,
+  submitScore,
+  syncGameplayLifecycle,
+  trackFortressReviveAdShown,
+  vibrate,
+  writeSave,
+} from './sdk.js';
+
+const STORAGE_SLOT = 'battle-cats-clash:v2';
 
 const game = new Game();
 
@@ -27,6 +42,8 @@ const roster = $('roster');
 const wallet = $('wallet');
 const cannon = $('cannon');
 const result = $('result-primary');
+const rewardReviveBtn = $('reward-revive');
+const adHint = $('ad-hint');
 const location = $('selected-location');
 const tip = $('battle-tip');
 const previous = $('previous-stage');
@@ -36,9 +53,37 @@ let tipText = '';
 let shownPhase = '';
 let resultAction = '';
 let muted = false;
-try { muted = localStorage.getItem('battle-cats-clash-muted') === 'true'; } catch { /* Storage can be blocked inside an embed. */ }
+let bestScore = 0;
+let userToggledMute = false;
+let hostAudioEnabled = true;
+let hostPaused = false;
+let adInFlight = false;
+let roundId = 0;
+let reviveUsed = false;
 
 const audio = new BattlefieldAudio(muted);
+
+function applyAudioPolicy() {
+  audio.setHostMuted(!hostAudioEnabled || adInFlight);
+}
+
+function persistState() {
+  void writeSave(STORAGE_SLOT, { muted, bestScore });
+}
+
+function hydrateState() {
+  loadSave(STORAGE_SLOT, null).then(saved => {
+    if (!saved || typeof saved !== 'object') return;
+    if (!userToggledMute && typeof saved.muted === 'boolean') {
+      muted = saved.muted;
+      audio.mute(muted);
+      updateMute();
+    }
+    if (Number.isFinite(saved.bestScore) && saved.bestScore > bestScore) {
+      bestScore = Math.max(0, saved.bestScore);
+    }
+  });
+}
 const renderer = new Renderer($('battlefield'));
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const stageText = level => String(level + 1).padStart(2, '0');
@@ -149,12 +194,16 @@ function syncPhase() {
   shownPhase = phase;
   const inBattle = phase === 'playing';
   const onTitle = phase === 'title';
+  syncGameplayLifecycle(inBattle);
   title.hidden = !onTitle;
   $('field-caption').hidden = !onTitle;
   status.hidden = onTitle;
   pause.hidden = !inBattle;
   modal.hidden = inBattle || onTitle;
+  adHint.hidden = true;
+  adHint.textContent = '';
   if (modal.hidden) {
+    rewardReviveBtn.hidden = true;
     if (onTitle && old) $('play').focus({ preventScroll: true });
     if (inBattle && old === 'paused') pause.focus({ preventScroll: true });
     return;
@@ -162,6 +211,17 @@ function syncPhase() {
   const finalStage = game.level === STAGES.length - 1;
   const won = phase === 'victory';
   const paused = phase === 'paused';
+  if (!paused) {
+    if (game.score > bestScore) {
+      bestScore = game.score;
+      persistState();
+    }
+    if (won && game.score > 0) submitScore(game.score);
+  }
+  const offerRevive = phase === 'gameover' && !reviveUsed && canOfferFortressReviveAd();
+  rewardReviveBtn.hidden = !offerRevive;
+  rewardReviveBtn.disabled = false;
+  if (offerRevive) trackFortressReviveAdShown();
   setText(ui['result-kicker'], 'Stage ' + stageText(game.level) + ' · ' + game.stage.name);
   setText(ui['result-heading'], paused ? 'Battle paused' : won ? (finalStage ? 'Campaign cleared!' : 'Stage cleared!') : 'Fortress fallen');
   setText(ui['result-detail'], paused ? 'Your squad is holding position.' : (won ? 'Rival keep toppled' : 'The rival pack reached your keep') + ' · ' + game.score + ' points');
@@ -175,15 +235,18 @@ function syncPhase() {
 function dispatch(action) {
   const type = typeof action === 'string' ? action : action?.type ?? action?.action;
   if (type === 'mute' || type === 'toggle_mute') {
+    userToggledMute = true;
     muted = !muted;
     audio.mute(muted);
     updateMute();
-    try { localStorage.setItem('battle-cats-clash-muted', String(muted)); } catch { /* Optional preference. */ }
+    persistState();
     return true;
   }
   const accepted = game.action(action);
   if (accepted) {
     if (['start', 'restart', 'next_level'].includes(type)) {
+      roundId += 1;
+      reviveUsed = false;
       tipText = game.level === 0 ? 'Deploy a cat to get your squad moving.' : '';
       tipUntil = 5;
       renderer.clear();
@@ -202,6 +265,7 @@ function drainEffects() {
   const events = game.effects.splice(0);
   renderer.receive(events);
   audio.play(events);
+  if (events.some(event => event.type === 'beam' || event.type === 'collapse')) vibrate('medium');
 }
 
 function updateMute() {
@@ -235,7 +299,47 @@ pause.addEventListener('click', () => dispatch('pause'));
 mute.addEventListener('click', () => dispatch('mute'));
 wallet.addEventListener('click', () => dispatch('upgrade_wallet'));
 cannon.addEventListener('click', () => dispatch('fire_cannon'));
-result.addEventListener('click', () => dispatch(resultAction));
+result.addEventListener('click', async () => {
+  if (adInFlight) return;
+  if (resultAction === 'next_level') {
+    adInFlight = true;
+    applyAudioPolicy();
+    try {
+      await showStageClearAd({ onPause: () => {}, onResume: () => {} });
+    } finally {
+      adInFlight = false;
+      applyAudioPolicy();
+    }
+  }
+  dispatch(resultAction);
+});
+rewardReviveBtn.addEventListener('click', async () => {
+  if (adInFlight || game.phase !== 'gameover' || reviveUsed) return;
+  adInFlight = true;
+  rewardReviveBtn.disabled = true;
+  adHint.hidden = true;
+  applyAudioPolicy();
+  const activeRound = roundId;
+  try {
+    const res = await showFortressReviveAd({ onPause: () => {}, onResume: () => {} });
+    if (res.rewarded === true && roundId === activeRound && game.phase === 'gameover') {
+      reviveUsed = true;
+      game.revive();
+      drainEffects();
+      syncPhase();
+      syncHud();
+    } else if (res.status === 'unavailable' || res.status === 'error') {
+      adHint.textContent = 'No ad available right now. Tap Try again to restart.';
+      adHint.hidden = false;
+      rewardReviveBtn.disabled = false;
+    } else {
+      rewardReviveBtn.disabled = false;
+    }
+  } finally {
+    adInFlight = false;
+    applyAudioPolicy();
+  }
+});
 ui.restart.addEventListener('click', () => dispatch('restart'));
 $('return-title').addEventListener('click', () => dispatch('title'));
 previous.addEventListener('click', () => dispatch({ type: 'select_stage', level: game.level }));
@@ -266,12 +370,14 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(.034, Math.max(0, (now - last) / 1000));
   last = now;
-  game.step(dt);
-  drainEffects();
-  syncPhase();
-  syncHud();
+  if (!hostPaused && !adInFlight) {
+    game.step(dt);
+    drainEffects();
+    syncPhase();
+    syncHud();
+  }
   if (reducedMotion.matches) renderer.shake = 0;
-  renderer.draw(game, game.phase === 'paused' ? 0 : dt);
+  renderer.draw(game, game.phase === 'paused' || hostPaused || adInFlight ? 0 : dt);
   requestAnimationFrame(frame);
 }
 updateMute();
@@ -279,4 +385,20 @@ syncStage();
 syncPhase();
 syncHud();
 resize();
+hydrateState();
+void initSdk({
+  onAudioChange(enabled) {
+    hostAudioEnabled = enabled;
+    applyAudioPolicy();
+  },
+  onPauseChange(paused) {
+    hostPaused = paused;
+    if (paused && game.phase === 'playing') dispatch('pause');
+  },
+  onAdPause() {
+    if (game.phase === 'playing') dispatch('pause');
+  },
+  onAdResume() {},
+});
+signalReady();
 requestAnimationFrame(frame);

@@ -63,15 +63,15 @@ function fakeTracker() {
 }
 
 async function withTelemetryEnvUnlocked<T>(fn: () => Promise<T>): Promise<T> {
-  const prevTelemetry = process.env.OPENMOTION_TELEMETRY;
+  const prevTelemetry = process.env.APP_TELEMETRY;
   const prevDnt = process.env.DO_NOT_TRACK;
-  delete process.env.OPENMOTION_TELEMETRY;
+  delete process.env.APP_TELEMETRY;
   delete process.env.DO_NOT_TRACK;
   try {
     return await fn();
   } finally {
-    if (prevTelemetry === undefined) delete process.env.OPENMOTION_TELEMETRY;
-    else process.env.OPENMOTION_TELEMETRY = prevTelemetry;
+    if (prevTelemetry === undefined) delete process.env.APP_TELEMETRY;
+    else process.env.APP_TELEMETRY = prevTelemetry;
     if (prevDnt === undefined) delete process.env.DO_NOT_TRACK;
     else process.env.DO_NOT_TRACK = prevDnt;
   }

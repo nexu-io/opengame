@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD_SIZE, PALETTE, STAGES } from './config.js';
 import { colOf, createGame, rowOf, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -263,3 +264,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('orb-pop-match3');

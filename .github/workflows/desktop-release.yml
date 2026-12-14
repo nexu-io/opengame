@@ -52,10 +52,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
-          cache: npm
+          package-manager-cache: false
 
       - name: Install root dependencies
-        run: npm ci
+        shell: bash
+        env:
+          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
+        run: sh scripts/cloud-npm-ci.sh
 
       - name: Install desktop Electron dependencies
         run: npm --prefix desktop install --no-audit --no-fund

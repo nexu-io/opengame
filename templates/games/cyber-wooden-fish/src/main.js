@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DEFAULTS, MAX_STEP, POPUP_LENGTH, SKINS, STAGES, TONES } from './config.js';
 import { FishAudio } from './audio.js';
 import { Game, runSelfTests } from './game.js';
@@ -22,7 +23,7 @@ window.__omGame = {
 
 function readPreferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
     return {
       skin: Object.hasOwn(SKINS, saved.skin) ? saved.skin : DEFAULTS.skin,
       tone: Object.hasOwn(TONES, saved.tone) ? saved.tone : DEFAULTS.tone,
@@ -35,7 +36,7 @@ function readPreferences() {
 }
 
 function savePreferences() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(prefs)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(prefs)); }
   catch { /* Preferences remain available for this session. */ }
 }
 
@@ -256,3 +257,4 @@ renderer.resize();
 syncPreferences();
 syncPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('cyber-wooden-fish');

@@ -7,12 +7,25 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import {
+  createSentryVitePlugins,
+  resolveStudioSourcemapOption,
+} from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
+import { studioPreviewAssets } from '../scripts/studio-preview-assets';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+const previewAssets = [...studioPreviewAssets(local('..'))];
+const skillPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => !name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
+const modelHubPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
 
 function openmotionBootLoadingPlugin() {
-  return {
+  let bootCss = '';
+  return [{
     name: 'openmotion-boot-loading',
     apply: 'build' as const,
     transformIndexHtml: {
@@ -29,11 +42,93 @@ function openmotionBootLoadingPlugin() {
           loader: { '.svg': 'dataurl' },
         });
         const code = result.outputFiles[0]?.text ?? '';
+        const [tokensCss, loadingCss] = await Promise.all([
+          readFile(local('../packages/design-system/tokens.css'), 'utf8'),
+          readFile(local('../packages/design-system/loading.css'), 'utf8'),
+        ]);
+        const styles = await esbuild({
+          stdin: {
+            // The pixel-scan script already embeds its wordmark. Keep the CSS
+            // fallback on the package-owned asset path instead of duplicating it.
+            contents: tokensCss + '\n' + loadingCss.replaceAll("url('./brand/", "url('/design-system/brand/"),
+            loader: 'css',
+          },
+          minify: true,
+          write: false,
+        });
+        bootCss = styles.outputFiles[0]?.text ?? '';
+        // Inject after Vite's HTML transform so the browser can paint the
+        // shared startup shell without waiting for any external stylesheet.
         return html
-          // `studio/src/styles/studio.css` already bundles `tokens.css` via `theme.css`;
-          // strip the dev-boot `<link>` in production builds so tokens are emitted once.
-          .replace(/\s*<link rel="stylesheet" href="\/design-system\/tokens\.css" \/>/g, '')
-          .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
+          .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
+          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+      },
+    },
+  }, {
+    name: 'openmotion-inline-boot-css',
+    apply: 'build' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string) {
+        return html.replace('<!-- openmotion:boot-css -->', () => `<style>${bootCss}</style>`);
+      },
+    },
+  }];
+}
+
+function openmotionPreloadMainPlugin() {
+  type BundleEntry = {
+    type: string;
+    fileName: string;
+    name?: string;
+    facadeModuleId?: string | null;
+    isEntry?: boolean;
+    imports?: string[];
+    viteMetadata?: { importedCss?: Set<string> };
+  };
+  return {
+    name: 'openmotion-preload-main',
+    apply: 'build' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string, ctx: { bundle?: Record<string, BundleEntry> }) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        const entries = Object.values(bundle);
+        const mainChunk = entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith('/studio/src/main.tsx') || entry.name === 'main'),
+        );
+        if (!mainChunk) return html;
+
+        const jsPreloads = new Set<string>([mainChunk.fileName]);
+        const cssPreloads = new Set<string>(mainChunk.viteMetadata?.importedCss ?? []);
+        for (const importedFile of mainChunk.imports ?? []) {
+          const importedChunk = bundle[importedFile];
+          if (importedChunk?.isEntry) continue;
+          jsPreloads.add(importedFile);
+          for (const cssFile of importedChunk?.viteMetadata?.importedCss ?? []) {
+            cssPreloads.add(cssFile);
+          }
+        }
+
+        const tags: string[] = [];
+        for (const file of [...jsPreloads].sort()) {
+          const href = `/${file}`;
+          if (!html.includes(`href="${href}"`) && !html.includes(`src="${href}"`)) {
+            tags.push(`    <link rel="modulepreload" crossorigin href="${href}" />`);
+          }
+        }
+        for (const css of [...cssPreloads].sort()) {
+          const href = `/${css}`;
+          if (!html.includes(`href="${href}"`)) {
+            tags.push(`    <link rel="preload" as="style" href="${href}" />`);
+          }
+        }
+        if (tags.length === 0) return html;
+        return html.replace('</head>', () => `${tags.join('\n')}\n  </head>`);
       },
     },
   };
@@ -79,7 +174,7 @@ function openmotionTrimBundledGameI18nPlugin() {
 export default defineConfig({
   base: '/',
   root: local('./'),
-  plugins: [openmotionBootLoadingPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
+  plugins: [openmotionBootLoadingPlugin(), openmotionPreloadMainPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
     name: 'openmotion-design-system',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
@@ -98,14 +193,18 @@ export default defineConfig({
         } catch (error) { next(error); }
       });
     },
-  }],
+  }, ...createSentryVitePlugins(process.env)],
   define: {
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
+    __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
+    __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },
   resolve: { alias: [
     { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
+    { find: /^@openmotion\/observability\/(.+)$/, replacement: local('../packages/observability/$1.ts') },
+    { find: '@openmotion/observability', replacement: local('../packages/observability/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },
     { find: /^\/design-system\//, replacement: local('../packages/design-system/') },
   ] },
@@ -113,9 +212,14 @@ export default defineConfig({
     outDir: 'build',
     assetsDir: 'editor-assets',
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: resolveStudioSourcemapOption(process.env),
     chunkSizeWarningLimit: 4500,
     rollupOptions: {
+      treeshake: {
+        // HyperFrames 0.9.7 emits unused imports of these CJS parser entry points.
+        // Their APIs stay available to consumers that actually invoke the parsers.
+        moduleSideEffects: id => !/\/node_modules\/(?:@babel\/parser\/lib\/index|recast\/main)\.js(?:\?|$)/.test(id),
+      },
       output: {
         manualChunks(id) {
           if (
@@ -155,6 +259,9 @@ export default defineConfig({
             || id.includes('/node_modules/acorn/')
           ) {
             return 'vendor-ast';
+          }
+          if (id.includes('/node_modules/@hyperframes/player/')) {
+            return 'vendor-hyperframes-player';
           }
           if (id.includes('/node_modules/@hyperframes/')) {
             const isPureParserHelper =

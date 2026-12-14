@@ -543,8 +543,8 @@ test('source installations use the connector locked with their dependencies inst
   const packaged = createRequire(import.meta.url)('@powerformer/vela-cli').resolveVelaCliBin() as string | null;
   if (!packaged) return t.skip('The connector has no binary for this platform');
   await fixture(async store => {
-    const explicit = process.env.OPENMOTION_ACCOUNT_CLI; delete process.env.OPENMOTION_ACCOUNT_CLI;
-    t.after(() => { if (explicit !== undefined) process.env.OPENMOTION_ACCOUNT_CLI = explicit; });
+    const explicit = process.env.APP_ACCOUNT_CLI; delete process.env.APP_ACCOUNT_CLI;
+    t.after(() => { if (explicit !== undefined) process.env.APP_ACCOUNT_CLI = explicit; });
     const account = new OpenDesignAccount(store.directory); t.after(() => account.close());
     // Preparation may install; it must pick the checkout's binary before `vela` on PATH or the private installation.
     assert.equal(await account['prepare'](), packaged);
@@ -832,7 +832,7 @@ test('sign-in failures are classified by the stage reached and logged without ac
   assert.equal((await attempt('login-interrupted', { authorize: false })).errorCode, 'interrupted');
   const missing = await attempt('', { binary: path.join(store.directory, 'missing-connector'), authorize: false });
   assert.equal(missing.errorCode, 'connector_unavailable');
-  assert.equal(missing.error, "The OpenDesign sign-in component set by OPENMOTION_ACCOUNT_CLI couldn't start. Check or clear that path, then select Retry.");
+  assert.equal(missing.error, "The OpenDesign sign-in component set by APP_ACCOUNT_CLI couldn't start. Check or clear that path, then select Retry.");
   // An explicit connector path is used as is, so the private-directory command would not help it.
   assert.equal(missing.connectorInstall, undefined);
   const denied = await attempt('login-denied');
@@ -2254,19 +2254,19 @@ test('account video first-frame uploads via HTTP as role=first_frame, accepts >2
   assert.equal(media.submissions.length, 2);
 }));
 
-test('the account directory is per user, except for temporary workspaces and an explicit MOTION_ACCOUNT_DIR', () => {
+test('the account directory is per user, except for temporary workspaces and an explicit APP_ACCOUNT_DIR', () => {
   assert.equal(sharedAccountDirectory('darwin', {}, '/synthetic/account-holder'), '/synthetic/account-holder/Library/Application Support/OpenDesign/account');
   assert.equal(sharedAccountDirectory('win32', { LOCALAPPDATA: 'C:\\Profile\\AppData\\Local' }, 'C:\\Profile'), 'C:\\Profile\\AppData\\Local\\OpenDesign\\account');
   assert.equal(sharedAccountDirectory('win32', {}, 'C:\\Profile'), 'C:\\Profile\\AppData\\Local\\OpenDesign\\account');
   assert.equal(sharedAccountDirectory('linux', {}, '/synthetic/account-holder'), '/synthetic/account-holder/.local/share/OpenDesign/account');
   assert.equal(sharedAccountDirectory('linux', { XDG_DATA_HOME: '/data/xdg' }, '/synthetic/account-holder'), '/data/xdg/OpenDesign/account');
-  const env = { ...process.env }; delete env.MOTION_ACCOUNT_DIR;
-  // Workspaces selected by different installations, channels or MOTION_DATA_DIR values share one sign-in.
+  const env = { ...process.env }; delete env.APP_ACCOUNT_DIR;
+  // Workspaces selected by different installations, channels or APP_DATA_DIR values share one sign-in.
   const workspace = path.join(path.dirname(fileURLToPath(import.meta.url)), 'never-created-workspace');
   assert.equal(accountDirectory(workspace, env), sharedAccountDirectory(process.platform, env));
   assert.equal(accountDirectory(path.join(workspace, '-dev'), env), sharedAccountDirectory(process.platform, env));
   assert.equal(accountDirectory(path.join(tmpdir(), 'motion-scratch'), env), path.join(path.resolve(tmpdir()), 'motion-scratch', 'account'));
-  assert.equal(accountDirectory(workspace, { ...env, MOTION_ACCOUNT_DIR: '/srv/motion/account' }), path.resolve('/srv/motion/account'));
+  assert.equal(accountDirectory(workspace, { ...env, APP_ACCOUNT_DIR: '/srv/motion/account' }), path.resolve('/srv/motion/account'));
 });
 
 const restoredSharedAccount = new WeakSet<object>();
@@ -2274,10 +2274,10 @@ const restoredSharedAccount = new WeakSet<object>();
 function sharedAccount(t: { after: (fn: () => void) => void }, directory: string) {
   if (!restoredSharedAccount.has(t)) {
     restoredSharedAccount.add(t);
-    const previous = process.env.MOTION_ACCOUNT_DIR;
-    t.after(() => { if (previous === undefined) delete process.env.MOTION_ACCOUNT_DIR; else process.env.MOTION_ACCOUNT_DIR = previous; });
+    const previous = process.env.APP_ACCOUNT_DIR;
+    t.after(() => { if (previous === undefined) delete process.env.APP_ACCOUNT_DIR; else process.env.APP_ACCOUNT_DIR = previous; });
   }
-  process.env.MOTION_ACCOUNT_DIR = directory;
+  process.env.APP_ACCOUNT_DIR = directory;
 }
 
 test('workspaces with different data directories share one sign-in, catalogue and sign-out', t => fixture(async store => {

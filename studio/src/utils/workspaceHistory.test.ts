@@ -33,3 +33,16 @@ it('starts a copied or legacy URL with no product history', () => {
   expect(workspaceHistoryIndex()).toBe(0);
   expect(history.state.integration).toBe(true);
 });
+
+it('remembers a Studio click on the same route and clears it for the next implicit entry', () => {
+  const target = '/agent?mode=game';
+  const sources = { page: null, settings: null };
+  writeWorkspaceHistory(target, false, sources);
+  const routeIndex = workspaceHistoryIndex();
+  expect(history.state).not.toHaveProperty('selectedAgentMode');
+  writeWorkspaceHistory(target, false, { ...sources, selectedAgentMode: 'game' });
+  expect(workspaceHistoryIndex()).toBe(routeIndex);
+  expect(history.state.selectedAgentMode).toBe('game');
+  writeWorkspaceHistory('/agent', false, sources);
+  expect(history.state.selectedAgentMode).toBeNull();
+});

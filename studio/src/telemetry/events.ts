@@ -1,5 +1,12 @@
 import { trackEvent } from "./client";
 import { breadcrumbTrail } from "./breadcrumbs";
+import {
+  isTrackingV2Protocol,
+  submitV2Feedback,
+  trackV2ElementClicked,
+  trackV2ElementViewed,
+} from "../motion/trackingV2";
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../tracking/v2/contract.ts";
 
 // Studio frontend events. The corresponding `render_complete` / `render_error`
 // events are emitted server-side by `packages/cli/src/server/studioServer.ts`
@@ -111,6 +118,17 @@ interface StudioFeedbackContext {
 }
 
 export function trackStudioFeedbackShown(ctx: StudioFeedbackContext): void {
+  if (isTrackingV2Protocol()) {
+    trackV2ElementViewed(
+      {
+        page: "studio",
+        area: "feedback_card",
+        element: "feedback_card",
+      },
+      { studio: "motion", workType: "motion", viewKey: `${ctx.reason}_${ctx.render_id ?? ""}` },
+    );
+    return;
+  }
   trackEvent("studio_feedback_shown", {
     reason: ctx.reason,
     render_id: ctx.render_id,
@@ -126,6 +144,19 @@ export function trackStudioFeedbackDismissed(
     had_rating: boolean;
   },
 ): void {
+  if (isTrackingV2Protocol()) {
+    const optionValue = sanitizeSnakeEnum(ctx.via);
+    trackV2ElementClicked(
+      {
+        page: "studio",
+        area: "feedback_card",
+        element: "feedback_dismiss",
+        ...(optionValue ? { option_value: optionValue } : {}),
+      },
+      { studio: "motion", workType: "motion" },
+    );
+    return;
+  }
   trackEvent("studio_feedback_dismissed", {
     reason: ctx.reason,
     render_id: ctx.render_id,
@@ -140,6 +171,19 @@ export function trackStudioFeedbackDismissed(
  * worth measuring is the click, and a link is otherwise invisible to us.
  */
 export function trackStudioFeedbackInterviewClick(ctx: { reason: string; render_id?: string }): void {
+  if (isTrackingV2Protocol()) {
+    const optionValue = sanitizeSnakeEnum(ctx.reason);
+    trackV2ElementClicked(
+      {
+        page: "studio",
+        area: "feedback_card",
+        element: "feedback_interview",
+        ...(optionValue ? { option_value: optionValue } : {}),
+      },
+      { studio: "motion", workType: "motion" },
+    );
+    return;
+  }
   trackEvent("studio_feedback_interview_click", {
     reason: ctx.reason,
     render_id: ctx.render_id,
@@ -171,6 +215,37 @@ export function trackStudioFeedback(
     context?: Record<string, string | number | boolean | undefined>;
   },
 ): void {
+  if (isTrackingV2Protocol()) {
+    const score = typeof props.rating === "number" && Number.isFinite(props.rating)
+      ? Math.max(0, Math.min(10, Math.round(props.rating)))
+      : undefined;
+    if (score !== undefined && props.render_id) {
+      void submitV2Feedback({
+        feedbackScene: "export",
+        action: "rate",
+        score,
+        rating: score >= 7 ? "positive" : "negative",
+        ...(props.comment ? { note: props.comment } : {}),
+        exportId: props.render_id,
+        studio: "motion",
+        workType: "motion",
+      });
+    } else {
+      const isFailureReason = props.reason === "render_failed" || props.reason === "crash";
+      void submitV2Feedback({
+        feedbackScene: "work",
+        action: "rate",
+        rating: score !== undefined ? (score >= 7 ? "positive" : "negative") : "negative",
+        ...(isFailureReason ? { reasonTags: ["technical_error"] } : {}),
+        ...(props.comment ? { note: props.comment } : {}),
+        ...(props.render_id ? { exportId: props.render_id } : {}),
+        studio: "motion",
+        workType: "motion",
+      });
+    }
+    return;
+  }
+
   // Plain product event, not a PostHog survey response: nothing here is served
   // by the surveys product (no survey definition, no targeting, no popover).
   trackEvent("studio_feedback", {

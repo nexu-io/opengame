@@ -36,7 +36,7 @@ const sock=createServer();await new Promise(resolve=>sock.listen(Number(process.
 const catalogFixture=path.join(work,'prism-fixture.mjs');
 await writeFile(catalogFixture, `const original=globalThis.fetch; const publication=${JSON.stringify(publication())}; const contents=${JSON.stringify(contents)};
 globalThis.fetch=async (input,init)=>{const url=String(input);if(url===${JSON.stringify(catalogUrl)})return Response.json(publication,{headers:{etag:'"fixture"'}});const file=publication.content['zh-CN'].templates[0].files.find(f=>f.url===url);return file?new Response(contents[file.path]):original(input,init);};`);
-const child=spawn(process.execPath,['--experimental-strip-types',path.join(root,'mcp.ts')],{cwd:tmpdir(),env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import='+catalogFixture].filter(Boolean).join(' '),MOTION_DATA_DIR:data,PORT:String(port),FAL_KEY:'fixture-dry-run-only'},stdio:['pipe','pipe','pipe']});
+const child=spawn(process.execPath,['--experimental-strip-types',path.join(root,'mcp.ts')],{cwd:tmpdir(),env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import='+catalogFixture].filter(Boolean).join(' '),APP_DATA_DIR:data,PORT:String(port),FAL_KEY:'fixture-dry-run-only'},stdio:['pipe','pipe','pipe']});
 let stderr='',counter=0;const pending=new Map(), calledTools=new Set(), calls=[];child.stderr.on('data',d=>stderr+=d);
 createInterface({input:child.stdout}).on('line',line=>{try{const item=JSON.parse(line);const slot=pending.get(item.id);if(slot){clearTimeout(slot.timer);pending.delete(item.id);item.error?slot.reject(Error(JSON.stringify(item.error))):slot.resolve(item.result);}}catch(e){stderr+='\nNON-JSON STDOUT '+line;}});
 function rpc(method,params={}){return new Promise((resolve,reject)=>{const id=++counter;const timer=setTimeout(()=>reject(Error('RPC TIMEOUT '+method)),300000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});}
@@ -131,19 +131,23 @@ try{
  const queued=await tool('openmotion_export_request',{projectId:p.projectId,requestId:'cancel-export',expectedRevision:current.revision,versionId:current.currentVersionId,audio:'required'});
  await tool('openmotion_export_cancel',{projectId:p.projectId,requestId:'cancel',jobId:queued.job.id});assert.equal((await waitJob(p.projectId,queued.job.id,j=>j.state==='cancelled')).state,'cancelled');
  assert.equal((await tool('openmotion_get_project',{projectId:p.projectId,exportJobId:completed.id})).exportJob.state,'completed');
- const designScenarios=await tool('openmotion_design_catalog',{action:'list_scenarios'});assert.equal(designScenarios.scenarios.length,7);
+ const designScenarios=await tool('openmotion_design_catalog',{action:'list_scenarios'});assert.equal(designScenarios.scenarios.length,8);
  const designCreated=await tool('openmotion_design_project',{action:'create',requestId:'design-smoke',scenario:'prototype',title:'Design smoke'});
  const designEdited=await tool('openmotion_design_edit',{action:'write',projectId:designCreated.project.id,requestId:'design-edit-1',expectedRevision:designCreated.project.revision,files:[{path:'index.html',content:'<!doctype html><html><body><h1>Packaged Design</h1></body></html>'}],summary:'Smoke edit'});
  assert.equal(designEdited.version.label,'v2');
  const designComment=await tool('openmotion_design_comments',{action:'create',projectId:designCreated.project.id,requestId:'design-comment-1',expectedRevision:designEdited.project.revision,text:'Check contrast',anchor:{filePath:'index.html',viewport:{id:'desktop',width:1280,height:800},element:{selector:'h1',tagName:'h1',label:'Packaged Design',box:{x:10,y:10,width:200,height:40}}}});
  assert.equal(designComment.comment.status,'open');
- // Game Studio: a single-player draft from the packaged arcade-2d kit, through build checks to local publication.
+ // Author a game in a blank draft using the packaged arcade example as a known playable fixture.
  const game=await tool('openmotion_game_create',{prompt:'Packaged smoke: one-button space dodge',multiplayer:false,genre:'casual',style:'minimal',setting:'space'});
  const gameId=game.game.id;assert.match(game.agentInstruction,new RegExp(gameId));
  assert.equal((await tool('openmotion_game_get',{id:gameId})).status,'draft');
  await tool('openmotion_game_set_status',{id:gameId,status:'building'});
  const gamePage=await tool('openmotion_game_read_file',{id:gameId,path:'index.html'});assert.ok(gamePage.content.length>100);
- await tool('openmotion_game_write_files',{id:gameId,files:[{path:'index.html',content:gamePage.content.replace('</title>',' · packaged</title>')}]});
+ assert.doesNotMatch(gamePage.content, /<script|<canvas/i);
+ const gameFiles = await Promise.all(['index.html', 'logic.js', 'client.js', 'style.css', 'assets/icon.svg'].map(async file => ({
+   path: file, content: await readFile(path.join(root, 'templates/game-kits/arcade-2d', file), 'utf8'),
+ })));
+ await tool('openmotion_game_write_files',{id:gameId,files:gameFiles});
  await tool('openmotion_game_update_meta',{id:gameId,title:'Packaged smoke',description:'One-button dodge used by the packaged smoke test.',controls:'Space or tap'});
  const gameSim=await tool('openmotion_game_simulate',{id:gameId,players:1,scripts:'reference',maxTicks:3000});assert.ok(gameSim,'simulate returned no result');
  const gamePlay=await tool('openmotion_game_playtest',{id:gameId,clients:1,durationMs:1500});assert.ok(Array.isArray(gamePlay.clients),JSON.stringify(gamePlay).slice(0,400));

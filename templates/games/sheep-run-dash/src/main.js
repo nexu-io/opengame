@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PHYSICS } from './config.js';
 import { Dash, runSelfTests } from './game.js';
 import { PastureRenderer } from './renderer.js';
@@ -199,3 +200,4 @@ function frame(now) {
 
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('sheep-run-dash');

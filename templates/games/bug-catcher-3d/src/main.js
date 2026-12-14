@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COURSES, FEVER_CHAIN, FEVER_LENGTH, HABITATS, MODES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { GardenAudio } from './audio.js';
@@ -292,3 +293,4 @@ window.__omGame = {
   }
   update();
 }
+bootstrapGameSdk('bug-catcher-3d');

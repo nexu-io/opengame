@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { MODES, STAGES, TRACK, clamp } from './config.js';
 import { RhythmGame, runSelfTests } from './game.js';
 import { TrackRenderer } from './renderer.js';
@@ -36,7 +37,7 @@ window.__omGame = {
 };
 
 try {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   if (stored && typeof stored === 'object') scoreRecords = stored;
 } catch {
   // Storage can be unavailable in an embedded preview.
@@ -183,7 +184,7 @@ function finishRun() {
   if (game.score > (scoreRecords[slot] || 0)) {
     scoreRecords[slot] = game.score;
     try {
-      localStorage.setItem(STORAGE_SLOT, JSON.stringify(scoreRecords));
+      sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(scoreRecords));
     } catch {
       // Keep the in-memory record for this visit.
     }
@@ -269,3 +270,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('music-ball-3d');

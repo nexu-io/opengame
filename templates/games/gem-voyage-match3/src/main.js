@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOOSTERS, COLORS, LEVELS, SIZE } from './config.js';
 import { Game, colOf, rowOf, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -319,3 +320,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('gem-voyage-match3');

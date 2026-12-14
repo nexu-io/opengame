@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { validateTransport, redact, resolveTransportEnv, sameWorkspaceDirectory } from './check-installed-mcp.mjs';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 
 function protocolClient(transport, env, timeout) {
   const child = spawn(transport.command, transport.args, { cwd: transport.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -52,7 +53,7 @@ export async function installedTool(state, connection, name, args = {}, timeout 
     assert(canProbeV2 || canProbeLegacy, 'MCP_TOOL_DISABLED: requested tool or workspace read is disabled in this host');
   }
   const host = typeof options?.host === 'string' && options.host.trim() ? options.host.trim().toLowerCase() : undefined;
-  const environment = { ...resolveTransportEnv(transport, process.env), ...(host ? { OPENMOTION_HOST_AGENT: host } : {}) };
+  const environment = { ...resolveTransportEnv(transport, process.env), ...RuntimeEnv.childEnv({ hostAgent: host }) };
   const { child, rpc } = protocolClient(transport, environment, timeout);
   try {
     const hello = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'openmotion-cli', version: '1' } });

@@ -3,7 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { readSettings, retryBusyFs, writeSettings } from '../gateway/settings-storage.ts';
+import { readSettings, readWorkspacePaidGenerationPolicy, retryBusyFs, writeSettings } from '../gateway/settings-storage.ts';
+import { setConversationStores } from '../gateway/conversation-store-bindings.ts';
+import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import { renameWithWinRetry } from '../shared/fs-retry.ts';
 import { mediaGenerationError, mediaGenerationErrorCategory } from '../tracking/tool-fields.ts';
 
@@ -191,4 +193,25 @@ test('mediaGenerationError maps local settings/storage failures to SAVE_FAILED (
   const missingTaskIdErr = new Error('Account provider did not return a task ID');
   assert.equal(mediaGenerationError(missingTaskIdErr, 'submitting'), 'PROVIDER_ERROR');
   assert.equal(mediaGenerationErrorCategory('PROVIDER_ERROR', 'submitting', 'amr_account'), 'upstream_error');
+});
+
+test('readWorkspacePaidGenerationPolicy fails closed when saved preferences cannot be read', async () => {
+  const corrupt = await fs.mkdtemp(path.join(os.tmpdir(), 'om-paid-policy-'));
+  const unreachable = await fs.mkdtemp(path.join(os.tmpdir(), 'om-paid-policy-bound-'));
+  try {
+    await fs.mkdir(path.join(corrupt, 'super-agent'), { recursive: true });
+    await fs.writeFile(path.join(corrupt, 'super-agent', 'preferences.json'), '{not json');
+    setConversationStores(unreachable, {
+      preferences: { read: async () => { throw new Error('connection terminated'); } },
+    } as unknown as ConversationStores);
+    for (const directory of [corrupt, unreachable]) {
+      assert.equal(await readWorkspacePaidGenerationPolicy(directory, { OPENMOTION_PAID_GENERATION_POLICY: 'auto' }), 'ask',
+        'an environment auto does not override preferences that could not be read');
+      assert.equal(await readWorkspacePaidGenerationPolicy(directory, { OPENMOTION_PAID_GENERATION_POLICY: 'forbid' }), 'forbid');
+      assert.equal(await readWorkspacePaidGenerationPolicy(directory, {}), 'ask');
+    }
+  } finally {
+    await fs.rm(corrupt, { recursive: true, force: true });
+    await fs.rm(unreachable, { recursive: true, force: true });
+  }
 });

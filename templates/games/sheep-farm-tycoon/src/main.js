@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FARM, LEVELS } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, drawIcon } from './renderer.js';
@@ -225,3 +226,4 @@ new ResizeObserver(renderer.resize).observe(farm);
 renderer.resize();
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('sheep-farm-tycoon');

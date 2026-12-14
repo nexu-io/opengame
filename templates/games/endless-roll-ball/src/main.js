@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { RollGame, clamp } from './game.js';
 import { Renderer } from './renderer.js';
@@ -156,7 +157,7 @@ const audio = new RollAudio();
 const pad = (number, places = 2) => String(number).padStart(places, '0');
 let profile = { best: {}, muted: false };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved?.best && typeof saved.best === 'object') profile = { best: saved.best, muted: saved.muted === true };
 } catch {
   // Storage can be blocked in embedded previews.
@@ -171,7 +172,7 @@ let overlayDelay = 0;
 let lastPhase = '';
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
   } catch {
     // Scores stay available for the session if storage is unavailable.
   }
@@ -308,3 +309,4 @@ function frame(now) {
 syncUi();
 renderer.draw(game, 0, previous / 1000);
 requestAnimationFrame(frame);
+bootstrapGameSdk('endless-roll-ball');

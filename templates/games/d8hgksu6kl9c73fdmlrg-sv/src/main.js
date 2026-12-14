@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, MODES, RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -276,3 +277,4 @@ showSelection();
 refreshHud();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8hgksu6kl9c73fdmlrg-sv');

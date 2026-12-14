@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTE, SIZE } from './config.js';
 import { MatchGame, column, row, indexAt, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -245,3 +246,4 @@ observer.observe(get('board-slot'));
 window.addEventListener('resize', () => renderer.resize());
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('rocket-blast-match3');

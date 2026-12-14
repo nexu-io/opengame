@@ -10,7 +10,7 @@ import { modelsForScenes, sceneDestination, type StudioScene, studioScenes, supp
 import type { useMediaCatalog } from './useMediaCatalog';
 
 export function MediaModelChoices({ kind, scene, destination, onModel, onNavigate, openProviders, catalog, failed, retry }: ReturnType<typeof useMediaCatalog> & {
-  onModel: (id: string) => void; kind: Modality; scene?: StudioScene | null; destination?: StudioDestination | null; onNavigate?: (target: StudioDestination) => void; openProviders: () => void;
+  onModel: (id: string) => void; kind: Modality; scene?: StudioScene | null; destination?: StudioDestination | null; onNavigate?: (target: StudioDestination) => void; openProviders?: () => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
@@ -38,8 +38,8 @@ export function MediaModelChoices({ kind, scene, destination, onModel, onNavigat
         : models.length ? models.map(model => <Button variant="plain" key={model.id} className="om-nav-item om-creative-option" aria-current={destination?.model === model.id ? 'page' : undefined} onClick={() => selectModel(model)}>
           <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: false }} />
           <span><strong>{model.label}</strong><small className="om-muted">{providers.get(model.provider)?.label ?? model.provider}{' · '}{matchingScenes.filter(scene => supportsScene(model, scene)).map(scene => t(scene.label)).join(' / ')}{!available(model) && ' · ' + t('Setup required')}</small></span>
-        </Button>) : <p className="om-muted">{t(query || scene ? 'No matching models' : 'No enabled models. Connect a provider or sync its models.')}</p>}
+        </Button>) : <p className="om-muted">{t(query || scene ? 'No matching models' : openProviders ? 'No enabled models. Connect a provider or sync its models.' : 'No models available')}</p>}
     </div>
-    <Button variant="plain" className="om-nav-item" onClick={openProviders}><RemixIcon name="settings-3-line" size={15} />{t('Manage providers')}</Button>
+    {openProviders && <Button variant="plain" className="om-nav-item" onClick={openProviders}><RemixIcon name="settings-3-line" size={15} />{t('Manage providers')}</Button>}
   </>;
 }

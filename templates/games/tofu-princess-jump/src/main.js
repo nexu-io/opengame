@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -13,7 +14,7 @@ const progress = $('progress');
 const renderer = createRenderer(canvas);
 let muted = false;
 try {
-  muted = localStorage.getItem(STORAGE_SLOT) === 'muted';
+  muted = sdkStorage.getItem(STORAGE_SLOT) === 'muted';
 } catch {
   // Storage can be restricted for embedded games.
 }
@@ -138,7 +139,7 @@ sound.addEventListener('click', () => {
   if (!muted) audio.unlock();
   updateSound();
   try {
-    localStorage.setItem(STORAGE_SLOT, muted ? 'muted' : 'on');
+    sdkStorage.setItem(STORAGE_SLOT, muted ? 'muted' : 'on');
   } catch {
     // The sound choice still applies for this session.
   }
@@ -194,3 +195,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('tofu-princess-jump');

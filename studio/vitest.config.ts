@@ -12,6 +12,7 @@ export default mergeConfig({ ...viteConfig, plugins: [openmotionI18nPlugin()] },
     include: ['src/**/*.test.{ts,tsx}'],
     // Real Chrome benches are retained separately; this command runs unit/DOM suites.
     exclude: ['src/**/*.browser.test.ts'],
+    globalSetup: ['./vitest-i18n-global-setup.ts'],
     setupFiles: ['src/test-setup.ts'],
     maxWorkers: 4,
     pool: 'threads',

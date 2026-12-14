@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { GAME_ID, POINTS, ROUND_SECONDS, STAGES, STORAGE_SLOT, VIEW, formatPoints } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -25,7 +26,7 @@ const pointers = new Map();
 
 function readBest() {
   try {
-    const value = Number(localStorage.getItem(STORAGE_SLOT));
+    const value = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isSafeInteger(value) && value > 0 ? value : 0;
   } catch {
     return 0;
@@ -51,7 +52,7 @@ const game = new Game({
   },
   onEnd(stats, result) {
     try {
-      localStorage.setItem(STORAGE_SLOT, String(Math.max(readBest(), stats.best)));
+      sdkStorage.setItem(STORAGE_SLOT, String(Math.max(readBest(), stats.best)));
     } catch {
       // The in-memory record still works with storage disabled.
     }
@@ -261,3 +262,4 @@ function frame(now) {
 }
 updateHUD();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8kdki4ce6kc739nd08g-sv');

@@ -1,9 +1,16 @@
 .card,
 .subscriptionCard {
-  --offer-art: url('./bf-upgrade-background.webp');
+  border: 0;
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-neutral-n11) var(--offer-art) center / cover no-repeat;
-  color: var(--motion-neutral-n0);
+  background:
+    radial-gradient(
+      ellipse 72% 160% at 88% 42%,
+      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 44%, transparent) 0%,
+      color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, transparent) 44%,
+      transparent 78%
+    ),
+    var(--motion-yearend-arcade-ink-deep);
+  color: var(--motion-yearend-arcade-headline);
 }
 
 .card {
@@ -53,21 +60,21 @@
   max-inline-size: 100%;
   overflow-wrap: anywhere;
   min-block-size: calc(var(--motion-control) + var(--motion-space-2));
-  padding: var(--motion-space-8) var(--motion-space-10);
+  padding: var(--motion-space-8) var(--motion-space-12);
   border: 0;
-  border-radius: var(--motion-radius-step-7);
-  background: var(--motion-neutral-n11);
-  color: var(--motion-neutral-n0);
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-yearend-arcade-lime);
+  color: var(--motion-yearend-arcade-lime-ink);
   font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-semibold);
+  font-weight: var(--motion-weight-bold);
   line-height: var(--motion-leading-body);
   white-space: normal;
   text-align: start;
   text-decoration: none;
 }
 .card > .signInButton { padding-inline: var(--motion-space-12); }
-:is(.card, .upgradeAction) > :is(button, a):hover { background: var(--motion-neutral-n10); }
-:is(.card, .upgradeAction) > :is(button, a):focus-visible { outline: 2px solid var(--motion-neutral-n0); outline-offset: 2px; }
+:is(.card, .upgradeAction) > :is(button, a):hover { background: var(--motion-yearend-arcade-lime-hover); }
+:is(.card, .upgradeAction) > :is(button, a):focus-visible { outline: 2px solid var(--motion-yearend-arcade-orchid); outline-offset: 2px; }
 
 @container multimodal-offer (max-width: 18rem) {
   .card > :is(button, a) {
@@ -87,8 +94,7 @@
   grid-template-columns: minmax(0, 1fr) fit-content(45%);
   align-content: center;
   gap: var(--motion-space-12) var(--motion-space-16);
-  padding: var(--motion-space-32) clamp(var(--motion-space-20), 5%, var(--motion-space-32));
-  background-image: linear-gradient(90deg, var(--motion-black-friday-night) 4%, transparent 90%), var(--offer-art);
+  padding: var(--motion-space-24) clamp(var(--motion-space-20), 5%, var(--motion-space-28));
 }
 
 .subscriptionCard[data-guide='sign-in'] {
@@ -106,7 +112,7 @@
 .subscriptionHeading h2 {
   margin: 0;
   font-size: var(--motion-text-section);
-  letter-spacing: 0.025em;
+  letter-spacing: -0.015em;
   font-weight: var(--motion-weight-semibold);
   line-height: var(--motion-leading-tight);
   text-wrap: balance;
@@ -115,7 +121,7 @@
 
 @media (forced-colors: none) {
   .unlimitedText {
-    background-image: var(--motion-black-friday-headline-gradient);
+    background-image: linear-gradient(96deg, var(--motion-yearend-arcade-white) 0%, var(--motion-yearend-arcade-orchid-bright) 60%, var(--motion-yearend-arcade-orchid) 100%);
     background-clip: text;
     color: transparent;
   }
@@ -159,26 +165,28 @@
   box-sizing: border-box;
   max-inline-size: 100%;
   padding: var(--motion-space-6) var(--motion-space-10);
-  border: 1px solid var(--motion-neutral-n10);
-  border-radius: var(--motion-radius-step-7);
-  background: var(--motion-neutral-n11);
-  color: var(--motion-neutral-n4);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 14%, transparent);
+  color: var(--motion-yearend-arcade-hud);
   font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-semibold);
+  font-weight: var(--motion-weight-medium);
   line-height: var(--motion-leading-tight);
   overflow-wrap: anywhere;
 }
 
 .subscriptionHeading .dealTag {
   padding: var(--motion-space-4) var(--motion-space-8);
-  border-color: color-mix(in srgb, var(--motion-neutral-n10) 70%, transparent);
-  background-color: color-mix(in srgb, var(--motion-neutral-n11) 76%, transparent);
+  border: 0;
+  background-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 18%, transparent);
+  color: var(--motion-yearend-arcade-badge-fg);
   background-clip: padding-box;
   font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
 }
 
 .dealTag strong {
-  color: var(--motion-black-friday-peach);
+  color: var(--motion-yearend-arcade-badge-fg);
   font-weight: var(--motion-weight-bold);
 }
 

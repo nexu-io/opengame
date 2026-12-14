@@ -1,15 +1,17 @@
+import { gamePublishPath, selectedGameRevision } from '../../../../shared/taptap-publish';
 import { gameAssetInstructions, gameGenreLabels, gameGenres, gameSettings, gameStyles, stripGameBriefPromptSuffixes } from '../../../../shared/game-contract';
 import type { CapabilityResourceRef } from '../../../../shared/capability-hub';
 import type { GameCard, GameEditableKind, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
 import {
   type SuperAgentArtifact,
+  type SuperAgentToolEvent,
   type SuperAgentContextTag,
   type SuperAgentResourceAttachment,
 } from '../../../../shared/super-agent';
-import { coverUrl, genreLabels, styleLabels, worldSettingLabels } from './gameCatalog';
+import { coverUrl, gameTrialPath, genreLabels, styleLabels, worldSettingLabels } from './gameCatalog';
 
 export function gamePlayPath(id: string): string {
-  return `/motion-api/games/${encodeURIComponent(id)}/play/index.html`;
+  return gameTrialPath(id);
 }
 
 function playerLabel(game: GameCard): string {
@@ -58,6 +60,7 @@ export function toGameCapabilityRef(game: GameCard, displayTitle: string): Capab
 
 export function toGameArtifact(game: GameCard, displayTitle: string): Partial<SuperAgentArtifact> {
   const isExternal = Boolean(game.external);
+  const revision = selectedGameRevision(game.id, game.playUrl);
   return {
     id: `game:${game.id}`,
     kind: 'game-project',
@@ -69,7 +72,7 @@ export function toGameArtifact(game: GameCard, displayTitle: string): Partial<Su
     ...(isExternal ? {} : { projectId: game.id }),
     scenario: game.orientation === 'portrait' ? 'portrait' : 'landscape',
     revision: game.updatedAt,
-    url: game.external ? game.external.url : gamePlayPath(game.id),
+    url: game.external ? game.external.url : revision ? gamePublishPath(game.id, 'play/index.html', revision) : gameTrialPath(game.id, game.templatePublicationId),
   };
 }
 
@@ -85,20 +88,24 @@ export function toGameResourceAttachment(game: GameCard, displayTitle: string): 
 }
 
 export function buildGameContextTags(
-  game: Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer'> & { playableAd?: boolean },
+  game: { [K in 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer']?: GameCard[K] | null } & { playableAd?: boolean },
   t: (text: string) => string,
+  explicitOptionKeys: readonly string[] = [],
+  gameFormatLabel?: string,
 ): SuperAgentContextTag[] {
-  const tags: SuperAgentContextTag[] = [
-    { kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' },
-    { kind: 'param', label: t(genreLabels[game.genre]) },
-  ];
-  if (game.style) tags.push({ kind: 'param', label: t(styleLabels[game.style]) });
-  if (game.setting) tags.push({ kind: 'param', label: t(worldSettingLabels[game.setting]) });
-  tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });
-  tags.push({
-    kind: 'param',
-    label: game.playableAd ? t('Ad-revenue game') : game.multiplayer ? t('Multiplayer') : t('Single player'),
-  });
+  const source = (key: string): 'explicit' | 'default' => explicitOptionKeys.includes(key) ? 'explicit' : 'default';
+  const tags: SuperAgentContextTag[] = [{ kind: 'mode', optionKey: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent', source: source('mode') }];
+  const add = (optionKey: string, label: string) => tags.push({ kind: 'param', optionKey, label, source: source(optionKey) });
+  if (game.genre) add('gameGenre', t(genreLabels[game.genre]));
+  if (game.style) add('gameStyle', t(styleLabels[game.style]));
+  if (game.setting) add('gameSetting', t(worldSettingLabels[game.setting]));
+  if (game.orientation) add('gameOrientation', game.orientation === 'portrait' ? '9:16' : '16:9');
+  if (gameFormatLabel !== undefined) {
+    add('gamePlayableAd', gameFormatLabel);
+  } else if (game.playableAd || explicitOptionKeys.includes('gamePlayableAd')) {
+    add('gamePlayableAd', game.playableAd ? t('Playable ad') : `${t('Playable ad')}: ${t('Off')}`);
+  }
+  add('players', game.multiplayer ? t('Multiplayer') : t('Single player'));
   return tags;
 }
 

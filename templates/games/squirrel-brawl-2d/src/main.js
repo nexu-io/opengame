@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, controlGame, nearbyProp, runSelfTests, stepGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -277,3 +278,4 @@ renderer.resize();
 new ResizeObserver(renderer.resize).observe(canvas);
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('squirrel-brawl-2d');

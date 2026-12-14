@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES, UPGRADES } from './config.js';
 import { clamp, createGame } from './game.js';
 import { createAudio } from './audio.js';
@@ -25,7 +26,7 @@ let joystickPointer = null;
 let phaseShown;
 let best = 0;
 try {
-  best = Math.max(0, Number(localStorage.getItem(storageSlot)) || 0);
+  best = Math.max(0, Number(sdkStorage.getItem(storageSlot)) || 0);
 } catch {
   // A hosted preview may deny access to storage.
 }
@@ -256,7 +257,7 @@ function renderHud() {
     else setPicker(false, false);
     if ((state.phase === 'victory' || state.phase === 'gameover') && state.score > best) {
       best = state.score;
-      try { localStorage.setItem(storageSlot, String(best)); } catch { /* Storage is optional. */ }
+      try { sdkStorage.setItem(storageSlot, String(best)); } catch { /* Storage is optional. */ }
     }
     byId('record').textContent = 'BEST ' + points(best);
     if (!playing && !title) {
@@ -405,3 +406,4 @@ function frame(timestamp) {
 
 renderHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('wild-mech-clash');

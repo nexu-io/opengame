@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Arena } from './game.js';
 import { Renderer } from './renderer.js';
@@ -363,3 +364,4 @@ function frame(now) {
 
 refreshScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('xhu8jgxommyetduju0kri1-sv');

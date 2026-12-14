@@ -7,6 +7,8 @@ import {
   type RouteObject,
 } from 'react-router';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
+import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
+import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
 import { LegacyQueryRedirect } from './LegacyQueryRedirect';
 import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
 
@@ -68,6 +70,17 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('game', 'game', <LegacyQueryRedirect />),
         leaf('skills', 'skills'),
         leaf('skills/:id', 'skills'),
+        leaf('plugins', 'plugins'),
+        leaf('plugins/:skill', 'plugins'),
+        ...LOCALIZED_MODEL_HUB_SLUGS.flatMap(slug => [
+          ...MODEL_HUB_LOCALES.map(locale => ({
+            ...leaf(localizedModelHubPath(locale, slug).slice(1), 'model-hub', <LocalizedModelHubRoute />),
+            caseSensitive: true,
+          })),
+          { ...leaf(`zh/models/${slug}`, 'model-hub', <LocalizedModelHubRoute />), caseSensitive: true },
+          { ...leaf(`model-hub/${slug}`, 'model-hub', <LocalizedModelHubRoute />), caseSensitive: true },
+          { ...leaf(`models/hub/${slug}`, 'model-hub', <LocalizedModelHubRoute />), caseSensitive: true },
+        ]),
         leaf('model-hub', 'model-hub'),
         leaf('model-hub/:id', 'model-hub'),
         leaf('models/hub/:id', 'model-hub'),
@@ -84,7 +97,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('templates', 'templates'),
         leaf('editor', 'editor'),
         leaf('editor/:projectId', 'editor'),
-        leaf('*', 'explore'),
+        leaf('404', 'not-found'),
+        leaf('*', 'not-found'),
       ],
     },
   ];

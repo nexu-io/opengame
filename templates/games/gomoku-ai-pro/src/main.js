@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { AI, HUMAN, MAX_STEP, SIZE, STAGES } from './config.js';
 import { chooseMove, Game, winningLine } from './game.js';
 import { Renderer } from './renderer.js';
@@ -259,3 +260,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('gomoku-ai-pro');

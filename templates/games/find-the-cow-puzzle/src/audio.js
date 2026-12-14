@@ -1,10 +1,11 @@
+import { sdkStorage } from './sdk.js';
 const STORAGE_SLOT = 'hidden-cow.sound';
 
 export function createAudio() {
   let context;
   let bus;
   let muted = false;
-  try { muted = localStorage.getItem(STORAGE_SLOT) === 'off'; } catch { /* Storage can be disabled in embedded previews. */ }
+  try { muted = sdkStorage.getItem(STORAGE_SLOT) === 'off'; } catch { /* Storage can be disabled in embedded previews. */ }
 
   function wake() {
     if (!context) {
@@ -23,7 +24,7 @@ export function createAudio() {
   function toggle() {
     muted = !muted;
     if (bus) bus.gain.setTargetAtTime(muted ? 0 : .44, context.currentTime, .025);
-    try { localStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch { /* Sound still works without storage. */ }
+    try { sdkStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch { /* Sound still works without storage. */ }
     return muted;
   }
 

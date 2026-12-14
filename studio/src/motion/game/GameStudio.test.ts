@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { CURATED_TOP_EARNING_ORDER } from '../../../../shared/game-contract';
 import { trailerProjectHref } from './GameStudio';
-import { bundledGames, isLocalOnly, isTopEarningGame, needsGameService, TOP_EARNING_TAG } from './gameCatalog';
+import {
+  applyCloudInteractionPatches,
+  bundledGames,
+  communityGames,
+  communityRemixPrompt,
+  isLocalOnly,
+  isTopEarningGame,
+  needsGameService,
+  recordsGamePlay,
+  TOP_EARNING_TAG,
+} from './gameCatalog';
 
 describe('trailerProjectHref', () => {
   it('routes to the canonical /editor/:projectId URL instead of reusing the Game Studio pathname', () => {
@@ -20,6 +30,56 @@ describe('trailerProjectHref', () => {
     ).toBe(
       `/editor/proj%20with%20space?embed=1&sidebar=0&conversation=0&tracking_context=${trackingId}#project/proj%20with%20space`,
     );
+  });
+});
+
+describe('cloud game interactions', () => {
+  const community = communityGames[0]!;
+  const template = bundledGames[0]!;
+
+  it('neutralizes catalog viewer state until the account-scoped interactions response arrives', () => {
+    // A cloud catalog card can still carry the retained workspace `.state.json` viewer fields, which
+    // may belong to a previous account or to a load that failed after sign-out.
+    const stale = { ...community, reaction: 1 as const, favorite: true };
+
+    const [unhydrated] = applyCloudInteractionPatches([stale], {});
+    expect(unhydrated!.reaction).toBe(0);
+    expect(unhydrated!.favorite).toBe(false);
+    // Aggregate counters are shared by everybody and stay untouched.
+    expect(unhydrated!.likes).toBe(stale.likes);
+
+    const [hydrated] = applyCloudInteractionPatches([stale], {
+      [stale.id]: { reaction: -1, favorite: false, likes: 7, plays: 9 },
+    });
+    expect(hydrated!.reaction).toBe(-1);
+    expect(hydrated!.favorite).toBe(false);
+    expect(hydrated!.likes).toBe(7);
+    expect(hydrated!.plays).toBe(9);
+
+    // A partial favorite-only patch before hydration must still keep raw `.state.json` reaction neutralized.
+    const [partialFavorite] = applyCloudInteractionPatches([stale], {
+      [stale.id]: { favorite: true },
+    });
+    expect(partialFavorite!.favorite).toBe(true);
+    expect(partialFavorite!.reaction).toBe(0);
+  });
+
+  it('records community play pings in cloud mode only and keeps local play counts unchanged', () => {
+    expect(community.source).toBe('community');
+    expect(community.external).toBeTruthy();
+    // Cloud owns the `community-*` ids, so their plays count like any other card.
+    expect(recordsGamePlay(community, true)).toBe(true);
+    // The local game service does not serve embedded third-party cards.
+    expect(recordsGamePlay(community, false)).toBe(false);
+    expect(recordsGamePlay(template, false)).toBe(true);
+    expect(recordsGamePlay(template, true)).toBe(true);
+  });
+
+  it('defaults bundled templates to an unreacted viewer state', () => {
+    for (const game of bundledGames) {
+      expect(game.reaction).toBe(0);
+      expect(game.favorite).toBe(false);
+    }
   });
 });
 
@@ -84,5 +144,26 @@ describe('gameCatalog multi-file detection and internal tags', () => {
     expect(new Set(CURATED_TOP_EARNING_ORDER).size).toBe(CURATED_TOP_EARNING_ORDER.length);
     const topIds = bundledGames.filter(isTopEarningGame).map(game => game.id);
     expect(topIds.slice(0, CURATED_TOP_EARNING_ORDER.length)).toEqual([...CURATED_TOP_EARNING_ORDER]);
+  });
+
+  it('frames community remix briefs and descriptions as source inspiration without baking non-binding UI format toggles', () => {
+    const turboKart = communityGames.find(g => g.id === 'community-turbo-kart');
+    expect(turboKart).toBeDefined();
+    const briefPrompt = communityRemixPrompt(turboKart!);
+    // Default community remix must never force a playable-ad rewrite in the user's voice (composer toggle is non-binding)
+    expect(briefPrompt).not.toContain('Make an original 30–60s portrait playable-ad');
+    expect(briefPrompt).toContain('"rules"');
+    expect(briefPrompt).toContain('describe the source game, not a requirement to skip multimodal art/audio');
+
+    // Unseen synthetic card with conflicting procedural/single-file description notes
+    const unseenCard = {
+      ...turboKart!,
+      id: 'community-unseen-synth-test',
+      title: 'Unseen Synth Arena',
+      description: 'All models, sound, and textures generated from scratch in a single zero-dependency bundle.',
+    };
+    const unseenPrompt = communityRemixPrompt(unseenCard);
+    expect(unseenPrompt).toContain('implementation notes about tech stack, file layout, or how the original\'s art/audio was made describe the source game');
+    expect(unseenPrompt).toContain(unseenCard.description);
   });
 });

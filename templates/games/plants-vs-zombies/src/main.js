@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLS, HEIGHT, ROWS, SEEDS, STAGES, TILE, WIDTH } from './config.js';
 import { Garden, runSelfTests } from './game.js';
 import { drawCardIcon, Renderer, tileAt } from './renderer.js';
@@ -281,3 +282,4 @@ syncHud();
 resize();
 window.addEventListener('resize', resize);
 requestAnimationFrame(frame);
+bootstrapGameSdk('plants-vs-zombies');

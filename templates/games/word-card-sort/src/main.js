@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, TOPICS, VIEW } from './config.js';
 import { Solitaire, runSelfTests } from './game.js';
 import { Renderer, contains, deckRect, zones } from './renderer.js';
@@ -285,3 +286,4 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+bootstrapGameSdk('word-card-sort');

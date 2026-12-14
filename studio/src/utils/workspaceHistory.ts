@@ -5,7 +5,9 @@ const sourceKey = 'openmotionHistorySource';
 const settingsSourceKey = 'openmotionSettingsSource';
 
 export type WorkspaceSource = { href: string; index: number };
+type WorkspaceNavigationContext = { page: WorkspaceSource | null; settings: WorkspaceSource | null; selectedAgentMode?: string | null };
 export type WorkspaceLocationState = {
+  selectedAgentMode?: string | null;
   [sourceKey]?: WorkspaceSource | null;
   [settingsSourceKey]?: WorkspaceSource | null;
 };
@@ -94,6 +96,11 @@ export function workspaceHistorySource(): WorkspaceSource | null {
   return readWorkspaceSource(sourceKey);
 }
 
+export function workspaceSelectedAgentMode(): string | null {
+  const state = (activeBridge ? activeBridge.getLocationState() : history.state?.usr ?? history.state) as WorkspaceLocationState | null;
+  return state?.selectedAgentMode ?? null;
+}
+
 export function workspaceSettingsSource(): WorkspaceSource | null {
   return readWorkspaceSource(settingsSourceKey);
 }
@@ -114,20 +121,29 @@ export function restoreWorkspaceSource(source: WorkspaceSource): boolean {
 export function navigateWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceNavigationContext,
 ): Promise<void> {
   const url = new URL(target, location.href);
   if (url.origin !== location.origin) throw new Error('Workspace navigation must stay on this origin');
   const relativeTarget = `${url.pathname}${url.search}${url.hash}`;
 
+  const sourceState: WorkspaceLocationState = sources ? {
+    [sourceKey]: sources.page,
+    [settingsSourceKey]: sources.settings,
+    ...(sources.selectedAgentMode || workspaceSelectedAgentMode()
+      ? { selectedAgentMode: sources.selectedAgentMode ?? null }
+      : {}),
+  } : {};
+
   if (activeBridge) {
     const existing = (activeBridge.getLocationState() as WorkspaceLocationState | null | undefined) ?? {};
-    const nextState: WorkspaceLocationState = sources
-      ? { ...existing, [sourceKey]: sources.page, [settingsSourceKey]: sources.settings }
-      : existing;
+    const nextState = sources ? { ...existing, ...sourceState } : existing;
     const shouldReplace = replace || url.href === location.href;
     const stateChanged = Boolean(
-      sources && (existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings),
+      sources && (
+        existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings
+        || (existing.selectedAgentMode ?? null) !== (sources.selectedAgentMode ?? null)
+      ),
     );
     if (url.href !== location.href || stateChanged) {
       return Promise.resolve(
@@ -143,7 +159,6 @@ export function navigateWorkspaceHistory(
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex()!;
   const session = workspaceHistorySession()!;
-  const sourceState = sources ? { [sourceKey]: sources.page, [settingsSourceKey]: sources.settings } : {};
   if (url.href === location.href || replace) {
     if (url.href !== location.href || Object.entries(sourceState).some(([key, value]) => history.state?.[key] !== value)) {
       history.replaceState({ ...history.state, ...sourceState }, '', url);
@@ -159,7 +174,7 @@ export function navigateWorkspaceHistory(
 export function writeWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceNavigationContext,
 ): void {
   void navigateWorkspaceHistory(target, replace, sources);
 }

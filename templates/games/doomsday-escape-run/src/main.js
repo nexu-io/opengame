@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES, clamp } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -295,3 +296,4 @@ renderer.backdrop.addEventListener('load', () => { redraw = true; });
 resize();
 syncInterface();
 requestAnimationFrame(loop);
+bootstrapGameSdk('doomsday-escape-run');

@@ -181,7 +181,7 @@ test('publication CLI returns a complete reply from the frozen document language
   const prepared = await renderInlineOnboarding({ appRoot, output: path.join(directory, 'runtime/cards.html'), language: 'zh' });
   const args = [path.join(appRoot, 'scripts/inline-onboarding.mjs'), '--publish-from', prepared.path,
     '--sha256', prepared.sha256, '--host-directory', path.join(directory, 'host')];
-  const published = JSON.parse(await runFile(process.execPath, args, { env: { ...process.env, OPENMOTION_ONBOARDING_LANGUAGE: 'en' } }));
+  const published = JSON.parse(await runFile(process.execPath, args, { env: { ...process.env, APP_ONBOARDING_LANGUAGE: 'en' } }));
   assert.equal(published.finalReplyMarkdown, `${welcomeMarkdown('zh')}\n\n${published.contentReference}`);
   const recovered = JSON.parse(await runFile(process.execPath, [...args, '--welcome-delivered']));
   assert.equal(recovered.finalReplyMarkdown, published.contentReference);

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BUILDINGS, NIGHTS, clamp, price } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer, drawSymbol } from './renderer.js';
@@ -287,3 +288,4 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('haunted-dorm-clash');

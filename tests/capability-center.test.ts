@@ -16,6 +16,7 @@ import { ProviderError, readCappedBytes } from '../gateway/network.ts';
 import { createTracker } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { cloudSpatialCatalog, productionApi } from '../gateway/opendesign.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { DEFAULT_MODALITY_TIMEOUT_MS, gatewayFor } from '../gateway/service.ts';
 import { clearOpenDesign3dDiscoveryCache, discoverOpenDesign3d, discoverOpenDesignSpatial, discoverOpenDesignWorld, normalizeTripoAnimation, resolveSpatialTaskTimeoutMs } from '../gateway/opendesign-3d.ts';
 import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
@@ -1481,21 +1482,21 @@ test('3d-asset capability gates honestly on AMR 3d_generations and executes Trip
     }
   }, false));
 
-test('3d-asset runs on the native Meshy API from MESHY_API_KEY: API v2 one-call text, image rig+animation, library lookup, resume and failure', () =>
+test('3d-asset runs on the native Meshy API from APP_MESHY_API_KEY: API v2 one-call text, image rig+animation, library lookup, resume and failure', () =>
   fixture(async store => {
     clearOpenDesign3dDiscoveryCache();
     const api = service(store, { budget3dCapUnits: 100 });
     const gateway = gatewayFor(store);
     const glbBytes = makeTinyGlb();
-    // Isolate from any ambient 3D provider setup: a Tripo key outranks Meshy and OPENMOTION_MESHY_ENABLED=0 disables it.
+    // Isolate from any ambient 3D provider setup: a Tripo key outranks Meshy and APP_MESHY_ENABLED=0 disables it.
     const isolatedEnvKeys = [
-      'MESHY_API_KEY', 'MESHY_API_KEY_FILE', 'MESHY_BASE_URL', 'MESHY_TASK_TIMEOUT_MS', 'OPENMOTION_MESHY_ENABLED',
-      'OPENMOTION_TRIPO_API_KEY', 'OPENMOTION_TRIPO_KEY_FILE', 'OPENMOTION_TRIPO_ENABLED', 'OPENMOTION_TRIPO_BASE_URL',
+      'APP_MESHY_API_KEY', 'APP_MESHY_KEY_FILE', 'APP_MESHY_BASE_URL', 'APP_MESHY_TASK_TIMEOUT_MS', 'APP_MESHY_ENABLED',
+      'APP_TRIPO_API_KEY', 'APP_TRIPO_KEY_FILE', 'APP_TRIPO_ENABLED', 'APP_TRIPO_BASE_URL',
     ] as const;
     const previousEnv = Object.fromEntries(isolatedEnvKeys.map(key => [key, process.env[key]]));
     for (const key of isolatedEnvKeys) delete process.env[key];
-    process.env.MESHY_API_KEY = 'msy_test_key';
-    process.env.MESHY_BASE_URL = 'https://meshy-mock.example.com';
+    process.env.APP_MESHY_API_KEY = 'msy_test_key';
+    process.env.APP_MESHY_BASE_URL = 'https://meshy-mock.example.com';
     const submitted: { path: string; body: any }[] = [];
     const glbDownloads: { url: string; authorization: string | null }[] = [];
     const libraryQueries: string[] = [];
@@ -5137,10 +5138,10 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
     1_020_000,
   );
 
-  // Legacy OPENMOTION_TRIPO_TIMEOUT_MS takes precedence over OPENMOTION_GENERATION_TIMEOUT_3D_MS.
+  // Legacy tripoTimeoutMs takes precedence over OPENMOTION_GENERATION_TIMEOUT_3D_MS.
   assert.equal(
     resolveSpatialTaskTimeoutMs({
-      OPENMOTION_TRIPO_TIMEOUT_MS: '1080000',
+      ...RuntimeEnv.childEnv({ tripoTimeoutMs: '1080000' }),
       OPENMOTION_GENERATION_TIMEOUT_3D_MS: '1020000',
     }),
     1_080_000,
@@ -5148,7 +5149,7 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
   // Invalid (< 30s) TRIPO override falls through to 3D modality env.
   assert.equal(
     resolveSpatialTaskTimeoutMs({
-      OPENMOTION_TRIPO_TIMEOUT_MS: '5000',
+      ...RuntimeEnv.childEnv({ tripoTimeoutMs: '5000' }),
       OPENMOTION_GENERATION_TIMEOUT_3D_MS: '1020000',
     }),
     1_020_000,
@@ -5157,7 +5158,7 @@ test('resolveSpatialTaskTimeoutMs aligns with 3D timeout SSOT and ignores global
   // Explicit programmatic override wins (supports fast deterministic timeout tests).
   assert.equal(
     resolveSpatialTaskTimeoutMs(
-      { OPENMOTION_TRIPO_TIMEOUT_MS: '1080000' },
+      RuntimeEnv.childEnv({ tripoTimeoutMs: '1080000' }),
       { modalityTimeoutsMs: { '3d': 75 } },
     ),
     75,

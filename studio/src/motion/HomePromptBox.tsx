@@ -5,6 +5,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
 
 /** Cycles through `length` hint words, like a search box's placeholder; holds still under reduced motion. */
@@ -35,7 +37,32 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     event?.preventDefault();
     const prompt = draft.trim();
     send('ui_click', { page_name: 'creative_studio', area: 'studio_bar', element: 'open_studio', ...slugField('studio_id', mode), nav_target: 'super-agent' });
-    queueSuperAgentHandoff(prompt ? { prompt, mode, newChat: true, autoSend: true } : { prompt: t(hint), mode, newChat: true, autoSend: false });
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'composer',
+        element: 'try_prompt',
+        nav_target: 'chat',
+        option_value: sanitizeSnakeEnum(mode),
+      },
+      { studio: 'super_agent', workType: 'none' },
+    );
+    const allowCreativeAlign =
+      mode === 'game'
+      || mode === 'design'
+      || mode === 'website'
+      || mode === 'deck'
+      || mode === 'motion';
+    queueSuperAgentHandoff(prompt
+      ? {
+          prompt,
+          mode,
+          newChat: true,
+          autoSend: true,
+          interactionTrack: allowCreativeAlign ? 'creative-align' : 'direct',
+          supportsChoiceCard: allowCreativeAlign,
+        }
+      : { prompt: t(hint), mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     setDraft('');
     onOpenAgent();
   };

@@ -9,6 +9,7 @@
 }
 .ringTrack { fill: none; stroke: var(--motion-border); stroke-width: 2; }
 .ringFill { fill: none; stroke: var(--motion-brand); stroke-width: 2; stroke-linecap: round; }
+.ringFill[data-low] { stroke: var(--motion-warning); }
 /* The initial on a quiet grey disc, inset so the ring keeps a gap; the ring carries the only colour. */
 .face {
   display: grid;
@@ -23,7 +24,7 @@
   line-height: 1;
 }
 
-.item.item { display: block; padding-block: var(--motion-space-8); }
+.item.item { display: block; padding-block: var(--motion-space-10); }
 .row {
   display: flex;
   align-items: center;
@@ -35,19 +36,209 @@
   align-items: center;
   gap: var(--motion-space-2);
   color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
   font-variant-numeric: tabular-nums;
+}
+.left[data-low] {
+  color: var(--motion-warning);
 }
 .meter {
   display: block;
-  height: 4px;
+  height: 3px;
   margin-top: var(--motion-space-8);
   overflow: hidden;
   border-radius: 999px;
-  background: var(--motion-border);
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
 }
 .fill { display: block; height: 100%; border-radius: inherit; background: var(--motion-brand); }
+.fill[data-low] { background: var(--motion-warning); }
 
 /* Account menu identity: name over the plan. */
-.identity { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.plan { color: var(--motion-muted); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-medium); }
-.wallet { display: block; margin-top: var(--motion-space-6); color: var(--motion-muted); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; }
+.identity { display: flex; flex-direction: column; min-width: 0; gap: 3px; padding-block: 2px; }
+.plan { color: var(--motion-muted); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-medium); line-height: 1.25; }
+.wallet { display: block; margin-top: var(--motion-space-6); color: var(--motion-muted); font-size: 11px; opacity: 0.78; font-variant-numeric: tabular-nums; }
+
+/* Year-End campaign / low-quota row inside the account menu (satin violet card matching top-bar family). */
+.yearEndItem.yearEndItem {
+  display: block;
+  margin: var(--motion-space-2) var(--motion-space-8) var(--motion-space-6);
+  padding: 9px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: linear-gradient(
+    108deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 54%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-neon) 62%, var(--motion-panel)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 16%, transparent),
+    0 4px 14px color-mix(in srgb, var(--motion-yearend-arcade-neon) 20%, transparent);
+  color: var(--motion-yearend-arcade-white);
+  text-decoration: none;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.yearEndItem.yearEndItem:hover,
+.yearEndItem.yearEndItem[data-highlighted] {
+  background: linear-gradient(
+    108deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-violet) 68%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-neon) 76%, var(--motion-panel)) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 20%, transparent),
+    0 6px 18px color-mix(in srgb, var(--motion-yearend-arcade-neon) 28%, transparent);
+  color: var(--motion-yearend-arcade-white);
+  text-decoration: none;
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+  );
+  box-shadow: none;
+  color: var(--motion-strong);
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem:hover,
+:global([data-theme="paper"]) .yearEndItem.yearEndItem[data-highlighted] {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 15%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, var(--motion-inset)) 100%
+  );
+  color: var(--motion-strong);
+}
+
+.yearEndRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.yearEndMain {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.yearEndIcon {
+  flex: none;
+  color: var(--motion-creation-home-accent);
+}
+
+:global([data-theme="paper"]) .yearEndIcon {
+  color: var(--motion-success);
+}
+
+.yearEndCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.yearEndCopy strong {
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.yearEndItem.yearEndItem .yearEndCopy span {
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--motion-yearend-arcade-hud) 92%, var(--motion-yearend-arcade-white));
+  line-height: 1.35;
+  display: block;
+  white-space: normal;
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem .yearEndCopy span {
+  color: var(--motion-muted);
+}
+
+.yearEndBadge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 44%, transparent);
+  color: var(--motion-yearend-arcade-white);
+  font-family: var(--motion-font-mono);
+  font-size: var(--motion-text-step-10);
+  font-weight: var(--motion-weight-bold);
+  line-height: 1;
+}
+
+:global([data-theme="paper"]) .yearEndBadge {
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
+  color: var(--motion-yearend-arcade-extrude-1);
+}
+
+/* Low-quota amber warning visual state (<= 25% remaining) */
+.yearEndItem.yearEndItem[data-low-quota] {
+  background: linear-gradient(
+    108deg,
+    color-mix(in srgb, var(--motion-warning) 28%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-warning) 18%, var(--motion-panel)) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--motion-warning) 36%, transparent),
+    0 4px 14px color-mix(in srgb, var(--motion-warning) 14%, transparent);
+  color: var(--motion-strong);
+}
+
+.yearEndItem.yearEndItem[data-low-quota]:hover,
+.yearEndItem.yearEndItem[data-low-quota][data-highlighted] {
+  background: linear-gradient(
+    108deg,
+    color-mix(in srgb, var(--motion-warning) 36%, var(--motion-panel)) 0%,
+    color-mix(in srgb, var(--motion-warning) 24%, var(--motion-panel)) 100%
+  );
+  color: var(--motion-strong);
+}
+
+.yearEndItem.yearEndItem[data-low-quota] .yearEndIcon {
+  color: var(--motion-warning);
+}
+
+.yearEndItem.yearEndItem[data-low-quota] .yearEndCopy span {
+  color: var(--motion-muted);
+}
+
+.yearEndItem.yearEndItem[data-low-quota] .yearEndBadge {
+  background: color-mix(in srgb, var(--motion-warning) 22%, transparent);
+  color: var(--motion-warning);
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem[data-low-quota] {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-warning) 12%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-warning) 20%, var(--motion-inset)) 100%
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-warning) 30%, transparent);
+  color: var(--motion-strong);
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem[data-low-quota]:hover,
+:global([data-theme="paper"]) .yearEndItem.yearEndItem[data-low-quota][data-highlighted] {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--motion-warning) 18%, var(--motion-inset)) 0%,
+    color-mix(in srgb, var(--motion-warning) 28%, var(--motion-inset)) 100%
+  );
+  color: var(--motion-strong);
+}
+
+:global([data-theme="paper"]) .yearEndItem.yearEndItem[data-low-quota] .yearEndBadge {
+  background: color-mix(in srgb, var(--motion-warning) 18%, transparent);
+  color: var(--motion-warning);
+}

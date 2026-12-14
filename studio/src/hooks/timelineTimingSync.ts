@@ -1,3 +1,5 @@
+import { readCurrentProjectSource } from "../utils/readCurrentProjectSource";
+import type { ConfirmedSource } from "../utils/confirmedTextSources";
 // Soft-reload-first preview sync for timeline timing edits: server GSAP
 // position mutations (shift / scale), folding those rewrites into the timing
 // edit's undo history, and swapping the rewritten script into the live preview
@@ -29,21 +31,20 @@ import {
   serializeStudioFileMutations,
   type StudioProjectFileWriter,
 } from "../utils/studioFileMutationCoordinator";
-import { studioApiFetch } from "../utils/studioApiFetch";
 import { moveLiveTweens } from "../utils/gsapLiveRetime";
+import { createPreviewAdapter } from "../player/lib/previewAdapter";
+import { scheduleCommittedTimelinePreview } from "../player/committedTimelinePreview";
+import { projectLocalTimelineEdit } from "../player/lib/peerTimeline";
 
 export async function readFileContent(projectId: string, targetPath: string): Promise<string> {
   if (targetPath.includes("\0") || targetPath.includes("..")) {
     throw new Error(`Unsafe path: ${targetPath}`);
   }
-  const response = await studioApiFetch(
-    `/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(targetPath)}`,
-  );
+  const { response, data } = await readCurrentProjectSource(projectId, targetPath);
   if (!response.ok) {
     throw new Error(`Failed to read ${targetPath}`);
   }
-  const data = (await response.json()) as { content?: string };
-  if (typeof data.content !== "string") {
+  if (typeof data?.content !== "string") {
     throw new Error(`Missing file contents for ${targetPath}`);
   }
   return data.content;
@@ -155,6 +156,7 @@ export async function finishTimelineTimingFallback(input: {
   iframe: HTMLIFrameElement | null;
   projectId: string | null;
   reloadPreview: () => void;
+  invalidateGsapCache?: () => void;
   gsapMutation?: () => Promise<GsapMutationStatus>;
   onGsapError: (error: unknown) => void;
   /**
@@ -166,25 +168,31 @@ export async function finishTimelineTimingFallback(input: {
    */
   rebindWhenUnmutated: boolean;
 }): Promise<void> {
+  let fullReload = false;
+  const reloadPreview = () => {
+    fullReload = true;
+    input.reloadPreview();
+  };
   let outcome = UNMUTATED;
-  if (input.gsapMutation) {
-    try {
-      outcome = await input.gsapMutation();
-    } catch (error) {
-      input.onGsapError(error);
-      // Protocol and ownership conflicts mean the live iframe may no longer
-      // represent the bytes that won on disk. Converge explicitly by reloading.
-      if (error instanceof GsapPreviewConvergenceError) input.reloadPreview();
-      return;
+  try {
+    if (input.gsapMutation) {
+      try {
+        outcome = await input.gsapMutation();
+      } catch (error) {
+        input.onGsapError(error);
+        // Ownership conflicts require the preview to converge on the bytes that won on disk.
+        if (error instanceof GsapPreviewConvergenceError) reloadPreview();
+        return;
+      }
     }
+    await syncTimingEditPreview(
+      input.iframe, outcome, input.projectId, reloadPreview, input.rebindWhenUnmutated,
+    );
+  } finally {
+    // A full reload already invalidates the GSAP cache through refreshKey. An
+    // in-place update or failed rewrite still needs to refresh the committed timing.
+    if (!fullReload) input.invalidateGsapCache?.();
   }
-  await syncTimingEditPreview(
-    input.iframe,
-    outcome,
-    input.projectId,
-    input.reloadPreview,
-    input.rebindWhenUnmutated,
-  );
 }
 
 // Held until the next edit: the key is the gesture's own, so only its GSAP fold can join it.
@@ -403,6 +411,40 @@ async function scaleGsapPositions(
   return postGsapMutation(projectId, filePath, mutation, "scale-positions failed");
 }
 
+/** Paint edit-core's resolved trim, including any ripple changes, before the save receipt. */
+export function pendingTimelineResize(projectId: string, activePath: string | null) {
+  const path = activePath ?? "index.html";
+  return {
+    projectPending(files: Record<string, { before: string; after: string }>) {
+      // Resize already holds the affected clips against stale manifests. A whole-frame
+      // history hold here would also suppress playback state while the save is pending.
+      if (files[path]) return projectLocalTimelineEdit(projectId, path, files[path], null);
+    },
+  };
+}
+
+/** Rebind the optimistic clip timing or swap the animation script produced by the shared edit. */
+export function refreshCommittedTimeline(iframe: HTMLIFrameElement | null, path: string, projectId: string | null, reloadPreview: (paths?: string | readonly string[]) => void) {
+  const isolatedSrc = iframe && !createPreviewAdapter({ iframe }).sameOrigin ? iframe.src : undefined;
+  return async (files: Record<string, {before: string; after: string}>, previous?: ConfirmedSource, bases?: ReadonlyMap<string, ConfirmedSource>) => {
+    if (iframe && projectId && isolatedSrc !== undefined) {
+      if (!iframe.isConnected || iframe.src !== isolatedSrc) return;
+      scheduleCommittedTimelinePreview(iframe, projectId, path, files, previous, reloadPreview, bases);
+      return;
+    }
+    const file = files[path];
+    if (!file) { reloadPreview(Object.keys(files)); return; }
+    const status = sdkTimingGsapSync({status: "committed", version:"", ...file});
+    await syncTimingEditPreview(iframe, status ?? UNMUTATED, projectId, () => reloadPreview(path), true);
+  };
+}
+
+/** Only the isolated cloud player consumes versioned file receipts for structural edits. */
+export function isolatedStructureRefresh(frame: HTMLIFrameElement | null | undefined, path: string, projectId: string, reload: (paths?: string | readonly string[]) => void) {
+  return frame && !createPreviewAdapter({ iframe: frame }).sameOrigin
+    ? refreshCommittedTimeline(frame, path, projectId, reload) : undefined;
+}
+
 /** The GSAP sync a committed SDK timing write made, or null when its timeline script is unchanged. */
 export function sdkTimingGsapSync(
   result: Extract<CutoverResult, { status: "committed" }>,
@@ -414,7 +456,10 @@ export function sdkTimingGsapSync(
     });
     return findTimelineScript(scripts)?.textContent ?? null;
   };
-  if (timelineText(result.before) === timelineText(result.after)) return null;
+  if (timelineText(result.before) === timelineText(result.after)) {
+    // The shared move already inspected the animation script during the commit.
+    return result.command?.kind === "moveClip" ? UNMUTATED : null;
+  }
   return { mutated: true, scriptText: extractGsapScriptText(result.after), after: result.after };
 }
 
@@ -439,7 +484,8 @@ export type SingleClipGsapEdit =
  */
 export function finishClipTimingFallback(input: {
   iframe: HTMLIFrameElement | null;
-  reloadPreview: () => void;
+  reloadPreview: (path?: string) => void;
+  invalidateGsapCache?: (path?: string) => void;
   projectId: string | null;
   targetPath: string;
   domId: string | undefined;
@@ -472,7 +518,8 @@ export function finishClipTimingFallback(input: {
   return finishTimelineTimingFallback({
     iframe: input.iframe,
     projectId,
-    reloadPreview: input.reloadPreview,
+    reloadPreview: () => input.reloadPreview(targetPath),
+    invalidateGsapCache: () => input.invalidateGsapCache?.(targetPath),
     gsapMutation: sdkGsap
       ? () => Promise.resolve(sdkGsap)
       : timingChanged && domId && projectId
@@ -509,6 +556,7 @@ export async function finishGroupTimingGsapFallback<C extends { element: Timelin
   projectId: string;
   iframe: HTMLIFrameElement | null;
   reloadPreview: () => void;
+  invalidateGsapCache?: () => void;
   label: string;
   errorLabel: string;
   coalesceKey?: string;
@@ -532,6 +580,7 @@ export async function finishGroupTimingGsapFallback<C extends { element: Timelin
       iframe: input.iframe,
       projectId: input.projectId,
       reloadPreview: input.reloadPreview,
+      invalidateGsapCache: input.invalidateGsapCache,
       gsapMutation: () => Promise.resolve(sdkGsap),
       onGsapError,
       rebindWhenUnmutated: !otherFileChanged,
@@ -542,6 +591,7 @@ export async function finishGroupTimingGsapFallback<C extends { element: Timelin
     iframe: input.iframe,
     projectId: input.projectId,
     reloadPreview: input.reloadPreview,
+    invalidateGsapCache: input.invalidateGsapCache,
     gsapMutation: () =>
       foldGsapMutationIntoHistory({
         writeFile: input.writeProjectFile,

@@ -47,7 +47,7 @@ export function ModelParameterPills({
   openMenu: string | null;
   disabled?: boolean;
   onOpenMenuChange: (menu: ModelParamMenuKey | null) => void;
-  onChange: (nextValues: Record<string, unknown>) => void;
+  onChange: (nextValues: Record<string, unknown>, chosenField?: string) => void;
 }) {
   const { t } = useI18n();
 
@@ -92,7 +92,8 @@ export function ModelParameterPills({
   }
 
   const updateField = (field: GenerationOption, nextVal: unknown) => {
-    onChange(applyModelParamChange(model, values, field, nextVal, hasInputImage));
+    const nextValues = applyModelParamChange(model, values, field, nextVal, hasInputImage);
+    onChange(nextValues, nextValues[field.key] === undefined ? undefined : field.key);
   };
 
   const renderDynamicField = (field: GenerationOption, options?: { hideHeader?: boolean; autoClose?: boolean }) => {

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, SPECIES } from './config.js';
 import { Game, selfTests } from './game.js';
 import { OceanRenderer } from './renderer.js';
@@ -335,3 +336,4 @@ try {
   byId('start').disabled = true;
   titleScreen.querySelector('p').textContent = 'Turn on WebGL in your browser to play.';
 }
+bootstrapGameSdk('catch-fish');

@@ -8,7 +8,10 @@ import { Menu } from '../components/ui/Menu';
 import { I18nProvider } from '../i18n/I18n';
 import { BalanceMenuItem, BalanceRing, formatBalance, planLabel, quotaShare } from './BalanceEntry';
 import { trackMotion } from './tracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from './entitlementAttribution';
 
+vi.mock('./trackingV2', () => ({ trackV2ElementClicked: vi.fn() }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,11 +19,12 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2ElementClicked).mockClear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); });
+afterEach(() => { act(() => root.unmount()); container.remove(); clearActiveTemplateAttribution(); });
 
 it('formats the balance as dollars with two decimals', () => {
   expect(formatBalance('4.8')).toBe('$4.80');
@@ -44,11 +48,16 @@ it('reads the share of the plan quota left, and nothing when there is no quota',
   expect(quotaShare(undefined)).toBeNull();
 });
 
-it('draws the credits left as the avatar ring', () => {
+it('draws the credits left as the avatar ring and flags low quota at or below 25%', () => {
   act(() => root.render(<BalanceRing share={0.62} />));
   const paths = container.querySelectorAll('path');
   expect(paths).toHaveLength(2);
   expect(paths[1].getAttribute('stroke-dasharray')).toBe('62 100');
+  expect(paths[1].hasAttribute('data-low')).toBe(false);
+  act(() => root.render(<BalanceRing share={0.25} />));
+  const lowPaths = container.querySelectorAll('path');
+  expect(lowPaths).toHaveLength(2);
+  expect(lowPaths[1].getAttribute('data-low')).toBe('true');
   act(() => root.render(<BalanceRing share={0} />));
   expect(container.querySelectorAll('path')).toHaveLength(1);
 });
@@ -60,6 +69,7 @@ const menuItem = () => [...document.querySelectorAll('[role="menuitem"]')].find(
 
 it('shows the plan quota left as a percentage and bar, with the wallet below, and opens Subscription & usage', async () => {
   const openUsage = vi.fn();
+  rememberActiveTemplateAttribution({ gameId: 'recommended-game' });
   renderItem({ balance: '12.4', quota: { kind: '7d', remainingPercent: 62, resetsAt: null }, trackingPage: 'explore', openUsage });
   await act(async () => {});
   const item = menuItem();
@@ -69,6 +79,9 @@ it('shows the plan quota left as a percentage and bar, with the wallet below, an
   expect(item.querySelector('[style*="width: 62%"]')).not.toBeNull();
   await act(async () => { item.click(); });
   expect(openUsage).toHaveBeenCalledTimes(1);
+  expect(trackV2ElementClicked).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    page: 'explore', area: 'header', element: 'manage_subscription', work_id: 'recommended-game',
+  }));
   const click = vi.mocked(trackMotion).mock.calls.find(([event]) => event === 'ui_click')![1] as Record<string, unknown>;
   expect(click).toMatchObject({ page_name: 'explore', area: 'header', element: 'open_balance' });
   expect(validProperties(studioEvents, 'ui_click', click)).toBe(true);

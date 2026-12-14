@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { configureNativeEnvironment, ensureNativeRuntime, nativeRuntimeStatus } from '../scripts/npm-runtime.mjs';
 
-const environmentKeys = ['HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'MOTION_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
+const environmentKeys = ['HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'APP_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
 
 async function fixture(t: any, bundledMedia = false, environment = 'prod') {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'motion-source-native-'));
@@ -63,7 +63,7 @@ test('source discovery preserves explicit paths and legacy environment aliases',
   process.env.HYPERFRAMES_FFMPEG_PATH = '/explicit/ffmpeg';
   process.env.FFMPEG_PATH = '/lower-priority/ffmpeg';
   process.env.FFPROBE_PATH = '/explicit/ffprobe';
-  process.env.MOTION_BROWSER_PATH = '/explicit/browser';
+  process.env.APP_BROWSER_PATH = '/explicit/browser';
   await configureNativeEnvironment(root);
   assert.equal(process.env.HYPERFRAMES_FFMPEG_PATH, '/explicit/ffmpeg');
   assert.equal(process.env.HYPERFRAMES_FFPROBE_PATH, '/explicit/ffprobe');

@@ -24,7 +24,7 @@ const EXAMPLES = ['A corgi driving a tiny excavator', 'A robot miner with a glow
 type Gate = RemixGate;
 type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
-export function GameHeroPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings }: {
+export function GameHeroPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   /** The game whose bundle the hero pictures are read from. */
   gameId: string;
   template: GameSkinTemplate;
@@ -35,6 +35,8 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   onOpenAccount?: () => void;
   /** The Super Agent's card settings handler: "use your own key" opens Model providers with the card's entry. */
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  /** In the cloud the conversation's Agent draws the hero into the game: the description is handed to it. */
+  onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
   const remix = useRemixState();
@@ -217,7 +219,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
           setUploadFailed(false);
           const askedFor = gameId;
           void heroDataUrl(file).then(hero => {
-            reportGameRemixClick('swap_hero', game, 'picture');
+            reportGameRemixClick('swap_hero', game ?? gameId, 'picture');
             addHeroToLibrary(template.id, hero, 'upload');
             setHero(hero, askedFor);
           }).catch(() => setUploadFailed(true));
@@ -226,7 +228,8 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
       <div className="om-remix-heroes" role="radiogroup" aria-label={sectionTitle}>
         {options.map((option, index) => {
           const active = (selection.hero ?? undefined) === option.hero;
-          const src = option.hero ? heroPreviewUrl(gameId, option.hero) : look.hero ? heroPreviewUrl(gameId, look.hero) : null;
+          const publication = gameId === template.id ? template.templatePublicationId : undefined;
+          const src = option.hero ? heroPreviewUrl(gameId, option.hero, publication) : look.hero ? heroPreviewUrl(gameId, look.hero, publication) : null;
           return (
             <Button
               key={option.key}
@@ -242,7 +245,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
               data-kind={option.kind}
               onClick={() => {
                 if (active) return;
-                reportGameRemixClick('hero_option', game, option.kind, index + 1);
+                reportGameRemixClick('hero_option', game ?? gameId, option.kind, index + 1);
                 setHero(option.hero);
               }}
             >
@@ -258,7 +261,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
           <Popover
             open={aiOpen}
             onOpenChange={next => {
-              if (next && !aiOpen) reportGameRemixClick('hero_ai_open', game);
+              if (next && !aiOpen) reportGameRemixClick('hero_ai_open', game ?? gameId);
               changeOpen(next);
             }}
             side="left"
@@ -308,7 +311,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                         ? 'The Go plan does not include AI hero drawing. Upgrade to Plus and your hero is drawn right after.'
                         : 'The Free plan does not include AI hero drawing. Upgrade to Plus and your hero is drawn right after.') }}
                   />
-                  <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-hero-keep-current" onClick={() => { reportGameRemixClick('hero_ai_keep_current', game); setGate(null); changeOpen(false); }}>
+                  <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-hero-keep-current" onClick={() => { reportGameRemixClick('hero_ai_keep_current', game ?? gameId); setGate(null); changeOpen(false); }}>
                     <span>{t('Carry on with the pictures I have')}</span>
                   </Button>
                 </div>
@@ -348,13 +351,21 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     data-testid="remix-hero-generate"
                     disabled={!prompt.trim() || drawing !== 'idle'}
                     onClick={() => {
-                      reportGameRemixClick('hero_ai_generate', game);
+                      reportGameRemixClick('hero_ai_generate', game ?? gameId);
+                      if (onAskAgent) {
+                        onAskAgent(prompt.trim());
+                        setPrompt('');
+                        changeOpen(false);
+                        return;
+                      }
                       void start(prompt.trim());
                     }}
                   >
                     <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw my hero')}</span>
                   </Button>
-                  <p className="om-remix-hint">{t('About {seconds} seconds each. Needs sign-in and a plan with AI media.', { seconds: HERO_AI_SECONDS })}</p>
+                  <p className="om-remix-hint">{onAskAgent
+                    ? t('The Agent draws it in this game\'s conversation with your account\'s AI credits.')
+                    : t('About {seconds} seconds each. Needs sign-in and a plan with AI media.', { seconds: HERO_AI_SECONDS })}</p>
                   {failure && (
                     <p className="om-remix-notice" data-tone="error" role="alert" data-testid="remix-hero-failed">
                       {failureText}

@@ -277,7 +277,7 @@ export async function retryRead<T>(
       const status = (error as { status?: number }).status;
       const transient = status === undefined
         ? isTransientNetworkError(error)
-        : status === 429 || (status >= 500 && status <= 599);
+        : status === 408 || status === 429 || (status >= 500 && status <= 599);
       if (signal.aborted || !transient || attempt >= attempts) throw error;
       await reconnecting?.();
       signal.throwIfAborted();

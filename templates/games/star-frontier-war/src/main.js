@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, FLIGHT, MODES, SECTORS, clamp } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -137,7 +138,7 @@ let best = 0;
 let overlayAction = 'resume';
 
 try {
-  const records = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const records = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(records?.best)) best = records.best;
   muted = records?.muted === true;
 } catch {
@@ -149,7 +150,7 @@ const sectorNumber = index => String(index + 1).padStart(2, '0');
 
 function saveRecord() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted }));
   } catch {
     // Keep scores in memory when browser storage is unavailable.
   }
@@ -388,3 +389,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('star-frontier-war');

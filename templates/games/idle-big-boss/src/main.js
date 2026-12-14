@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ECONOMY, LEVELS, SHOPS, money } from './config.js';
 import { BusinessGame, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -299,3 +300,4 @@ function frame(now) {
 
 present();
 requestAnimationFrame(frame);
+bootstrapGameSdk('idle-big-boss');

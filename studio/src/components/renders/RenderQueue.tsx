@@ -21,15 +21,28 @@ import {
   getRenderFpsOptions,
   getPersistedRenderSettings,
   persistRenderSettings,
+  getBrowserExportEnabled,
+  setBrowserExportEnabled,
   resolveRenderFormat,
   startConfiguredRender,
   isRenderExportBlocked,
 } from "./renderSettings";
 import { GpuEncodingToggle } from "./GpuEncodingToggle";
+import { BrowserExportToggle } from "./BrowserExportToggle";
+import {
+  ISOLATED_PREVIEW_EXPORT_REASON,
+  isBrowserWebCodecsSupported,
+  isPreviewExportBlockedByIsolation,
+} from "../../render/browserExportPreflight";
+import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
+import { useLivePreviewIframe } from "../../player/store/previewIframeStore";
 import { GifLoopInput, isInvalidGifLoop } from "./GifLoopInput";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
+import { trackV2ElementClicked } from "../../motion/trackingV2";
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
+import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
 
 export interface CompositionDimensions {
   width: number;
@@ -43,6 +56,7 @@ export type StartRenderHandler = (
   fps: 24 | 30 | 60,
   gpu?: boolean,
   gifLoop?: number,
+  engine?: "server" | "browser",
 ) => void | Promise<void>;
 
 export interface RenderQueueProps {
@@ -56,6 +70,8 @@ export interface RenderQueueProps {
   onStartRender: StartRenderHandler;
   isRendering: boolean;
   emptyComposition?: boolean;
+  /** False when the user selected a composition other than the one open in preview. */
+  canBrowserExport?: boolean;
   /** History fetch failure (null when the last load succeeded). */
   loadError?: string | null;
   /** Retry a failed history load. */
@@ -76,6 +92,8 @@ export interface RenderQueueProps {
   ffmpeg: FfmpegStatus | null;
   ffmpegChecking: boolean;
   onRecheckFfmpeg: () => void;
+  /** Closes the surrounding Export dialog when a row takes the user to another page. */
+  onClose?: () => void;
 }
 
 // Orientation is derived from the composition's authored aspect ratio,
@@ -191,6 +209,7 @@ function FormatExportButton({
   isRendering,
   separateExport = false,
   emptyComposition = false,
+  canBrowserExport = true,
   compositionDimensions,
   lastRenderDurationMs,
   ffmpeg,
@@ -201,6 +220,7 @@ function FormatExportButton({
   isRendering: boolean;
   separateExport?: boolean;
   emptyComposition?: boolean;
+  canBrowserExport?: boolean;
   compositionDimensions?: CompositionDimensions | null;
   lastRenderDurationMs?: number;
   ffmpeg: FfmpegStatus | null;
@@ -210,14 +230,38 @@ function FormatExportButton({
   const { t } = useI18n();
   const persisted = getPersistedRenderSettings();
   const mvp = useMvpEditor();
+  const agentGenerating = useMotionBridgeGenerating();
   const projectId = useStudioShellContextOptional()?.projectId;
+  const previewIframe = useLivePreviewIframe();
   const [format, setFormat] = useState<"mp4" | "webm" | "mov" | "gif">(persisted.format);
   const [quality, setQuality] = useState<"draft" | "standard" | "high">(persisted.quality);
   const [resolution, setResolution] = useState<RenderScale>("auto");
-  const effectiveResolution = scaleApplies(resolution, compositionDimensions) ? resolution : "auto";
+  const autoDims = resolvedDimensions("auto", compositionDimensions);
+  const scaleOptions = SCALE_OPTION_ORDER.filter((value) => {
+    if (value === "auto" || !autoDims) return true;
+    const dims = resolvedDimensions(value, compositionDimensions);
+    return !dims || dims.width !== autoDims.width || dims.height !== autoDims.height;
+  });
+  const effectiveResolution =
+    scaleOptions.includes(resolution) && scaleApplies(resolution, compositionDimensions)
+      ? resolution
+      : "auto";
   const [requestedFps, setFps] = useState<24 | 30 | 60>(persisted.fps);
   const fps = resolveRenderFps(format, requestedFps);
   const [gpu, setGpu] = useState(persisted.gpu);
+  const [browserExport, setBrowserExport] = useState(getBrowserExportEnabled);
+  const webCodecsSupported = isBrowserWebCodecsSupported();
+  const previewIsolationBlocked = isPreviewExportBlockedByIsolation(previewIframe, isolatedPreviewOrigin());
+  const browserExportSupported = webCodecsSupported && !previewIsolationBlocked && canBrowserExport;
+  const browserExportUnsupportedReason = !webCodecsSupported
+    ? "WebCodecs VideoEncoder is unavailable in this browser."
+    : previewIsolationBlocked
+      ? ISOLATED_PREVIEW_EXPORT_REASON
+      : !canBrowserExport
+        ? "Browser export only applies to the currently open composition."
+        : undefined;
+  const usingBrowserExport =
+    browserExport && browserExportSupported && (format === "mp4" || format === "webm");
   const [gifLoop, setGifLoop] = useState("0");
   const loopCount = mvp ? 0 : Number(gifLoop);
   const invalidGifLoop = !mvp && isInvalidGifLoop(format, gifLoop);
@@ -226,8 +270,8 @@ function FormatExportButton({
   // probe gave no answer, and refusing to export on no answer would break
   // setups that are perfectly fine. Holding the narrowed value rather than a
   // boolean keeps the notice from re-testing what this line already decided.
-  const missingFfmpeg = ffmpeg && !ffmpeg.ok ? ffmpeg : null;
-  const exportBlocked = emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
+  const missingFfmpeg = !usingBrowserExport && ffmpeg && !ffmpeg.ok ? ffmpeg : null;
+  const exportBlocked = agentGenerating || emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
 
   // MOV (ProRes) is a fixed-quality codec — quality selector has no effect.
   const showQuality = format !== "mov";
@@ -267,7 +311,7 @@ function FormatExportButton({
           <Select
             label={t("Resolution")}
             value={effectiveResolution}
-            options={SCALE_OPTION_ORDER.map((value) => ({
+            options={scaleOptions.map((value) => ({
               value,
               label: scaleOptionLabel(value, compositionDimensions, t, mvp),
               disabled: !scaleApplies(value, compositionDimensions),
@@ -325,6 +369,17 @@ function FormatExportButton({
           }}
         />
       )}
+      <BrowserExportToggle
+        format={format}
+        checked={browserExport}
+        disabled={isRendering}
+        supported={browserExportSupported}
+        unsupportedReason={browserExportUnsupportedReason}
+        onToggle={(next) => {
+          setBrowserExport(next);
+          setBrowserExportEnabled(next);
+        }}
+      />
       </details>
       <Button
         variant="primary"
@@ -332,12 +387,29 @@ function FormatExportButton({
         data-testid="renders-export"
         loading={isRendering}
         disabled={exportBlocked}
-        title={missingFfmpeg ? t("Install FFmpeg to export. See the note above.") : undefined}
+        title={
+          agentGenerating
+            ? t("Generating video — export unlocks once the first version is ready")
+            : missingFfmpeg
+              ? t("Install FFmpeg to export. See the note above.")
+              : undefined
+        }
         onClick={(event) => {
           // loading already disables the button; this guard also stops a
           // double-click in the same frame from enqueueing two renders.
           if (exportBlocked) return;
           trackStudioClick("export_panel", "start_export", projectId, clickMethod(event));
+          trackV2ElementClicked(
+            {
+              page: 'studio',
+              scene: 'video',
+              area: 'render_queue',
+              element: 'export_start',
+              work_id: sanitizeV2EntityId(projectId),
+              option_value: sanitizeSnakeEnum(format),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           const outputResolution = resolveResolution(effectiveResolution, compositionDimensions);
           trackStudioEvent("render_start", { format, quality, resolution: outputResolution, fps });
           void startConfiguredRender(onStartRender, {
@@ -347,6 +419,7 @@ function FormatExportButton({
             fps,
             gpu: mvp ? false : gpu,
             gifLoop: loopCount,
+            engine: usingBrowserExport ? "browser" : undefined,
           });
         }}
         // Width only. A type size or a weight here would win the merge against
@@ -373,6 +446,7 @@ export const RenderQueue = memo(function RenderQueue({
   onStartRender,
   isRendering,
   emptyComposition = false,
+  canBrowserExport = true,
   loadError,
   onRetryLoad,
   actionError,
@@ -381,6 +455,7 @@ export const RenderQueue = memo(function RenderQueue({
   ffmpeg,
   ffmpegChecking,
   onRecheckFfmpeg,
+  onClose,
 }: RenderQueueProps) {
   const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
@@ -406,9 +481,10 @@ export const RenderQueue = memo(function RenderQueue({
       <div className={`px-3 pb-3 border-b border-border shrink-0 ${mvp ? "pt-1" : "pt-3"}`}>
         <FormatExportButton
           emptyComposition={emptyComposition}
+          canBrowserExport={canBrowserExport}
           onStartRender={onStartRender}
           isRendering={isRendering}
-          separateExport={!isRendering && jobs.some(job => job.status === "unknown" && job.workerActive === false)}
+          separateExport={!isRendering && jobs.some(job => job.status === "unknown")}
           compositionDimensions={compositionDimensions}
           lastRenderDurationMs={lastRenderDurationMs}
           ffmpeg={ffmpeg}
@@ -456,6 +532,7 @@ export const RenderQueue = memo(function RenderQueue({
                 onCancel={() => onCancel?.(job.id)}
                 onRecheck={onRecheck ? () => onRecheck(job.id) : undefined}
                 checking={checking}
+                onClose={onClose}
               />
             ))}
           </div>

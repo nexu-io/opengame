@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLS, ROWS, CREATURES, LEVELS, PULSE_CHARGE, TIMING } from './config.js';
 import { ReefGame, column, row, runSelfTests } from './game.js';
 import { ReefRenderer } from './renderer.js';
@@ -305,3 +306,4 @@ function frame(now) {
 }
 renderPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ocean-fish-match');

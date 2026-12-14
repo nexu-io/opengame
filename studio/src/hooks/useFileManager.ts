@@ -1,3 +1,4 @@
+import type { RemoteFileRead } from "./remoteFileReads";
 import { motionApi } from '../motion/useWorkspace';
 import { useI18n } from "../i18n/I18n";
 import { importValidationMessage } from "../i18n/importMessages";
@@ -7,16 +8,24 @@ import { FONT_EXT, isMediaFile } from "../utils/mediaTypes";
 import { type ImportedFontAsset, type FontImportInput } from "../components/editor/fontAssets";
 import { findTagByTarget, type PatchTarget } from "../utils/sourcePatcher";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
+import { confirmedSource, forgetSource } from "../utils/confirmedTextSources";
 import { serializeStudioFileMutation } from "../utils/studioFileMutationCoordinator";
 import { useFileTree } from "./useFileTree";
-import { useEditorSave } from "./useEditorSave";
-import { useProjectFileWriter } from "./useProjectFileWriter";
+import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
+import { readProjectFileContentWithVersion, useProjectFileWriter } from "./useProjectFileWriter";
 import { studioApiFetch } from "../utils/studioApiFetch";
 import { importErrorCategory, reportAssetImport, reportEdit, setProjectInventory, type ImportEntryPoint, type ImportErrorCategory } from "../motion/editorTracking";
 import { encodeUrlPath } from "@hyperframes/parsers";
 import { beginStudioIo } from "../telemetry/ioRecovery";
 import { prepareFontImport } from "../components/editor/fontImport";
 import { manualImportResults, UNKNOWN_IMPORT_REASON, type ManualImportBatch, type ManualImportItem, type ManualImportAttempt, type UploadResponse } from './manualImportResults';
+import { getCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import { captureLocalFilePreview, clearProjectUploadPreviews, setLocalUploadPreview } from "../utils/localUploadPreviewStore";
+import {
+  buildProjectUploadTargetPath,
+  isCloudDirectUploadFile,
+  uploadCloudProjectFile,
+} from "./cloudProjectUpload";
 
 // ── Types ──
 
@@ -61,17 +70,42 @@ export function useFileManager({
   const editingPathRef = useRef(editingFile?.path);
   editingPathRef.current = editingFile?.path;
 
+  const openFileRef = useRef(editingFile);
+  openFileRef.current = editingFile;
+
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
+  const activeUploadControllersRef = useRef<Set<AbortController>>(new Set());
+  useEffect(() => {
+    const controllers = activeUploadControllersRef.current;
+    return () => {
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, [projectId]);
+
+  const pendingSource = useRef<EditorSaveHandle["getPendingCandidate"]>(null);
+  const acknowledgeSource = useRef<EditorSaveHandle["acknowledgeSource"]>(null);
+  const onSavedContent = useCallback((pid: string, path: string, content: string, submitted = content) => {
+    acknowledgeSource.current?.(pid, path, submitted, content);
+    const draft = pendingSource.current?.();
+    if (draft?.projectId === pid && draft.path === path && draft.content !== submitted) return;
+    if (projectIdRef.current === pid && editingPathRef.current === path) {
+      openFileRef.current = { path, content, ...(submitted !== content && { submitted }) };
+      setEditingFile(openFileRef.current);
+    }
+  }, []);
 
   const importedFontAssetsRef = useRef<ImportedFontAsset[]>([]);
   const {
     fileVersions,
     readProjectFile,
-    writeProjectFile: writeProjectFileRaw,
+    writeProjectFile,
     readOptionalProjectFile,
     observeProjectFileVersion,
-  } = useProjectFileWriter({ projectId });
+  } = useProjectFileWriter({ projectId, onSavedContent });
 
   // ── File tree ──
 
@@ -79,19 +113,30 @@ export function useFileManager({
     projectDir,
     fileTree,
     fileTreeLoaded,
+    fileTreeError,
     refreshFileTree,
     compositions,
     assets,
     fontAssets,
     assetNames,
+    assetMetadata,
+    pendingImports,
+    dismissPendingImport,
   } = useFileTree({ projectId, projectIdRef });
+  const fileTreeRef = useRef(fileTree);
+  fileTreeRef.current = fileTree;
+  const projectDirRef = useRef(projectDir);
+  projectDirRef.current = projectDir;
   // Counts Studio already holds, for bucketed project-scale fields. Unknown until the tree loads.
   useEffect(() => {
     setProjectInventory(fileTreeLoaded ? { assets: assets.length, compositions: compositions.length } : null);
     return () => setProjectInventory(null);
   }, [fileTreeLoaded, assets.length, compositions.length]);
 
-  useEffect(() => { importedFontAssetsRef.current = []; }, [projectId]);
+  useEffect(() => {
+    importedFontAssetsRef.current = [];
+    return () => { if (projectId) clearProjectUploadPreviews(projectId); };
+  }, [projectId]);
 
   const updateEditingFileContent = useCallback((path: string, content: string) => {
     if (editingPathRef.current === path) {
@@ -99,36 +144,58 @@ export function useFileManager({
     }
   }, []);
 
-  // Studio's own editor tab mirrors whatever it just wrote, on top of the
-  // shared writer — a host mounting useProjectFileWriter directly has no
-  // editor tab and does not need this.
-  const writeProjectFile = useCallback(
-    async (path: string, content: string, expectedContent?: string): Promise<void> => {
-      const writeProjectId = projectIdRef.current;
-      await writeProjectFileRaw(path, content, expectedContent);
-      if (projectIdRef.current === writeProjectId && editingPathRef.current === path) {
-        setEditingFile({ path, content });
-      }
-    },
-    [writeProjectFileRaw],
-  );
-
   // ── Editor save (debounced content change) ──
 
   const editorSave = useEditorSave({
-    editingPathRef,
+    editingFileRef: openFileRef,
     projectIdRef,
-    readProjectFile,
     writeProjectFile,
     recordEdit,
     setRefreshKey,
     showToast,
   });
-  const { saveRafRef, handleContentChange } = editorSave;
+  const { handleContentChange, getPendingCandidate } = editorSave;
+  pendingSource.current = getPendingCandidate;
+  acknowledgeSource.current = editorSave.acknowledgeSource;
+  const sourceRefreshRef = useRef(0);
+  const refreshOpenSource = useCallback((changedPath: string, read?: RemoteFileRead) => {
+    const open = openFileRef.current;
+    if (!open || open.content == null || (changedPath !== "." && changedPath !== open.path)) return;
+    const pid = projectIdRef.current;
+    if (!pid || getPendingCandidate()) return;
+    const request = ++sourceRefreshRef.current;
+    const latest = read?.(pid, open.path) ?? readProjectFileContentWithVersion(pid, open.path, "");
+    void latest.then(({ content, version }) => {
+      if (request !== sourceRefreshRef.current || projectIdRef.current !== pid ||
+        openFileRef.current !== open || getPendingCandidate() || typeof content !== "string") return;
+      fileVersions.set(open.path, version);
+      setEditingFile({ path: open.path, content });
+    }).catch((error: unknown) => {
+      if (request === sourceRefreshRef.current && projectIdRef.current === pid && openFileRef.current === open)
+        showToast(error instanceof Error ? error.message : `Failed to refresh ${open.path}`, "error");
+    });
+  }, [fileVersions, getPendingCandidate, showToast]);
 
   const overwriteExternalConflict = useCallback(
     async (conflict: StudioFileConflictError) => {
       await serializeStudioFileMutation(writeProjectFile, conflict.filePath, async () => {
+        const pid = projectIdRef.current;
+        // Null is the create-only sentinel, not an unknown version of existing content.
+        if (conflict.currentVersion == null && conflict.currentContent != null) {
+          fileVersions.delete(conflict.filePath);
+        } else {
+          fileVersions.set(conflict.filePath, conflict.currentVersion);
+        }
+        if (pid) {
+          const known = confirmedSource(pid, conflict.filePath);
+          const matchesKnown =
+            known != null &&
+            (conflict.currentContent != null
+              ? known.content === conflict.currentContent &&
+                (conflict.currentVersion == null || known.version === conflict.currentVersion)
+              : conflict.currentVersion != null && known.version === conflict.currentVersion);
+          if (!matchesKnown) forgetSource(pid, conflict.filePath);
+        }
         if (conflict.currentContent != null) {
           await writeProjectFile(
             conflict.filePath,
@@ -136,7 +203,6 @@ export function useFileManager({
             conflict.currentContent,
           );
         } else {
-          fileVersions.set(conflict.filePath, conflict.currentVersion);
           await writeProjectFile(conflict.filePath, conflict.attemptedContent);
         }
       });
@@ -156,28 +222,21 @@ export function useFileManager({
       if (!pid) return;
       revealAbortRef.current?.abort();
       revealAbortRef.current = null;
-      revealRequestIdRef.current++;
-      // Skip fetching binary content for media files — just set the path for preview
-      if (isMediaFile(path)) {
-        setEditingFile({ path, content: null });
-        return;
-      }
-      studioApiFetch(`/api/projects/${encodeURIComponent(pid)}/files/${encodeURIComponent(path)}`)
-        .then((r) => {
-          if (!r.ok) throw new Error(`Failed to load ${path} (${r.status})`);
-          return r.json();
-        })
-        .then((data: { content?: string; version?: string }) => {
-          if (data.content != null) {
-            fileVersions.set(path, data.version ?? null);
-            setEditingFile({ path, content: data.content });
-          }
-        })
-        .catch((err: unknown) => {
+      const requestId = ++revealRequestIdRef.current;
+      setEditingFile({ path, content: null });
+      if (isMediaFile(path)) return;
+      void readProjectFile(path).then(content => {
+        if (projectIdRef.current === pid && requestId === revealRequestIdRef.current) {
+          setEditingFile({ path, content });
+        }
+      }).catch((err: unknown) => {
+        if (projectIdRef.current === pid && requestId === revealRequestIdRef.current) {
+          setEditingFile(null);
           showToast(err instanceof Error ? err.message : `Failed to load ${path}`, "error");
-        });
+        }
+      });
     },
-    [fileVersions, showToast],
+    [readProjectFile, showToast],
   );
 
   // ── Click-to-source ──
@@ -224,6 +283,9 @@ export function useFileManager({
       const pid = projectIdRef.current;
       let fileList = Array.from(files);
       if (!pid || fileList.length === 0 || (attempt && manualImportsInFlight.current.has(pid))) return [];
+      const uploadController = new AbortController();
+      activeUploadControllersRef.current.add(uploadController);
+      const isUploadStale = () => uploadController.signal.aborted || projectIdRef.current !== pid;
       let itemIds = attempt?.itemIds ?? fileList.map((_, index) => String(index));
       const requestedCount = fileList.length;
       const finish = attempt ? beginStudioIo(attempt.action ?? 'import_files', { requested_count: requestedCount }) : undefined;
@@ -262,37 +324,195 @@ export function useFileManager({
           }
           fileList = readable; itemIds = readableIds;
           if (!fileList.length) return [];
-          if (projectIdRef.current !== pid) {
+          if (isUploadStale()) {
             cancelledBeforeUpload = true;
             markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'failed', reason: t('Import did not start because the active project changed. Choose the file again.') })));
             return [];
           }
         }
-        const formData = new FormData();
-        for (const file of fileList) formData.append('file', file);
-        const qs = dir ? `?dir=${encodeURIComponent(dir)}` : '';
-        const res = await studioApiFetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, { method: 'POST', body: formData });
-        if (res.ok) {
-          const data: UploadResponse = await res.json();
-          const paths = Array.isArray(data.files) ? data.files : [];
-          const fileResults = manualImportResults(fileList, itemIds, data, t);
-          markResults(fileResults, paths);
-          update(batch => ({ ...batch, diagnostic: fileResults.some(item => item.status === 'unknown') ? 'The response could not be matched to every selected file.' : undefined }));
-          failureCategory = data.skipped?.length ? 'too_large'
-            : data.invalid?.length ? importErrorCategory(String(data.invalid[0].reason)) : failureCategory;
-          // Manual batches already show each result and its reason. Repeating
-          // legacy notices can imply that the entire batch failed.
-          if (!attempt) {
-            if (data.skipped?.length) showToast(`"${data.skipped.join(', ')}" exceeds the size limit. Compress or replace the file.`, 'error');
-            if (data.invalid?.length) {
-              const names = data.invalid.map(entry => entry.name).join(', ');
-              showToast(`Cannot add "${names}". Re-export or replace the file.`, 'error');
-            }
-            if (data.unchecked?.length) {
-              const names = data.unchecked.map(entry => entry.name).join(', ');
-              showToast(t('Added {name}, {message}', { name: names, message: importValidationMessage(data.unchecked[0].reason, t) }), 'info');
+        const isCloudMode =
+          getCachedCloudDisklessMode() || Boolean(projectDirRef.current?.startsWith('/virtual/'));
+
+        const directEntries: Array<{ file: File; id: string }> = [];
+        const legacyEntries: Array<{ file: File; id: string }> = [];
+        if (isCloudMode) {
+          for (let index = 0; index < fileList.length; index++) {
+            const file = fileList[index];
+            const id = itemIds[index];
+            if (isCloudDirectUploadFile(file)) {
+              directEntries.push({ file, id });
+            } else {
+              legacyEntries.push({ file, id });
             }
           }
+        } else {
+          for (let index = 0; index < fileList.length; index++) {
+            legacyEntries.push({ file: fileList[index], id: itemIds[index] });
+          }
+        }
+
+        const directPaths: string[] = [];
+        let legacyPaths: string[] = [];
+        let legacyHadHttpFailure = false;
+
+        if (directEntries.length > 0) {
+          const reservedPaths = new Set(fileTreeRef.current);
+          const directPlan = directEntries.map((entry) => {
+            const targetPath = buildProjectUploadTargetPath(entry.file.name, dir, reservedPaths);
+            reservedPaths.add(targetPath);
+            return { ...entry, targetPath };
+          });
+          const plannedTargetById = new Map(directPlan.map((entry) => [entry.id, entry.targetPath]));
+          update((batch) => ({
+            ...batch,
+            items: batch.items.map((item) => {
+              const targetPath = plannedTargetById.get(item.id);
+              return targetPath ? { ...item, targetPath } : item;
+            }),
+          }));
+
+          let cursor = 0;
+          const workerCount = Math.min(2, directPlan.length);
+          const runWorker = async () => {
+            for (;;) {
+              if (isUploadStale()) return;
+              const idx = cursor;
+              cursor += 1;
+              if (idx >= directPlan.length) return;
+              const entry = directPlan[idx];
+              // The two upload workers also bound local video decodes. Reading a poster never delays the upload start.
+              const previewWork = captureLocalFilePreview(entry.file).catch(() => null).then(preview => {
+                if (preview && !isUploadStale()) update(batch => ({
+                  ...batch, items: batch.items.map(item =>
+                    item.id === entry.id ? { ...item, previewUrl: preview.url } : item),
+                }));
+                return preview;
+              });
+              const upload = uploadCloudProjectFile({
+                projectId: pid,
+                file: entry.file,
+                targetPath: entry.targetPath,
+                signal: uploadController.signal,
+                onProgress: ({ phase, progress }) => {
+                  if (isUploadStale()) return;
+                  update(batch => ({
+                    ...batch,
+                    items: batch.items.map(item =>
+                      item.id === entry.id
+                        ? { ...item, phase, progress }
+                        : item,
+                    ),
+                  }));
+                },
+              });
+
+              const [outcome, preview] = await Promise.all([upload, previewWork]);
+
+              if (outcome.status === 'imported' && outcome.path) {
+                if (preview && !isUploadStale()) {
+                  setLocalUploadPreview(pid, outcome.path, preview.url, preview.isObjectUrl);
+                } else if (preview?.isObjectUrl) {
+                  URL.revokeObjectURL(preview.url);
+                }
+                directPaths.push(outcome.path);
+                markResults(
+                  [
+                    {
+                      id: entry.id,
+                      name: entry.file.name,
+                      status: 'imported',
+                      path: outcome.path,
+                      targetPath: entry.targetPath,
+                      ...(preview ? { previewUrl: preview.url } : {}),
+                    },
+                  ],
+                  [outcome.path],
+                );
+              } else if (outcome.status === 'failed') {
+                if (preview?.isObjectUrl) {
+                  try { URL.revokeObjectURL(preview.url); } catch { /* ignore */ }
+                }
+                if (isUploadStale()) {
+                  markResults([{ id: entry.id, name: entry.file.name, status: 'failed', targetPath: entry.targetPath, reason: t('Import did not start because the active project changed. Choose the file again.') }]);
+                  continue;
+                }
+                if (outcome.category && !failureCategory) failureCategory = outcome.category;
+                const reason = outcome.reason ? t(outcome.reason) : t('The server rejected this upload before adding files. Choose the files again.');
+                if (outcome.diagnostic) {
+                  update(batch => ({ ...batch, diagnostic: outcome.diagnostic }));
+                }
+                markResults([{ id: entry.id, name: entry.file.name, status: 'failed', targetPath: entry.targetPath, reason }]);
+                if (!attempt && !isUploadStale()) showToast(reason, 'error');
+              } else {
+                if (preview?.isObjectUrl) {
+                  try { URL.revokeObjectURL(preview.url); } catch { /* ignore */ }
+                }
+                if (isUploadStale()) continue;
+                if (outcome.diagnostic) {
+                  update(batch => ({ ...batch, diagnostic: outcome.diagnostic }));
+                }
+                markResults([{ id: entry.id, name: entry.file.name, status: 'unknown', targetPath: entry.targetPath, reason: t(UNKNOWN_IMPORT_REASON) }]);
+                if (!attempt && !isUploadStale()) showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+              }
+            }
+          };
+
+          await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+        }
+
+        if (legacyEntries.length > 0 && !isUploadStale()) {
+          const legacyFiles = legacyEntries.map((entry) => entry.file);
+          const legacyIds = legacyEntries.map((entry) => entry.id);
+          const formData = new FormData();
+          for (const file of legacyFiles) formData.append('file', file);
+          const qs = dir ? `?dir=${encodeURIComponent(dir)}` : '';
+          const res = await studioApiFetch(`/api/projects/${encodeURIComponent(pid)}/upload${qs}`, { method: 'POST', body: formData, signal: uploadController.signal });
+          if (res.ok) {
+            const data: UploadResponse = await res.json();
+            legacyPaths = Array.isArray(data.files) ? data.files : [];
+            const fileResults = manualImportResults(legacyFiles, legacyIds, data, t);
+            markResults(fileResults, legacyPaths);
+            update(batch => ({ ...batch, diagnostic: fileResults.some(item => item.status === 'unknown') ? 'The response could not be matched to every selected file.' : batch.diagnostic }));
+            failureCategory = data.skipped?.length ? 'too_large'
+              : data.invalid?.length ? importErrorCategory(String(data.invalid[0].reason)) : failureCategory;
+            // Manual batches already show each result and its reason. Repeating
+            // legacy notices can imply that the entire batch failed.
+            if (!attempt && !isUploadStale()) {
+              if (data.skipped?.length) showToast(`"${data.skipped.join(', ')}" exceeds the size limit. Compress or replace the file.`, 'error');
+              if (data.invalid?.length) {
+                const names = data.invalid.map(entry => entry.name).join(', ');
+                showToast(`Cannot add "${names}". Re-export or replace the file.`, 'error');
+              }
+              if (data.unchecked?.length) {
+                const names = data.unchecked.map(entry => entry.name).join(', ');
+                showToast(t('Added {name}, {message}', { name: names, message: importValidationMessage(data.unchecked[0].reason, t) }), 'info');
+              }
+            }
+          } else if (!isUploadStale()) {
+            legacyHadHttpFailure = true;
+            const body = await res.clone().json().catch(() => null);
+            if (res.status === 409 && body?.code === 'NATIVE_RUNTIME_NOT_READY') {
+              if (projectIdRef.current === pid) setPendingImport({ projectId: pid, files: legacyFiles, dir, entryPoint, attempt: attempt ? { ...attempt, itemIds: legacyIds } : undefined });
+              failureCategory = 'runtime_not_ready';
+              markResults(legacyFiles.map((file, index) => ({ id: legacyIds[index], name: file.name, status: 'pending', reason: t('Media components are preparing. Selected files are kept for retry.') })));
+              if (!isUploadStale()) showToast(t('Media components are preparing. Selected files are kept for retry.'), 'info');
+            } else {
+              update(batch => ({ ...batch, diagnostic: `HTTP ${res.status}${typeof body?.error === 'string' ? `: ${body.error}` : ''}` }));
+              const knownRejection = res.status === 413 || body?.applied === false;
+              if (knownRejection) failureCategory = res.status === 413 ? 'too_large' : 'other';
+              const reason = res.status === 413 ? t('Upload rejected: payload too large. Choose smaller files.') : knownRejection ? t('The server rejected this upload before adding files. Choose the files again.') : t(UNKNOWN_IMPORT_REASON);
+              markResults(legacyFiles.map((file, index) => ({ id: legacyIds[index], name: file.name, status: knownRejection ? 'failed' : 'unknown', reason })));
+              if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
+              if (!isUploadStale()) showToast(reason, 'error');
+            }
+          }
+        }
+
+        const paths = [...directPaths, ...legacyPaths];
+        const shouldRefreshListing =
+          !isUploadStale() && (directPaths.length > 0 || (legacyEntries.length > 0 && !legacyHadHttpFailure));
+
+        if (shouldRefreshListing) {
           setPendingImport(previous => previous?.projectId === pid && previous.dir === dir && previous.files.length === fileList.length && previous.files.every((file, index) => file === fileList[index]) ? null : previous);
           // Bind the strict refresh to the upload owner; failures do not undo a
           // confirmed import or turn the upload into a retryable failure.
@@ -302,35 +522,23 @@ export function useFileManager({
             await refreshFileTree({ projectId: pid, requiredPaths: paths });
             listingStatus = 'ready';
             update(batch => ({ ...batch, listing: 'ready' }));
-            if (projectIdRef.current === pid) setRefreshKey(k => k + 1);
+            if (!isUploadStale()) setRefreshKey(k => k + 1);
           } catch {
             listingStatus = 'failed';
             update(batch => ({ ...batch, listing: 'failed' }));
-            if (projectIdRef.current === pid) showToast(t(paths.length ? 'Files were imported, but the asset list could not reload.' : 'The asset list could not reload. Check the connection and try again.'), 'error');
+            if (!isUploadStale()) showToast(t(paths.length ? 'Files were imported, but the asset list could not reload.' : 'The asset list could not reload. Check the connection and try again.'), 'error');
           }
           return paths;
         }
-        const body = await res.clone().json().catch(() => null);
-        if (res.status === 409 && body?.code === 'NATIVE_RUNTIME_NOT_READY') {
-          if (projectIdRef.current === pid) setPendingImport({ projectId: pid, files: fileList, dir, entryPoint, attempt: attempt ? { ...attempt, itemIds } : undefined });
-          failureCategory = 'runtime_not_ready';
-          markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'pending', reason: t('Media components are preparing. Selected files are kept for retry.') })));
-          showToast(t('Media components are preparing. Selected files are kept for retry.'), 'info');
-        } else {
-          update(batch => ({ ...batch, diagnostic: `HTTP ${res.status}${typeof body?.error === 'string' ? `: ${body.error}` : ''}` }));
-          const knownRejection = res.status === 413 || body?.applied === false;
-          if (knownRejection) failureCategory = res.status === 413 ? 'too_large' : 'other';
-          const reason = res.status === 413 ? t('Upload rejected: payload too large. Choose smaller files.') : knownRejection ? t('The server rejected this upload before adding files. Choose the files again.') : t(UNKNOWN_IMPORT_REASON);
-          markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: knownRejection ? 'failed' : 'unknown', reason })));
-          if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
-          showToast(reason, 'error');
-        }
       } catch (error) {
-        update(batch => ({ ...batch, diagnostic: error instanceof Error ? `${error.name}: ${error.message}` : 'Upload response unavailable' }));
-        markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'unknown', reason: t(UNKNOWN_IMPORT_REASON) })));
-        if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
-        showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+        if (!isUploadStale()) {
+          update(batch => ({ ...batch, diagnostic: error instanceof Error ? `${error.name}: ${error.message}` : 'Upload response unavailable' }));
+          markResults(fileList.map((file, index) => ({ id: itemIds[index], name: file.name, status: 'unknown', reason: t(UNKNOWN_IMPORT_REASON) })));
+          if (attempt) setPendingImport(previous => previous?.attempt?.batchId === attempt.batchId ? null : previous);
+          showToast(t(UNKNOWN_IMPORT_REASON), 'error');
+        }
       } finally {
+        activeUploadControllersRef.current.delete(uploadController);
         // Both event families describe this selection, never the accumulated
         // batch. Unknown receipts and pending preparation are not failures.
         const statuses = [...results.values()];
@@ -601,14 +809,15 @@ export function useFileManager({
     projectDir,
     fileTree,
     fileTreeLoaded,
+    fileTreeError,
 
     // Refs
     editingPathRef,
     projectIdRef,
-    saveRafRef,
     flushPendingSourceSave: editorSave.flushPendingSave,
     discardPendingSourceSave: editorSave.discardPendingSave,
     getPendingSourceCandidate: editorSave.getPendingCandidate,
+    refreshOpenSource,
     importedFontAssetsRef,
 
     // Core I/O
@@ -648,5 +857,8 @@ export function useFileManager({
     assets,
     fontAssets,
     assetNames,
+    assetMetadata,
+    pendingImports,
+    dismissPendingImport,
   };
 }

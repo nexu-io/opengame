@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { PoetryGame } from './game.js';
 import { InkRenderer } from './renderer.js';
@@ -246,3 +247,4 @@ buildStage();
 layout();
 new ResizeObserver(layout).observe(ui.game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('poetry-flower-chain');

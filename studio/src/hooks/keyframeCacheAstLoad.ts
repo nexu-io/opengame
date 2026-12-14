@@ -5,7 +5,7 @@
  */
 import type { GsapAnimation, GsapKeyframesData, ParsedGsap } from "@hyperframes/core/gsap-parser";
 import { isStudioHoldSet } from "@hyperframes/core/gsap-parser";
-import { isPreviewBooted, usePlayerStore, whenPreviewBooted } from "../player/store/playerStore";
+import { isEditorInteractive, usePlayerStore, whenEditorInteractive } from "../player/store/playerStore";
 import { replaceKeyframeCacheForFile } from "./gsapKeyframeCacheHelpers";
 import { resolveClipTimingBasis, resolveSelectorElementIds, toClipKeyframes } from "./gsapShared";
 import {
@@ -81,7 +81,7 @@ async function requestParsedAnimations(
   projectId: string,
   sourceFile: string,
 ): Promise<ParsedGsapAnimations | null> {
-  if (!isPreviewBooted(projectId) && !(await whenPreviewBooted(projectId))) return null;
+  if (!isEditorInteractive(projectId) && !(await whenEditorInteractive(projectId))) return null;
   try {
     const res = await studioApiFetch(
       `/api/projects/${encodeURIComponent(projectId)}/gsap-animations/${encodeURIComponent(sourceFile)}`,
@@ -101,24 +101,15 @@ async function requestParsedAnimations(
   }
 }
 
-/**
- * Read one composition file's tweens into the keyframe cache. Split out of the
- * hook so the effect can run it per file without re-nesting the whole body.
- */
+/** Project authored tweens onto the currently visible elements and their timing. */
 // fallow-ignore-next-line complexity
-export async function populateKeyframeCacheFromAst(
-  projectId: string,
-  sourceFile: string,
-  doc: Document | null | undefined,
-): Promise<boolean> {
-  const sf = projectCompositionPath(sourceFile, projectId);
-  if (!sf) return false;
-  const parsed = await fetchParsedAnimations(projectId, sf);
-  if (!parsed) return false;
+export function populateKeyframeCacheFromAst(
+  sf: string, animations: GsapAnimation[], doc: Document | null | undefined,
+): void {
   const { elements, domClipChildren } = usePlayerStore.getState();
   const mergedByElement = new Map<string, GsapKeyframesData<MergeableKeyframe>>();
   const sourceByElement = new Map<string, GsapAnimation[]>();
-  for (const anim of parsed.animations) {
+  for (const anim of animations) {
     if (anim.hasUnresolvedKeyframes) continue;
     if (isStaticPositionHold(anim)) continue;
     const kfData = anim.keyframes ?? synthesizeFlatTweenKeyframes(anim);
@@ -142,5 +133,4 @@ export async function populateKeyframeCacheFromAst(
     }
   }
   replaceKeyframeCacheForFile(sf, mergedByElement, sourceByElement);
-  return true;
 }

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FACES, LEVELS, RULES, VIEW } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -286,3 +287,4 @@ window.addEventListener('resize', resize);
 resize();
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('mahjong-chill-sort');

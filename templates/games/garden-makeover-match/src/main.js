@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RENOVATIONS, RULES, STORAGE_SLOT, TILES } from "./config.js";
 import { GardenGame, cleanGarden, runSelfTests } from "./game.js";
 import { Renderer } from "./renderer.js";
@@ -48,7 +49,7 @@ window.__omGame = {
 
 function loadGarden() {
   try {
-    return cleanGarden(JSON.parse(localStorage.getItem(STORAGE_SLOT)));
+    return cleanGarden(JSON.parse(sdkStorage.getItem(STORAGE_SLOT)));
   } catch {
     return cleanGarden();
   }
@@ -56,7 +57,7 @@ function loadGarden() {
 
 function saveGarden() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(garden));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(garden));
   } catch {
     // Embedded players may disable storage. Progress still works in the active game.
   }
@@ -350,3 +351,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('garden-makeover-match');

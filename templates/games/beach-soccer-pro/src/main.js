@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { PITCH, STAGES, VIEW, clamp } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -285,3 +286,4 @@ refreshTitle();
 refreshScreen();
 renderer.render(game, 0, false);
 requestAnimationFrame(frame);
+bootstrapGameSdk('beach-soccer-pro');

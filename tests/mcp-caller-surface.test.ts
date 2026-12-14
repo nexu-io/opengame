@@ -61,13 +61,13 @@ test('real stdio mcp.ts emits caller_surface across default, env, _meta, invalid
     const testRunId = crypto.randomUUID();
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      MOTION_DATA_DIR: store.directory,
-      OPENMOTION_TELEMETRY: '1',
+      APP_DATA_DIR: store.directory,
+      APP_TELEMETRY: '1',
       DO_NOT_TRACK: '0',
-      OPENMOTION_TRACKING_ENV: 'test',
-      OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-      OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`,
-      OPENMOTION_POSTHOG_KEY: 'phc_test',
+      APP_TRACKING_ENV: 'test',
+      APP_TRACKING_TEST_RUN_ID: testRunId,
+      APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`,
+      APP_POSTHOG_KEY: 'phc_test',
     };
     delete env.OPENGAME_CALLER_SURFACE;
     delete env.OPENMOTION_CALLER_SURFACE;
@@ -164,12 +164,12 @@ test('Streamable HTTP /mcp reads X-OpenGame-Caller-Surface header, emits exact c
   const events: any[] = [];
   const testRunId = crypto.randomUUID();
   const prevEnv = {
-    OPENMOTION_TELEMETRY: process.env.OPENMOTION_TELEMETRY,
+    APP_TELEMETRY: process.env.APP_TELEMETRY,
     DO_NOT_TRACK: process.env.DO_NOT_TRACK,
-    OPENMOTION_TRACKING_ENV: process.env.OPENMOTION_TRACKING_ENV,
-    OPENMOTION_TRACKING_TEST_RUN_ID: process.env.OPENMOTION_TRACKING_TEST_RUN_ID,
-    OPENMOTION_POSTHOG_HOST: process.env.OPENMOTION_POSTHOG_HOST,
-    OPENMOTION_POSTHOG_KEY: process.env.OPENMOTION_POSTHOG_KEY,
+    APP_TRACKING_ENV: process.env.APP_TRACKING_ENV,
+    APP_TRACKING_TEST_RUN_ID: process.env.APP_TRACKING_TEST_RUN_ID,
+    APP_POSTHOG_HOST: process.env.APP_POSTHOG_HOST,
+    APP_POSTHOG_KEY: process.env.APP_POSTHOG_KEY,
     OPENGAME_CALLER_SURFACE: process.env.OPENGAME_CALLER_SURFACE,
     OPENMOTION_CALLER_SURFACE: process.env.OPENMOTION_CALLER_SURFACE,
   };
@@ -197,12 +197,12 @@ test('Streamable HTTP /mcp reads X-OpenGame-Caller-Surface header, emits exact c
   const origin = `http://127.0.0.1:${port}`;
   await writeFile(path.join(store.directory, 'preview.json'), JSON.stringify({ port }));
 
-  process.env.OPENMOTION_TELEMETRY = '1';
+  process.env.APP_TELEMETRY = '1';
   process.env.DO_NOT_TRACK = '0';
-  process.env.OPENMOTION_TRACKING_ENV = 'test';
-  process.env.OPENMOTION_TRACKING_TEST_RUN_ID = testRunId;
-  process.env.OPENMOTION_POSTHOG_HOST = origin;
-  process.env.OPENMOTION_POSTHOG_KEY = 'phc_test';
+  process.env.APP_TRACKING_ENV = 'test';
+  process.env.APP_TRACKING_TEST_RUN_ID = testRunId;
+  process.env.APP_POSTHOG_HOST = origin;
+  process.env.APP_POSTHOG_KEY = 'phc_test';
   delete process.env.OPENGAME_CALLER_SURFACE;
   delete process.env.OPENMOTION_CALLER_SURFACE;
 
@@ -238,8 +238,8 @@ test('Streamable HTTP /mcp reads X-OpenGame-Caller-Surface header, emits exact c
       cwd: pluginRoot,
       env: {
         ...process.env,
-        OM_MCP_URL: `${origin}/mcp`,
-        OM_MCP_TOKEN: token,
+        APP_MCP_URL: `${origin}/mcp`,
+        APP_MCP_TOKEN: token,
         OPENGAME_CALLER_SURFACE: 'studio_super_agent',
       },
       stdio: ['pipe', 'pipe', 'pipe'],

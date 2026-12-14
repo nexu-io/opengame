@@ -20,8 +20,22 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
-      - run: npm ci --include=optional --no-audit --no-fund
+          package-manager-cache: false
+      - if: github.base_ref != 'main' && github.base_ref != 'cloud/main'
+        shell: bash
+        env:
+          OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
+        run: sh scripts/cloud-npm-ci.sh --include=optional
+      - name: Install the locked public connector on the hosted Windows runner
+        if: github.base_ref == 'main' || github.base_ref == 'cloud/main'
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'sign-in-component'
+          $version = node -p "require('./package-lock.json').packages['node_modules/@powerformer/vela-cli'].version"
+          npm install --prefix "$prefix" --include=optional --ignore-scripts --no-audit --no-fund "@powerformer/vela-cli@$version"
       - run: npm run prepare:account
+        env:
+          NODE_PATH: ${{ runner.temp }}/sign-in-component/node_modules
       - name: Repair a missing managed Windows executable
         shell: pwsh
         run: |

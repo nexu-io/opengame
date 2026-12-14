@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { arena, stages } from './config.js';
 import { Audio } from './audio.js';
 import { Game, runSelfTests } from './game.js';
@@ -207,3 +208,4 @@ renderer.resize();
 renderer.draw(game, 0);
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('cyber-squad-defense');

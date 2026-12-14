@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENDLESS, RULES, SIZE, STAGES } from "./config.js";
 import { Puzzle, runSelfTests } from "./game.js";
 import { Renderer } from "./renderer.js";
@@ -24,7 +25,7 @@ let previousFrame = null;
 let best = 0;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(storageSlot));
+  const saved = JSON.parse(sdkStorage.getItem(storageSlot));
   best = Number.isSafeInteger(saved?.best) && saved.best >= 0 ? saved.best : 0;
   audio.muted = saved?.muted === true;
 } catch {
@@ -32,7 +33,7 @@ try {
 }
 
 function save() {
-  try { localStorage.setItem(storageSlot, JSON.stringify({ best, muted: audio.muted })); }
+  try { sdkStorage.setItem(storageSlot, JSON.stringify({ best, muted: audio.muted })); }
   catch { /* Storage is optional during preview. */ }
 }
 
@@ -323,3 +324,4 @@ syncOverlay();
 resize();
 renderer.draw(game, null);
 requestAnimationFrame(frame);
+bootstrapGameSdk('block-blast-master');

@@ -18,10 +18,35 @@ export function assetUploadAccept(modality?: Modality): string {
   return [...new Set(formats)].map(format => `.${format.toLowerCase()}`).join(',');
 }
 
+export const videoReferenceRoles = ['first_frame', 'last_frame', 'reference'] as const;
+export type AssetReferenceRole = typeof videoReferenceRoles[number];
+
 /** A reference always pins immutable bytes, never the asset's changing current version. */
-export type AssetReference = { assetId: string; versionId: string };
+export type AssetReference = { assetId: string; versionId: string; role?: AssetReferenceRole };
+/**
+ * Where a version came from: uploaded, generated in the library, found in a game the Agent built (cloud), or
+ * rendered by a cloud project export (cloud).
+ */
+export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
+/** The game a `game` version was found in; its file stays in the game. */
+export type AssetVersionGame = { id: string; title: string };
+/**
+ * The project a `render` version was exported from: the frozen project version that was rendered and the export job,
+ * with the project's current title and that version's number while they still exist.
+ */
+export type AssetVersionProject = {
+  id: string; versionId: string; exportJobId?: string; title?: string; versionNumber?: number;
+};
+/** The interface label (an English i18n key) for where a version came from. */
+export const assetSourceLabel = (source: AssetVersionSource, mimeType?: string) =>
+  source === 'upload' ? 'Local upload'
+    : source === 'game' ? 'From games'
+      : source === 'render' ? (mimeType === 'image/gif' ? 'Rendered GIF' : 'Rendered video')
+        : 'AI generated';
 export type AssetVersion = {
-  id: string; createdAt: number; source: 'upload' | 'generated'; filename: string; name?: string;
+  id: string; createdAt: number; source: AssetVersionSource; filename: string; name?: string;
+  game?: AssetVersionGame;
+  project?: AssetVersionProject;
   mimeType: string; bytes: number; sha256: string; width?: number; height?: number; duration?: number;
   waveform?: number[];
   audioKind?: AudioKind;
@@ -41,13 +66,47 @@ export type LibraryGeneration = {
   references?: AssetReference[]; conversationId?: string;
 };
 export type AssetListInput = {
-  modality?: AssetModality; audioKind?: AudioKind; source?: 'upload' | 'generated'; query?: string; trash?: boolean;
+  modality?: AssetModality; audioKind?: AudioKind; source?: AssetVersionSource; query?: string; trash?: boolean;
   sort?: 'newest' | 'oldest' | 'name'; offset?: number; limit?: number;
 };
 export const assetVersion = (asset: LibraryAsset, versionId = asset.currentVersionId) => asset.versions.find(version => version.id === versionId);
 export const assetMediaUrl = (assetId: string, versionId: string) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/file`;
 export const assetDownloadUrl = (assetId: string, versionId: string, title: string) =>
   `${assetMediaUrl(assetId, versionId)}?${new URLSearchParams({ download: '', title })}`;
+
+export const ASSET_THUMBNAIL_SPEC_WIDTHS = {
+  w320: 320,
+  w640: 640,
+  w960: 960,
+  w640_webp: 640,
+  w960_webp: 960,
+} as const;
+export type AssetThumbnailSpec = keyof typeof ASSET_THUMBNAIL_SPEC_WIDTHS;
+
+export const DEFAULT_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w640_webp';
+export const LARGE_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w960_webp';
+
+export const assetThumbnailUrl = (
+  assetId: string,
+  versionId: string,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
+
+/**
+ * Returns a resized thumbnail URL for raster images in gallery/card views, while keeping
+ * animated GIFs and vector SVGs on the original `/file` endpoint.
+ */
+export function assetImagePreviewUrl(
+  assetId: string,
+  version: Pick<AssetVersion, 'id' | 'mimeType'>,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+): string {
+  const mime = version.mimeType.toLowerCase();
+  if (mime === 'image/svg+xml' || mime === 'image/gif') {
+    return assetMediaUrl(assetId, version.id);
+  }
+  return assetThumbnailUrl(assetId, version.id, spec);
+}
 
 export type ParsedLibraryAssetRef = {
   assetId: string;
@@ -166,6 +225,55 @@ export type AssetReadResult = {
   previews: AssetReadPreview[];
   content: AssetReadContent[];
 };
+/** At most this many video frames are decoded by one read; more requested timestamps are sampled evenly. */
+export const ASSET_READ_MAX_VIDEO_FRAMES = 4;
+
+export type AssetReadSelection = { timestamps?: number[]; start?: number; duration?: number; warning?: string };
+
+/**
+ * What one `read` of a pinned version decodes, shared by the local read and the cloud worker read so both accept
+ * the same arguments. Throws `INVALID_ARGUMENT: …`; `start`/`duration` are filled in (0 s, 10 s) for audio only.
+ */
+export function selectAssetRead(
+  modality: AssetModality,
+  durationSec: number | undefined,
+  input: { timestamps?: unknown; start?: unknown; duration?: unknown },
+): AssetReadSelection {
+  const available = (time: number) => durationSec === undefined || time < durationSec;
+  const selection: AssetReadSelection = {};
+  if (input.timestamps !== undefined) {
+    const list = input.timestamps;
+    if (
+      modality !== 'video'
+      || !Array.isArray(list)
+      || !list.length
+      || list.some(time => typeof time !== 'number' || !Number.isFinite(time) || time < 0 || !available(time))
+    ) {
+      throw new Error('INVALID_ARGUMENT: timestamps must select available video frames');
+    }
+    const times = list as number[];
+    if (times.length <= ASSET_READ_MAX_VIDEO_FRAMES) {
+      selection.timestamps = times;
+    } else {
+      const last = ASSET_READ_MAX_VIDEO_FRAMES - 1;
+      selection.timestamps = Array.from({ length: ASSET_READ_MAX_VIDEO_FRAMES }, (_, i) => times[Math.round((i * (times.length - 1)) / last)]);
+      selection.warning = `Sampled ${ASSET_READ_MAX_VIDEO_FRAMES} of ${times.length} requested video timestamps (${selection.timestamps.join(', ')}s); at most ${ASSET_READ_MAX_VIDEO_FRAMES} frames are decoded per read.`;
+    }
+  }
+  if ((input.start !== undefined || input.duration !== undefined) && modality !== 'audio') {
+    throw new Error('INVALID_ARGUMENT: start and duration are audio-only');
+  }
+  if (modality !== 'audio') return selection;
+  const start = input.start ?? 0, duration = input.duration ?? 10;
+  if (
+    typeof start !== 'number' || !Number.isFinite(start) || start < 0 || !available(start)
+    || typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0.1 || duration > 15
+  ) {
+    throw new Error('INVALID_ARGUMENT: audio start must be available and duration must be 0.1–15 seconds');
+  }
+  return { start, duration };
+}
+
 /** Media belongs in native content, never duplicated in JSON metadata or persisted chat messages. */
 export function assetReadToolResult(value: AssetReadResult) {
   const { content, ...metadata } = value;

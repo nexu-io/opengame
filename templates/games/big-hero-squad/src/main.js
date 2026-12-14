@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, WIDTH, rules, stages } from './config.js';
 import { createGame, getWaveFraction, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -222,3 +223,4 @@ function frame(now) {
 
 sync('ready');
 requestAnimationFrame(frame);
+bootstrapGameSdk('big-hero-squad');

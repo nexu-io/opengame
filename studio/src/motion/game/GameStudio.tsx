@@ -1,14 +1,15 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
+import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
+import { gameTag, gameTagLabel } from '../../../../shared/game-tags';
 import { buildSuperAgentHandoff } from '../../../../shared/capability-hub';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { WebPublishStatusResponse } from '../../../../shared/web-publish';
 import { preservePresentation } from '../../../../shared/workspace-url';
-import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import { GameShareStatsCard } from '../../components/GameShareStatsCard';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { WebPublishPopover } from '../../components/WebPublishPopover';
@@ -16,11 +17,15 @@ import { gameSharePlayCounts, normalizeWebPublishStats } from '../../components/
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
 import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
+import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../../utils/cloudRuntime';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { upgradePlan, useAccountSignIn } from '../AccountSettings';
+import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '../entitlementModalBus';
+import { currentReturnToPath } from '../authRecoveryStore';
+import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -40,15 +45,23 @@ import {
   reportEntitlementModalClick,
   reportEntitlementModalView,
 } from '../pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
+import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
-import { GameFeedStage } from './GameFeedStage';
+import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
+import {
+  canPromptGameInteractionSignIn,
+  isConfirmedCloudGuest,
+  openGameInteractionSignIn,
+} from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
-import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, formatPlays, gameApi, gameSource, isIsolatedGameFrame, isTopEarningGame, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, rememberInstruction, settingLabels, styleLabels } from './gameCatalog';
+import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
 import { GameSearchRecovery } from './GameSearchRecovery';
 import { gameStatusBadge } from './gameStatusBadge';
@@ -62,15 +75,21 @@ import {
   reportGameCreate,
   reportGameDetailShown,
   reportGameHandoffShown,
+  reportGameInstructionCopyAttempt,
   reportGameSearch,
 } from './gameTracking';
 import { newTrackingId } from '../reporting';
+import { trackV2WorkLoadFinished } from '../trackingV2';
+import { generateRandomUuid } from '../../../../tracking/v2/contract.ts';
 import '../monetization/monetizationGate.css';
 import '../sceneDiscovery.css';
 import './gameStudio.css';
 
 type Menu = 'genre' | 'style' | 'setting';
 type Sort = 'relevance' | 'plays' | 'newest';
+type InteractionWriteField = 'reaction' | 'favorite' | 'play';
+type InteractionWriteSeq = Record<InteractionWriteField, number>;
+const ZERO_WRITE_SEQ: InteractionWriteSeq = { reaction: 0, favorite: 0, play: 0 };
 type GameAuthAction = 'create' | 'remix' | 'trailer' | 'reaction' | 'assets';
 type GameAuthRequest = {
   action: GameAuthAction;
@@ -80,7 +99,7 @@ type GameAuthRequest = {
   onSignedIn?: () => void | Promise<unknown>;
 };
 
-const pending = (game: GameCard) => game.source === 'mine' && (game.status === 'draft' || game.status === 'building');
+const pending = (game: GameCard) => game.source === 'mine' && (game.status === 'draft' || game.status === 'building') && !isPlayableRemixDraft(game);
 
 type ErrorShape = {
   status?: unknown;
@@ -221,6 +240,7 @@ export function GameStudio({
 }) {
   const { t, locale } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
+  const cloud = useCloudWebMode();
   const getGameTitle = useGameTitle();
   const toast = useToast();
   const accountSignIn = useAccountSignIn('account', toast.showToast);
@@ -233,21 +253,140 @@ export function GameStudio({
   // Portrait games default to a playable ad.
   const [playableAd, setPlayableAd] = useState(true);
   const adBuild = orientation === 'portrait' && playableAd;
+  const explicitGameOptions = useRef(new Set<string>());
   const [prompt, setPrompt] = useState('');
   const [menu, setMenu] = useState<Menu>('genre');
   const [submitting, setSubmitting] = useState(false);
-  const [games, setGames] = useState<GameCard[]>(bundledGames);
+  const isCloudMode = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
+  const [games, setGames] = useState<GameCard[]>(() => cloud ? [] : bundledGames);
+  const [cloudInteractions, setCloudInteractions] = useState<Record<string, Partial<GameInteractionSummary>>>({});
+  const hydratedInteractionIds = useRef(new Set<string>());
+  // Authoritative write sequence per game id and owned field. A hydration response captured before a newer
+  // reaction, favorite or play write landed for that field must never replace what that write settled, while
+  // still allowing untouched fields on the same game to hydrate cleanly.
+  const interactionWriteSeqRef = useRef(new Map<string, InteractionWriteSeq>());
+  const readWriteSeq = (id: string): InteractionWriteSeq => interactionWriteSeqRef.current.get(id) ?? ZERO_WRITE_SEQ;
+  const studioMountedRef = useRef(true);
+  useEffect(() => {
+    studioMountedRef.current = true;
+    return () => { studioMountedRef.current = false; };
+  }, []);
+  const [accountEpoch, setAccountEpoch] = useState(0);
+  const accountEpochRef = useRef(0);
+  // Shared per-game reaction request sequence across the detail footer and the embedded feed rail,
+  // so an older slower reaction response from one surface cannot overwrite a newer click from the other.
+  // Tokens are globally monotonic across account switches (`epochStartTokenRef` marks the boundary),
+  // so callers never pass a separate child epoch; when a superseding request fails after an earlier
+  // request committed (in either arrival order), a monotonic recovery read reconciles PostgreSQL state.
+  const reactionTokenCounterRef = useRef(0);
+  const epochStartTokenRef = useRef(1);
+  const reactionRequestTokenRef = useRef(new Map<string, number>());
+  const reactionEpochCountRef = useRef(new Map<string, number>());
+  const failedReactionTokenRef = useRef(new Map<string, number>());
+  const reactionRecoverySeqRef = useRef(new Map<string, number>());
+  const isCloudModeRef = useRef(isCloudMode);
+  isCloudModeRef.current = isCloudMode;
+  const applyInteractionRef = useRef<
+    (
+      id: string,
+      field: InteractionWriteField,
+      patch: GameInteractionPatch,
+      epochAtStart?: number,
+      reactionToken?: number,
+    ) => boolean
+  >(() => false);
+  const recoverReactionFromServer = (id: string, failedToken: number, epochAtStart: number) => {
+    if (!isCloudModeRef.current) return;
+    if (
+      epochAtStart !== accountEpochRef.current ||
+      (reactionRequestTokenRef.current.get(id) ?? 0) !== failedToken
+    ) {
+      return;
+    }
+    const recoverySeq = (reactionRecoverySeqRef.current.get(id) ?? 0) + 1;
+    reactionRecoverySeqRef.current.set(id, recoverySeq);
+    void gameApi
+      .interactions([id])
+      .then(({ items }) => {
+        if (
+          epochAtStart !== accountEpochRef.current ||
+          (reactionRequestTokenRef.current.get(id) ?? 0) !== failedToken ||
+          (reactionRecoverySeqRef.current.get(id) ?? 0) !== recoverySeq
+        ) {
+          return;
+        }
+        const summary = items?.[id];
+        if (!summary) {
+          hydratedInteractionIds.current.delete(id);
+          return;
+        }
+        applyInteractionRef.current(id, 'reaction', pickReactionPatch(summary), epochAtStart, failedToken);
+      })
+      .catch(() => {
+        if (
+          epochAtStart !== accountEpochRef.current ||
+          (reactionRequestTokenRef.current.get(id) ?? 0) !== failedToken ||
+          (reactionRecoverySeqRef.current.get(id) ?? 0) !== recoverySeq
+        ) {
+          return;
+        }
+        // Re-queue for the next catalogue hydration poll when immediate recovery fails.
+        hydratedInteractionIds.current.delete(id);
+      });
+  };
+  const reactionOrder = useMemo<GameReactionOrder>(
+    () => ({
+      begin: (id: string) => {
+        const next = ++reactionTokenCounterRef.current;
+        reactionRequestTokenRef.current.set(id, next);
+        reactionEpochCountRef.current.set(id, (reactionEpochCountRef.current.get(id) ?? 0) + 1);
+        failedReactionTokenRef.current.delete(id);
+        return next;
+      },
+      current: (id: string) => reactionRequestTokenRef.current.get(id) ?? 0,
+      onSupersededResult: (id: string, token: number) => {
+        if (token < epochStartTokenRef.current) return;
+        const latestToken = reactionRequestTokenRef.current.get(id) ?? 0;
+        if (latestToken > token && failedReactionTokenRef.current.get(id) === latestToken) {
+          recoverReactionFromServer(id, latestToken, accountEpochRef.current);
+        }
+      },
+      onFailure: (id: string, failedToken: number) => {
+        if (
+          failedToken < epochStartTokenRef.current ||
+          (reactionRequestTokenRef.current.get(id) ?? 0) !== failedToken
+        ) {
+          return;
+        }
+        failedReactionTokenRef.current.set(id, failedToken);
+        // Only when an earlier reaction request existed in this epoch could a superseded write have
+        // committed on the server before or after this failure.
+        if ((reactionEpochCountRef.current.get(id) ?? 0) > 1) {
+          recoverReactionFromServer(id, failedToken, accountEpochRef.current);
+        }
+      },
+    }),
+    [],
+  );
   const [offline, setOffline] = useState(false);
+  const [deferred, setDeferred] = useState(false);
   const [query, setQuery] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchComposing, setSearchComposing] = useState(false);
   const searchComposingRef = useRef(false);
-  const [category, setCategory] = useState<GameGenre | 'all' | 'portrait' | 'top-earning'>('all');
+  const [category, setCategory] = useState('all');
   const [sort, setSort] = useState<Sort>('relevance');
   // The open project is tracked by id so polling updates reach it.
   // ?game=<id> opens that game's detail page directly (used by links from Assets and Super Agent).
   const [openId, setOpenIdState] = useState<string | null>(() => initialGameId ?? new URLSearchParams(location.search).get('game'));
-  const setOpenId = (id: string | null) => {
+  const [trialCard, setTrialCard] = useState<GameCard | null>(null);
+  const remixIntent = useRef<ReturnType<typeof gameRemixIntent> | null>(null);
+  const remixPending = useRef(false);
+  const createRequest = useRef<{ key: string; id: string } | null>(null);
+  const setOpenId = (id: string | null, card?: GameCard) => {
+    setTrialCard(card?.templatePublicationId ? card : null);
+    remixIntent.current = null;
     setOpenIdState(id);
     const url = new URL(location.href);
     if (id) url.searchParams.set('game', id); else url.searchParams.delete('game');
@@ -274,6 +413,91 @@ export function GameStudio({
   const expanded = toggled ?? (scrolledUp || focused);
   const notify = (message: string, tone: 'info' | 'error') => toast.showToast(message, tone);
 
+  useEffect(() => {
+    const onAccountChanged = () => {
+      accountEpochRef.current += 1;
+      hydratedInteractionIds.current.clear();
+      interactionWriteSeqRef.current.clear();
+      epochStartTokenRef.current = reactionTokenCounterRef.current + 1;
+      reactionRequestTokenRef.current.clear();
+      reactionEpochCountRef.current.clear();
+      failedReactionTokenRef.current.clear();
+      reactionRecoverySeqRef.current.clear();
+      setCloudInteractions({});
+      setAccountEpoch(accountEpochRef.current);
+    };
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+  }, []);
+
+  const hydrateCloudInteractions = (cards: readonly GameCard[], force = false) => {
+    if (!isCloudMode) return;
+    const missingIds: string[] = [];
+    for (const card of cards) {
+      if (force || !hydratedInteractionIds.current.has(card.id)) {
+        missingIds.push(card.id);
+      }
+    }
+    if (missingIds.length === 0) return;
+    const epochAtStart = accountEpochRef.current;
+    // Sequence per id & owned field at request time. If a field's sequence advanced while hydration was
+    // in flight, skip only that field from the stale snapshot and keep untouched fields.
+    const seqAtStart = new Map<string, InteractionWriteSeq>(
+      missingIds.map(id => [id, { ...readWriteSeq(id) }]),
+    );
+    const hasUntouchedField = (id: string) => {
+      const current = readWriteSeq(id);
+      const start = seqAtStart.get(id) ?? ZERO_WRITE_SEQ;
+      return (
+        current.reaction === start.reaction ||
+        current.favorite === start.favorite ||
+        current.play === start.play
+      );
+    };
+    for (let i = 0; i < missingIds.length; i += 100) {
+      const chunk = missingIds.slice(i, i + 100);
+      for (const id of chunk) hydratedInteractionIds.current.add(id);
+      void gameApi
+        .interactions(chunk)
+        .then(({ items }) => {
+          if (accountEpochRef.current !== epochAtStart || !items) return;
+          const freshPatches: Array<[string, GameInteractionPatch]> = [];
+          for (const [id, item] of Object.entries(items)) {
+            const current = readWriteSeq(id);
+            const start = seqAtStart.get(id) ?? ZERO_WRITE_SEQ;
+            const patch: GameInteractionPatch = {
+              ...(current.reaction === start.reaction ? pickReactionPatch(item) : {}),
+              ...(current.favorite === start.favorite ? pickFavoritePatch(item) : {}),
+              ...(current.play === start.play ? pickPlayPatch(item) : {}),
+            };
+            if (Object.keys(patch).length > 0) {
+              freshPatches.push([id, patch]);
+            }
+          }
+          if (freshPatches.length === 0) return;
+          setCloudInteractions(prev => {
+            let next = prev;
+            for (const [id, patch] of freshPatches) {
+              next = applyScopedInteractionPatch(next, id, patch);
+            }
+            return next;
+          });
+        })
+        .catch(() => {
+          if (accountEpochRef.current !== epochAtStart) return;
+          // Re-queue ids that still have unhydrated fields so the next refresh can retry them.
+          for (const id of chunk) {
+            if (hasUntouchedField(id)) hydratedInteractionIds.current.delete(id);
+          }
+        });
+    }
+  };
+
+  useEffect(() => {
+    if (!isCloudMode) return;
+    hydrateCloudInteractions([...communityGames, ...games], true);
+  }, [accountEpoch, isCloudMode]);
+
   const statuses = useRef(new Map<string, GameCard['status']>());
   const loaded = useRef(false), openRef = useRef(openId);
   openRef.current = openId;
@@ -298,10 +522,20 @@ export function GameStudio({
       statuses.current.set(game.id, game.status);
     }
     setGames(catalog.games); setOffline(false);
-  }).catch(() => { setGames(current => current.some(game => game.source === 'mine') ? current : bundledGames); setOffline(true); });
+    hydrateCloudInteractions([...communityGames, ...catalog.games]);
+  }).catch((error: unknown) => {
+    setGames(current => current.some(game => game.source === 'mine') ? current : cloud ? [] : bundledGames);
+    if (isDeferredP2Error(error)) {
+      setDeferred(true);
+      setOffline(false);
+    } else {
+      setOffline(true);
+    }
+    hydrateCloudInteractions([...communityGames, ...bundledGames]);
+  });
   useEffect(() => { void load(); }, []);
   // Poll every 4 s while the page is visible, so drafts an Agent starts from its chat show up and open on their own.
-  useVisibilityPolling(() => load(), { intervalMs: 4000, immediate: false });
+  useVisibilityPolling(() => load(), { intervalMs: 4000, immediate: false, enabled: !deferred });
   useEffect(() => {
     const sentinel = filtersSentinel.current;
     const scroller = root.current;
@@ -339,24 +573,80 @@ export function GameStudio({
     return () => { scroller.removeEventListener('scroll', onScroll); observer.disconnect(); };
   }, []);
   const update = (card: GameCard) => setGames(list => list.map(game => game.id === card.id ? card : game));
+  /**
+   * Apply a field-scoped authoritative interaction result — a play ping, a reaction write, a favorite write,
+   * or the feed's own reaction update — to the card list and, in cloud mode, to the viewer overlay. Merging
+   * only the caller's owned fields guarantees concurrent reaction and favorite writes cannot revert each
+   * other, and non-interaction updates (such as trailer polling) never touch this path.
+   *
+   * `epochAtStart` is the account epoch the requesting code started in, so a response that outlived an
+   * account switch drops out instead of describing the new account with the previous one's like, dislike
+   * or favorite. Returns whether the update was applied.
+   */
+  const applyInteraction = (
+    id: string,
+    field: InteractionWriteField,
+    patch: GameInteractionPatch,
+    epochAtStart = accountEpochRef.current,
+    reactionToken?: number,
+  ): boolean => {
+    if (epochAtStart !== accountEpochRef.current) return false;
+    if (
+      field === 'reaction' &&
+      reactionToken !== undefined &&
+      reactionOrder.current(id) !== reactionToken
+    ) {
+      return false;
+    }
+    setGames(list => list.map(game => game.id === id ? mergeGameInteraction(game, patch) : game));
+    if (!isCloudMode) return true;
+    const current = readWriteSeq(id);
+    interactionWriteSeqRef.current.set(id, {
+      ...current,
+      [field]: current[field] + 1,
+    });
+    setCloudInteractions(prev => applyScopedInteractionPatch(prev, id, patch));
+    return true;
+  };
+  applyInteractionRef.current = applyInteraction;
+
+  /**
+   * Patch the fields a non-interaction update owns (trailer progress) onto the latest card state, so the
+   * overlay and the hydration set stay untouched and a stale closure cannot roll other fields back.
+   */
+  const patchCardFields = <K extends keyof GameCard>(id: string, fields: Pick<GameCard, K>) => {
+    setGames(list => list.map(game => game.id === id ? mergeCardFields(game, fields) : game));
+  };
 
   const brief = composeBrief({ prompt, genre, style, setting, multiplayer: false });
   const failure = (error: unknown) => error instanceof TypeError || offline
     ? t('The local game service is not available. Update OpenMotion and try again.')
     : t('The game could not be created: {reason}', { reason: (error as Error).message });
+  const notifyCreateFailure = (error: unknown) => {
+    if (isDeferredP2Error(error)) {
+      setDeferred(true);
+      notify(t('Game Studio is coming in Phase 2.'), 'info');
+    } else {
+      notify(failure(error), 'error');
+    }
+  };
   const started = (
     created: GameCreated,
-    options?: { builtInTemplateRemix?: boolean },
+    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] },
   ): 'super_agent' | 'detail' => {
     rememberInstruction(created.game.id, created.agentInstruction);
     statuses.current.set(created.game.id, created.game.status);
     setGames(list => [created.game, ...list.filter(game => game.id !== created.game.id)]);
     if (chrome?.openInSuperAgent) {
+      if (options?.openCopy) {
+        editInSuperAgent(created.game);
+        return 'super_agent';
+      }
       const displayTitle = getGameTitle(created.game);
       const ready = created.game.status === 'ready' || created.game.status === 'published';
       setOpenIdState(null);
       const handoff = buildSuperAgentHandoff(toGameCapabilityRef(created.game, displayTitle), {
-        prompt: buildGameUserPrompt(created.game, locale),
+        prompt: options?.userPrompt ?? buildGameUserPrompt(created.game, locale),
         hiddenInstructions: buildGameHiddenInstructions(
           created.game,
           created.agentInstruction,
@@ -365,7 +655,7 @@ export function GameStudio({
             ? { builtInTemplateRemix: true, hasUserPromptText: false, locale }
             : undefined,
         ),
-        contextTags: buildGameContextTags(created.game, t),
+        contextTags: buildGameContextTags(created.game, t, options?.explicitOptionKeys),
         locale,
         newChat: true,
         autoSend: true,
@@ -378,6 +668,13 @@ export function GameStudio({
     return 'detail';
   };
   const createError = (error: unknown) => error instanceof TypeError || offline ? 'service_unavailable' as const : 'rejected' as const;
+  /** The cloud Agent creates new games itself: send it the brief and the chosen options instead of a game. */
+  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0], explicitOptionKeys?: string[]) => {
+    if (!cloud || !chrome?.openInSuperAgent) return false;
+    setOpenIdState(null);
+    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t, explicitOptionKeys), mode: 'game', newChat: true, autoSend: true });
+    return true;
+  };
   const continueInSuperAgent = (game: GameCard, instruction: string) => {
     if (!chrome?.openInSuperAgent || game.multiplayer) return;
     const displayTitle = getGameTitle(game);
@@ -414,11 +711,30 @@ export function GameStudio({
     [chrome],
   );
   const requestSignIn = useCallback((request: Omit<GameAuthRequest, 'reauth'> & { reauth?: boolean }) => {
+    if (cloud) {
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: request.hookId,
+        returnTo: currentReturnToPath(),
+        preferPopup: true,
+        attribution: { studioId: 'game' },
+        ...(request.onSignedIn
+          ? {
+              onAuthSuccess: async () => {
+                if (studioMountedRef.current) {
+                  await request.onSignedIn?.();
+                }
+              },
+            }
+          : {}),
+      });
+      return;
+    }
     setAuthRequest({
       ...request,
       reauth: request.reauth ?? account?.state === 'reauth-required',
     });
-  }, [account?.state]);
+  }, [account?.state, cloud]);
 
   // Handles HTTP 401/402/403 auth & entitlement errors returned by Cloud/gateway proxies on /motion-api/games/*.
   const handleActionError = useCallback((
@@ -443,6 +759,10 @@ export function GameStudio({
     }
     const gate = detectGameMonetizationGate(error, options.modality ?? 'all');
     if (gate) {
+      if (cloud) {
+        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', attribution: { studioId: 'game' } });
+        return true;
+      }
       openMonetizationGate({
         ...gate,
         ...(options.onRetry ? { onRecovered: options.onRetry } : {}),
@@ -450,54 +770,68 @@ export function GameStudio({
       return true;
     }
     return false;
-  }, [account, requestSignIn]);
+  }, [account, cloud, requestSignIn]);
 
   const submit = async () => {
-    if (!brief || submitting) return;
+    if (!brief || submitting || deferred) return;
     setSubmitting(true);
     const tracked = { brief: { genre, style, setting, orientation, multiplayer: false, playableAd: adBuild, hasPrompt: Boolean(prompt.trim()) } };
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
     try {
-      const created = await gameApi.create({ prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild });
-      reportGameCreate('brief', { game: created.game, handoff: started(created) }, tracked); setPrompt('');
+      const input = { prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild };
+      const userPrompt = prompt.trim() || t('Create a game');
+      const explicitOptionKeys = [...explicitGameOptions.current];
+      if (briefCloudAgent(userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
+      const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify(input)) });
+      createRequest.current = null;
+      reportGameCreate('brief', { game: created.game, handoff: started(created, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
       reportGameCreate('brief', { error: createError(error) }, tracked);
       if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit() })) {
-        notify(failure(error), 'error');
+        notifyCreateFailure(error);
       }
     }
     finally { setSubmitting(false); }
   };
   const remix = async (game: GameCard) => {
-    if (game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
+    if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
+    if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
     // Community games are not copied: a new original game is briefed from their genre, style and description.
+    if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
+    remixPending.current = true;
     try {
+      if (remixIntent.current?.game.id !== game.id || remixIntent.current.game.templatePublicationId !== game.templatePublicationId) {
+        remixIntent.current = gameRemixIntent(game);
+      }
       const created = game.external
-        ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape' })
-        : await gameApi.remix(game.id);
+        ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape', requestId: firstSendRequestId(createRequest, JSON.stringify(['remix', game.id])) })
+        : await remixIntent.current.copy();
       const builtInTemplateRemix = isReadyBuiltInTemplate(game);
-      reportGameCreate('remix', { game: created.game, handoff: started(created, { builtInTemplateRemix }) }, { source: game });
+      reportGameCreate('remix', { game: created.game, handoff: started(created, { builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });
+      remixIntent.current = null;
+      if (game.external) createRequest.current = null;
     }
     catch (error) {
       reportGameCreate('remix', { error: createError(error) }, { source: game });
       if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game) })) {
-        notify(failure(error), 'error');
+        notifyCreateFailure(error);
       }
     }
+    finally { remixPending.current = false; }
   };
-  const gameFeed = useGameFeedController({ enabled: true, currentGameId: openId });
+  const gameFeed = useGameFeedController({ enabled: !deferred, currentGameId: openId });
   const open = (game: GameCard, area: 'game_market' | 'game_sidebar' = 'game_market', position?: number) => {
     reportGameClick(area, 'open_game', game, position === undefined ? {} : { position });
     gameFeed.syncExternalGame(game);
     // Sites that refuse to be embedded open in a new window; everything else plays in the project view.
-    setOpenId(game.id);
+    setOpenId(game.id, game);
   };
-  const openSurpriseGame = () => {
-    const picked = gameFeed.pickSurpriseGame(openId);
+  const openSurpriseGame = async () => {
+    const picked = await gameFeed.pickSurpriseGame(openId);
     if (!picked) return;
     reportGameClick('game_market', 'surprise_me', picked);
-    setOpenId(picked.id);
+    setOpenId(picked.id, picked);
   };
 
   const externalPlayableGames = useExternalPlayableGames(true);
@@ -520,11 +854,31 @@ export function GameStudio({
   };
 
   // Popular games from social media lead the market, followed by the built-in templates and the user's games.
-  const all = useMemo(() => [...communityGames, ...games], [games]);
+  // In cloud mode the viewer fields (reaction/favorite) only ever come from the account-scoped interaction
+  // response; catalogue cards are neutralized until that hydration completes.
+  const all = useMemo(() => {
+    const merged = [...communityGames, ...games];
+    if (!isCloudMode) return merged;
+    return applyCloudInteractionPatches(merged, cloudInteractions);
+  }, [cloudInteractions, games, isCloudMode]);
   const publishedAll = useMemo(() => all.filter(game => game.source !== 'mine' && game.status === 'published'), [all]);
-  const opened = openId
-    ? all.find(game => game.id === openId) ?? externalPlayableGames.find(game => game.id === openId) ?? null
-    : null;
+  const catalogGame = all.find(game => game.id === openId) ?? externalPlayableGames.find(game => game.id === openId);
+  // A pinned template card keeps the publication it was opened with, so a version-pinned copy is not
+  // replaced by the plain catalogue card for the same id. In cloud mode it still flows through the
+  // neutralized viewer overlay so account switches and interaction patches stay authoritative.
+  const rawOpened = trialCard && trialCard.id === openId && trialCard.templatePublicationId !== catalogGame?.templatePublicationId
+    ? trialCard : catalogGame ?? null;
+  const opened = rawOpened && isCloudMode && rawOpened === trialCard
+    ? applyCloudInteractionPatches([rawOpened], cloudInteractions)[0]!
+    : rawOpened;
+  useEffect(() => {
+    if (
+      rawOpened?.templatePublicationId &&
+      (trialCard?.id !== rawOpened.id || trialCard?.templatePublicationId !== rawOpened.templatePublicationId)
+    ) {
+      setTrialCard(rawOpened);
+    }
+  }, [rawOpened, trialCard]);
   const fanned = all.filter(game => game.source !== 'mine' && game.status === 'published' && coverUrl(game)).slice(0, 5);
   const searchOutcome = useMemo(() => {
     const needle = searchQuery.trim();
@@ -533,7 +887,7 @@ export function GameStudio({
       category === 'all'
         || (category === 'portrait' ? game.orientation === 'portrait'
           : category === 'top-earning' ? isTopEarningGame(game)
-          : game.genre === category),
+          : galleryGenreId(game) === category),
     );
     const result = searchGamesWithFallback(byCategory, publishedAll, needle, {
       locale,
@@ -596,16 +950,45 @@ export function GameStudio({
       { id: 'featured', title: t('Templates'), icon: 'gamepad-line', games: visible },
     ] : [{
       id: 'all',
-      title: category === 'all' ? t('All games') : category === 'portrait' ? t('Portrait games') : category === 'top-earning' ? t('Top earning') : t('{genre} games', { genre: t(genreLabels[category]) }),
+      title: category === 'all' ? t('All games') : category === 'portrait' ? t('Portrait games') : category === 'top-earning' ? t('Top earning') : t('{genre} games', { genre: gameTagLabel(gameTag('genre-' + category)!, locale) }),
       icon: category === 'top-earning' ? 'sparkling-fill' : 'gamepad-line',
       games: visible,
     }]),
   ];
 
+  const pickOrientation = (id: 'landscape' | 'portrait') => {
+    explicitGameOptions.current.add('gameOrientation');
+    if (id === orientation) return;
+    reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) });
+    explicitGameOptions.current.delete('gamePlayableAd');
+    if (id === 'portrait') setPlayableAd(true);
+    setOrientation(id);
+  };
+
   const options: { id: string; label: string; cover?: string | null; selected: boolean; pick: () => void }[] = menu === 'genre'
-    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => setGenre(genre === id ? null : id) }))
-    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { setStyle(style === id ? null : id); setMenu('genre'); } }))
-    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { setSetting(setting === id ? null : id); setMenu('genre'); } }));
+    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => { explicitGameOptions.current.add('gameGenre'); setGenre(genre === id ? null : id); } }))
+    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { explicitGameOptions.current.add('gameStyle'); setStyle(style === id ? null : id); setMenu('genre'); } }))
+    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { explicitGameOptions.current.add('gameSetting'); setSetting(setting === id ? null : id); setMenu('genre'); } }));
+
+  const openGameRef = useRef(open);
+  openGameRef.current = open;
+  const handleOpenGameTile = useCallback((game: GameCard) => {
+    openGameRef.current(game);
+  }, []);
+  const renderGameTile = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
+      <GameTile
+        key={game.id}
+        game={game}
+        coverAspectRatio={coverAspectRatio}
+        preview={preview}
+        locale={locale}
+        showSharePlayStats={sharePlayStatsEnabled}
+        onOpen={handleOpenGameTile}
+      />
+    ),
+    [handleOpenGameTile, locale, sharePlayStatsEnabled],
+  );
 
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
@@ -629,10 +1012,10 @@ export function GameStudio({
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
               <RemixIcon name="landscape-line" size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
             <span className="om-game-ratio" role="radiogroup" aria-label={t('Aspect ratio')}>
-              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => { if (orientation !== id) reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) }); if (id === 'portrait' && orientation !== 'portrait') setPlayableAd(true); setOrientation(id); }}>
+              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
                 <RemixIcon name={id === 'portrait' ? 'smartphone-line' : 'computer-line'} size={15} />{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
-            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
+            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
             <IconButton variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
               icon={<RemixIcon name={submitting ? 'loader-4-line' : 'arrow-up-line'} size={18} />} />
           </div>
@@ -667,7 +1050,12 @@ export function GameStudio({
         </Button>)}</div>
         <h1 className="om-game-headline">{t('Create your own game in minutes')}</h1>
       </section>
-      <section ref={hero} className="om-game-hero" aria-label={t('Describe your game')}>{renderComposer('hero')}</section>
+      <section ref={hero} className="om-game-hero" aria-label={t('Describe your game')}>
+        {deferred ? <div className="om-empty" role="status" data-deferred-p2="true">
+          <p className="om-subtitle">{t('Game Studio is coming in Phase 2.')}</p>
+          <p className="om-muted">{t('Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.')}</p>
+        </div> : renderComposer('hero')}
+      </section>
       <section className="om-game-market" aria-label={t('Game market')}>
         <h2 className="om-title om-game-explore-title">{t('Explore templates')}</h2>
         <div ref={filtersSentinel} className="om-game-filters-sentinel" aria-hidden="true" />
@@ -677,8 +1065,11 @@ export function GameStudio({
               <RemixIcon name="layout-grid-line" size={15} />{t('All')}</Button>
             <Button variant="plain" role="tab" className="om-game-genre-chip om-game-genre-chip--featured" aria-selected={category === 'top-earning'} onClick={() => { if (category !== 'top-earning') reportGameClick('game_market', 'category_select', null, optionFilter('top-earning')); setCategory('top-earning'); }}>
               <RemixIcon name="sparkling-fill" size={15} />{t('Top earning')}</Button>
-            {gameGenres.map(id => <Button key={id} variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === id} onClick={() => { if (category !== id) reportGameClick('game_market', 'category_select', null, optionFilter(id)); setCategory(id); }}>
-              {genreCovers[id] && <img src={genreCovers[id]!} alt="" />}{t(genreLabels[id])}</Button>)}
+            {galleryGenres.map(({ id, tag }) => {
+              const cover = genreCovers[id as GameGenre];
+              return <Button key={id} variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === id} onClick={() => { if (category !== id) reportGameClick('game_market', 'category_select', null, optionFilter(id)); setCategory(id); }}>
+              {cover && <img src={cover} alt="" />}{gameTagLabel(tag, locale)}</Button>;
+            })}
             <Button variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === 'portrait'} onClick={() => { if (category !== 'portrait') reportGameClick('game_market', 'category_select', null, optionFilter('portrait')); setCategory('portrait'); }}><RemixIcon name="smartphone-line" size={15} />{t('Portrait')}</Button>
           </div>
           <span className="om-game-selects">
@@ -725,9 +1116,7 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={(game, coverAspectRatio, preview) => (
-            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-          )} />
+          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
             : searchQuery.trim() ? (
               <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
                 <GameSearchRecovery
@@ -748,9 +1137,7 @@ export function GameStudio({
                     games={searchOutcome.fallbackGames}
                     active={!opened}
                     minColumn={280}
-                    render={(game, coverAspectRatio, preview) => (
-                      <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-                    )}
+                    render={renderGameTile}
                   />
                 )}
               </div>
@@ -761,7 +1148,7 @@ export function GameStudio({
 
     </div>
     {/* Kept mounted so it can slide in and out; inert while the inline composer is on screen. */}
-    <div className="om-game-dock" data-visible={!heroVisible} data-expanded={expanded} inert={heroVisible || undefined} aria-hidden={heroVisible || undefined}>{renderComposer('dock')}</div>
+    {!deferred && <div className="om-game-dock" data-visible={!heroVisible} data-expanded={expanded} inert={heroVisible || undefined} aria-hidden={heroVisible || undefined}>{renderComposer('dock')}</div>}
     </div>
 
     {/* The detail page covers the whole window, so it renders outside the workspace frame that clips fixed layers. */}
@@ -769,12 +1156,22 @@ export function GameStudio({
       <GameProject
         key={opened.id}
         game={opened}
-        offline={offline}
+        interactionEpoch={accountEpoch}
+        getAccountEpoch={() => accountEpochRef.current}
+        offline={offline || deferred}
         accountNotIncluded={accountNotIncluded}
         guestNeedsSignIn={guestNeedsSignIn}
         onClose={() => setOpenId(null)}
         onRemix={(area = 'game_detail') => { reportGameClick(area, 'remix_game', opened); void remix(opened); }}
         onChange={card => { update(card); gameFeed.updateGameRecord(card); }}
+        onInteractionPatch={(id, field, patch, epochAtStart, reactionToken) => {
+          if (applyInteraction(id, field, patch, epochAtStart, reactionToken)) {
+            const base = all.find(item => item.id === id) ?? (opened.id === id ? opened : null);
+            if (base) gameFeed.updateGameRecord(mergeGameInteraction(base, patch));
+          }
+        }}
+        reactionOrder={reactionOrder}
+        onTrailerChange={next => patchCardFields(opened.id, { trailer: next })}
         onOpenMcp={onOpenMcp}
         onOpenAccount={openAccount}
         onManageSubscription={openSubscription}
@@ -787,8 +1184,16 @@ export function GameStudio({
         feedTotalCount={gameFeed.totalPoolCount}
         feedDirection={gameFeed.transitionDirection}
         feedCycled={gameFeed.cycledNotice}
-        onFeedNext={() => { const next = gameFeed.goNext(); if (next) setOpenId(next.id); }}
-        onFeedPrevious={() => { const prev = gameFeed.goPrevious(); if (prev) setOpenId(prev.id); }}
+        onFeedNext={async () => {
+          await gameFeed.preparePool();
+          const next = gameFeed.goNext();
+          if (next) setOpenId(next.id, next);
+        }}
+        onFeedPrevious={async () => {
+          await gameFeed.preparePool();
+          const previous = gameFeed.goPrevious();
+          if (previous) setOpenId(previous.id, previous);
+        }}
         notify={notify}
       />,
       document.body,
@@ -809,14 +1214,8 @@ export function GameStudio({
 const localized = (game: GameCard, field: 'description' | 'controls', locale: string) => game.i18n?.[locale]?.[field] ?? game[field];
 
 /** Drafts started from options alone carry the composed English brief as their title; show the picked options instead. */
-export function useGameTitle() {
-  const { t, locale } = useI18n();
-  return (game: GameCard) => game.i18n?.[locale]?.title ? game.i18n[locale]!.title!
-    : game.source === 'mine' && /^Make an original game in the spirit of "([^"]+)"/.test(game.title) ? t('Remix', undefined, 'game') + ' · ' + /"([^"]+)"/.exec(game.title)![1]
-    : game.source === 'mine' && /\b(style|setting)\b|with multiplayer/.test(game.title)
-    ? [game.setting && t(settingLabels[game.setting]), game.style && t(styleLabels[game.style]), t(genreLabels[game.genre]), game.multiplayer && t('Multiplayer')].filter(Boolean).join(' · ')
-    : game.title;
-}
+import { useGameTitle } from './useGameTitle';
+export { useGameTitle };
 
 /** Canonical editor URL for opening a game's rendered trailer project in Motion. */
 export function trailerProjectHref(projectId: string, currentSearch = ''): string {
@@ -833,8 +1232,8 @@ const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | '
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
 const statusLabel = (game: GameCard) => gameStatusBadge(game) ?? undefined;
 
-function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
-  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void;
+const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, locale, showSharePlayStats, onOpen }: {
+  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; showSharePlayStats: boolean; onOpen: (game: GameCard) => void;
 }) {
   const { t } = useI18n();
   const title = useGameTitle()(game);
@@ -844,7 +1243,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
   const topEarning = isTopEarningGame(game);
   const label = pending(game) || game.status === 'failed' ? t('Show the Agent instruction for {title}', { title }) : t('Play {title}', { title });
   return <article className="om-game-tile" data-status={game.status} data-orientation={game.orientation ?? 'landscape'} data-game-preview-id={game.source !== 'mine' ? game.id : undefined}>
-    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={onOpen} aria-label={label}>
+    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={() => onOpen(game)} aria-label={label}>
       {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <span className="om-game-tile-placeholder">{title}</span>}
       {preview}
       {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RemixIcon name="sparkling-fill" size={12} />{t('Top earning')}</span>}
@@ -857,7 +1256,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
       <span className="om-game-tile-icon">{cover && <img src={cover} alt="" />}</span>
       <strong>{title}</strong>
       {game.external ? <a className="om-muted" href={game.external.postUrl} target="_blank" rel="noopener noreferrer">{game.external.author}</a>
-        : game.source === 'mine' && game.shareStats?.status === 'published' ? (
+        : showSharePlayStats && game.source === 'mine' && game.shareStats?.status === 'published' ? (
           <span className="om-muted om-game-tile-live-stats" data-testid="game-tile-live-stats">
             {gameSharePlayCounts(game.shareStats).plays > 0 ? (
               <>
@@ -880,7 +1279,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
         : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
-}
+});
 
 /**
  * Project view: details, Agent hand-off and actions on the left; the playable game on the right.
@@ -894,6 +1293,11 @@ function GameProject({
   onClose,
   onRemix,
   onChange,
+  onInteractionPatch,
+  reactionOrder,
+  onTrailerChange,
+  interactionEpoch,
+  getAccountEpoch,
   onOpenMcp,
   onOpenAccount,
   onManageSubscription,
@@ -917,6 +1321,11 @@ function GameProject({
   onClose: () => void;
   onRemix: (area?: 'game_detail' | 'game_news') => void;
   onChange: (game: GameCard) => void;
+  onInteractionPatch: (id: string, field: InteractionWriteField, patch: GameInteractionPatch, epochAtStart: number, reactionToken?: number) => void;
+  reactionOrder: GameReactionOrder;
+  onTrailerChange: (trailer: GameCard['trailer']) => void;
+  interactionEpoch: number;
+  getAccountEpoch: () => number;
   onOpenMcp: () => void;
   onOpenAccount?: () => void;
   onManageSubscription: () => void;
@@ -942,6 +1351,30 @@ function GameProject({
   notify: (message: string, tone: 'info' | 'error') => void;
 }) {
   const { t, locale } = useI18n();
+  const cloud = useCloudWebMode();
+  const isCloudMode = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // Independent per-field write sequences so a favorite click never cancels an in-flight reaction
+  // write (or vice versa). Bumped on game switch to drop older responses from prior visits; account
+  // switches are guarded synchronously via `getAccountEpoch()` so an immediate post-login replay
+  // started before React flushes `interactionEpoch` is never cancelled by a delayed render effect.
+  const actSeqRef = useRef<{ reaction: number; favorite: number }>({ reaction: 0, favorite: 0 });
+  const latestGameRef = useRef(game);
+  latestGameRef.current = game;
+  // Interaction answers can outlive an account switch, so every write reports the live epoch it
+  // started in and the studio drops any response that describes a previous account.
+  const interactionEpochRef = useRef(interactionEpoch);
+  interactionEpochRef.current = interactionEpoch;
+  const currentAccountEpoch = () => getAccountEpoch();
+  useEffect(() => {
+    actSeqRef.current.reaction += 1;
+    actSeqRef.current.favorite += 1;
+  }, [game.id]);
   const [view, setView] = useState<'preview' | 'code' | 'trailer'>('preview');
   const [url, setUrl] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -960,10 +1393,77 @@ function GameProject({
   // One play result per opened game: success when the game frame finished loading, failure when no playable page could be resolved.
   // Reloads and the catalogue swapping the built-in copy for the served game are not new plays.
   const playReported = useRef(false);
+  const v2LoadRef = useRef<{
+    loadId: string;
+    workId: string;
+    loadScene: 'gallery' | 'studio_preview';
+    isOwnerView: boolean;
+    startedAt: number;
+    settled: boolean;
+  } | null>(null);
   const gameTitle = useGameTitle();
   const mine = game.source === 'mine';
   const playable = !pending(game) && game.status !== 'failed';
   const hasCode = playable && !game.external;
+  const settleV2Load = useCallback(
+    (
+      outcome: 'success' | 'failure' | 'cancelled',
+      failure?: { code: 'network_error' | 'runtime_error'; category: 'upstream' | 'product' },
+    ) => {
+      const state = v2LoadRef.current;
+      if (!state || state.settled) return;
+      state.settled = true;
+      trackV2WorkLoadFinished(
+        {
+          load_id: state.loadId,
+          work_id: state.workId,
+          load_scene: state.loadScene,
+          is_owner_view: state.isOwnerView,
+          outcome,
+          ...(outcome === 'failure' && failure
+            ? { failure_code: failure.code, failure_category: failure.category }
+            : {}),
+          duration_ms: Math.max(0, Date.now() - state.startedAt),
+        },
+        { studio: 'game', workType: 'game', traceId: state.loadId },
+      );
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!playable) {
+      v2LoadRef.current = null;
+      return;
+    }
+    const state = {
+      loadId: generateRandomUuid(),
+      workId: game.id,
+      loadScene: (mine ? 'studio_preview' : 'gallery') as 'gallery' | 'studio_preview',
+      isOwnerView: mine,
+      startedAt: Date.now(),
+      settled: false,
+    };
+    v2LoadRef.current = state;
+    return () => {
+      if (!state.settled) {
+        state.settled = true;
+        trackV2WorkLoadFinished(
+          {
+            load_id: state.loadId,
+            work_id: state.workId,
+            load_scene: state.loadScene,
+            is_owner_view: state.isOwnerView,
+            outcome: 'cancelled',
+            duration_ms: Math.max(0, Date.now() - state.startedAt),
+          },
+          { studio: 'game', workType: 'game', traceId: state.loadId },
+        );
+      }
+      if (v2LoadRef.current === state) {
+        v2LoadRef.current = null;
+      }
+    };
+  }, [game.id, mine, playable, reload]);
   // Trailer: record gameplay headlessly, compose an OpenMotion video and render it (runs in the local service).
   const trailer = game.trailer;
   const trailerBusy = trailer && ['recording', 'composing', 'rendering'].includes(trailer.status);
@@ -983,11 +1483,23 @@ function GameProject({
       return target.pathname + target.search;
     };
     void playableUrl(game).then(withRoom).then(next => { if (cancelled) { if (next.startsWith('blob:')) URL.revokeObjectURL(next); return; } if (next.startsWith('blob:')) revoked = next; setUrl(next); })
-      .catch(() => { if (cancelled) return; if (!playReported.current) { playReported.current = true; reportGameAction('play', 'failure', game); } notify(t('This game could not be loaded.'), 'error'); });
+      .catch(() => { if (cancelled) return; settleV2Load('failure', { code: 'network_error', category: 'upstream' }); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'failure', game); } notify(t('This game could not be loaded.'), 'error'); });
     return () => { cancelled = true; if (revoked) URL.revokeObjectURL(revoked); };
     // playUrl changes from the built-in copy to the served game once the catalogue loads; follow it so ./assets resolve.
-  }, [game.id, game.playUrl, playable, reload]);
-  useEffect(() => { if (playable && !offline && !game.external) gameApi.play(game.id).then(onChange).catch(() => {}); }, [game.id, playable]);
+  }, [game.id, game.playUrl, game.templatePublicationId, playable, reload]);
+  useEffect(() => {
+    // Cloud counts plays for community cards too, because the cloud route owns their `community-*` ids; the local
+    // service only serves its own games, so embedded third-party cards stay out of the local play counter.
+    if (playable && (!offline || isCloudMode) && recordsGamePlay(game, isCloudMode)) {
+      const targetId = game.id;
+      const epochAtStart = interactionEpochRef.current;
+      void gameApi.play(targetId, game.source).then(next => {
+        if (latestGameRef.current.id === targetId) {
+          onInteractionPatch(targetId, 'play', pickPlayPatch(next), epochAtStart);
+        }
+      }).catch(() => {});
+    }
+  }, [game.id, game.source, isCloudMode, offline, playable]);
   // Re-read the source on every reload too, so the Code tab never stays on "Loading game…" after Reload.
   useEffect(() => {
     if (view !== 'code' || !playable || source !== null) return;
@@ -997,7 +1509,9 @@ function GameProject({
   }, [view, playable, source, reload]);
   useEffect(() => {
     if (!trailerBusy) return;
-    const timer = setInterval(() => { void gameApi.trailer(game.id).then(next => onChange({ ...game, trailer: next })).catch(() => {}); }, 3000);
+    // A trailer job is a non-interaction update: it replaces only the `trailer` field of the latest card and
+    // never touches the cloud viewer overlay, which this closure cannot speak for.
+    const timer = setInterval(() => { void gameApi.trailer(game.id).then(next => onTrailerChange(next)).catch(() => {}); }, 3000);
     return () => clearInterval(timer);
   }, [game.id, trailerBusy]);
   const startTrailer = async (regenerate = false) => {
@@ -1005,7 +1519,7 @@ function GameProject({
     try {
       const next = await gameApi.startTrailer(game.id);
       reportGameAction(regenerate ? 'regenerate_trailer' : 'start_trailer', 'success', game);
-      onChange({ ...game, trailer: next });
+      onTrailerChange(next);
       notify(t('Making the trailer. It takes a few minutes; you can keep playing.'), 'info');
     }
     catch (error) {
@@ -1037,13 +1551,124 @@ function GameProject({
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, []);
-  const act = (action: 'favorite' | 'unfavorite' | 'like' | 'dislike' | 'clear_reaction', request: () => Promise<GameCard>) => {
-    if (offline) { reportGameAction(action, 'unavailable', game); notify(t('Start the local game service to save reactions.'), 'info'); return; }
-    void request().then(next => { reportGameAction(action, 'success', game); onChange(next); }).catch((error: unknown) => {
-      reportGameAction(action, 'failure', game);
-      if (!onActionError(error, { action: 'reaction', gameId: game.id, onRetry: () => act(action, request) })) {
-        notify(t('Could not save. Try again.'), 'error');
+  const act = (
+    field: 'reaction' | 'favorite',
+    action: 'favorite' | 'unfavorite' | 'like' | 'dislike' | 'clear_reaction',
+    request: () => Promise<GameCard | GameInteractionSummary>,
+    resumeIntent:
+      | { readonly action: 'game_favorite'; readonly favoriteValue: boolean }
+      | { readonly action: 'game_reaction'; readonly reactionValue: -1 | 0 | 1 },
+  ) => {
+    if (offline && !isCloudMode) { reportGameAction(action, 'unavailable', game); notify(t('Start the local game service to save reactions.'), 'info'); return; }
+    const targetId = game.id;
+    const targetSource = game.source;
+    const canUseSignInModal = isCloudMode && canPromptGameInteractionSignIn();
+    const promptSignInAndReplay = () =>
+      openGameInteractionSignIn({
+        action: resumeIntent.action,
+        gameId: targetId,
+        gameSource: targetSource,
+        ...(resumeIntent.action === 'game_favorite'
+          ? { favoriteValue: resumeIntent.favoriteValue }
+          : { reactionValue: resumeIntent.reactionValue }),
+        onAuthSuccess: async () => {
+          if (!mountedRef.current || latestGameRef.current.id !== targetId) return;
+          // Capture the live account epoch synchronously BEFORE awaiting the write so a
+          // concurrent account switch, sibling click, or unmount drops stale writes cleanly.
+          const resumeEpoch = currentAccountEpoch();
+          const resumeSeq = ++actSeqRef.current[field];
+          const resumeReactionToken = field === 'reaction' ? reactionOrder.begin(targetId) : undefined;
+          try {
+            const next = await request();
+            if (!mountedRef.current || currentAccountEpoch() !== resumeEpoch) return;
+            const supersededReaction =
+              resumeReactionToken !== undefined && reactionOrder.current(targetId) !== resumeReactionToken;
+            if (supersededReaction && resumeReactionToken !== undefined) {
+              reactionOrder.onSupersededResult?.(targetId, resumeReactionToken);
+              return;
+            }
+            if (actSeqRef.current[field] !== resumeSeq || latestGameRef.current.id !== targetId) {
+              return;
+            }
+            const patch = field === 'reaction' ? pickReactionPatch(next) : pickFavoritePatch(next);
+            reportGameAction(action, 'success', mergeGameInteraction(latestGameRef.current, patch));
+            onInteractionPatch(targetId, field, patch, resumeEpoch, resumeReactionToken);
+          } catch {
+            if (
+              !mountedRef.current ||
+              currentAccountEpoch() !== resumeEpoch ||
+              actSeqRef.current[field] !== resumeSeq ||
+              latestGameRef.current.id !== targetId ||
+              (resumeReactionToken !== undefined && reactionOrder.current(targetId) !== resumeReactionToken)
+            ) {
+              return;
+            }
+            reportGameAction(action, 'failure', latestGameRef.current);
+            if (resumeReactionToken !== undefined) {
+              reactionOrder.onFailure?.(targetId, resumeReactionToken);
+            }
+            notify(t('Could not save reaction. Please try again.'), 'error');
+          }
+        },
+      });
+
+    if (canUseSignInModal && isConfirmedCloudGuest()) {
+      if (promptSignInAndReplay()) return;
+    }
+
+    const seq = ++actSeqRef.current[field];
+    const epochAtStart = currentAccountEpoch();
+    const reactionToken = field === 'reaction' ? reactionOrder.begin(targetId) : undefined;
+    void request().then(next => {
+      if (!mountedRef.current || currentAccountEpoch() !== epochAtStart) return;
+      const supersededReaction =
+        reactionToken !== undefined && reactionOrder.current(targetId) !== reactionToken;
+      if (supersededReaction && reactionToken !== undefined) {
+        reactionOrder.onSupersededResult?.(targetId, reactionToken);
+        return;
       }
+      if (actSeqRef.current[field] !== seq || latestGameRef.current.id !== targetId) {
+        return;
+      }
+      const patch = field === 'reaction' ? pickReactionPatch(next) : pickFavoritePatch(next);
+      reportGameAction(action, 'success', mergeGameInteraction(latestGameRef.current, patch));
+      onInteractionPatch(targetId, field, patch, epochAtStart, reactionToken);
+    }).catch((error: unknown) => {
+      if (
+        !mountedRef.current ||
+        currentAccountEpoch() !== epochAtStart ||
+        actSeqRef.current[field] !== seq ||
+        latestGameRef.current.id !== targetId ||
+        (reactionToken !== undefined && reactionOrder.current(targetId) !== reactionToken)
+      ) {
+        return;
+      }
+      reportGameAction(action, 'failure', latestGameRef.current);
+      if (reactionToken !== undefined) {
+        reactionOrder.onFailure?.(targetId, reactionToken);
+      }
+      const status = error && typeof error === 'object' && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
+      if (isCloudMode && status === 401) {
+        if (canUseSignInModal) markHostedAccountSignedOut();
+        if (promptSignInAndReplay()) return;
+      }
+      // Non-cloud expired sessions and monetization gates open their own recovery surface;
+      // in cloud mode when EntitlementModalHost is unmounted (e.g. isolated tests), keep
+      // the inline fallback rather than letting onActionError swallow a no-op modal call.
+      if (
+        !(isCloudMode && status === 401) &&
+        onActionError(error, { action: 'reaction', gameId: game.id, onRetry: () => act(field, action, request, resumeIntent) })
+      ) {
+        return;
+      }
+      notify(
+        isCloudMode && status === 401
+          ? t('Sign in to save your reaction.')
+          : isCloudMode
+            ? t('Could not save reaction. Please try again.')
+            : t('Could not save. Try again.'),
+        'error',
+      );
     });
   };
   // Open cloud publishing for non-external games so users share a public playable URL instead of localhost.
@@ -1074,6 +1699,11 @@ function GameProject({
     setSharePopoverAutoOpen(true);
   };
   const popout = () => { if (url) reportGameClick('game_detail', 'open_external', game); if (url) window.open(url.startsWith('blob:') ? url : new URL(url, location.href).href, '_blank', 'noopener'); };
+  // The feed only mutates and reports reaction answers after dropping answers from a previous account
+  // epoch; read the live epoch via `currentAccountEpoch()` so an immediate post-login replay commits
+  // before React flushes `interactionEpoch`, and forward its shared reaction token.
+  const onFeedGameUpdated = (card: GameCard, reactionToken?: number) =>
+    onInteractionPatch(card.id, 'reaction', pickReactionPatch(card), currentAccountEpoch(), reactionToken);
   const gameFrameKey = `${game.id}:${reload}:${url ?? ''}`;
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
@@ -1090,7 +1720,7 @@ function GameProject({
       <div className="om-game-project-body">
         {status && <p className="om-game-status-line" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={14} />}{t(status)}</p>}
         {(gameTitle(game) === game.title || game.i18n?.[locale]?.title) && <p>{localized(game, 'description', locale)}</p>}
-        {mine && playable && !game.external && !offline && (
+        {mine && playable && !game.external && !offline && !cloud && sharePlayStatsEnabled && (
           <GameShareStatsCard
             gameId={game.id}
             gameTitle={gameTitle(game)}
@@ -1147,6 +1777,17 @@ function GameProject({
               className="om-button h-auto"
               onClick={() => {
                 const entryId = newCampaignEntryId();
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'recharge',
+                    hook_id: 'insufficient_balance_gate',
+                    entry_id: entryId,
+                    work_id: sanitizeV2EntityId(game.id),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
                 reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
                   entry_id: entryId,
                   studio_id: 'game',
@@ -1167,10 +1808,10 @@ function GameProject({
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { reportGameClick('game_detail', 'favorite_game', game, { selected: !game.favorite }); act(game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, !game.favorite)); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} />
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { reportGameClick('game_detail', 'like_game', game, { selected: game.reaction !== 1 }); act(game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, game.reaction === 1 ? 0 : 1)); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} />
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { reportGameClick('game_detail', 'dislike_game', game, { selected: game.reaction !== -1 }); act(game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, game.reaction === -1 ? 0 : -1)); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} />
-        {!offline ? (
+        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} />
+        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} />
+        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} />
+        {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
             targetId={game.id}
@@ -1185,11 +1826,11 @@ function GameProject({
           />
         ) : (
           <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} />
-        )}
+        ))}
       </footer>}
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && onEditInSuperAgent && <Button variant="ghost" className="om-button h-auto" data-primary onClick={onEditInSuperAgent}><RemixIcon name="gamepad-line" size={16} />{t('Edit in Agent')}</Button>}
-        {!offline ? (
+        {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
             targetId={game.id}
@@ -1205,7 +1846,7 @@ function GameProject({
           />
         ) : (
           <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} />
-        )}
+        ))}
       </footer>}
     </aside>
     <section className="om-game-preview" aria-label={t('Preview')}>
@@ -1217,7 +1858,7 @@ function GameProject({
           {trailerReady && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'trailer'} onClick={() => { if (view !== 'trailer') reportGameClick('game_detail', 'game_tab', game, { game_view: 'trailer' }); setView('trailer'); }}><RemixIcon name="film-line" size={15} />{t('Trailer')}</Button>}
         </div> : <span />}
         <span className="om-game-preview-tools">
-          {playable && !game.external && !offline && (
+          {playable && !game.external && !offline && !cloud && (
             <WebPublishPopover
               targetKind="game"
               targetId={game.id}
@@ -1226,7 +1867,7 @@ function GameProject({
               autoOpen={sharePopoverAutoOpen}
               onAutoOpenConsumed={() => setSharePopoverAutoOpen(false)}
               onStatusChange={setShareStatus}
-              triggerPlaysCount={mine ? liveTriggerPlays : undefined}
+              triggerPlaysCount={mine && sharePlayStatsEnabled ? liveTriggerPlays : undefined}
               onNotify={(message, tone) => notify(message, tone ?? 'info')}
               onOpenAccount={onOpenAccount}
             />
@@ -1265,15 +1906,17 @@ function GameProject({
                 onNext={onFeedNext}
                 onReplay={() => { setSource(null); setReload(value => value + 1); }}
                 onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
-                onShare={() => void openCloudShare()}
-                onGameUpdated={onChange}
+                onShare={!cloud || game.external ? () => void openCloudShare() : undefined}
+                trustCardViewerState
+                reactionOrder={reactionOrder}
+                onGameUpdated={onFeedGameUpdated}
               >
-                <div className="om-game-feed-frame-wrap" data-orientation={game.orientation === 'portrait' ? 'portrait' : undefined}>
-                  <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
+                <div className="om-game-feed-frame-wrap">
+                  <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
                 </div>
               </GameFeedStage>
             ) : (
-              <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
+              <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
             )
           )
           : <span className="om-muted">{t('Loading game…')}</span>}
@@ -1331,7 +1974,7 @@ function GameHandoff({ game, notify, onContinueInSuperAgent }: { game: GameCard;
   }, [game.id]);
   const copy = async () => {
     if (!instruction) return;
-    reportGameClick('game_handoff', 'copy_instruction', game);
+    reportGameInstructionCopyAttempt(game);
     try { await navigator.clipboard.writeText(instruction); reportGameAction('copy_instruction', 'success', game); setCopied(true); notify(t('Instruction copied'), 'info'); }
     catch { reportGameAction('copy_instruction', 'failure', game); notify(t('Could not copy. Select the instruction and copy it.'), 'error'); }
   };
@@ -1377,11 +2020,21 @@ function GameGuestGateCard({
   useEffect(() => {
     if (reportedRef.current) return;
     reportedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+        entry_id: entryId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementGateView('creative_studio', 'studio_generate', {
       studio_id: 'game',
       modality: 'all',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
     });
   }, [entryId, campaign]);
 
@@ -1389,6 +2042,16 @@ function GameGuestGateCard({
   const upgrade = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: normalizeHookId('studio_free_gate'),
+        entry_id: clickedId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'studio_free_gate', {
@@ -1396,7 +2059,7 @@ function GameGuestGateCard({
         studio_id: 'game',
         modality: 'all',
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -1415,11 +2078,21 @@ function GameGuestGateCard({
           className="om-button h-auto"
           data-primary
           onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'studio',
+                area: 'entitlement_gate',
+                element: 'sign_in',
+                hook_id: normalizeHookId('studio_generate'),
+                entry_id: entryId,
+              },
+              { studio: 'game', workType: 'game' },
+            );
             reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
               entry_id: entryId,
               studio_id: 'game',
               modality: 'all',
-              ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
             });
             onSignIn();
           }}
@@ -1438,7 +2111,7 @@ function GameGuestGateCard({
           onClick={upgrade}
         >
           <RemixIcon name="sparkling-line" size={15} />
-          {campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus')}
+          {campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus')}
           <RemixIcon name="external-link-line" size={14} />
         </a>
       </div>
@@ -1476,13 +2149,27 @@ function GameAuthModal({
     studio_id: 'game' as const,
     entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
+    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
   };
 
+  const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
+  const v2WorkId = sanitizeV2EntityId(safeGameId);
+
   useEffect(() => {
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalView('creative_studio', request.hookId, modalTrackingExtra);
     void refreshAccount();
-  }, [request.hookId, entryId, safeGameId, campaign, refreshAccount]);
+  }, [request.hookId, v2HookId, v2WorkId, entryId, safeGameId, campaign, refreshAccount]);
 
   const finishSignedIn = useCallback(async () => {
     if (resumedRef.current) return;
@@ -1508,6 +2195,17 @@ function GameAuthModal({
   const accountError = !authorizing && account?.state !== 'signed-in' ? account?.error : undefined;
 
   const handleDismiss = () => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'close_modal', request.hookId, modalTrackingExtra);
     onClose();
   };
@@ -1517,11 +2215,34 @@ function GameAuthModal({
     const attribution = { hookId: request.hookId, entryId, studioId: 'game' };
     if (kind === 'login') {
       signInStartedRef.current = true;
+      trackV2ElementClicked(
+        {
+          page: 'studio',
+          area: 'entitlement_gate',
+          element: 'sign_in',
+          hook_id: v2HookId,
+          entry_id: entryId,
+          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, modalTrackingExtra);
       await runAccountAction('login', attribution);
       return;
     }
     signInStartedRef.current = false;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'cancel_sign_in',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'cancel_sign_in', request.hookId, modalTrackingExtra);
     // Pass attribution so useAccountSignIn skips emitting a settings/account click.
     await runAccountAction('cancel', attribution);
@@ -1533,34 +2254,27 @@ function GameAuthModal({
         <Dialog.Backdrop className="om-mg-backdrop" />
         <Dialog.Popup className="om-mg-popup" data-testid="game-auth-modal">
           <header className="om-mg-head">
-            <Dialog.Title className="om-mg-title">
-              {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
-            </Dialog.Title>
-            <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-              <RemixIcon name="close-line" size={16} />
-            </Button>
+            <div className="om-mg-head-title">
+              <span className="om-mg-head-icon" aria-hidden="true">
+                <RemixIcon name="user-3-line" size={15} />
+              </span>
+              <Dialog.Title className="om-mg-title">
+                {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
+              </Dialog.Title>
+            </div>
+            <div className="om-mg-head-end">
+              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
+                <RemixIcon name="close-line" size={16} />
+              </Button>
+            </div>
           </header>
 
           <div className="om-mg-body">
-            <div className="om-mg-card" data-tone={reauth ? 'warning' : 'accent'}>
-              <div className="om-mg-meta">
-                <span className="om-mg-pill" data-tone={reauth ? 'warning' : 'accent'}>
-                  <RemixIcon name="user-3-line" size={13} />
-                  <span>{t('OpenDesign Account')}</span>
-                </span>
-                {campaign && (
-                  <span className="om-mg-pill" data-tone="accent">
-                    <RemixIcon name="sparkling-fill" size={12} />
-                    <span>{t('Black Friday 50% OFF')}</span>
-                  </span>
-                )}
-              </div>
-              <p className="om-mg-copy">
-                {reauth
-                  ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
-                  : t('Sign in to create, remix, and generate AI assets for your games.')}
-              </p>
-            </div>
+            <p className="om-mg-copy">
+              {reauth
+                ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
+                : t('Sign in to create, remix, and generate AI assets for your games.')}
+            </p>
 
             {authorizing && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
@@ -1573,7 +2287,21 @@ function GameAuthModal({
                     href={account.authorizationUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra)}
+                    onClick={() => {
+                      trackV2ElementClicked(
+                        {
+                          page: 'studio',
+                          area: 'entitlement_gate',
+                          element: 'sign_in',
+                          option_value: 'open_browser_signin',
+                          hook_id: v2HookId,
+                          entry_id: entryId,
+                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
+                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                    }}
                   >
                     {t('Open sign-in page')}
                   </a>
@@ -1600,6 +2328,17 @@ function GameAuthModal({
                 className="om-mg-secondary"
                 onClick={() => {
                   setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      area: 'entitlement_gate',
+                      element: 'open_account',
+                      hook_id: v2HookId,
+                      entry_id: entryId,
+                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
                   reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
                     studio_id: 'game',
                     entry_id: entryId,

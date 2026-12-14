@@ -2,6 +2,21 @@ import { LEVELS, SETTINGS } from './config.js';
 import { Game, buildLevel, findBlocker } from './game.js';
 import { GameAudio } from './audio.js';
 import { PuzzleRenderer } from './renderer.js';
+import {
+  canOfferExtraLivesAd,
+  initSdk,
+  loadSave,
+  showExtraLivesAd,
+  showStageClearAd,
+  signalReady,
+  submitScore,
+  syncGameplayLifecycle,
+  trackExtraLivesAdShown,
+  vibrate,
+  writeSave,
+} from './sdk.js';
+
+const STORAGE_SLOT = 'arrow-out-3d:v2';
 
 const game = new Game();
 const audio = new GameAudio();
@@ -12,6 +27,8 @@ const hud = document.querySelector('.hud');
 const controls = document.querySelector('.controls');
 const modal = document.querySelector('.modal');
 const resultButton = byId('result-button');
+const rewardLivesBtn = byId('reward-lives');
+const adHint = byId('ad-hint');
 const feedback = byId('feedback');
 const undoButton = controls.querySelector('[data-action="undo"]');
 const muteButton = controls.querySelector('[data-action="mute"]');
@@ -32,6 +49,37 @@ let pinchDistance = 0;
 let resultAction = 'restart';
 let renderedPhase;
 let renderUnavailable = false;
+let hostAudioEnabled = true;
+let hostPaused = false;
+let adInFlight = false;
+let roundId = 0;
+let reviveUsed = false;
+let userToggledMute = false;
+const bestScores = LEVELS.map(() => 0);
+
+function applyAudioPolicy() {
+  audio.setHostMuted(!hostAudioEnabled || adInFlight);
+}
+
+function persistState() {
+  void writeSave(STORAGE_SLOT, { muted: audio.muted, bestScores });
+}
+
+function hydrateState() {
+  loadSave(STORAGE_SLOT, null).then(saved => {
+    if (!saved || typeof saved !== 'object') return;
+    if (!userToggledMute && typeof saved.muted === 'boolean') {
+      audio.setMuted(saved.muted);
+      syncView();
+    }
+    if (Array.isArray(saved.bestScores)) {
+      for (let i = 0; i < LEVELS.length; i++) {
+        const val = Number.isFinite(saved.bestScores[i]) ? Math.max(0, saved.bestScores[i]) : 0;
+        if (val > bestScores[i]) bestScores[i] = val;
+      }
+    }
+  });
+}
 
 const two = number => String(number).padStart(2, '0');
 const levelButtons = LEVELS.map(({ name }, index) => {
@@ -82,6 +130,12 @@ function showResult() {
   byId('result-detail').textContent = paused ? 'Pick up where you left off.' : victory ? `${game.score} points · Best streak ${game.bestCombo}` : 'Rotate the puzzle to spot an open path.';
   resultAction = paused ? 'resume' : victory ? 'next_level' : 'restart';
   byId('result-action').textContent = paused ? 'Resume' : victory ? final ? 'Play from Cube' : 'Next level' : 'Restart';
+  adHint.hidden = true;
+  adHint.textContent = '';
+  const offerRevive = game.phase === 'gameover' && !reviveUsed && canOfferExtraLivesAd();
+  rewardLivesBtn.hidden = !offerRevive;
+  rewardLivesBtn.disabled = false;
+  if (offerRevive) trackExtraLivesAdShown();
   previousFocus = document.activeElement;
   modal.hidden = false;
   hud.inert = controls.inert = menuButton.inert = true;
@@ -116,6 +170,7 @@ function syncView() {
   if (renderedPhase === game.phase) return;
   const lastPhase = renderedPhase;
   renderedPhase = game.phase;
+  syncGameplayLifecycle(game.phase === 'playing');
   clearTimeout(resultTimer);
   if (!modal.hidden) {
     modal.hidden = true;
@@ -124,6 +179,13 @@ function syncView() {
   }
   if (lastPhase && title) levelButtons[game.index].focus({ preventScroll: true });
   if (lastPhase === 'title' && game.phase === 'playing') menuButton.focus({ preventScroll: true });
+  if (game.phase === 'victory') {
+    if (game.score > bestScores[game.index]) {
+      bestScores[game.index] = game.score;
+      persistState();
+    }
+    submitScore(game.score);
+  }
   if (game.phase === 'paused') showResult();
   if (game.phase === 'victory' || game.phase === 'gameover') {
     resultTimer = setTimeout(showResult, reducedMotion.matches ? 0 : game.phase === 'victory' ? 520 : 280);
@@ -139,7 +201,9 @@ function sendAction(action) {
   if (name === 'level' && Number.isInteger(action?.level)) name = `level:${action.level}`;
   if (typeof name !== 'string') return false;
   if (name === 'mute') {
+    userToggledMute = true;
     audio.toggle();
+    persistState();
     syncView();
     return true;
   }
@@ -151,6 +215,8 @@ function sendAction(action) {
     case 'next_level':
     case 'levels':
     case 'preview':
+      roundId += 1;
+      reviveUsed = false;
       showCombo();
       if (event.type === 'start' || event.type === 'next_level') audio.play('start');
       renderer?.load(game);
@@ -161,6 +227,7 @@ function sendAction(action) {
       showFeedback();
       showCombo(game.combo);
       audio.play('launch', game.combo);
+      if (game.combo >= 3) vibrate('light');
       if (game.phase === 'victory') audio.play('victory');
       break;
     case 'blocked':
@@ -247,12 +314,70 @@ canvas.addEventListener('webglcontextrestored', () => {
   showFeedback();
 });
 syncView();
+hydrateState();
+void initSdk({
+  onAudioChange(enabled) {
+    hostAudioEnabled = enabled;
+    applyAudioPolicy();
+  },
+  onPauseChange(paused) {
+    hostPaused = paused;
+    if (paused && game.phase === 'playing') sendAction('pause');
+  },
+  onAdPause() {
+    if (game.phase === 'playing') sendAction('pause');
+  },
+  onAdResume() {},
+});
+signalReady();
+
+async function handleResultButton() {
+  if (adInFlight) return;
+  if (resultAction === 'next_level') {
+    adInFlight = true;
+    applyAudioPolicy();
+    try {
+      await showStageClearAd({ onPause: () => {}, onResume: () => {} });
+    } finally {
+      adInFlight = false;
+      applyAudioPolicy();
+    }
+  }
+  sendAction(resultAction);
+}
+
+async function handleRewardLives() {
+  if (adInFlight || game.phase !== 'gameover' || reviveUsed) return;
+  adInFlight = true;
+  rewardLivesBtn.disabled = true;
+  adHint.hidden = true;
+  applyAudioPolicy();
+  const activeRound = roundId;
+  try {
+    const res = await showExtraLivesAd({ onPause: () => {}, onResume: () => {} });
+    if (res.rewarded === true && roundId === activeRound && game.phase === 'gameover') {
+      reviveUsed = true;
+      game.revive(3);
+      syncView();
+    } else if (res.status === 'unavailable' || res.status === 'error') {
+      adHint.textContent = 'No ad available right now. Tap Restart to try again.';
+      adHint.hidden = false;
+      rewardLivesBtn.disabled = false;
+    } else {
+      rewardLivesBtn.disabled = false;
+    }
+  } finally {
+    adInFlight = false;
+    applyAudioPolicy();
+  }
+}
 
 surface.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   audio.unlock();
-  if (button === resultButton) sendAction(resultAction);
+  if (button === resultButton) void handleResultButton();
+  else if (button === rewardLivesBtn) void handleRewardLives();
   else if (button.dataset.action) sendAction(button.dataset.action);
 });
 
@@ -333,7 +458,7 @@ let previousTime;
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - (previousTime ?? now)) / 1000));
   previousTime = now;
-  if (!renderUnavailable && !document.hidden && game.phase !== 'paused') renderer?.frame(dt, pointers.size > 0);
+  if (!renderUnavailable && !document.hidden && !hostPaused && !adInFlight && game.phase !== 'paused') renderer?.frame(dt, pointers.size > 0);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

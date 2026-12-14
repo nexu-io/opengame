@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, LEVELS, STORAGE_SLOT } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -33,7 +34,7 @@ window.__omGame = {
 
 function readSettings() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+    return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
   } catch {
     return {};
   }
@@ -41,7 +42,7 @@ function readSettings() {
 
 function saveSettings() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ level: game.level, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ level: game.level, muted: audio.muted }));
   } catch {
     // The template also runs in embeds where storage is unavailable.
   }
@@ -236,3 +237,4 @@ function frame(now) {
 renderer.resize();
 display();
 requestAnimationFrame(frame);
+bootstrapGameSdk('tank-drift-ace');

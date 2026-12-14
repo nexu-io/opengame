@@ -1,4 +1,5 @@
 import { redactDiagnostic } from '../../../scripts/diagnostic-redaction.mjs';
+import { isKnownCloudGuest } from '../utils/cloudRuntime';
 
 const storageKey = 'motion.local-diagnostics.v1';
 type DiagnosticEvent = { time: string; kind: string; message: string; stack: string };
@@ -53,6 +54,11 @@ export function flushBrowserDiagnostics(): Promise<void> {
   try { localStorage.setItem(storageKey, JSON.stringify(browserDiagnostics().filter(event => event.kind !== 'activity_summary'))); } catch { /* Best effort. */ }
   const batch = pending.entries.splice(0, 20);
   pending.bytes -= batch.reduce((sum, item) => sum + item.bytes, 0);
+  // Cloud `/motion-api/diagnostics/events` requires authentication; keep events locally for guests.
+  if (isKnownCloudGuest()) {
+    schedule();
+    return Promise.resolve();
+  }
   // Logging has its own deadline and never shares the caller's signal or response body.
   const controller = new AbortController(), deadline = setTimeout(() => controller.abort(), 3000);
   sending = (async () => {

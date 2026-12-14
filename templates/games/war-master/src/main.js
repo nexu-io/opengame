@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES } from './config.js';
 import { Battle, runSelfTests } from './game.js';
 import { Renderer, siteLabel } from './renderer.js';
@@ -222,3 +223,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('war-master');

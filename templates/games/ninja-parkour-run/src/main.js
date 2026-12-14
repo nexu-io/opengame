@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, PALETTE } from './config.js';
 import { Run, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -247,3 +248,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ninja-parkour-run');

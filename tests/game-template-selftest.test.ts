@@ -75,6 +75,38 @@ test('Authoring requires a passing playtest for the current source revision', as
   await assert.rejects(reopened.status(game.id, 'ready'), { code: 'GAME_SELF_TEST_FAILED' });
 });
 
+test('Self-reported validate(selfTestReport) cannot bypass the local authoring self-test gate', async t => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'opengame-self-test-bypass-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const service = new GameProjects(workspace, templates);
+  const { game } = await service.create({ prompt: 'Local strict game', multiplayer: false });
+  await service.write(
+    game.id,
+    [
+      { path: 'index.html', content: '<!doctype html><html><body><canvas id="game"></canvas><script src="./client.js"></script></body></html>' },
+      { path: 'client.js', content: 'console.log("ready");' },
+    ],
+    { requireSelfTests: true },
+  );
+
+  // Submitting a self-reported "verified" report records selfTestVerification metadata
+  // but must NOT unlock the local headless-Chromium authoring gate.
+  const validated = await service.validate(game.id, {
+    selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }] },
+  });
+  assert.equal(validated.selfTestVerification?.outcome, 'verified');
+  await assert.rejects(service.status(game.id, 'ready'), { code: 'GAME_SELF_TEST_FAILED' });
+  await assert.rejects(service.publish(game.id), { code: 'GAME_SELF_TEST_FAILED' });
+
+  // Only a real strict playtest unlocks ready and publish.
+  t.mock.method(service as any, 'runBrowser', async () => ({
+    clients: [{ assertions: [{ name: 'selfTest:boot', passed: true }] }],
+  }));
+  await service.playtest(game.id, { requireSelfTests: true });
+  assert.equal((await service.status(game.id, 'ready')).status, 'ready');
+  assert.equal((await service.publish(game.id)).game.status, 'published');
+});
+
 test('Strict reports fail independently of the Studio authoring gate', async t => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'opengame-external-self-test-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));

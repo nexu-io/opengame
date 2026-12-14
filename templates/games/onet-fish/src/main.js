@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { SPECIES, STAGES, TUNING } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -119,7 +120,7 @@ function setSound(muted) {
   soundButton.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
   soundButton.title = muted ? 'Unmute sound' : 'Mute sound';
   byId('sound-wave').setAttribute('d', muted ? 'm16 9 5 6m0-6-5 6' : 'M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12');
-  try { localStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch {}
 }
 
 function renderDialog() {
@@ -193,7 +194,7 @@ function initiate(action) {
 }
 
 try {
-  if (localStorage.getItem(STORAGE_SLOT) === 'off') setSound(true);
+  if (sdkStorage.getItem(STORAGE_SLOT) === 'off') setSound(true);
 } catch {}
 
 STAGES.forEach((stage, index) => {
@@ -279,3 +280,4 @@ renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('onet-fish');

@@ -4,6 +4,7 @@ import { WorkspaceBack } from './WorkspaceBack';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -20,6 +21,7 @@ export function ModelOverview({ id, source, onExplore, onProvider, onScene }: {
   id: string; source: WorkspaceSource | null; onExplore?: () => void; onProvider: (provider?: string) => void; onScene: (scene: StudioDestination, prompt?: string, soundTab?: SoundTabId) => void;
 }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const { catalog, failed, retry } = useMediaCatalog(true);
   const model = catalog?.models.find(item => item.id === id);
   const story = model && modelStories.find(item => matchesStory(item, model) && item.cases.some(c => supportsScene(model, c.destination.scene)));
@@ -29,14 +31,14 @@ export function ModelOverview({ id, source, onExplore, onProvider, onScene }: {
       : onExplore && <WorkspaceBack onBack={() => reportCreativeClick('model_overview', 'model_overview', 'back_to_explore', { model: id })} fallback={onExplore} />}
     {failed ? <Button variant="plain" className="om-button" onClick={retry}>{t('Retry loading models')}</Button>
       : !catalog ? <Skeleton className="om-featured-template-skeleton" />
-      : !model ? <section><h1 className="om-title">{t('Model unavailable')}</h1><p className="om-muted">{id}</p><Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(); }}>{t('Manage providers')}</Button></section>
+      : !model ? <section><h1 className="om-title">{t('Model unavailable')}</h1><p className="om-muted">{id}</p>{modelProvidersEnabled && <Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(); }}>{t('Manage providers')}</Button>}</section>
       : <>
         <header className="om-discovery-heading"><div>
           <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
           <h1 className="om-title">{model.label}</h1>
           <p>{provider?.label || model.provider} · {t(mediaLabels[model.modality])} · {model.modelId}</p>
           {model.description && <p className="om-muted">{model.description}</p>}
-        </div><Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(model.provider); }}>{t(provider?.available ? 'Model providers' : 'Setup required')}</Button></header>
+        </div>{modelProvidersEnabled && <Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(model.provider); }}>{t(provider?.available ? 'Model providers' : 'Setup required')}</Button>}</header>
         {story && <section><header className="om-discovery-heading"><h2>{t('Try an idea')}</h2></header>
           <ModelStoryGallery story={story} models={[model]} exact onNavigate={onScene} />
         </section>}

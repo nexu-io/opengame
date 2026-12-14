@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, LEVELS, RULES } from './config.js';
 import { Game, clamp, createCamera, selfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -332,3 +333,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('meme-spot-diff');

@@ -2,6 +2,19 @@ import { RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
 import { RaceAudio } from './audio.js';
+import {
+  canOfferReviveAd,
+  initSdk,
+  loadSave,
+  showReviveAd,
+  showStageClearAd,
+  signalReady,
+  submitScore,
+  syncGameplayLifecycle,
+  trackReviveAdShown,
+  vibrate,
+  writeSave,
+} from './sdk.js';
 
 const game = new Game();
 const audio = new RaceAudio();
@@ -15,6 +28,8 @@ const intermission = byId('intermission');
 const start = byId('start');
 const pause = byId('pause');
 const proceed = byId('continue');
+const rewardReviveBtn = byId('reward-revive');
+const adHint = byId('ad-hint');
 const picker = byId('stages');
 const prevStage = byId('prev-stage');
 const nextStage = byId('next-stage');
@@ -28,10 +43,24 @@ const points = (value) => String(value).padStart(5, '0');
 const stageNumber = (level) => String(level + 1).padStart(2, '0');
 const stageLabel = () => 'Stage ' + stageNumber(game.level);
 let best = 0;
-try {
-  best = Math.max(0, Number.parseInt(localStorage.getItem(STORAGE_SLOT), 10) || 0);
-} catch {
-  // Embedded previews may disable browser storage.
+let hostAudioEnabled = true;
+let hostPaused = false;
+let adInFlight = false;
+let roundId = 0;
+let reviveUsed = false;
+
+function applyAudioPolicy() {
+  audio.setHostMuted(!hostAudioEnabled || adInFlight);
+}
+
+function hydrateBest() {
+  loadSave(STORAGE_SLOT, 0).then((saved) => {
+    const parsed = typeof saved === 'number' ? saved : Number.parseInt(String(saved ?? 0), 10);
+    if (Number.isFinite(parsed) && parsed > best) {
+      best = Math.max(0, parsed);
+      byId('best').textContent = points(best);
+    }
+  });
 }
 
 const actionAliases = {
@@ -42,8 +71,15 @@ const actionAliases = {
 
 function sendAction(action) {
   const type = typeof action === 'string' ? action : action?.type ?? action?.action;
-  const changed = game.action(Object.hasOwn(actionAliases, type) ? actionAliases[type] : type, action?.side);
-  if (changed) flush();
+  const resolved = Object.hasOwn(actionAliases, type) ? actionAliases[type] : type;
+  const changed = game.action(resolved, action?.side);
+  if (changed) {
+    if (resolved === 'start' || resolved === 'restart' || resolved === 'next_level') {
+      roundId += 1;
+      reviveUsed = false;
+    }
+    flush();
+  }
   return changed;
 }
 
@@ -91,15 +127,27 @@ function syncScreen() {
   lastPhase = game.phase;
 
   cabinet.dataset.phase = game.phase;
+  syncGameplayLifecycle(playing);
   title.hidden = record.hidden = !onTitle;
   race.hidden = onTitle;
   intermission.hidden = playing || onTitle;
+  adHint.hidden = true;
+  adHint.textContent = '';
   byId('best').textContent = points(best);
   byId('race-stage').textContent = stageLabel() + ' · ' + game.stage.name;
   if (onTitle || playing) {
+    rewardReviveBtn.hidden = true;
     if (focusMoved) (onTitle ? start : pause).focus({ preventScroll: true });
     return;
   }
+
+  if (isWin || game.phase === 'gameover') {
+    if (game.score > 0) submitScore(game.score);
+  }
+  const offerRevive = game.phase === 'gameover' && !reviveUsed && canOfferReviveAd();
+  rewardReviveBtn.hidden = !offerRevive;
+  rewardReviveBtn.disabled = false;
+  if (offerRevive) trackReviveAdShown();
 
   byId('status-stage').textContent = stageLabel() + ' · ' + game.stage.name;
   byId('status-title').textContent = paused ? 'Paused'
@@ -115,15 +163,12 @@ function flush() {
   for (const event of game.events) {
     renderer.react(event);
     audio.react(event);
+    if (event.type === 'barrier' || event.type === 'miss') vibrate('medium');
   }
   game.events.length = 0;
   if (game.score > best) {
     best = game.score;
-    try {
-      localStorage.setItem(STORAGE_SLOT, String(best));
-    } catch {
-      // The current score still stays available for this session.
-    }
+    void writeSave(STORAGE_SLOT, best);
   }
 
   syncScreen();
@@ -152,10 +197,49 @@ function interact(event, action) {
 
 start.addEventListener('click', (event) => interact(event, 'start'));
 pause.addEventListener('click', (event) => interact(event, 'pause'));
-proceed.addEventListener('click', (event) => {
+proceed.addEventListener('click', async (event) => {
+  if (adInFlight) return;
+  if (event.isTrusted) audio.unlock();
   const action = game.phase === 'paused' ? 'resume'
     : game.phase === 'victory' && game.level + 1 < STAGES.length ? 'next_level' : 'restart';
-  interact(event, action);
+  if (action === 'next_level') {
+    adInFlight = true;
+    applyAudioPolicy();
+    try {
+      await showStageClearAd({ onPause: () => { previous = undefined; }, onResume: () => { previous = undefined; } });
+    } finally {
+      adInFlight = false;
+      applyAudioPolicy();
+    }
+  }
+  sendAction(action);
+});
+rewardReviveBtn.addEventListener('click', async (event) => {
+  if (adInFlight || game.phase !== 'gameover' || reviveUsed) return;
+  if (event.isTrusted) audio.unlock();
+  adInFlight = true;
+  rewardReviveBtn.disabled = true;
+  adHint.hidden = true;
+  applyAudioPolicy();
+  const activeRound = roundId;
+  try {
+    const res = await showReviveAd({ onPause: () => { previous = undefined; }, onResume: () => { previous = undefined; } });
+    if (res.rewarded === true && roundId === activeRound && game.phase === 'gameover') {
+      reviveUsed = true;
+      game.revive();
+      previous = undefined;
+      flush();
+    } else if (res.status === 'unavailable' || res.status === 'error') {
+      adHint.textContent = 'No ad available right now. Tap Retry to start a new run.';
+      adHint.hidden = false;
+      rewardReviveBtn.disabled = false;
+    } else {
+      rewardReviveBtn.disabled = false;
+    }
+  } finally {
+    adInFlight = false;
+    applyAudioPolicy();
+  }
 });
 byId('back').addEventListener('click', () => selectStage(game.level));
 prevStage.addEventListener('click', () => selectStage(game.level - 1));
@@ -198,7 +282,7 @@ let previous;
 function frame(now) {
   const dt = Math.min(RULES.maxStep, Math.max(0, (now - (previous ?? now)) / 1000));
   previous = now;
-  if (dt > 0 && !document.hidden) {
+  if (dt > 0 && !document.hidden && !hostPaused && !adInFlight) {
     game.step(dt);
     flush();
     renderer.draw(game, dt);
@@ -209,4 +293,24 @@ function frame(now) {
 selectStage(0);
 flush();
 renderer.draw(game, 0);
+hydrateBest();
+void initSdk({
+  onAudioChange(enabled) {
+    hostAudioEnabled = enabled;
+    applyAudioPolicy();
+  },
+  onPauseChange(paused) {
+    hostPaused = paused;
+    previous = undefined;
+    if (paused && game.phase === 'playing') sendAction('pause');
+  },
+  onAdPause() {
+    previous = undefined;
+    if (game.phase === 'playing') sendAction('pause');
+  },
+  onAdResume() {
+    previous = undefined;
+  },
+});
+signalReady();
 requestAnimationFrame(frame);

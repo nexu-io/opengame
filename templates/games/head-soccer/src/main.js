@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -245,3 +246,4 @@ function frame(now) {
 syncHud();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('head-soccer');

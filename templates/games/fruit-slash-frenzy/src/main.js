@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -25,11 +26,11 @@ const SOUND_SLOT = 'fruit-slash-frenzy.muted.v2';
 const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
 
 function read(slot) {
-  try { return localStorage.getItem(slot); } catch { return null; }
+  try { return sdkStorage.getItem(slot); } catch { return null; }
 }
 
 function write(slot, value) {
-  try { localStorage.setItem(slot, String(value)); } catch { /* Storage can be disabled in a host frame. */ }
+  try { sdkStorage.setItem(slot, String(value)); } catch { /* Storage can be disabled in a host frame. */ }
 }
 
 const game = new Game();
@@ -247,3 +248,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('fruit-slash-frenzy');

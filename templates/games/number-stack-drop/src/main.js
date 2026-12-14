@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, ENDLESS, STAGES, TIMING, VIEW } from './config.js';
 import { StackGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -256,3 +257,4 @@ renderer.resize();
 renderer.frame(game, 0);
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('number-stack-drop');

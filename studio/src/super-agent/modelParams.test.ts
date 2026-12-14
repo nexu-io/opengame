@@ -109,6 +109,17 @@ describe('Super Agent SSOT modelParams', () => {
     expect(resolveEffectiveMediaModel(models, routes, 'audio', kokoroTts.id)?.id).toBe(kokoroTts.id);
   });
 
+  it('sends the executable catalog ID when a template supplies a provider model ID', () => {
+    const selectedModelId = sunoMusic.modelId;
+    const effectiveModel = resolveEffectiveMediaModel(
+      [kokoroTts, sunoMusic], { audio: kokoroTts.id }, 'audio', selectedModelId,
+    );
+    expect(effectiveModel?.id).toBe(sunoMusic.id);
+    expect(buildMediaHiddenDirective({
+      modality: 'audio', effectiveModel, selectedModelId, wireParameters: {},
+    })).toContain(`model="${sunoMusic.id}"`);
+  });
+
   it('splits primary and advanced SSOT tiers and respects first-frame lock and always-on audio', () => {
     const imageSchema = resolveSuperAgentModelSchema(nanoBanana, 'image');
     expect(imageSchema.primaryFields.map(f => f.key)).toEqual(['aspect_ratio', 'resolution']);
@@ -189,12 +200,15 @@ describe('Super Agent SSOT modelParams', () => {
 
   it('migrates compatible SSOT parameters across models and drops incompatible values', () => {
     // Seedance (`ratio`) -> Wan 2.2 (`aspect_ratio`) via standardKey='aspectRatio' + shared `seed`
+    const transfers: Record<string, string> = {};
     const migratedVideo = migrateModelParameters(
       seedance,
       wan22,
       { ratio: '16:9', resolution: '1080p', bitrate_mode: 'high', seed: 42 },
-      'video',
+      'video', false, undefined,
+      (from, to) => { transfers[from] = to; },
     );
+    expect(transfers).toEqual({ ratio: 'aspect_ratio', seed: 'seed' });
     expect(migratedVideo).toEqual({
       aspect_ratio: '16:9',
       seed: 42,

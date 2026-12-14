@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CATS, EVOLUTIONS, RULES, STAGES, STORAGE_SLOT, WORLD } from './config.js';
 import { clamp, Game, normalizeProgress } from './game.js';
 import { Renderer } from './renderer.js';
@@ -25,12 +26,12 @@ const icon = name => '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="
 for (const node of document.querySelectorAll('[data-icon]')) node.innerHTML = icon(node.dataset.icon);
 
 function loadProgress() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { return null; }
 }
 
 function saveProgress(progress) {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
   catch { /* Progress remains available in memory for this session. */ }
 }
 
@@ -430,3 +431,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8ohrc6pdqmc73cvp23g-sv');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, LEVELS, PLAYER, WEAPONS } from './config.js';
 import { clock, createGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -12,10 +13,10 @@ const renderer = createRenderer(canvas);
 const RECORD_SLOT = 'dead-again-record-v2';
 const SOUND_SLOT = 'dead-again-muted-v2';
 function read(slot) {
-  try { return localStorage.getItem(slot); } catch { return null; }
+  try { return sdkStorage.getItem(slot); } catch { return null; }
 }
 function save(slot, value) {
-  try { localStorage.setItem(slot, value); } catch { /* Storage can be unavailable in embedded previews. */ }
+  try { sdkStorage.setItem(slot, value); } catch { /* Storage can be unavailable in embedded previews. */ }
 }
 let muted = read(SOUND_SLOT) === 'true';
 let best = Math.max(0, Number(read(RECORD_SLOT)) || 0);
@@ -311,3 +312,4 @@ function frame(now) {
 showSound();
 updateScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('dead-again-dtq');

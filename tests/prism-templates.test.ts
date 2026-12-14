@@ -1,5 +1,5 @@
 // These fixtures exercise the published CMS contract independently of repository source.
-process.env.MOTION_TEMPLATE_SOURCE = 'cms';
+process.env.APP_TEMPLATE_SOURCE = 'cms';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -87,10 +87,10 @@ test('build defaults are production; runtime DEV uses a separate source, workspa
   assert.equal(packageTemplateConfig().environment, 'prod');
   assert.equal(packageTemplateConfig('dev').environment, 'dev');
   assert.throws(() => packageTemplateConfig('staging'), /dev or prod/);
-  const env = { ...process.env }; delete env.MOTION_DATA_DIR;
+  const env = { ...process.env }; delete env.APP_DATA_DIR;
   const inspect = (environment: string) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
     "import {defaultDataDir} from './workspace.ts'; import {editorBuild} from './editor-runtime.ts'; import {templateConfig,packageTemplateConfig} from './shared/template-config.ts'; console.log(JSON.stringify({directory:defaultDataDir,build:editorBuild,config:templateConfig(),packaged:packageTemplateConfig()}));"],
-  { cwd: pluginRoot, env: { ...env, MOTION_TEMPLATE_ENV: environment }, encoding: 'utf8' }));
+  { cwd: pluginRoot, env: { ...env, APP_TEMPLATE_ENV: environment }, encoding: 'utf8' }));
   const prod = inspect('prod'), dev = inspect('dev');
   assert.notEqual(dev.directory, prod.directory); assert.notEqual(dev.build, prod.build);
   assert.equal(dev.config.environment, 'dev'); assert.equal(dev.packaged.environment, 'prod');

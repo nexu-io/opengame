@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, TUNING, VIEW } from './config.js';
 import { clamp, SnowballGame, runSelfTests } from './game.js';
 import { SnowRenderer } from './renderer.js';
@@ -294,3 +295,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('snowball-rush-io');

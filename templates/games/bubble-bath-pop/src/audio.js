@@ -1,10 +1,11 @@
 'use strict';
 
+import { sdkStorage } from './sdk.js';
 class BubbleAudio {
   constructor() {
     this.muted = false;
     try {
-      this.muted = localStorage.getItem('bubble-bath-sound') === 'off';
+      this.muted = sdkStorage.getItem('bubble-bath-sound') === 'off';
     } catch { /* Storage may be unavailable in a sandboxed preview. */ }
   }
 
@@ -34,7 +35,7 @@ class BubbleAudio {
       if (this.bus) this.bus.gain.value = .52;
     }
     try {
-      localStorage.setItem('bubble-bath-sound', this.muted ? 'off' : 'on');
+      sdkStorage.setItem('bubble-bath-sound', this.muted ? 'off' : 'on');
     } catch { /* Muting still applies to this session. */ }
   }
 

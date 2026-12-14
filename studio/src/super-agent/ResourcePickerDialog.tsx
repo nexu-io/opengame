@@ -14,6 +14,8 @@ import type { Translate } from '../i18n/manifest';
 import { RemixIcon } from '../icons/RemixIcons';
 import { genreLabels } from '../motion/game/gameCatalog';
 import { fetchWorkspaceResources, uploadSuperAgentFile } from './superAgentClient';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 export type ResourceCategoryTab =
   | 'all'
@@ -70,6 +72,7 @@ export function resourceImagePreviewUrl(
   switch (item.kind) {
     case 'motion-template':
     case 'game-project':
+    case 'design-skill':
     case 'browser-annotation':
       return raw;
     case 'asset':
@@ -198,8 +201,16 @@ export function resourceDisplaySubtitle({ kind, subtitle, scenario, modality, si
   }).join(' · ');
 }
 
+/**
+ * Resource picker panel with its own upload queue.
+ *
+ * Note: the Studio composer does not mount this panel; it uploads through
+ * `ConversationStream.handleFilesUpload`, which also keeps a batch's successful files when a later file fails.
+ * The panel is retained for reuse and keeps the same partial-success retention so a future mount inherits it.
+ */
 export function ResourcePickerPanel({
   open,
+  chatId,
   initialCategory = 'all',
   selected,
   onToggle,
@@ -209,6 +220,7 @@ export function ResourcePickerPanel({
   onError,
 }: {
   open: boolean;
+  chatId?: string;
   initialCategory?: ResourceCategoryTab;
   selected: SuperAgentResourceAttachment[];
   onToggle: (item: SuperAgentResourceAttachment) => void;
@@ -261,22 +273,79 @@ export function ResourcePickerPanel({
 
   const selectedKeys = new Set(selected.map(resourceKey));
 
+  const uploadSessionRef = useRef(0);
+  const uploadSeqRef = useRef(0);
+  const activeUploadIdRef = useRef<number | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+
+  const prevChatIdRef = useRef(chatId);
+  useEffect(() => {
+    if (!open) {
+      uploadSessionRef.current += 1;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      activeUploadIdRef.current = null;
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (prevChatIdRef.current === chatId) return;
+    prevChatIdRef.current = chatId;
+    uploadSessionRef.current += 1;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    activeUploadIdRef.current = null;
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, [chatId]);
+
+  useEffect(() => () => {
+    uploadSessionRef.current += 1;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    activeUploadIdRef.current = null;
+  }, []);
+
   const handleUploadFiles = async (files: FileList | null) => {
-    if (!files?.length || uploading) return;
+    if (!files?.length || activeUploadIdRef.current !== null) return;
+    const sessionAtStart = uploadSessionRef.current;
+    const uploadId = ++uploadSeqRef.current;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    activeUploadIdRef.current = uploadId;
     setUploading(true);
     try {
       const added: SuperAgentResourceAttachment[] = [];
+      const failed: string[] = [];
       for (const file of Array.from(files)) {
-        added.push(await uploadSuperAgentFile(file));
+        if (uploadSessionRef.current !== sessionAtStart) break;
+        try {
+          const uploaded = await uploadSuperAgentFile(file, undefined, { chatId, signal: controller.signal });
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          added.push(uploaded);
+        } catch (error) {
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          failed.push(error instanceof Error && error.message ? error.message : t('Could not upload file'));
+        }
       }
-      onAddItems(added);
-      setRetryToken(value => value + 1);
-      onUploaded?.();
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('Could not upload file'));
+      if (uploadSessionRef.current !== sessionAtStart) return;
+      if (added.length > 0) {
+        onAddItems(added);
+        setRetryToken(value => value + 1);
+        onUploaded?.();
+      }
+      if (failed.length > 0) {
+        onError(failed[0]!);
+      }
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
+      if (activeUploadIdRef.current === uploadId) {
+        activeUploadIdRef.current = null;
+        setUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -334,7 +403,15 @@ export function ResourcePickerPanel({
             role="tab"
             aria-selected={category === tab.id}
             className="om-sa-resource-tab"
-            onClick={() => setCategory(tab.id)}
+            onClick={() => {
+              trackV2ElementClicked({
+                page: 'chat',
+                area: 'modal',
+                element: 'filter',
+                option_value: sanitizeSnakeEnum(tab.id) ?? 'all',
+              }, { studio: 'super_agent' });
+              setCategory(tab.id);
+            }}
           >
             <RemixIcon name={tab.icon} size={13} />
             <span>{t(tab.label)}</span>
@@ -384,7 +461,17 @@ export function ResourcePickerPanel({
                 className="om-sa-resource-row"
                 data-selected={isSelected || undefined}
                 aria-pressed={isSelected}
-                onClick={() => onToggle(item)}
+                onClick={() => {
+                  const workId = sanitizeV2EntityId(item.id);
+                  trackV2ElementClicked({
+                    page: 'chat',
+                    area: 'modal',
+                    element: 'use_template',
+                    ...(workId ? { work_id: workId } : {}),
+                    option_value: sanitizeSnakeEnum(item.kind) ?? 'other',
+                  }, { studio: 'super_agent' });
+                  onToggle(item);
+                }}
               >
                 <div className="om-sa-resource-thumb" aria-hidden="true">
                   <ResourceThumbImage src={thumbUrl} fallback={fallbackThumb} />

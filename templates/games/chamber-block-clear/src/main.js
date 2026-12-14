@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DIRECTIONS, PALETTE, STAGES, TUNING } from './config.js';
 import { createGame, runSelfTests, slideLimit } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -21,14 +22,14 @@ let popups = [];
 let save = { muted: false, best: {} };
 
 try {
-  const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (data && typeof data === 'object') save = { muted: data.muted === true, best: data.best ?? {} };
 } catch {
   // Local persistence is optional in sandboxed previews.
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(save)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(save)); }
   catch { /* The current session keeps its progress in memory. */ }
 }
 
@@ -381,3 +382,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('chamber-block-clear');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WORLD, RULES, STAGES, MODES, UPGRADES } from './config.js';
 import { createGame, clamp } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -360,3 +361,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('crazy-barbarian-rogue');

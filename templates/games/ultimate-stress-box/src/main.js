@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, MAX_STEP, MODES, STAGES, WIDTH } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -231,3 +232,4 @@ document.addEventListener('visibilitychange', () => {
 sync();
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ultimate-stress-box');

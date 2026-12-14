@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RIDES, STAGES } from './config.js';
 import { Race } from './game.js';
 import { RaceView } from './renderer.js';
@@ -10,7 +11,7 @@ const padded = number => String(number).padStart(2, '0');
 function loadProfile() {
   const profile = { credits: 0, ride: 0, unlocked: 0, best: 0 };
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     for (const field of Object.keys(profile)) {
       if (Number.isSafeInteger(saved?.[field]) && saved[field] >= 0) profile[field] = saved[field];
     }
@@ -109,7 +110,7 @@ export function boot(THREE) {
 
   function save() {
     try {
-      localStorage.setItem(STORAGE_SLOT, JSON.stringify(race.profile));
+      sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(race.profile));
     } catch {
       // The current play session remains usable without persistence.
     }
@@ -435,3 +436,4 @@ export function boot(THREE) {
 
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('drift-king-rush');

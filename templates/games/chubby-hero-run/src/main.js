@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { QuestAudio } from './audio.js';
 import { RULES, STAGES } from './config.js';
 import { clamp, createCourse, Game } from './game.js';
@@ -30,7 +31,7 @@ let shownPhase;
 let record = {};
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) record = saved;
 } catch {
   // The game also runs in previews that disable storage.
@@ -39,7 +40,7 @@ try {
 function saveRecord() {
   if (game.score <= (Number(record[game.level]) || 0)) return;
   record[game.level] = game.score;
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); } catch { /* Optional persistence. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); } catch { /* Optional persistence. */ }
 }
 
 function clearInput() {
@@ -343,3 +344,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('chubby-hero-run');

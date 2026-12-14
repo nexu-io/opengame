@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, LEVELS, RULES, VIEW, number } from './config.js';
 import { Puzzle, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -263,3 +264,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('shader-jigsaw-art');

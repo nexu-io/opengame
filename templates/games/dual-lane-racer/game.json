@@ -84,5 +84,20 @@
   ],
   "badges": [
     "top-earning"
-  ]
+  ],
+  "ads": {
+    "placements": [
+      {
+        "id": "revive",
+        "kind": "rewarded",
+        "label": "Watch ad to revive and continue run"
+      },
+      {
+        "id": "stage_clear",
+        "kind": "interstitial",
+        "label": "Interstitial between stages",
+        "minIntervalSec": 90
+      }
+    ]
+  }
 }

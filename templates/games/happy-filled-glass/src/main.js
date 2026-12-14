@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, HEIGHT, LEVELS, WATER, WIDTH } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -42,7 +43,7 @@ window.__omGame = {
 
 const renderer = new Renderer(canvas);
 const readSave = () => {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {}; } catch { return {}; }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {}; } catch { return {}; }
 };
 const save = readSave();
 const records = Array.isArray(save.records) ? save.records : [];
@@ -63,7 +64,7 @@ let lastPhase = '';
 let lastHud = '';
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, sound: audio.enabled })); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, sound: audio.enabled })); } catch {}
 }
 
 function updateStages() {
@@ -396,3 +397,4 @@ updateUI();
 renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('happy-filled-glass');

@@ -1,3 +1,4 @@
+import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
 import { isHtmlElement } from "@hyperframes/core/runtime/dom-realm";
 import { applyAuthoredTiming } from "@hyperframes/core/studio-preview-mark";
 import { syncPreservedPreviewTiming } from "../utils/previewAuthoredTiming";
@@ -25,7 +26,6 @@ import {
 import { resolveTimelinePlaybackRate } from "../player/components/timelineGroupEditing";
 import {
   saveProjectFilesWithHistory,
-  writeProjectFilesWithHistoryInQueue,
   type RecordEditInput,
 } from "../utils/studioFileHistory";
 import { serializeStudioFileMutations } from "../utils/studioFileMutationCoordinator";
@@ -234,6 +234,11 @@ function resolveResizePlaybackStart(
 /** Below any centisecond step, above float noise from authored-start round trips. */
 const AUTHORED_START_EPSILON = 1e-6;
 
+function hasAuthoredStart(original: string, target: PatchTarget, start: number): boolean {
+  const value = readAttributeByTarget(original, target, "data-start");
+  return value != null && value.trim() !== "" && Math.abs(Number(value) - start) < AUTHORED_START_EPSILON;
+}
+
 export function applyTimelineMoveAttributes(
   original: string,
   target: PatchTarget,
@@ -248,17 +253,11 @@ export function applyTimelineMoveAttributes(
     );
     return original;
   }
-  // A clip that only changes lane keeps its authored start text: re-rounding an
-  // unchanged start to centiseconds while data-duration keeps full precision
-  // shifts its end past the next clip's start and makes the pair overlap.
-  const authoredStart = readAttributeByTarget(original, target, "data-start");
-  const startUnchanged = authoredStart != null
-    && authoredStart.trim() !== ""
-    && Math.abs(Number(authoredStart) - start) < AUTHORED_START_EPSILON;
-  let patched = startUnchanged ? original : applyPatchByTarget(original, target, {
+  // A lane-only edit keeps the original authored start text.
+  let patched = hasAuthoredStart(original, target, start) ? original : applyPatchByTarget(original, target, {
     type: "attribute",
     property: "start",
-    value: formatTimelineAttributeNumber(start),
+    value: String(start),
   });
   if (track != null && Number.isFinite(track)) {
     patched = applyPatchByTarget(patched, target, {
@@ -324,15 +323,16 @@ export function applyTimelineResizeAttributes(
   updates: Pick<TimelineElement, "start" | "duration" | "playbackStart">,
 ): string {
   const pbs = resolveResizePlaybackStart(original, target, element, updates);
-  let patched = applyPatchByTarget(original, target, {
+  const start = toAuthoredStart(element, updates.start);
+  let patched = hasAuthoredStart(original, target, start) ? original : applyPatchByTarget(original, target, {
     type: "attribute",
     property: "start",
-    value: formatTimelineAttributeNumber(toAuthoredStart(element, updates.start)),
+    value: String(start),
   });
   patched = applyPatchByTarget(patched, target, {
     type: "attribute",
     property: "duration",
-    value: formatTimelineAttributeNumber(updates.duration),
+    value: String(updates.duration),
   });
   if (pbs) {
     patched = applyPatchByTarget(patched, target, {
@@ -431,12 +431,18 @@ export function patchTimelineChangesInSource(
     const target = buildPatchTarget(element);
     if (!target) throw new Error(`Timeline element ${element.id} is missing a patchable target`);
     // Resolve first: a member already at its target values patches to the same string, a missing one must throw.
-    if (!findTagByTarget(current, target)) {
-      throw new Error(
-        `Unable to patch timeline element ${element.id} in ${targetPath} (${missedLookups(element, target)})`,
-      );
+    let basis = current;
+    if (!findTagByTarget(basis, target)) {
+      // Legacy documents may only have the preview's deterministic hf-id until their first edit.
+      if (target.hfId) basis = stampHfIdsInPlace(current);
+      if (basis === current || !findTagByTarget(basis, target)) {
+        throw new Error(
+          `Unable to patch timeline element ${element.id} in ${targetPath} (${missedLookups(element, target)})`,
+        );
+      }
     }
-    current = buildPatches(current, target);
+    const patched = buildPatches(basis, target);
+    if (patched !== basis) current = patched;
   }
   return current;
 }
@@ -514,75 +520,4 @@ export { formatTimelineAttributeNumber, formatTimelineMediaOffset };
 
 export { patchDocumentRootDuration } from "./timelineEditingGsap";
 
-export interface PersistElementAttributeInput {
-  projectId: string;
-  targetPath: string;
-  patchTarget: PatchTarget;
-  attr: string;
-  value: string | null;
-  label: string;
-  writeProjectFile: (path: string, content: string) => Promise<void>;
-  recordEdit: (input: RecordEditInput) => Promise<void>;
-  pendingTimelineEditPathRef: { current: Set<string> };
-  /** Write the attribute directly on the live preview DOM node. */
-  patchLive: (value: string | null) => void;
-  /** What the file held for the attribute, read inside the queue before this write. */
-  onFileRead: (value: string | null) => void;
-}
-
-/**
- * One attribute, persisted to source and optimistically patched onto the
- * live preview, with a revert on save failure. The shared core behind
- * `setAudioGroupAttribute` (a group id addressed by its own DOM id) and
- * `useSetElementAttribute` (an arbitrary timeline clip) — same shape, only
- * how the live node is found and where the patch target resolves to differs,
- * which is exactly what `patchLive`/`patchTarget` parameterize.
- */
-export async function persistElementAttribute({
-  projectId,
-  targetPath,
-  patchTarget,
-  attr,
-  value,
-  label,
-  writeProjectFile,
-  recordEdit,
-  pendingTimelineEditPathRef,
-  patchLive,
-  onFileRead,
-}: PersistElementAttributeInput): Promise<string[]> {
-  // Joins the file's mutation queue before reading, so saves land in the order they start
-  // and each patches what the save before it wrote. Resolve the target before patching
-  // the live DOM, so an unresolvable target never leaves an unsaved preview.
-  return serializeStudioFileMutations(writeProjectFile, [targetPath], async () => {
-    const before = await readFileContent(projectId, targetPath);
-    if (readTagSnippetByTarget(before, patchTarget) === undefined) {
-      throw new Error(`Unable to patch element in ${targetPath}`);
-    }
-    // Unwind to the file's value: live writers already patched the DOM, so `readLive()`
-    // would equal `value` and a failed save would keep a never-saved preview.
-    const previousValue = readAttributeByTarget(before, patchTarget, attr) ?? null;
-    onFileRead(previousValue);
-    patchLive(value);
-
-    const operation: PatchOperation = { type: "attribute", property: attr, value };
-    const patched = applyPatchByTarget(before, patchTarget, operation);
-
-    pendingTimelineEditPathRef.current.add(targetPath);
-    try {
-      return await writeProjectFilesWithHistoryInQueue({
-        projectId,
-        label,
-        files: { [targetPath]: () => patched },
-        readFile: async () => before,
-        writeFile: writeProjectFile,
-        recordEdit,
-      });
-    } catch (error) {
-      // The optimistic live write already ran; unwind it on a save failure so
-      // the preview doesn't show a value that never reached disk.
-      patchLive(previousValue);
-      throw error;
-    }
-  });
-}
+export { persistElementAttribute, type PersistElementAttributeInput } from "./timelineSavedAttribute";

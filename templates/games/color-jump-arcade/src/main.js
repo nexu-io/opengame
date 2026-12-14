@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTE, PHYSICS } from './config.js';
 import { ColorJump, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -199,3 +200,4 @@ function frame(timestamp) {
 showScreen();
 renderer.resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('color-jump-arcade');

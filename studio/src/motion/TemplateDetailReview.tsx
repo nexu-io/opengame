@@ -7,6 +7,8 @@ import { MotionIcon } from './icons';
 import { TemplateMotionGuide } from './TemplateMotionGuide';
 import { facetValues, templateRatio, type Facet } from './templateDiscovery';
 import { templateGuideFacts, type TemplateGuideFacts } from './templateGuideFacts';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import styles from './TemplateLibraryDialog.module.css';
 
 export function TemplateReviewSpecs({ template }: { template: GalleryTemplate }) {
@@ -36,17 +38,38 @@ export function TemplateDetailReview({ template, onCopyColor, onFilter }: {
   }, [template.id, template.motionGuideUrl]);
   const guide = facts?.id === template.id ? facts.value : undefined;
   const purposes = facetValues(template, 'uses');
+  const workId = sanitizeV2EntityId(template.id);
+  const handleFilterClick = (key: Facet, value: string) => {
+    trackV2ElementClicked({
+      page: 'template_detail',
+      area: 'template_detail',
+      element: 'filter',
+      ...(workId ? { work_id: workId } : {}),
+      option_value: sanitizeSnakeEnum(`${key}_${value}`) ?? 'other',
+    }, { studio: 'motion' });
+    onFilter(key, value);
+  };
+  const handleCopyColor = (color: string) => {
+    trackV2ElementClicked({
+      page: 'template_detail',
+      area: 'template_detail',
+      element: 'copy_instruction',
+      ...(workId ? { work_id: workId } : {}),
+      option_value: 'color_swatch',
+    }, { studio: 'motion' });
+    onCopyColor(color);
+  };
   return <div className={styles.reviewOverview} aria-label={t('About this starting point')}>
     <section className={styles.reviewModule} aria-label={t('Video information')}>
       <h3>{t('Video information')}</h3>
       <dl className={`${styles.metadata} ${styles.reviewMetadata}`}>
-        {purposes.length > 0 && <div><dt>{t('Video purpose')}</dt><dd>{purposes.map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => onFilter('uses', value)}>{t(value)}</Button>)}</dd></div>}
-        {(['styles', 'creationModels'] as const).map(key => facetValues(template, key).length > 0 && <div key={key}><dt>{t(key === 'styles' ? 'Motion style' : 'Creation models')}</dt><dd>{facetValues(template, key).map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => onFilter(key, value)}>{t(value)}</Button>)}</dd></div>)}
+        {purposes.length > 0 && <div><dt>{t('Video purpose')}</dt><dd>{purposes.map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => handleFilterClick('uses', value)}>{t(value)}</Button>)}</dd></div>}
+        {(['styles', 'creationModels'] as const).map(key => facetValues(template, key).length > 0 && <div key={key}><dt>{t(key === 'styles' ? 'Motion style' : 'Creation models')}</dt><dd>{facetValues(template, key).map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => handleFilterClick(key, value)}>{t(value)}</Button>)}</dd></div>)}
       </dl>
       {(guide?.palette.length || facetValues(template, 'colors').length > 0) ? <div className={styles.reviewColors}>
         <span>{t('Reference colors')}</span>
-        {guide?.palette.length ? <div className={styles.palette}>{guide.palette.map(color => <Tooltip key={color} withinDialog wrap label={t('Copy color {color}', { color })}><Button variant="plain" className={styles.colorSwatch} style={{ backgroundColor: color }} aria-label={t('Copy color {color}', { color })} onClick={() => onCopyColor(color)} /></Tooltip>)}</div>
-          : <div>{facetValues(template, 'colors').map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => onFilter('colors', value)}>{t(value)}</Button>)}</div>}
+        {guide?.palette.length ? <div className={styles.palette}>{guide.palette.map(color => <Tooltip key={color} withinDialog wrap label={t('Copy color {color}', { color })}><Button variant="plain" className={styles.colorSwatch} style={{ backgroundColor: color }} aria-label={t('Copy color {color}', { color })} onClick={() => handleCopyColor(color)} /></Tooltip>)}</div>
+          : <div>{facetValues(template, 'colors').map(value => <Button variant="plain" className="om-badge" key={value} onClick={() => handleFilterClick('colors', value)}>{t(value)}</Button>)}</div>}
       </div> : null}
     </section>
   </div>;
@@ -61,7 +84,17 @@ export function TemplateProductionNotes({ template, onGuide }: { template: Galle
       {template.styleDescription && <div><h4>{t('Visual style')}</h4><p>{template.styleDescription}</p></div>}
       {template.reviewFocus && <div><h4>{t('Production notes')}</h4><p>{template.reviewFocus}</p></div>}
     </div>}
-    {template.motionGuideUrl && <TemplateGuideLaunch onGuide={onGuide} />}
+    {template.motionGuideUrl && <TemplateGuideLaunch onGuide={() => {
+      const workId = sanitizeV2EntityId(template.id);
+      trackV2ElementClicked({
+        page: 'template_detail',
+        area: 'template_guide',
+        element: 'cta_secondary',
+        ...(workId ? { work_id: workId } : {}),
+        option_value: 'motion_md_guide',
+      }, { studio: 'motion' });
+      onGuide();
+    }} />}
   </section>;
 }
 

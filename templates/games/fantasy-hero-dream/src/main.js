@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { heroes, levels, rules } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -192,3 +193,4 @@ function frame(now) {
 reflect();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('fantasy-hero-dream');

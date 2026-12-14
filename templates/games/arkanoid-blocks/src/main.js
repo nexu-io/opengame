@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES, createBricks } from './config.js';
 import { Game, sweepCircleAabb } from './game.js';
 import { Renderer } from './renderer.js';
@@ -369,3 +370,4 @@ function frame(now) {
 syncUI();
 renderer.draw(game, 0, []);
 requestAnimationFrame(frame);
+bootstrapGameSdk('arkanoid-blocks');

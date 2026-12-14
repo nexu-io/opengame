@@ -17,7 +17,6 @@ vi.mock("./useFileTree", () => ({
 
 vi.mock("./useEditorSave", () => ({
   useEditorSave: () => ({
-    saveRafRef: { current: null },
     handleContentChange: vi.fn(),
     getPendingCandidate: vi.fn(() => null),
     flushPendingSave: vi.fn(async () => ({ status: "clean" as const })),
@@ -27,7 +26,11 @@ vi.mock("./useEditorSave", () => ({
 
 import { useFileManager } from "./useFileManager";
 import { resetStudioWriteTokens, studioFileContentVersion } from "../utils/studioFileVersion";
+import { isolatedEditVersion } from "../utils/isolatedEditVersions";
+import { onRebasedFileEdit } from "../utils/rebasedFileEdit";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
+import { forgetSource } from "../utils/confirmedTextSources";
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,15 +45,21 @@ function useTestFileManager(projectId: string, showToast = vi.fn()) {
 
 async function mountTestFileManager(projectId = "project-a", showToast = vi.fn()) {
   const captured: { manager: ReturnType<typeof useFileManager> | null } = { manager: null };
-  function Probe() {
-    captured.manager = useTestFileManager(projectId, showToast);
+  function Probe({ activeProjectId }: { activeProjectId: string }) {
+    captured.manager = useTestFileManager(activeProjectId, showToast);
     return null;
   }
   const root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<Probe />));
+  await act(async () => root.render(<Probe activeProjectId={projectId} />));
   const manager = captured.manager;
   if (!manager) throw new Error("file manager did not render");
-  return { get manager() { return captured.manager!; }, root };
+  return {
+    get manager() { return captured.manager!; },
+    root,
+    rerender: async (nextProjectId: string) => {
+      await act(async () => root.render(<Probe activeProjectId={nextProjectId} />));
+    },
+  };
 }
 
 async function mountOverwriteRequest(response: Response) {
@@ -78,6 +87,46 @@ describe("useFileManager project ownership", () => {
     resetStudioWriteTokens();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("reconciles a human → Agent → human edit against the merged bytes without adopting a stale frame", async () => {
+    const path = "intro.html";
+    const base = '<h1 style="color:red">Hi</h1>';
+    const human = base.replace("red", "blue");
+    const predicted = human.replace("blue", "green");
+    const merged = predicted.replace("Hi", "Agent");
+    const [v0, v1, v3] = await Promise.all([base, human, merged].map(studioFileContentVersion));
+    const command = { kind: "editElements" as const, patches: [] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ version: v1, changedPaths: [path] }))
+      .mockResolvedValueOnce(Response.json({ version: v3, rebased: true, changedPaths: [path] }))
+      .mockResolvedValueOnce(Response.json({ version: v3, content: merged }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = await mountTestFileManager();
+    const { manager, root } = mounted;
+    const listener = vi.fn();
+    const stop = onRebasedFileEdit(listener);
+    try {
+      await act(async () => { manager.setEditingFile({ path, content: base }); });
+      await act(async () => { await manager.writeProjectFile(path, human, base, command); });
+      expect(isolatedEditVersion("project-a", path, v0)).toBe(v1);
+      expect(listener).not.toHaveBeenCalled();
+      await act(async () => {
+        expect(await manager.writeProjectFile(path, predicted, human, command)).toEqual({ path, changed: true, version: v3 });
+      });
+      expect(listener).toHaveBeenCalledOnce();
+      expect(isolatedEditVersion("project-a", path, v0)).toBe(v0);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => { manager.refreshOpenSource(path); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls[2]![0]).toBe("/api/projects/project-a/files/intro.html");
+      // The live manager can now use both the Agent's text and the human's new color.
+      expect(mounted.manager.editingFile?.content).toBe(merged);
+      const next = merged.replace("green", "lime");
+      fetchMock.mockResolvedValueOnce(Response.json({ version: await studioFileContentVersion(next) }));
+      await act(async () => { await manager.writeProjectFile(path, next); });
+      expect(new Headers(fetchMock.mock.calls[3]![1].headers).get("If-Match")).toBe(v3);
+    } finally { stop(); await act(async () => root.unmount()); }
   });
 
   it("keeps delayed callbacks bound to the project that created them", async () => {
@@ -241,6 +290,22 @@ describe("useFileManager project ownership", () => {
     expect(headers.get("If-None-Match")).toBe("*");
     await act(async () => root.unmount());
   });
+
+  it("resolves an unknown version of existing content instead of creating the file", async () => {
+    const project = "unknown-conflict-version", path = "index.html";
+    const fixture = orderedEditFixture(project, { [path]: "EXTERNAL" });
+    const version = await fixture.getVersion(path);
+    const { manager, root } = await mountTestFileManager(project);
+    try {
+      await manager.readProjectFile(path);
+      forgetSource(project, path);
+      await manager.overwriteExternalConflict(createOverwriteConflict(null, "EXTERNAL"));
+      expect(fixture.files[path]).toBe("STUDIO");
+      expect(fixture.packets[0][0].files[0].baseVersion).toBe(version);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });
 
 describe("useFileManager uploads", () => {
@@ -311,6 +376,44 @@ it("retains selected files on native preparation refusal and imports them only o
   await act(async () => { await mounted.manager.retryPendingImport(); });
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(mounted.manager.pendingImport).toBeNull();
+  await act(async () => mounted.root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("aborts in-flight project uploads and suppresses error toasts when switching projects (OPEND-6676)", async () => {
+  let capturedSignal: AbortSignal | undefined;
+  let rejectUpload!: (err: Error) => void;
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.includes("/upload")) {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        rejectUpload = reject;
+      });
+    }
+    return Promise.resolve(Response.json({ files: [] }, { status: 200 }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const showToast = vi.fn();
+  const mounted = await mountTestFileManager("project-a", showToast);
+
+  let uploadPromise!: Promise<string[]>;
+  act(() => {
+    uploadPromise = mounted.manager.uploadProjectFiles([new File(["hello"], "note.txt", { type: "text/plain" })]);
+  });
+  await act(async () => { await Promise.resolve(); });
+
+  expect(capturedSignal).toBeInstanceOf(AbortSignal);
+  expect(capturedSignal?.aborted).toBe(false);
+
+  // Switch active project while the upload for project-a is still in flight.
+  await mounted.rerender("project-b");
+  expect(capturedSignal?.aborted).toBe(true);
+
+  rejectUpload(new DOMException("Aborted", "AbortError"));
+  await act(async () => { await uploadPromise; });
+
+  expect(showToast).not.toHaveBeenCalled();
   await act(async () => mounted.root.unmount());
   vi.unstubAllGlobals();
 });

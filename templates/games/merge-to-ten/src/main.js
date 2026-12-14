@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTES, RULES } from './config.js';
 import { MergeGame } from './game.js';
 import { Renderer } from './renderer.js';
@@ -316,3 +317,4 @@ function frame(now) {
 
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-to-ten');

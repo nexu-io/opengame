@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MISSIONS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { CityView } from './renderer.js';
@@ -320,3 +321,4 @@ try {
   byId('restart').hidden = true;
   byId('home').hidden = true;
 }
+bootstrapGameSdk('alien-sniper-3d');

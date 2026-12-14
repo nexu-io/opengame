@@ -51,7 +51,32 @@ test('one token change reaches portable controls and compiled Studio/catalog uti
   assert.doesNotMatch(generated['tokens.css'], /:root|\bbody\s*\{/);
 });
 
-test('public package assets and their transitive imports work through both HTTP prefixes', async t => {
+async function verifyPublicDesignAssets(origin: string, request: (url: string | URL) => Promise<Response>) {
+  for (const file of publicDesignFiles) {
+    const response = await request(`${origin}/design-system/${file}`);
+    assert.equal(response.status, 200, file);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(bytes, await readFile(new URL(file, packageRoot)), file);
+    if (!/\.(css|html)$/.test(file)) continue;
+    for (const match of bytes.toString().matchAll(/(?:url\(\s*['"]?([^)'"\s]+)|(?:src|href)="(\/design-system\/[^"#]+)|@import\s+['"]([^'"]+)['"])/g)) {
+      const target = new URL(match[1] || match[2] || match[3], `${origin}/design-system/${file}`);
+      if (target.origin !== origin) continue;
+      assert.equal((await request(target)).status, 200, `${file} -> ${target.pathname}`);
+    }
+  }
+  for (const file of ['tokens.css', 'fonts/AlbertSans-VariableFont_wght.woff2', 'fonts/IBMPlexMono-Regular.woff2', 'fonts/AlbertSans-VariableFont_wght.ttf', 'brand/loading-mark.svg']) {
+    assert.deepEqual(Buffer.from(await (await request(`${origin}/web/design-system/${file}`)).arrayBuffer()), await readFile(new URL(file, packageRoot)));
+  }
+  const fontsCss = await readFile(new URL('fonts.css', packageRoot), 'utf8');
+  assert.match(fontsCss, /AlbertSans-VariableFont_wght\.woff2.*format\('woff2'\)/);
+  assert.match(fontsCss, /IBMPlexMono-Regular\.woff2.*format\('woff2'\)/);
+  assert.equal((await request(`${origin}/design-system`)).status, 200);
+  for (const file of ['package.json', 'index.js', 'loading.ts', 'brand/BRANDKIT.md', '../package.json', '%2e%2e%2fpackage.json']) {
+    assert.equal(resolveDesignSystemFile(`/design-system/${file}`), undefined, file);
+  }
+}
+
+test('the local editor serves public design assets through both HTTP prefixes', async t => {
   const server = createServer(async (req, res) => {
     if (!await serveEditorFile(new URL(req.url!, 'http://localhost'), res)) {
       res.writeHead(404); res.end();
@@ -61,25 +86,13 @@ test('public package assets and their transitive imports work through both HTTP 
   t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const address = server.address() as { port: number };
   const origin = `http://127.0.0.1:${address.port}`;
-  for (const file of publicDesignFiles) {
-    const response = await fetch(`${origin}/design-system/${file}`);
-    assert.equal(response.status, 200, file);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    assert.deepEqual(bytes, await readFile(new URL(file, packageRoot)), file);
-    if (!/\.(css|html)$/.test(file)) continue;
-    for (const match of bytes.toString().matchAll(/(?:url\(\s*['"]?([^)'"\s]+)|(?:src|href)="(\/design-system\/[^"#]+)|@import\s+['"]([^'"]+)['"])/g)) {
-      const target = new URL(match[1] || match[2] || match[3], `${origin}/design-system/${file}`);
-      if (target.origin !== origin) continue;
-      assert.equal((await fetch(target)).status, 200, `${file} -> ${target.pathname}`);
-    }
-  }
-  for (const file of ['tokens.css', 'fonts/AlbertSans-VariableFont_wght.ttf', 'brand/loading-mark.svg']) {
-    assert.deepEqual(Buffer.from(await (await fetch(`${origin}/web/design-system/${file}`)).arrayBuffer()), await readFile(new URL(file, packageRoot)));
-  }
-  assert.equal((await fetch(`${origin}/design-system`)).status, 200);
-  for (const file of ['package.json', 'index.js', 'loading.ts', 'brand/BRANDKIT.md', '../package.json', '%2e%2e%2fpackage.json']) {
-    assert.equal(resolveDesignSystemFile(`/design-system/${file}`), undefined, file);
-  }
+  await verifyPublicDesignAssets(origin, fetch);
+});
+
+test('the cloud handler serves public design assets through both HTTP prefixes', async () => {
+  const { serveStaticAsset } = await import('../src/entrypoints/api.ts');
+  await verifyPublicDesignAssets('https://studio.example.test', async url =>
+    await serveStaticAsset(new URL(url).pathname) ?? new Response(null, { status: 404 }));
 });
 
 test('the source package remains independent of workspaces and application modules', async () => {

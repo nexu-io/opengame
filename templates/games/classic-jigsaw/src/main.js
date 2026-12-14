@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Puzzle, runSelfTests, tableLayout } from './game.js';
 import { Renderer } from './renderer.js';
@@ -287,3 +288,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('classic-jigsaw');

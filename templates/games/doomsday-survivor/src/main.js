@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES, xpNeeded } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -293,3 +294,4 @@ function frame(timestamp) {
 
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('doomsday-survivor');

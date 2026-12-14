@@ -62,13 +62,15 @@ export function formatPlaytestEndFilename(input: {
   return `${input.room}-${input.clientNumber}-${input.uuid}.png`;
 }
 
-/** Filename for a multi-frame playtest contact sheet (`<room>-<clientNumber>-sheet-<8-hex>.png`). */
+/** Filename for a multi-frame playtest contact sheet (`<room>-<clientNumber>-sheet-<8-hex>.<ext>`). */
 export function formatPlaytestContactSheetFilename(input: {
   room: string;
   clientNumber: number;
   token: string;
+  extension?: 'png' | 'jpg' | 'webp';
 }): string {
-  return `${input.room}-${input.clientNumber}-${PLAYTEST_CONTACT_SHEET_TAG}-${shortToken(input.token)}.png`;
+  const ext = input.extension ?? 'png';
+  return `${input.room}-${input.clientNumber}-${PLAYTEST_CONTACT_SHEET_TAG}-${shortToken(input.token)}.${ext}`;
 }
 
 /** Game-relative path for a playtest screenshot file served under `/play/assets/playtests/`. */

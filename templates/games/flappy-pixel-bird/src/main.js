@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, FLIGHT, STAGES, clamp } from './config.js';
 import { Game, pipeEdges } from './game.js';
 import { Renderer } from './renderer.js';
@@ -257,3 +258,4 @@ renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(cabinet);
 syncInterface();
 requestAnimationFrame(frame);
+bootstrapGameSdk('flappy-pixel-bird');

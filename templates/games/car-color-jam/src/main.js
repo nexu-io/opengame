@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DIRECTIONS, PALETTE, RULES, STAGES } from './config.js';
 import { advance, blockerFor, createGame, dispatch, nextStage, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -278,3 +279,4 @@ export function mount(THREE) {
   });
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('car-color-jam');

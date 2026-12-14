@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FOOD, GRID, MODES, RENOVATIONS, STAGES, VIEW } from './config.js';
 import { BistroGame, runSelfTests } from './game.js';
 import { KitchenAudio } from './audio.js';
@@ -8,7 +9,7 @@ const canvas = $('kitchen');
 const storageKey = 'bistro-match-pop.v2';
 let saved = {};
 try {
-  saved = JSON.parse(localStorage.getItem(storageKey)) || {};
+  saved = JSON.parse(sdkStorage.getItem(storageKey)) || {};
 } catch {
   // The game also runs in embeds with storage disabled.
 }
@@ -33,7 +34,7 @@ let previousTime = 0;
 
 function save() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ best: game.best, muted: audio.muted }));
+    sdkStorage.setItem(storageKey, JSON.stringify({ best: game.best, muted: audio.muted }));
   } catch {
     // Storage failures do not interrupt play.
   }
@@ -327,3 +328,4 @@ updateTitle();
 refresh();
 renderer.draw(game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('bistro-match-pop');

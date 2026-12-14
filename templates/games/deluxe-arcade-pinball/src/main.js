@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { PHYSICS as P, FLIPPERS, RAMPS, LAUNCH, STAGES } from './config.js';
 import { Pinball } from './game.js';
 import { Renderer } from './renderer.js';
@@ -64,7 +65,7 @@ function apply(game, action) {
 }
 
 const readSave = () => {
-  try { return JSON.parse(localStorage.getItem(storageSlot)) ?? {}; }
+  try { return JSON.parse(sdkStorage.getItem(storageSlot)) ?? {}; }
   catch { return {}; }
 };
 
@@ -108,7 +109,7 @@ window.__omGame = {
 };
 
 function store() {
-  try { localStorage.setItem(storageSlot, JSON.stringify({ best, muted: audio.muted })); }
+  try { sdkStorage.setItem(storageSlot, JSON.stringify({ best, muted: audio.muted })); }
   catch { /* The game also runs without persistent storage. */ }
 }
 
@@ -385,3 +386,4 @@ function runSelfTests() {
 drawHud();
 renderer.draw(table, 0, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('deluxe-arcade-pinball');

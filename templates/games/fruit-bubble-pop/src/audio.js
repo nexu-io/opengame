@@ -1,7 +1,8 @@
+import { sdkStorage } from './sdk.js';
 const AUDIO_SETTING = 'fruit-bubble-pop.sound';
 
 function storedMute() {
-  try { return localStorage.getItem(AUDIO_SETTING) === 'off'; } catch { return false; }
+  try { return sdkStorage.getItem(AUDIO_SETTING) === 'off'; } catch { return false; }
 }
 
 export class OrchardAudio {
@@ -30,7 +31,7 @@ export class OrchardAudio {
 
   toggle() {
     this.muted = !this.muted;
-    try { localStorage.setItem(AUDIO_SETTING, this.muted ? 'off' : 'on'); } catch { /* Storage is optional. */ }
+    try { sdkStorage.setItem(AUDIO_SETTING, this.muted ? 'off' : 'on'); } catch { /* Storage is optional. */ }
     this.unlock();
     if (this.output) this.output.gain.setTargetAtTime(this.muted ? 0 : .72, this.context.currentTime, .012);
     if (!this.muted) this.play({ type: 'swap' });

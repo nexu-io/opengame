@@ -84,11 +84,11 @@ test('resolveNodeProductId follows strict priority across env, build-info, GITHU
       'opengame',
     );
 
-    // 4. OPENMOTION_PRODUCT env beats build-info, GITHUB_REPOSITORY, and .git/config
+    // 4. APP_PRODUCT env beats build-info, GITHUB_REPOSITORY, and .git/config
     assert.equal(
       resolveNodeProductId({
         rootDir: repoDir,
-        env: { OPENMOTION_PRODUCT: 'openmotion', GITHUB_REPOSITORY: 'nexu-io/opengame' },
+        env: { APP_PRODUCT: 'openmotion', GITHUB_REPOSITORY: 'nexu-io/opengame' },
       }),
       'openmotion',
     );
@@ -124,17 +124,17 @@ test('resolveNodeProductId follows strict priority across env, build-info, GITHU
   }
 });
 
-test('currentProductId honors dynamic OPENMOTION_PRODUCT overrides and injectRuntimeProduct scopes Studio HTML and ETag', async () => {
+test('currentProductId honors dynamic APP_PRODUCT overrides and injectRuntimeProduct scopes Studio HTML and ETag', async () => {
   const injected = injectRuntimeProduct('<!doctype html><html><head><title>Studio</title></head><body></body></html>', 'opengame');
   assert.ok(injected.includes('<head><script>window.__OM_SOURCE_PRODUCT__="opengame";</script><title>Studio</title>'));
 
-  const previousEnv = process.env.OPENMOTION_PRODUCT;
+  const previousEnv = process.env.APP_PRODUCT;
   try {
-    process.env.OPENMOTION_PRODUCT = 'openmotion';
+    process.env.APP_PRODUCT = 'openmotion';
     assert.equal(currentProductId(), 'openmotion');
     assert.equal(attributedEntryId(uuid), uuid);
 
-    process.env.OPENMOTION_PRODUCT = 'opengame';
+    process.env.APP_PRODUCT = 'opengame';
     assert.equal(currentProductId(), 'opengame');
     assert.equal(attributedEntryId(uuid), `opengame-${uuid}`);
 
@@ -163,12 +163,12 @@ test('currentProductId honors dynamic OPENMOTION_PRODUCT overrides and injectRun
         req.on('error', reject);
       });
       try {
-        process.env.OPENMOTION_PRODUCT = 'opengame';
+        process.env.APP_PRODUCT = 'opengame';
         const gameRes = await fetchHtml('gzip');
         assert.equal(gameRes.status, 200);
         assert.ok(gameRes.html.includes('window.__OM_SOURCE_PRODUCT__="opengame";'));
 
-        process.env.OPENMOTION_PRODUCT = 'openmotion';
+        process.env.APP_PRODUCT = 'openmotion';
         const motionRes = await fetchHtml('gzip');
         assert.equal(motionRes.status, 200);
         assert.ok(motionRes.html.includes('window.__OM_SOURCE_PRODUCT__="openmotion";'));
@@ -178,8 +178,8 @@ test('currentProductId honors dynamic OPENMOTION_PRODUCT overrides and injectRun
       }
     }
   } finally {
-    if (previousEnv === undefined) delete process.env.OPENMOTION_PRODUCT;
-    else process.env.OPENMOTION_PRODUCT = previousEnv;
+    if (previousEnv === undefined) delete process.env.APP_PRODUCT;
+    else process.env.APP_PRODUCT = previousEnv;
   }
 });
 

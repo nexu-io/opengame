@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES } from './config.js'
 import { SurvivorGame } from './game.js'
 import { ArenaRenderer } from './renderer.js'
@@ -304,3 +305,4 @@ syncSound()
 syncUI()
 renderer.draw(game, 0, 0)
 requestAnimationFrame(frame)
+bootstrapGameSdk('idle-gun-survivor');

@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk } from './sdk.js';
 const game = new BubbleGame();
 const byId = id => document.getElementById(id);
 const stageSelect = byId('stage');
@@ -199,3 +200,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('bubble-bath-pop');

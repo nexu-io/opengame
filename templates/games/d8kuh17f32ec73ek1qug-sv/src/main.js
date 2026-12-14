@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, TUNING } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -184,3 +185,4 @@ function frame(now) {
 
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8kuh17f32ec73ek1qug-sv');

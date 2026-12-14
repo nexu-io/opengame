@@ -1,3 +1,4 @@
+import { isDeferredP2Error } from '../p2Deferred';
 import '../assets.css';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -13,9 +14,10 @@ import {
   resolveAssetGridLayout,
 } from '../../hooks/useVirtualGridRows';
 import { isClientCacheEnabled } from '../../utils/clientCacheMode';
+import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { workspacePageHref } from '../workspacePageRouting';
-import { coverUrl, gameApi, genreCovers, genreLabels } from './gameCatalog';
+import { coverUrl, gameApi, genreCovers, genreLabels } from './gameCatalogRuntime';
 import { reportGameAssetClick } from './gameTracking';
 
 /**
@@ -30,8 +32,12 @@ const HAS_MY_GAMES_KEY = 'openmotion.assets.has-my-games';
 
 let cachedMyGames: GameCard[] | null = null;
 
+function cacheLocalGames(): boolean {
+  return isClientCacheEnabled() && !getCachedCloudDisklessMode();
+}
+
 function readCachedHasMyGames(): boolean {
-  if (!isClientCacheEnabled() || typeof sessionStorage === 'undefined') return false;
+  if (!cacheLocalGames() || typeof sessionStorage === 'undefined') return false;
   try {
     return sessionStorage.getItem(HAS_MY_GAMES_KEY) !== '0';
   } catch {
@@ -40,42 +46,53 @@ function readCachedHasMyGames(): boolean {
 }
 
 function writeCachedHasMyGames(hasGames: boolean): void {
-  if (!isClientCacheEnabled() || typeof sessionStorage === 'undefined') return;
+  if (!cacheLocalGames() || typeof sessionStorage === 'undefined') return;
   try {
     sessionStorage.setItem(HAS_MY_GAMES_KEY, hasGames ? '1' : '0');
   } catch { /* ignore unavailable storage */ }
 }
 
 export function useMyGames(active: boolean): MyGames {
-  const [games, setGames] = useState<GameCard[] | null>(() => (isClientCacheEnabled() ? cachedMyGames : null));
+  const [games, setGames] = useState<GameCard[] | null>(() => (cacheLocalGames() ? cachedMyGames : null));
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!active) return;
-    let cancelled = false, pending = false;
+    let cancelled = false, pending = false, deferred = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
     const load = async () => {
-      if (pending || document.hidden) return; pending = true;
+      if (pending || deferred || document.hidden) return; pending = true;
       try {
         const { games: all } = await gameApi.catalog();
         if (cancelled) return;
         const mine = all.filter(game => game.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        if (isClientCacheEnabled()) {
+        if (cacheLocalGames()) {
           cachedMyGames = mine;
           writeCachedHasMyGames(mine.length > 0);
         }
         setGames(current => JSON.stringify(current) === JSON.stringify(mine) ? current : mine);
         setError(false);
-      } catch { if (!cancelled) setError(true); } finally { pending = false; }
+      } catch (err) {
+        if (cancelled) return;
+        if (isDeferredP2Error(err)) {
+          deferred = true;
+          if (timer) { clearInterval(timer); timer = null; }
+          setGames([]);
+          setError(false);
+          return;
+        }
+        setError(true);
+      } finally { pending = false; }
     };
     void load();
-    const timer = setInterval(() => void load(), refreshMs);
-    return () => { cancelled = true; clearInterval(timer); };
+    timer = setInterval(() => void load(), refreshMs);
+    return () => { cancelled = true; if (timer) clearInterval(timer); };
   }, [active, attempt]);
   return { games, error, retry: useCallback(() => { setError(false); setAttempt(value => value + 1); }, []) };
 }
 
 // Titles follow Game Studio: the game's own translation, 做同款 drafts and option-only drafts are shown readably.
-import { useGameTitle } from './GameStudio';
+import { useGameTitle } from './useGameTitle';
 
 const statusLabels: Record<GameCard['status'], string> = { draft: 'Waiting for your Agent', building: 'Agent is running', ready: 'Ready to publish', failed: 'Not finished', published: 'Published' };
 

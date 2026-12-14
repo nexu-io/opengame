@@ -1,10 +1,17 @@
+import { trackingContextForRequest } from '../utils/trackingContextFetch';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { apiUrl } from '../../../shared/api-paths';
+import { classifyAuthHttpError, notifyAuthRecovery } from './authRecoveryStore';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model, GenerationJob, GenerateInput } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import {
   clearGatewayCacheState,
   getFreshCachedGateway,
   getGatewayCacheGeneration,
+  getGatewayAuthScope,
   peekCachedGateway,
   saveCachedGateway,
   type LoadedGateway,
@@ -12,9 +19,17 @@ import {
 export type { GatewayStatus, Model, GenerationJob, GenerateInput, Modality, GeneratedAsset } from '../../../shared/gateway';
 export { peekCachedGateway, type LoadedGateway } from './gatewayCache';
 
+export type CloudApiError = Error & {
+  status?: number;
+  code?: string;
+  errorCode?: string;
+  applied?: boolean;
+};
+
 let inflightModels: Promise<Model[]> | null = null;
 let inflightGateway: Promise<LoadedGateway> | null = null;
-let gatewayListenerRegistered = false;
+let inflightGatewayScope: ReturnType<typeof getGatewayAuthScope>;
+let inflightGatewayRefresh = false;
 let lastCatalogVersion: string | undefined;
 let lastModelsRefreshing = false;
 
@@ -27,107 +42,182 @@ export function invalidateGatewayCache(): void {
 /** Warms the gateway catalog cache in the background when missing or expired. */
 export function prefetchGateway(): void {
   if (!isClientCacheEnabled()) return;
-  if (getFreshCachedGateway()) return;
+  if (getFreshCachedGateway({ prefetch: true })) return;
   void loadGateway().catch(() => {});
 }
 
-function ensureGatewayInvalidationListener(): void {
-  if (gatewayListenerRegistered || typeof window === 'undefined') return;
-  gatewayListenerRegistered = true;
+// Install the account boundary before any route prefill or session-storage restoration.
+subscribePrivateCacheInvalidation(() => {
+  inflightModels = null;
+  inflightGateway = null;
+});
+if (typeof window !== 'undefined') {
   window.addEventListener('motion:gateway-changed', invalidateGatewayCache);
 }
 
-function currentTrackingContext(): string | undefined {
-  if (typeof window === 'undefined') return undefined;
-  const value = new URLSearchParams(window.location.search).get('tracking_context');
-  return value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined;
+function assertGatewayAccount(epoch: number): void {
+  if (epoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
 }
 
-export async function gatewayRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  if (method !== 'GET') invalidateGatewayCache();
-  const trackingContext = currentTrackingContext();
+export async function gatewayRequest<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+): Promise<T> {
+  const upperMethod = method.toUpperCase();
+  const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
+  if (!isRead) invalidateGatewayCache();
+  const endpoint = apiUrl(path);
+  const trackingContext = trackingContextForRequest(endpoint);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
-  const response = await fetch('/motion-api/' + path, {
-    method,
-    headers: Object.keys(headers).length ? headers : undefined,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
-  if (catalogVersion) {
-    const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
-    lastCatalogVersion = catalogVersion;
-    if (changed) {
-      invalidateGatewayCache();
-      if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+  const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
+  const executeFetch = async (signal?: AbortSignal) => {
+    const response = await fetch(endpoint, {
+      method,
+      headers: Object.keys(headers).length ? headers : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    });
+    const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
+    if (catalogVersion) {
+      const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
+      lastCatalogVersion = catalogVersion;
+      if (changed) {
+        invalidateGatewayCache();
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('motion:gateway-changed'));
+      }
     }
-  }
-  const data = await response.json();
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await response.json()) as Record<string, unknown>;
+    } catch {
+      // Non-JSON response body.
+    }
+    return { response, data };
+  };
+  const { response, data } = timeoutMs > 0 || options?.signal
+    ? await runWithRequestTimeout(executeFetch, timeoutMs, options?.signal)
+    : await executeFetch();
   if (!response.ok) {
-    // Keep the HTTP status and the service's error code so callers can tell a billing or concurrency refusal
-    // from a generic failure without matching English message text.
-    const code = typeof data?.code === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(data.code) ? data.code : undefined;
-    throw Object.assign(
-      new Error(data?.error || 'Model gateway request failed'),
-      { status: response.status },
-      code ? { code } : {},
-      data?.applied === false ? { applied: false } : {},
-    );
+    const message = typeof data.error === 'string'
+      ? data.error
+      : data.error && typeof data.error === 'object' && typeof (data.error as { message?: unknown }).message === 'string'
+        ? String((data.error as { message: string }).message)
+        : `Model gateway request failed (${response.status})`;
+    const code = typeof data.code === 'string'
+      ? data.code
+      : data.error && typeof data.error === 'object' && typeof (data.error as { code?: unknown }).code === 'string'
+        ? String((data.error as { code: string }).code)
+        : undefined;
+    const error = new Error(message) as CloudApiError;
+    error.status = response.status;
+    if (code && /^[a-z0-9_.-]{1,64}$/i.test(code)) error.code = code;
+    if (typeof data.errorCode === 'string') error.errorCode = data.errorCode;
+    if (data.applied === false) error.applied = false;
+    const authRecovery = classifyAuthHttpError(response.status, data, message);
+    const isMutating = method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD';
+    if (
+      getCachedCloudDisklessMode() && authRecovery &&
+      (authRecovery.kind === 'auth_unavailable' || (isMutating && !options?.suppressAuthRecovery))
+    ) {
+      notifyAuthRecovery(authRecovery);
+    }
+    throw error;
   }
   return data as T;
 }
 
-export async function loadModels(): Promise<Model[]> {
-  ensureGatewayInvalidationListener();
-  if (inflightModels) return inflightModels;
+export async function loadModels(options?: { refresh?: boolean }): Promise<Model[]> {
+  const accountEpoch = getPrivateCacheEpoch();
+  if (!options?.refresh && inflightModels) return inflightModels;
   const run = (async () => {
-    const models: Model[] = []; let offset: number | null = 0; let refreshing = false;
+    const models: Model[] = [];
+    let offset: number | null = 0;
+    let refreshing = false;
     do {
-      const page: { models: Model[]; nextOffset: number | null; catalogRefreshing?: boolean } = await gatewayRequest(`models?offset=${offset}&limit=100`);
+      const query = new URLSearchParams({ offset: String(offset), limit: '100' });
+      if (options?.refresh) query.set('refresh', 'true');
+      const page: { models?: Model[]; nextOffset?: number | null; catalogRefreshing?: boolean } = await retryOnTimeout(
+        () => {
+          assertGatewayAccount(accountEpoch);
+          return gatewayRequest(`models?${query.toString()}`);
+        },
+      );
+      assertGatewayAccount(accountEpoch);
       if (page.catalogRefreshing) refreshing = true;
-      models.push(...page.models); offset = page.nextOffset;
+      if (Array.isArray(page.models)) models.push(...page.models);
+      offset = typeof page.nextOffset === 'number' ? page.nextOffset : null;
     } while (offset !== null && models.length < 5000);
     lastModelsRefreshing = refreshing;
     return models;
   })();
-  inflightModels = run;
+  if (!options?.refresh) inflightModels = run;
   return run.finally(() => {
     if (inflightModels === run) inflightModels = null;
   });
 }
-export async function loadGateway(): Promise<LoadedGateway> {
-  ensureGatewayInvalidationListener();
+function normalizeStatus(raw: Partial<GatewayStatus> | null | undefined): GatewayStatus {
+  return {
+    providers: Array.isArray(raw?.providers) ? raw.providers : [],
+    agents: Array.isArray(raw?.agents) ? raw.agents : [],
+    routes: raw?.routes && typeof raw.routes === 'object' ? raw.routes : {},
+    capabilities: Array.isArray(raw?.capabilities) ? raw.capabilities : [],
+    ...(typeof raw?.consoleUrl === 'string' && raw.consoleUrl ? { consoleUrl: raw.consoleUrl } : {}),
+  };
+}
+
+export async function loadGateway(options?: { refresh?: boolean }): Promise<LoadedGateway> {
+  const accountEpoch = getPrivateCacheEpoch();
   const cached = getFreshCachedGateway();
-  if (cached) return cached;
-  if (inflightGateway) return inflightGateway;
+  if (cached && !options?.refresh) return cached;
+  const scope = getGatewayAuthScope();
+  if (inflightGateway && inflightGatewayScope === scope && (!options?.refresh || inflightGatewayRefresh)) return inflightGateway;
+  if (options?.refresh) invalidateGatewayCache();
   const generation = getGatewayCacheGeneration();
+  const cloud = getCachedCloudDisklessMode();
+  const refreshQuery = options?.refresh ? '?refresh=true' : '';
+  const statusRequest = () => gatewayRequest<GatewayStatus>('models/capabilities');
+  // Cloud API exposes public `models/status` + `models/catalog`, not `models/capabilities`
+  // or `capabilities?action=catalog` (which would 401/404 on cloud guests and signed-in users).
   const run = Promise.all([
-    gatewayRequest<GatewayStatus>('models/capabilities'),
-    loadModels(),
-    gatewayRequest<{ capabilities: CapabilityDefinition[] }>('capabilities?action=catalog')
-      .then(res => (Array.isArray(res?.capabilities) ? res.capabilities : undefined))
-      .catch(() => undefined),
+    retryOnTimeout(() => {
+      assertGatewayAccount(accountEpoch);
+      return cloud ? gatewayRequest<GatewayStatus>('models/status' + refreshQuery) : statusRequest();
+    }),
+    cloud
+      ? retryOnTimeout(() => {
+          assertGatewayAccount(accountEpoch);
+          return gatewayRequest<{ models?: Model[]; mode?: 'opendesign' | 'mock' }>('models/catalog' + refreshQuery);
+        }).then(async catalog => {
+          assertGatewayAccount(accountEpoch);
+          return { models: catalog.models ?? await loadModels(), mode: catalog.mode };
+        })
+      : loadModels().then(models => ({ models, mode: undefined })),
+    cloud
+      ? Promise.resolve(undefined)
+      : gatewayRequest<{ capabilities: CapabilityDefinition[] }>('capabilities?action=catalog')
+          .then(res => (Array.isArray(res?.capabilities) ? res.capabilities : undefined))
+          .catch(() => undefined),
   ]).then(
-    ([status, models, capabilities]) => {
-      const catalogRefreshing = lastModelsRefreshing;
-      const result: LoadedGateway = {
-        status,
-        models,
-        ...(capabilities ? { capabilities } : {}),
-        ...(catalogRefreshing ? { catalogRefreshing: true } : {}),
-      };
-      if (!catalogRefreshing) saveCachedGateway(result, generation);
+    ([status, catalog, capabilities]) => {
+      assertGatewayAccount(accountEpoch);
+      const result: LoadedGateway = { status: normalizeStatus(status), ...catalog, ...(capabilities ? { capabilities } : {}) };
+      if (!cloud && lastModelsRefreshing) result.catalogRefreshing = true;
+      else saveCachedGateway(result, generation, scope);
       return result;
     },
   );
   inflightGateway = run;
+  inflightGatewayScope = scope;
+  inflightGatewayRefresh = Boolean(options?.refresh);
   return run.finally(() => {
     if (inflightGateway === run) inflightGateway = null;
   });
 }
-
 /** Shared entry point for future property panels and other editor consumers. */
 export function generateAsset(input: GenerateInput) {
-  return gatewayRequest<{ job: GenerationJob }>('generations', 'POST', input);
+  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
 }

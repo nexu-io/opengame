@@ -17,7 +17,7 @@ import { templatePrompt } from '../shared/integration.ts';
 import { templatePrompts } from '../shared/template-prompts.ts';
 import { templates as builtinTemplates } from '../template-library.ts';
 
-process.env.MOTION_TEMPLATE_SOURCE = 'repository';
+process.env.APP_TEMPLATE_SOURCE = 'repository';
 const appRoot = fileURLToPath(new URL('../', import.meta.url));
 const firstId = 'motion-f4b325fd-64ba-42da-9f7e-6a6b77cfafd2';
 
@@ -135,7 +135,7 @@ test('HTTP gallery and guide routes use the same repository source; copied promp
   assert.equal((await request(`/api/template-source/${firstId}/%2e%2e%2f%2e%2e%2fpackage.json`)).status, 404);
   assert.equal((await request(`/api/template-source/${firstId}/missing.md`)).status, 404);
   const info = await (await request('/api/integration')).json();
-  assert.equal(info.templateSource, 'repository'); assert.equal(info.transport.env.MOTION_TEMPLATE_SOURCE, 'repository');
+  assert.equal(info.templateSource, 'repository'); assert.equal(info.transport.env.APP_TEMPLATE_SOURCE, 'repository');
   const prompt = templatePrompt(info, 'codex', { id: template.id, title: template.title });
   assert(prompt.includes(firstId) && prompt.includes(template.title));
   assert(prompt.includes('https://github.com/nexu-io/openmotion'));
@@ -153,7 +153,7 @@ test('the real stdio MCP resolves the loaded checkout from a different cwd witho
   await writeFile(hook, 'globalThis.fetch = async () => { throw new Error("Unexpected network"); };');
   const messages = [{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'openmotion_list_templates', arguments: {} } },
     { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'openmotion_get_template', arguments: { templateId: firstId } } }];
-  const env = { ...process.env, MOTION_DATA_DIR: path.join(work, 'data'), OPENMOTION_TELEMETRY: '0' }; delete env.MOTION_TEMPLATE_SOURCE;
+  const env = { ...process.env, APP_DATA_DIR: path.join(work, 'data'), APP_TELEMETRY: '0' }; delete env.APP_TEMPLATE_SOURCE;
   const output = execFileSync(process.execPath, ['--import', hook, path.join(appRoot, 'mcp.ts')], { cwd: work, env, input: messages.map(x => JSON.stringify(x)).join('\n') + '\n', encoding: 'utf8', timeout: 20_000 });
   const responses = output.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(responses[0].result.isError, undefined); assert.equal(responses[0].result.structuredContent.source, 'repository');

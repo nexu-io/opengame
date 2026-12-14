@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -16,7 +17,7 @@ const ui = Object.fromEntries([
 
 function loadProfile() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     if (saved && typeof saved === 'object') {
       return {
         muted: saved.muted === true,
@@ -42,7 +43,7 @@ let primaryAction = 'resume';
 
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(profile));
   } catch {
     // The run remains playable without persistent storage.
   }
@@ -245,3 +246,4 @@ showSound();
 sync();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('stay-awake-dash');

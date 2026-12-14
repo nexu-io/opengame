@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { MAX_FRAME, SIZE, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { GRID, Renderer, TRAY, VIEW } from './renderer.js';
@@ -23,7 +24,7 @@ const stageNumber = index => String(index + 1).padStart(2, '0');
 const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
 
 let best = 0;
-try { best = Number(localStorage.getItem(STORAGE_SLOT)) || 0; } catch { /* Storage can be unavailable. */ }
+try { best = Number(sdkStorage.getItem(STORAGE_SLOT)) || 0; } catch { /* Storage can be unavailable. */ }
 let endless = false;
 let selection = null;
 let pointerId = null;
@@ -103,7 +104,7 @@ function place(slot, x, y) {
   sound.place(event);
   if (game.level < 0 && game.score > best) {
     best = game.score;
-    try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Keep the session record. */ }
+    try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Keep the session record. */ }
   }
   const message = event.lines ? `${event.lines} lines cleared. +${event.points} points.` : 'Piece placed.';
   hint.textContent = event.lines
@@ -286,3 +287,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('block-blast');

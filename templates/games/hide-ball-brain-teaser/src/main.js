@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -196,3 +197,4 @@ renderer.resize();
 renderHud();
 renderer.draw(game, 0, 0, hover);
 requestAnimationFrame(frame);
+bootstrapGameSdk('hide-ball-brain-teaser');

@@ -211,7 +211,7 @@ data** disables collection for the installation, including MCP and Studio across
 restarts. Re-enabling resumes new reports without replaying discarded events.
 Application version and environment are event properties, not collection gates.
 DEV packages retain their separate installation/data directories and template routing.
-`OPENMOTION_TELEMETRY=0` or `DO_NOT_TRACK=1` forces it off; browser Do Not Track also
+`APP_TELEMETRY=0` or `DO_NOT_TRACK=1` forces it off; browser Do Not Track also
 suppresses browser collection. An added event must respect those controls.
 
 ## Diagnose without logging event contents
@@ -306,9 +306,9 @@ For a POSIX shell, prepare the environment before starting the normal test runne
 or application entry:
 
 ```sh
-export OPENMOTION_TRACKING_ENV=test
-export OPENMOTION_TRACKING_TEST_RUN_ID="$(node -e 'console.log(crypto.randomUUID())')"
-export MOTION_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openmotion-tracking.XXXXXX")"
+export APP_TRACKING_ENV=test
+export APP_TRACKING_TEST_RUN_ID="$(node -e 'console.log(crypto.randomUUID())')"
+export APP_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openmotion-tracking.XXXXXX")"
 ```
 
 These lines only prepare a test; they do not run the feature or prove delivery.

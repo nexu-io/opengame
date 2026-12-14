@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, SCENES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { PostcardAudio } from './audio.js';
@@ -286,3 +287,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('memory-journey-card');

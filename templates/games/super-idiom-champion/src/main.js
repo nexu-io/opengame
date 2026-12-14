@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ART, LEVELS, MODES, RULES } from './config.js';
 import { AcademyAudio } from './audio.js';
 import { Game } from './game.js';
@@ -29,7 +30,7 @@ window.__omGame = Object.freeze({
 
 function loadProfile() {
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)); } catch { /* Storage is optional in embedded previews. */ }
+  try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); } catch { /* Storage is optional in embedded previews. */ }
   const earned = Array.isArray(saved?.earned) ? saved.earned.filter(id => Number.isInteger(id) && LEVELS[id]) : [];
   return {
     earned: new Set(earned),
@@ -40,7 +41,7 @@ function loadProfile() {
 
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ ...profile, earned: [...profile.earned] }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ ...profile, earned: [...profile.earned] }));
   } catch { /* The current session remains playable when storage is unavailable. */ }
 }
 
@@ -413,3 +414,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('super-idiom-champion');

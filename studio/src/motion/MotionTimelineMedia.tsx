@@ -15,6 +15,7 @@ import { encodeUrlPath } from '@hyperframes/parsers';
 import { selectedMedia, projectMediaPath } from './timelineMediaSelection';
 import { mediaPopoverAnchor } from './mediaPopoverPosition';
 import { noteImportEntry } from './editorTracking';
+import { supportsOrderedTextEdits } from '../utils/confirmedTextSources';
 
 export function MotionTimelineMedia({ projectId, compositionId, disabled, onFileDrop, onAssetDrop }: {
   projectId: string; compositionId: string; disabled: boolean;
@@ -39,13 +40,18 @@ export function MotionTimelineMedia({ projectId, compositionId, disabled, onFile
       if (now.disabled || now.shell?.writeBlockedReason || now.shell?.renderQueue.isRendering) throw new TimelineMediaActionError('failed', false, t('The timeline is currently unavailable for editing'));
       return now;
     };
+    const ready = async () => {
+      const current = check();
+      if (supportsOrderedTextEdits(projectId)) return current;
+      await current.shell?.waitForPendingDomEditSaves();
+      return check();
+    };
     bind({ projectId, compositionId,
       currentPlacement: () => { const player = usePlayerStore.getState(); const range = player.rangeSelection; const selected = player.elements.find(el => (el.key ?? el.id) === player.selectedElementId); return { start: range?.t0 ?? selected?.start ?? player.currentTime, duration: range ? Math.max(0.1, range.t1 - range.t0) : selected?.duration ?? 3, track: selected?.track ?? 0 }; },
-      importFiles: async files => { const now = check(); await now.shell?.waitForPendingDomEditSaves(); check(); noteImportEntry('timeline_button'); await now.onFileDrop?.(files, { start: usePlayerStore.getState().currentTime, track: 0 }); },
-      place: async (asset, placement) => { const now = check(); if (!now.onAssetDrop) throw new TimelineMediaActionError('failed', false, t('Timeline insertion is unavailable')); await now.shell?.waitForPendingDomEditSaves(); check(); await now.onAssetDrop(asset, { start: placement.start, track: placement.track }, placement.duration, true); },
+      importFiles: async files => { const now = await ready(); noteImportEntry('timeline_button'); await now.onFileDrop?.(files, { start: usePlayerStore.getState().currentTime, track: 0 }); },
+      place: async (asset, placement) => { const now = await ready(); if (!now.onAssetDrop) throw new TimelineMediaActionError('failed', false, t('Timeline insertion is unavailable')); await now.onAssetDrop(asset, { start: placement.start, track: placement.track }, placement.duration, true); },
       replace: async (asset, captured) => {
-        let now = check();
-        await now.shell?.waitForPendingDomEditSaves(); now = check();
+        const now = await ready();
         const element = usePlayerStore.getState().elements.find(el => (el.key ?? el.id) === captured.key);
         if (!element || captured.modality !== 'image' || selectedMedia(element)?.path !== captured.path || !now.edits) throw new TimelineMediaActionError('failed', false, t('The original image changed or is unavailable. Select it again.'));
         const selection = await now.edits.buildDomSelectionForTimelineElement(element);
@@ -58,6 +64,8 @@ export function MotionTimelineMedia({ projectId, compositionId, disabled, onFile
         let failure: unknown;
         const ok = await now.edits.handleDomAttributeBatchCommit(selection, [{ type: 'html-attribute', property: 'src', value: encodeUrlPath(resolveTimelineAssetSrc(selection.sourceFile, asset)) }], {
           label: t('Replace generated image'),
+          ...(selection.hfId && { projectEdit: {kind:'replaceAsset', compositionPath:selection.sourceFile,
+            hfId:selection.hfId, assetPath:asset, expectedAssetPath:captured.path} }),
           onError: error => { failure = error; },
           validateContent: source => {
             check();

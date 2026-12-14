@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { VERSION } from '../preview.ts';
+import { VERSION } from './version.ts';
 import { APP_COMMIT } from './build-info.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { deviceContext, uuid } from '../tracking/core.ts';
@@ -22,6 +22,7 @@ import {
   type TracertEnvelope,
 } from '../tracking/node.ts';
 import { legacyToolName } from './public-names.mjs';
+import { runtimeEnv } from './runtime-env.ts';
 import { resolvePosthogConfig, resolveTracertConfig, trackingLocked, trackingPreference } from './tracking.ts';
 
 export type SessionTrackingTarget = {
@@ -134,19 +135,17 @@ export function isSessionTrackingAllowed(
 ): boolean {
   if (trackingLocked() || !trackingPreference(directory)) return false;
   const testing = Boolean(env.NODE_TEST_CONTEXT) || env.NODE_ENV === 'test';
-  if (testing && !env.OPENMOTION_TRACKING_TEST_RUN_ID && !allowInTest) return false;
+  if (testing && !runtimeEnv.with(env).has('trackingTestRunId') && !allowInTest) return false;
   return true;
 }
 
 /** Resolve deterministic LLM trace sampling rate in [0, 1]. Defaults to 1 (100%) unless explicitly configured. */
 export function resolveSessionTraceSampleRate(options?: { sampleRate?: number; environment?: NodeJS.ProcessEnv }): number {
+  const configured = (options?.environment ? runtimeEnv.with(options.environment).raw('llmTraceSampleRate') : undefined)
+    ?? runtimeEnv.raw('llmTraceSampleRate');
   const candidate = options?.sampleRate !== undefined
     ? options.sampleRate
-    : options?.environment?.OPENMOTION_LLM_TRACE_SAMPLE_RATE !== undefined
-      ? Number(options.environment.OPENMOTION_LLM_TRACE_SAMPLE_RATE)
-      : process.env.OPENMOTION_LLM_TRACE_SAMPLE_RATE !== undefined
-        ? Number(process.env.OPENMOTION_LLM_TRACE_SAMPLE_RATE)
-        : 1;
+    : configured !== undefined ? Number(configured) : 1;
   if (!Number.isFinite(candidate)) return 1;
   return Math.max(0, Math.min(1, candidate));
 }

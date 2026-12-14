@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ALLIES, FIELD, RULES, STAGES, allySlots } from './config.js';
 import { Game, PHASES, runSelfTests } from './game.js';
 import { Renderer, paintPortrait } from './renderer.js';
@@ -313,3 +314,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('peach-garden-brawl');

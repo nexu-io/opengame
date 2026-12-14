@@ -63,7 +63,7 @@ test('macOS source launchers and both MCP profiles hand off OpenMotion URLs', { 
     assertUrls(await clients[1].call('openmotion_open_preview', { projectId: created.projectId }));
     for (const entry of ['server.ts', 'preview.ts']) {
       const { stdout } = await promisify(execFile)(process.execPath, ['--experimental-strip-types', path.join(pluginRoot, entry)], {
-        cwd: pluginRoot, env: { ...process.env, MOTION_DATA_DIR: store.directory }, timeout: 20_000 });
+        cwd: pluginRoot, env: { ...process.env, APP_DATA_DIR: store.directory }, timeout: 20_000 });
       const value = JSON.parse(stdout);
       assert.ok(value.studioUrl, entry);
       assertUrls(value);

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   const { levels, opening, maxDt, names } = XiangqiConfig;
   const { Game, parse, selfTests, xy, RED } = XiangqiGame;
@@ -227,3 +228,4 @@
   renderer.draw(0, game, demo, -1);
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('chinese-chess-solo');

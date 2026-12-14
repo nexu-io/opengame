@@ -4,7 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
-import { BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, useExploreCampaign } from './campaignAttribution';
+import {
+  BLACK_FRIDAY_HERO_STARTS_AT,
+  YEAR_END_HERO_ENDS_AT,
+  YEAR_END_HERO_PREVIEW_KEY,
+  YEAR_END_HERO_STARTS_AT,
+  useExploreCampaign,
+} from './campaignAttribution';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./useMediaCatalog', () => ({
@@ -19,8 +25,8 @@ vi.mock('./ExploreTemplates', () => ({
 }));
 vi.mock('../design/scenes/ExploreDesignSection', () => ({ ExploreDesignSection: () => null }));
 
-import { BLACK_FRIDAY_CORRIDOR_ARTWORKS } from './blackFridayCorridorArtworks';
 import { ExploreBlackFridaySpotlight } from './ExploreBlackFridaySpotlight';
+import { ExploreSeedanceBanner } from './ExploreStories';
 import { ExploreStudios } from './ExploreStudios';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,6 +46,8 @@ let root: Root;
 beforeEach(() => {
   // Home's shelves and news load catalogs; keep them offline (they fall back to their bundled data).
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+  window.history.replaceState(null, '', '/explore');
+  try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -48,11 +56,17 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  window.history.replaceState(null, '', '/explore');
+  try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-function renderExplore(onModelHub = vi.fn()) {
+function renderExplore(
+  onModelHub = vi.fn(),
+  onBuildGameInSuperAgent = vi.fn(),
+  onOpenGameStudio = vi.fn(),
+) {
   function ExploreTestPage() {
     const filters = { community: null, medium: null };
     const campaign = useExploreCampaign(filters);
@@ -75,12 +89,14 @@ function renderExplore(onModelHub = vi.fn()) {
           onCreators={vi.fn()}
           onMcp={vi.fn()}
           onStartScenario={vi.fn()}
+          onOpenGameStudio={onOpenGameStudio}
+          onBuildGameInSuperAgent={onBuildGameInSuperAgent}
         />
       </WorkspaceChromeContext.Provider>
     </I18nProvider>;
   }
   act(() => root.render(<ExploreTestPage />));
-  return { onModelHub };
+  return { onModelHub, onBuildGameInSuperAgent, onOpenGameStudio };
 }
 
 /** Home lazy-loads its landing; wait for it (real timeouts, only Date and intervals are faked). */
@@ -90,115 +106,181 @@ async function waitForHome() {
   }
   expect(container.querySelector('.om-home-landing')).not.toBeNull();
 }
-const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero')!;
+const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero');
 
-it('keeps home without the campaign hero before 2026-11-25 20:00 +08:00', async () => {
+it('keeps home without any campaign hero before 2026-11-25 20:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT - 1000);
   renderExplore();
   await waitForHome();
 
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
-  expect(container.querySelector('.om-home-campaign')).toBeNull();
-  // The Agent card has the first row to itself.
-  expect(heroRow().hasAttribute('data-campaign')).toBe(false);
-  expect([...heroRow().children].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
+  expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect([...(heroRow()?.children ?? [])].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
 });
 
-it('shows the Black Friday hero on home during the campaign window and opens the Seedance / GPT Image hubs from the model cards', async () => {
+it('keeps home without the retired Black Friday hero or grid card before 2026-12-10 17:00 +08:00', async () => {
+  expect(YEAR_END_HERO_STARTS_AT).toBe(Date.parse('2026-12-10T17:00:00+08:00'));
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 60_000);
   const { onModelHub } = renderExplore();
   await waitForHome();
 
-  // The hero sits in the first row's left cell, beside the Agent card.
-  expect(heroRow().getAttribute('data-campaign')).toBe('true');
-  expect(heroRow().querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
-  expect(heroRow().querySelector('.om-home-agent')).not.toBeNull();
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).toBeNull();
+  expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+  expect(container.querySelector<HTMLElement>('.om-home-grid-campaign')).toBeNull();
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;
-  expect(seedanceCard).not.toBeNull();
-  expect(gptImageCard).not.toBeNull();
-  // Home model cards carry the hub's own title (the old spotlight card had its own copy).
-  const { findModelHub } = await import('./modelHubs');
-  expect(gptImageCard.textContent).toContain(findModelHub('gpt-image-2-6')!.title);
-
   act(() => seedanceCard.click());
   act(() => gptImageCard.click());
   expect(onModelHub).toHaveBeenNthCalledWith(1, 'seedance-2-5');
   expect(onModelHub).toHaveBeenNthCalledWith(2, 'gpt-image-2-6');
 });
 
-it('removes the Black Friday hero from home right after 2026-12-11 23:59:59 +08:00', async () => {
+it('lets teammates preview the Year-End arcade hero before launch via ?preview=yearend-hero', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_ENDS_AT - 1000);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 6 * 3600_000);
+  window.history.replaceState(null, '', '/explore?preview=yearend-hero');
   renderExplore();
   await waitForHome();
 
-  expect(container.querySelector('[data-bf-hero]')).not.toBeNull();
-  expect(heroRow().getAttribute('data-campaign')).toBe('true');
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
+  expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
+});
+
+it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 00:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(YEAR_END_HERO_ENDS_AT - 1000);
+  renderExplore();
+  await waitForHome();
+
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
+  expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
-  expect(container.querySelector('.om-home-campaign')).toBeNull();
-  expect(heroRow().hasAttribute('data-campaign')).toBe(false);
-  expect(heroRow().querySelector('.om-home-agent')).not.toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
 });
 
-it('keeps the Black Friday 3D corridor artwork deck bounded to owned WebP/AVIF hub covers and lazy-loads deeper rings', async () => {
-  expect(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length).toBeGreaterThanOrEqual(18);
-  expect(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length).toBeLessThanOrEqual(24);
-  expect(new Set(BLACK_FRIDAY_CORRIDOR_ARTWORKS).size).toBe(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length);
-  for (const src of BLACK_FRIDAY_CORRIDOR_ARTWORKS) {
-    expect(src).not.toMatch(/\.png(?:\?|$)/i);
-    expect(src).not.toContain('higgsfield.ai');
-    expect(src).not.toContain('/api/app-image');
-    expect(src).not.toContain('pbs.twimg.com');
-    if (/^https?:\/\//i.test(src)) {
-      expect(src).toMatch(/^https:\/\/releases\.open-design\.ai\//);
-    }
-  }
-
+it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts to Game Super Agent', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
-  renderExplore();
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
+  const { onBuildGameInSuperAgent } = renderExplore();
   await waitForHome();
 
-  const hero = container.querySelector<HTMLElement>('[data-bf-hero]');
-  expect(hero?.getAttribute('data-playing')).toBe('true');
+  const hero = container.querySelector<HTMLElement>('[data-arcade-hero="yearend-purple"]')!;
+  const crtScreen = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
+  expect(hero.getAttribute('data-playing')).toBe('true');
+  expect(hero.textContent).toContain('YEAR END');
+  expect(hero.textContent).toContain('60% OFF');
 
-  const corridorImgs = [...container.querySelectorAll<HTMLImageElement>('[data-bf-hero] [data-corridor-tile="art"] img')];
-  expect(corridorImgs.length).toBeGreaterThan(0);
-  expect(corridorImgs.some(img => img.getAttribute('loading') === 'eager')).toBe(true);
-  expect(corridorImgs.some(img => img.getAttribute('loading') === 'lazy')).toBe(true);
-  expect(corridorImgs.every(img => img.getAttribute('fetchpriority') === 'low')).toBe(true);
-  expect(new Set(corridorImgs.map(img => img.getAttribute('src'))).size).toBeLessThanOrEqual(24);
+  act(() => crtScreen.click());
+  if (!hero.textContent?.includes('生成图片')) {
+    act(() => crtScreen.click());
+  }
+  expect(hero.textContent).toContain('Nano Banana 3 生成图片');
+  act(() => crtScreen.click());
+  expect(hero.textContent).toContain('PLAY & REMIX');
+  act(() => crtScreen.click());
+  expect(hero.textContent).toContain('Go 低至 $7/月，Pro / Max / Ultra 低至 4 折 · 全工作室通用');
+
+  const input = hero.querySelector<HTMLInputElement>('input[type="text"]')!;
+  const form = hero.querySelector<HTMLFormElement>('form')!;
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, '像素横版闯关');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledWith('像素横版闯关');
 });
 
-it('does not schedule idle requestAnimationFrame loops in a visible ExploreBlackFridaySpotlight until edge-pan interaction', () => {
-  const OriginalIO = globalThis.IntersectionObserver;
-  const OriginalRO = globalThis.ResizeObserver;
-  let ioCallback: IntersectionObserverCallback | null = null;
-  let ioTarget: Element | null = null;
-  let roCallback: ResizeObserverCallback | null = null;
+it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, and reveals lightweight starter idea chips with a Game Studio link', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
+  const { onBuildGameInSuperAgent, onOpenGameStudio } = renderExplore();
+  await waitForHome();
 
-  class MockIntersectionObserver {
-    constructor(cb: IntersectionObserverCallback) { ioCallback = cb; }
-    observe(target: Element) { ioTarget = target; }
-    unobserve() {}
-    disconnect() {}
-  }
-  class MockResizeObserver {
-    constructor(cb: ResizeObserverCallback) { roCallback = cb; }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
+  const input = container.querySelector<HTMLInputElement>('[data-arcade-hero="yearend-purple"] input[type="text"]')!;
+  const form = container.querySelector<HTMLFormElement>('[data-arcade-hero="yearend-purple"] form')!;
+  expect(input).not.toBeNull();
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
 
-  globalThis.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
-  globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(onBuildGameInSuperAgent).not.toHaveBeenCalled();
+  expect(onOpenGameStudio).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
+
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, '   ');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(input.value).toBe('');
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
+
+  const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
+  act(() => platformerChip.click());
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
+  expect(onBuildGameInSuperAgent.mock.calls[0]?.[0]).toContain('像素');
+
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  const studioLink = container.querySelector<HTMLButtonElement>('[data-hero-ideas-studio="true"]')!;
+  act(() => studioLink.click());
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(onOpenGameStudio).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  const surpriseChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="surprise"]')!;
+  act(() => surpriseChip.click());
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(2);
+  expect((onBuildGameInSuperAgent.mock.calls[1]?.[0] as string).length).toBeGreaterThan(5);
+});
+
+it('renders the Hot Games Bento rail without idle animation loops and opens Game Studio on card click', () => {
   const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const onOpenGame = vi.fn();
   try {
     act(() => root.render(
       <I18nProvider initialLocale="en">
@@ -209,61 +291,186 @@ it('does not schedule idle requestAnimationFrame loops in a visible ExploreBlack
           motionEditorDisabled={false}
           onOpenBlackFriday={vi.fn()}
           onModelHub={vi.fn()}
+          onOpenGame={onOpenGame}
         />
       </I18nProvider>,
     ));
 
-    const viewport = container.querySelector<HTMLDivElement>('.om-spotlight-edge-viewport')!;
-    const track = container.querySelector<HTMLDivElement>('.om-spotlight-edge-track')!;
-    expect(viewport).not.toBeNull();
-    expect(track).not.toBeNull();
-    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 1000 });
-    Object.defineProperty(viewport, 'scrollWidth', { configurable: true, value: 1800 });
-    Object.defineProperty(track, 'scrollWidth', { configurable: true, value: 1800 });
-    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      right: 1000,
-      width: 1000,
-      top: 0,
-      bottom: 400,
-      height: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    } as DOMRect);
-
-    act(() => {
-      roCallback?.([], {} as ResizeObserver);
-      ioCallback?.([{ isIntersecting: true, target: ioTarget! } as IntersectionObserverEntry], {} as IntersectionObserver);
-    });
     expect(rafSpy).not.toHaveBeenCalled();
-
-    act(() => {
-      viewport.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 950, pointerType: 'mouse' }));
-    });
-    expect(rafSpy).toHaveBeenCalledTimes(1);
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    expect(firstCard).not.toBeNull();
+    act(() => firstCard.click());
+    expect(onOpenGame).toHaveBeenCalledWith('plants-vs-zombies');
   } finally {
     rafSpy.mockRestore();
-    globalThis.IntersectionObserver = OriginalIO;
-    globalThis.ResizeObserver = OriginalRO;
   }
 });
 
-it('keeps the featured Motion Studio card still on hover', () => {
-  act(() => root.render(
-    <I18nProvider initialLocale="en">
-      <ExploreBlackFridaySpotlight
-        active
-        onNavigate={vi.fn()}
-        onOpenMotionEditor={vi.fn()}
-        motionEditorDisabled={false}
-        onOpenBlackFriday={vi.fn()}
-        onModelHub={vi.fn()}
-      />
-    </I18nProvider>,
-  ));
-  const card = container.querySelector<HTMLButtonElement>('[data-scene="motion"]')!;
-  act(() => card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(card.querySelector('img')).not.toBeNull();
-  expect(card.querySelector('video')).toBeNull();
+it('keeps the poster visible instead of revealing a failed or JSON hover-preview iframe', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    vi.spyOn(firstCard, 'getBoundingClientRect').mockReturnValue({
+      left: 20, top: 420, width: 320, height: 196, right: 340, bottom: 616, x: 20, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      firstCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    expect(hoverCard).not.toBeNull();
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+    const src = iframe.getAttribute('src') ?? '';
+    expect(src).toContain('/motion-api/games/plants-vs-zombies/play/index.html');
+    expect(src).toContain('gameStartup=1');
+    expect(src).toContain('audioBridge=1');
+    expect(src).toContain('omMuted=1');
+
+    // Simulate a 503 template-fetch error stub posting opengame:startup='failed' right as iframe load fires.
+    act(() => {
+      iframe.dispatchEvent(new Event('load'));
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'failed' },
+      }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+    expect(hoverCard.querySelector('iframe.om-editorial-hover-frame')).toBeNull();
+    expect(hoverCard.querySelector('img.om-editorial-hover-poster')).not.toBeNull();
+  } finally {
+    rafSpy.mockRestore();
+  }
+});
+
+it('reveals the hover-preview iframe once HTML loads cleanly and respects Cocos loading/ready states', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="en">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const goldMinerCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="gold-miner"]')!;
+    vi.spyOn(goldMinerCard, 'getBoundingClientRect').mockReturnValue({
+      left: 360, top: 420, width: 200, height: 120, right: 560, bottom: 540, x: 360, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      goldMinerCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+
+    // Cocos reports loading before scene mount: stay on poster even after native load.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'loading' },
+      }));
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+
+    // Once Cocos reports ready, fade in the live preview.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow,
+        data: { type: 'opengame:startup', state: 'ready' },
+      }));
+    });
+    expect(hoverCard.getAttribute('data-live')).toBe('true');
+  } finally {
+    rafSpy.mockRestore();
+  }
+});
+
+it('falls back to poster when a same-origin hover-preview iframe loads a non-HTML JSON error document', async () => {
+  vi.useFakeTimers();
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    cb(0);
+    return 1;
+  });
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExploreBlackFridaySpotlight active onOpenGame={vi.fn()} />
+      </I18nProvider>,
+    ));
+
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    vi.spyOn(firstCard, 'getBoundingClientRect').mockReturnValue({
+      left: 20, top: 420, width: 320, height: 196, right: 340, bottom: 616, x: 20, y: 420, toJSON: () => ({}),
+    });
+
+    act(() => {
+      firstCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(340);
+    });
+
+    const hoverCard = document.body.querySelector<HTMLElement>('.om-editorial-hover-card')!;
+    const iframe = hoverCard.querySelector<HTMLIFrameElement>('iframe.om-editorial-hover-frame')!;
+    expect(iframe).not.toBeNull();
+
+    Object.defineProperty(iframe, 'contentDocument', {
+      configurable: true,
+      value: { contentType: 'application/json' },
+    });
+
+    act(() => {
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(hoverCard.getAttribute('data-live')).toBe('false');
+    expect(hoverCard.querySelector('iframe.om-editorial-hover-frame')).toBeNull();
+  } finally {
+    rafSpy.mockRestore();
+  }
 });

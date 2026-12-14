@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { clusterAt, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -36,7 +37,7 @@ let muted = false;
 let records = {};
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   muted = saved?.muted === true;
   if (saved?.records && typeof saved.records === 'object' && !Array.isArray(saved.records)) records = saved.records;
 } catch {
@@ -65,7 +66,7 @@ const renderer = createRenderer(canvas);
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, records }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, records }));
   } catch {
     // Progress stays available for this visit if storage is unavailable.
   }
@@ -275,3 +276,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('star-pop-together');

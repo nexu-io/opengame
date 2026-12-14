@@ -14,6 +14,7 @@ import {
   resolveCanonicalMcpToolName,
   resolveKernelToolStudioId,
   toolFailureDimensions,
+  toolInputFields,
 } from '../tracking/tool-fields.ts';
 import {
   OPENDESIGN_KERNEL_TOOLS,
@@ -73,9 +74,21 @@ test('schema-telemetry contract: every Kernel v2 top-level input field is regist
   assert.equal(OPENDESIGN_KERNEL_ALL_TOOL_NAMES.length, 18);
 });
 
+test('game customization telemetry only records declared actions', () => {
+  const customization = { theme: 'private-theme' };
+  for (const subAction of ['get', 'save']) {
+    assert.deepEqual(toolInputFields('openmotion_game_customize', { subAction, customization }), { action: subAction });
+  }
+  assert.deepEqual(toolInputFields('openmotion_game_customize', { subAction: 'private-action' }), {});
+  assert.deepEqual(toolInputFields('opendesign_studio_action', {
+    studio: 'game', action: 'customize', params: { subAction: 'save', customization },
+  }), { action: 'customize' });
+});
+
 test('Plan A canonical resolver maps every Kernel v2 Game, Design, Motion, and Media operation deterministically', () => {
   const cases: Array<[string, Record<string, unknown>, string, string | undefined]> = [
     // Game funnel & editing
+    ['opendesign_studio_action', { studio: 'game', action: 'customize', params: { subAction: 'save' } }, 'motion_game_customize', 'game'],
     ['opendesign_project_write', { studio: 'game', action: 'create', prompt: 'space shooter' }, 'motion_game_create', 'game'],
     ['opendesign_project_write', { studio: 'game', action: 'duplicate', projectId: 'g-1' }, 'motion_game_create', 'game'],
     ['opendesign_project_write', { studio: 'game', action: 'update_meta', projectId: 'g-1', title: 'New' }, 'motion_game_update_meta', 'game'],
@@ -98,6 +111,8 @@ test('Plan A canonical resolver maps every Kernel v2 Game, Design, Motion, and M
     ['opendesign_file_write', { studio: 'design', action: 'write', projectId: 'd-1' }, 'motion_design_edit', 'design'],
     ['opendesign_studio_action', { studio: 'design', action: 'comments', projectId: 'd-1' }, 'motion_design_comments', 'design'],
     ['opendesign_catalog', { kind: 'design_systems', action: 'list' }, 'motion_design_catalog', 'design'],
+    ['opendesign_catalog', { kind: 'scenarios', action: 'list' }, 'motion_design_catalog', 'design'],
+    ['opendesign_catalog', { kind: 'craft', action: 'get', id: 'color' }, 'motion_design_catalog', 'design'],
     ['opendesign_verify', { studio: 'design', projectId: 'd-1', verifier: 'check' }, 'motion_design_project', 'design'],
     ['opendesign_verify', { studio: 'design', projectId: 'd-1', verifier: 'verify' }, 'motion_design_verify', 'design'],
     ['opendesign_publish', { target: 'cloud_web', studio: 'design', projectId: 'd-1', action: 'deploy' }, 'motion_design_project', 'design'],
@@ -109,6 +124,7 @@ test('Plan A canonical resolver maps every Kernel v2 Game, Design, Motion, and M
     ['opendesign_file_write', { studio: 'motion', action: 'write', projectId: 'm-1' }, 'motion_edit_project', 'motion'],
     ['opendesign_file_write', { studio: 'motion', action: 'import_asset', projectId: 'm-1', items: [{ itemId: '1', sourcePath: '/a.png' }] }, 'motion_import_assets', 'motion'],
     ['opendesign_studio_action', { studio: 'motion', action: 'export', projectId: 'm-1' }, 'motion_export_request', 'motion'],
+    ['opendesign_studio_action', { studio: 'motion', action: 'export', projectId: 'm-1', params: { subAction: 'cancel', exportJobId: 'j-1' } }, 'motion_export_cancel', 'motion'],
     ['opendesign_studio_action', { studio: 'motion', action: 'work_round', projectId: 'm-1', params: { subAction: 'begin' } }, 'motion_open_preview', 'motion'],
     ['opendesign_studio_action', { studio: 'motion', action: 'archive', projectId: 'm-1' }, 'motion_project_archive', 'motion'],
     ['opendesign_job_write', { studio: 'motion', action: 'cancel', jobId: 'j-1' }, 'motion_export_cancel', 'motion'],

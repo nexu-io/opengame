@@ -108,8 +108,10 @@ function classifyCuratedStage(item: CuratedAdTemplate): Exclude<AdsCollectionTab
 }
 
 const PRODUCT_CINEMA_IDS = new Set([
-  'product-window-light-push-in',
-  'product-light-reveal',
+  'cc-pink-magnolia-clear-liquid-luxury-fragranc',
+  'cc-ripe-pear-skin-water-droplet-macro-dolly',
+  'cc-tulle-layers-tactile-compression-bloom',
+  'hf-high-energy-luxury-fashion-editorial-film',
 ]);
 
 type TemplateFormatSpec = {

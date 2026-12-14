@@ -10,7 +10,7 @@ export type WebPublishTargetKind = typeof webPublishTargetKinds[number];
 
 export type WebPublishMode = 'publish' | 'resume' | 'new_link';
 export type WebPublishStatus = 'published' | 'stopped';
-export type WebPublishFreshness = 'fresh' | 'outdated' | 'unknown';
+export type WebPublishFreshness = 'fresh' | 'current' | 'outdated' | 'unknown';
 export type WebPublishAccountState = 'signed-out' | 'authorizing' | 'signed-in' | 'reauth-required' | 'unavailable';
 
 export type WebPublishTarget = {

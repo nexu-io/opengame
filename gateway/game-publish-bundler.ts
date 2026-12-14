@@ -153,13 +153,13 @@ function relativePosixFrom(fromFile: string, targetFile: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
-function rebaseCssUrls(cssText: string, fromCssPath: string, toCssPath: string): string {
+export function rebaseCssUrls(cssText: string, fromCssPath: string, toCssPath: string): string {
   return cssText.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, (full, d: string, s: string, u: string) => {
     const raw = (d ?? s ?? u ?? '').trim();
     if (!raw || isRemoteOrSpecialRef(raw)) return full;
     const resolved = resolveRelativePosix(fromCssPath, raw);
     if (!resolved) return full;
-    const rebased = relativePosixFrom(toCssPath, resolved);
+    const rebased = relativePosixFrom(toCssPath, resolved) + (raw.match(/[?#].*$/)?.[0] ?? '');
     const quote = d !== undefined ? '"' : s !== undefined ? "'" : '';
     return `url(${quote}${rebased}${quote})`;
   });

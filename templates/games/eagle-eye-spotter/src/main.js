@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { createAudio } from './audio.js';
 import { LEVELS, MODES, SCENE } from './config.js';
 import { createGame, runSelfTests } from './game.js';
@@ -267,3 +268,4 @@ updateChecklist();
 updateProgress();
 updatePhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('eagle-eye-spotter');

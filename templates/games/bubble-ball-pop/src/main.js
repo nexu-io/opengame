@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES, TRAY } from './config.js';
 import { Game, stateOf, statsOf } from './game.js';
 import { Renderer } from './renderer.js';
@@ -23,7 +24,7 @@ const emptyHighlight = new Set();
 
 const save = { best: 0, muted: false };
 try {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(stored?.best) && stored.best >= 0) save.best = stored.best;
   save.muted = stored?.muted === true;
 } catch {
@@ -32,7 +33,7 @@ try {
 
 const persist = () => {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
   } catch {
     // The current round remains playable without storage.
   }
@@ -371,3 +372,4 @@ syncPhase();
 syncSound();
 renderer.draw(game, 0, 0, emptyHighlight);
 requestAnimationFrame(frame);
+bootstrapGameSdk('bubble-ball-pop');

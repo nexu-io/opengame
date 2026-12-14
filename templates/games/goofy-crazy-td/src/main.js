@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, LEVELS, MAX_RANK, MODES, SKILL_COST, TOWERS, WIDTH } from './config.js';
 import { SnackAudio } from './audio.js';
 import { Game, distance, routePoint, upgradeCost } from './game.js';
@@ -327,3 +328,4 @@ function frame(now) {
 
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('goofy-crazy-td');

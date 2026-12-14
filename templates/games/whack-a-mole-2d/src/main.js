@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, RULES, STAGES, WIDTH, burrows, exposure } from "./config.js";
 import { Game, runSelfTests } from "./game.js";
 import { MeadowAudio } from "./audio.js";
@@ -194,3 +195,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('whack-a-mole-2d');

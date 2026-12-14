@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PHYSICS, PIECES } from './config.js';
 import { Game } from './game.js';
 import { Renderer, drawPiece } from './renderer.js';
@@ -349,3 +350,4 @@ function frame(timestamp) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('bottle-fill-puzzle');

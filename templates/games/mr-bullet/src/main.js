@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, WORLD } from './config.js';
 import { createAudio } from './audio.js';
 import { createGame, runSelfTests } from './game.js';
@@ -211,3 +212,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mr-bullet');

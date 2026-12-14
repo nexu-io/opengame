@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Game, runSelfTests, clamp } from './game.js';
 import { Renderer } from './renderer.js';
@@ -221,3 +222,4 @@ function frame(now) {
 
 updateScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('tiny-hero-quest');

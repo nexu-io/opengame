@@ -40,6 +40,21 @@ async function createIsolatedKernel(t: test.TestContext) {
   return { dir, store, phase1 };
 }
 
+async function installRuntimeKitsViaKernel(phase1: Phase1Service, projectId: string, kitIds: string[]) {
+  const result = await phase1.callKernel('opendesign_asset_write', {
+    action: 'acquire_catalog',
+    catalogId: `game-kit:${kitIds[0]}`,
+    params: {
+      projectId,
+      ...(kitIds.length > 1 ? { catalogIds: kitIds.map(id => `game-kit:${id}`) } : {}),
+    },
+  }) as Record<string, any>;
+  assert.equal(result.projectId, projectId);
+  assert.deepEqual(result.kitIds, kitIds);
+  assert.doesNotMatch(JSON.stringify(result), /export class OneHandInput|export class SafeAudioKit|export function createPlayableShell/);
+  return result;
+}
+
 /** Shared source files for a real 9:16 WeChat/Douyin IAA portrait mini-game using OneHandInput + SafeAudioKit. */
 function buildPortraitMiniGameFiles() {
   return [
@@ -544,7 +559,35 @@ test('Strategy & Kernel v2 budgets: zero new base tools, minigame route live, SK
     const parsed = JSON.parse(res.text);
     assert.equal(parsed.toolSurface, 'opendesign_v2');
     assert.doesNotMatch(parsed.content, /\bopenmotion_game_/, `${uri} leaked legacy tool name in Kernel v2`);
+    assert.doesNotMatch(parsed.content, /opendesign_asset_read\([^)]*acquire_model/, `${uri} mis-adapted acquire_model`);
   }
+  const playableAdapted = JSON.parse((await readWorkflowResource('opendesign://workflow/game/playable', '/unused')).text);
+  assert.match(playableAdapted.content, /opendesign_asset_write\(action="acquire_catalog", catalogId="game-kit:playable-shell"/);
+});
+
+test('Legacy phase1 local MCP installs runtime kits via openmotion_game_create(runtimeKits) and openmotion_asset_manage(acquire_model)', async t => {
+  const { phase1 } = await createIsolatedKernel(t);
+  const created: any = await phase1.call('openmotion_game_create', {
+    prompt: 'Phase1 portrait mini-game',
+    orientation: 'portrait',
+    runtimeKits: ['safe-audio'],
+  });
+  const projectId = created.game.id;
+  const safeAudio = await phase1.call('openmotion_game_read_file', { id: projectId, path: 'kits/SafeAudioKit.js' }) as { content: string };
+  assert.match(safeAudio.content, /export class SafeAudioKit/);
+
+  const installed: any = await phase1.call('openmotion_asset_manage', {
+    action: 'acquire_model',
+    projectId,
+    id: 'game-kit:one-hand-input',
+  });
+  assert.equal(installed.catalogId, 'game-kit:one-hand-input');
+  assert.equal(installed.projectId, projectId);
+  assert.deepEqual(installed.installed, ['kits/OneHandInput.js']);
+  assert.doesNotMatch(JSON.stringify(installed), /export class OneHandInput/);
+
+  const oneHand = await phase1.call('openmotion_game_read_file', { id: projectId, path: 'kits/OneHandInput.js' }) as { content: string };
+  assert.match(oneHand.content, /export class OneHandInput/);
 });
 
 test('Thin runtime kits: OneHandInput, SafeAudioKit, and PlayableShell satisfy ergonomics, anti-clip, and 11-network CTA contracts', async () => {
@@ -660,6 +703,17 @@ test('Static playable-ad compliance, revision contract, and normalizePlaytestQue
   assert.ok(badVal.diagnostics.some((d: any) => /localStorage/.test(d.message)));
   assert.ok(badVal.diagnostics.some((d: any) => /page navigation/.test(d.message)));
 
+  // Catalog metadata lookup returns compact kit info + installHint without echoing raw JS source
+  const kitMeta: any = await phase1.callKernel('opendesign_catalog', {
+    studio: 'game', kind: 'skills', action: 'get', id: 'game', referencePath: 'kits/PlayableShell.js',
+  });
+  assert.equal(kitMeta.content, undefined);
+  assert.equal(kitMeta.runtimeKit?.id, 'playable-shell');
+  assert.match(String(kitMeta.installHint ?? ''), /acquire_catalog/);
+
+  // Install runtime kits directly on the server via opendesign_asset_write(acquire_catalog)
+  await installRuntimeKitsViaKernel(phase1, projectId, ['one-hand-input', 'safe-audio', 'playable-shell']);
+
   // Clean playable ad with valid revision contract passes validate and returns playableBudget + revisionContract
   await phase1.callKernel('opendesign_file_write', {
     action: 'write',
@@ -685,6 +739,7 @@ test('Zero-rebuild backend unified exporter passes all 11 ad networks (including
     prompt: 'Gate Rush portrait playable ad',
     orientation: 'portrait',
     playableAd: true,
+    runtimeKits: ['one-hand-input', 'safe-audio', 'playable-shell'],
   });
   const projectId = created.game.id;
   await phase1.callKernel('opendesign_file_write', {
@@ -779,6 +834,7 @@ test('LIVE headless Chrome E2E: portrait IAA mini-game + single-master playable 
     prompt: '做一个微信竖屏单手接星小游戏，带金币存档和双倍奖励',
     orientation: 'portrait',
     playableAd: false,
+    runtimeKits: ['one-hand-input', 'safe-audio'],
   });
   const miniId = miniCreated.game.id;
   await phase1.callKernel('opendesign_file_write', {
@@ -854,6 +910,7 @@ test('LIVE headless Chrome E2E: portrait IAA mini-game + single-master playable 
     playableAd: true,
   });
   const adId = adCreated.game.id;
+  await installRuntimeKitsViaKernel(phase1, adId, ['one-hand-input', 'safe-audio', 'playable-shell']);
   await phase1.callKernel('opendesign_file_write', {
     action: 'write',
     studio: 'game',

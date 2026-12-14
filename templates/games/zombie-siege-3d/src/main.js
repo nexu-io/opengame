@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, ARENA, clamp } from './config.js';
 import { Siege, selfTests } from './game.js';
 import { SiegeRenderer } from './renderer.js';
@@ -290,3 +291,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('zombie-siege-3d');

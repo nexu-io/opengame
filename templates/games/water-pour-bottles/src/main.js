@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, MAX_DT, PALETTE } from './config.js';
 import { Game, isPure, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -260,3 +261,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('water-pour-bottles');

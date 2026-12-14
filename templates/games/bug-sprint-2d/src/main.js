@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { Game, selfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -243,3 +244,4 @@ function frame(time) {
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 renderer.resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('bug-sprint-2d');

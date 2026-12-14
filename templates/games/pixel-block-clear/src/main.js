@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTE, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -261,3 +262,4 @@ new ResizeObserver(() => renderer.resize()).observe(canvas);
 renderer.resize();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('pixel-block-clear');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, paintIcon } from './renderer.js';
@@ -207,3 +208,4 @@ renderer.resize();
 sync();
 renderer.render(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('marry-billionaire-sim');

@@ -11,7 +11,7 @@ import { launchStudioChrome } from './chrome-executable.mjs';
 import { installWebMcpHost } from './webmcp-host.mjs';
 
 // The browser uses a fake same-origin collector; never report fixtures to the real collector.
-process.env.OPENMOTION_TELEMETRY = '0';
+process.env.APP_TELEMETRY = '0';
 const evidence = process.env.WEBMCP_E2E_EVIDENCE_DIR || await mkdtemp(path.join(tmpdir(), 'motion-webmcp-evidence-'));
 await mkdir(evidence, { recursive: true });
 const directory = await mkdtemp(path.join(tmpdir(), 'motion-webmcp-source-edit-'));

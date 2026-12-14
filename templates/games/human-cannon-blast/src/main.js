@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CANNON, FIELD, LEVELS, STEP, clamp } from './config.js';
 import { aimFromDrag, Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -294,3 +295,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('human-cannon-blast');

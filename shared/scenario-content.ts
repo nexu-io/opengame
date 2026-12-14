@@ -248,7 +248,7 @@ export function scenarioStarterPage(
   const href = escapeHtml(safeHttpUrl(brief.pageUrl) ?? '#cta');
 
   if (recipe === 'sale') {
-    const product = escapeHtml(briefString(brief, 'productName', zh ? '黑五限量精选商品' : 'Black Friday Featured Product'));
+    const product = escapeHtml(briefString(brief, 'productName', zh ? '限时精选商品' : 'Featured Promo Product'));
     const description = escapeHtml(briefString(brief, 'productDescription', idea));
     const originalPrice = escapeHtml(briefString(brief, 'originalPrice', '$129'));
     const salePrice = escapeHtml(briefString(brief, 'salePrice', '$79'));
@@ -737,12 +737,12 @@ function buildHashtags(
 
   const defaults = zh
     ? scenario.id === 'black-friday'
-      ? ['黑五好物', '限时特惠', '电商上新', '种草清单', '优惠攻略', '年度必买']
+      ? ['爆款好物', '限时特惠', '电商上新', '种草清单', '优惠攻略', '年度必买']
       : scenario.id === 'ai-influencer'
         ? ['AI博主', '创作者日常', '效率分享', '口播干货', '自媒体创作', '主页上新']
         : ['创意工作流', '视觉设计', '动效成片', '新品发布', '灵感分享', 'OpenMotion']
     : scenario.id === 'black-friday'
-      ? ['BlackFriday', 'HolidayDeals', 'ProductLaunch', 'LimitedOffer', 'ShopNow', 'Ecommerce']
+      ? ['PromoDeals', 'HolidayDeals', 'ProductLaunch', 'LimitedOffer', 'ShopNow', 'Ecommerce']
       : scenario.id === 'ai-influencer'
         ? ['CreatorWorkflow', 'AICreator', 'Storytelling', 'VideoTips', 'LinkInBio', 'BehindTheScenes']
         : ['CreativeWorkflow', 'MotionDesign', 'DesignStudio', 'ProductLaunch', 'VisualStory', 'OpenMotion'];

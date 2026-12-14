@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, VIEW } from './config.js';
 import { IdiomGame, LEVELS } from './game.js';
 import { Renderer, boardLayout, candidateLayout } from './renderer.js';
@@ -335,3 +336,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('idiom-chain-pro');

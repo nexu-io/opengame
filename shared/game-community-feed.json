@@ -235,7 +235,7 @@
       "zh-CN": "玩家可在电脑和安卓的 Chrome 中直接玩，分批放量并设最低配置。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/web-play-public-beta-now-rolling-out/5011667",
-    "sourceName": "Roblox DevForum 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -574,7 +574,7 @@
       "zh-CN": "Roblox 宣布 2027 年 2 月 18 日对所有 R15 游戏启用 Avatar Joint Upgrade，并移除 StarterPlayer.AvatarJointUpgrade 退出开关。引擎生成的 R15 角色改用约束类关节，自定义动画、布娃娃、饰品和武器系统可能要改。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/action-required-avatar-joint-upgrade-on-february-18/5011479",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -684,7 +684,7 @@
       "zh-CN": "Valve 称游戏和试玩版数量激增拖慢审核，2 月这届不办，先改进流程。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/696530069632320391",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -897,7 +897,7 @@
       "zh-CN": "GDevelop 公布第 10 届 BIG Game Jam 结果：11 月 6 日至 15 日举办，主题“Keep It Alive”，CrazyGames 等赞助，收到 400 款游戏，为历届最多。社区票选前 10 的团队各得 1000 引擎点数，评委选的 5 款在 gd.games 推荐 7 天。"
     },
     "sourceUrl": "https://gdevelop.io/blog/here-are-winners-big-jam-10",
-    "sourceName": "GDevelop 官方博客",
+    "sourceName": "GDevelop Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -1844,7 +1844,7 @@
       "zh-CN": "Godot 11 月 27 日发布 4.8 RC 1。官方称已知的严重回归问题已处理、计划内功能全部锁定，正式项目可以开始接入，升级前先备份。.NET 版的最低运行环境从 .NET 8 提高到 .NET 10。"
     },
     "sourceUrl": "https://godotengine.org/article/release-candidate-godot-4-8-rc-1/",
-    "sourceName": "Godot Engine 官方博客",
+    "sourceName": "Godot Engine Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -2467,7 +2467,7 @@
       "zh-CN": "Roblox 给 SurfaceAppearance、Decal、Texture 加了 Pixelated 采样模式：每个源像素渲染成清晰方块，像素画可以按原始尺寸上传。需手动开启，旧游戏不受影响；32×32 原图比放大到 512×512 再压缩至少省 30 倍内存。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/keep-pixel-art-sharp-on-meshes-decals-and-textures/5003488",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -2525,7 +2525,7 @@
       "zh-CN": "Studio 测试功能 Sounds Use Wiring 把 Sound 改为基于高级音频 API 实现：只用普通 Sound 的游戏，打开 SoundService.AcousticSimulationEnabled 就有遮挡、衍射和反射效果。所有部件默认都会挡声音，多数游戏开了之后要调一调。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/studio-beta-sounds-support-acoustic-simulation-for-more-immersive-audio/5003368",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -2642,7 +2642,7 @@
       "zh-CN": "官方案例：HG POINT 上架合成和放置游戏，玩家发帖可得游戏内资源。"
     },
     "sourceUrl": "https://developers.reddit.com/docs/blog/2026/11/23/hg-point",
-    "sourceName": "Reddit for Developers 官方博客",
+    "sourceName": "Reddit for Developers Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -3038,7 +3038,7 @@
       "zh-CN": "Player:GetFriendsInServerAsync 返回同一服务器里的好友（Player 对象）；Player:GetFriendsInUniverseAsync 返回在同一游戏任意场景在线的好友及其场景 ID、服务器 ID。做好友列表、好友标记、传送到好友身边不用再自己拼查询。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/full-release-new-apis-to-get-users%E2%80%99-in-gamein-server-friends-lists/5002678",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -3092,7 +3092,7 @@
       "zh-CN": "Unity CLI 现在把 Claude Code、Codex 等编程 agent 接到 Asset Store 和 60 多个 AI 素材生成模型上，agent 可以自己找素材、下载或生成并导入项目。新的 Asset Library 插件能把素材包拆开，只取一个预制体。两项功能都在公开测试。"
     },
     "sourceUrl": "https://unity.com/blog/unity-asset-store-ai-generators-coding-agents",
-    "sourceName": "Unity 官方博客",
+    "sourceName": "Unity Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -3493,7 +3493,7 @@
       "zh-CN": "Studio MCP 服务器新增三个工具：screen_capture 可在试玩时录视频，让代理自己检查动画和时序；save_place 把工作存进版本历史并附说明，但不发布；submit_feedback 让代理直接向 Roblox 反馈工具问题。已通过 MCP 接入的代理会自动用上。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/studio-mcp-server-updates-video-capture-saveplace-and-submitfeedback/4998177",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -3832,7 +3832,7 @@
       "zh-CN": "Valve 称近几周违规的临时封面图（Artwork Override）增多，重申规则：只能宣传可玩的游戏内容（新 DLC、大更新等），游戏名必须是最大最清晰的文字，文案要本地化；不能宣传 Demo 或续作，不能写折扣、“立即加入愿望单”“现已推出”。不合规的会被移除或提前结束。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/696529069521503099",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -3948,7 +3948,7 @@
       "zh-CN": "Godot 基金会发布 2026 年度展示视频，今年共收到 422 份投稿，创下纪录。入选名单里既有《杀戮尖塔 2》，也有大量小型独立游戏。因为投稿太多，明年会先筛掉不符合要求的作品，再向开发基金成员和贡献者开放投票。"
     },
     "sourceUrl": "https://godotengine.org/article/godot-showreel-2026/",
-    "sourceName": "Godot Engine 官方博客",
+    "sourceName": "Godot Engine Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -4116,7 +4116,7 @@
       "zh-CN": "Roblox 在 Studio 测试功能里放出 ParticleEmitter2D：挂在任意 GuiObject 下就能发射 2D 粒子，支持序列帧贴图、一次性爆发、类重力加速度，以及颜色、大小、透明度随生命周期变化。测试期间用了它的游戏还不能发布上线。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/studio-beta-ui-particles/4996850",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -4172,7 +4172,7 @@
       "zh-CN": "10 月 29 日创作者测试开始三周后，Roblox 把网页版渲染从 WebGL 换成 WebGPU，草地不显示、图标模糊、头像变形、光照质量等问题得到改善。不支持 WebGPU 的设备不能再用网页版；网页版今后跟桌面客户端一起每周发版。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/sharper-web-play-rendering-with-webgpu/4996719",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -4228,7 +4228,7 @@
       "zh-CN": "创作者可为通行证开单局免费试用，12 月 2 日起玩家可在商店试用。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/introducing-pass-free-trials/4995943",
-    "sourceName": "Roblox DevForum 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -4624,7 +4624,7 @@
       "zh-CN": "Unity 在 Unite Tokyo 宣布命令行工具和 Pipeline 包结束测试。CLI 可安装编辑器，并让脚本或 AI 代理驱动正在运行的编辑器。官方数据：7 月 20 日以来超过 35 万登录用户执行了 6 亿多条命令，约 98% 来自编码代理和其他自动化。"
     },
     "sourceUrl": "https://unity.com/the-unity-cli-1.0-is-here",
-    "sourceName": "Unity 官方博客",
+    "sourceName": "Unity Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -5550,7 +5550,7 @@
       "zh-CN": "A/B 实验新增激励视频指标，可看广告触达、人均曝光和收入占比。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/experiments-measure-impact-with-custom-and-rewarded-ad-earning-metrics/4988305",
-    "sourceName": "Roblox DevForum 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -6011,7 +6011,7 @@
       "zh-CN": "Valve 在 2026 年 11 月 11 日扩充了销售与激活报表网站。Package Details 页新增按天的收入和销量图表、折扣整体表现汇总，以及正价与折扣的收入、销量和打折天数的同期对比。这些数据此前已能通过 IPartnerFinancialsService API 拿到。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/689774035226066949",
-    "sourceName": "Steamworks 官方公告",
+    "sourceName": "Steamworks",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -6185,7 +6185,7 @@
       "zh-CN": "Roblox 开始采用 IARC 国际年龄分级，首站是澳大利亚，2027 年 1 月 26 日生效。Kids & Select 里的游戏由 Roblox 审核员预填问卷，创作者只需核对、修改并确认；其他游戏无需操作。澳大利亚分级只在当地显示。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/introducing-iarc-age-ratings-in-australia/4985897",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -6356,7 +6356,7 @@
       "zh-CN": "Roblox 计划在 2027 年 1 月 29 日于创作者后台上线“封禁名单”：一个名单可关联多款游戏，封一次即在全部游戏生效；名单可共享给指定创作者或公开。现有 BanAsync 接口新增 BanListIds 参数，申诉也在后台处理。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/cross-game-player-moderation-improvements/4984348",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -6415,7 +6415,7 @@
       "zh-CN": "PlayCanvas 工程师复盘 Mojo Ski：一款用玩家自己 Bitmoji 形象的无尽滑雪游戏，是首批 Snapchat Web Lens 之一，压缩后 1.3 MB，已被观看 3 亿次。他归因于免安装、滤镜轮播带来的免费冷启动曝光和好友排行榜。观看数为作者文中数字。"
     },
     "sourceUrl": "https://blog.playcanvas.com/building-mojo-ski-300m-views-in-seven-hours/",
-    "sourceName": "PlayCanvas 官方博客 · Iakov Sumygin",
+    "sourceName": "PlayCanvas Blog · Iakov Sumygin",
     "sourceSite": "official",
     "sourceType": "primary",
     "lang": "en",
@@ -6475,7 +6475,7 @@
       "zh-CN": "Bot API 10.4 新增 sendWidget 等方法。按官方 Widget 指南，Widget 是一份自包含的 HTML（最大 32 KB，压缩后 4 KB），在沙盒里运行、不能联网，状态由机器人写入；官方举的例子里就有双人棋盘游戏。目前正式环境只支持与机器人的私聊。"
     },
     "sourceUrl": "https://core.telegram.org/bots/api-changelog#november-9-2026",
-    "sourceName": "Telegram Bot API 更新日志",
+    "sourceName": "Telegram Bot API Changelog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -6981,7 +6981,7 @@
       "zh-CN": "Roblox Studio 的设备模拟器新增“性能”按钮，可套用某台设备通常的画质等级（1 到 21 级）和内存容量，直接看到低端机会渲染多少、保留多少内容。它只模拟画质和内存，不模拟 CPU/GPU 速度。11 月 18 日又按反馈做了更新。"
     },
     "sourceUrl": "https://devforum.roblox.com/t/test-graphics-and-memory-on-lower-end-devices-with-the-performance-simulator/4979313",
-    "sourceName": "Roblox DevForum · 官方公告",
+    "sourceName": "Roblox DevForum",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -7318,7 +7318,7 @@
       "zh-CN": "活动横幅不再占商店页顶部，改为按玩家兴趣推荐活动内游戏的专区。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/696528162820981365",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -7375,7 +7375,7 @@
       "zh-CN": "官方专访：72 小时做出的老游戏曾获 700 万次游玩，现重制上手机网页。"
     },
     "sourceUrl": "https://poki.com/blog/developer-spotlight-graeme-borland",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -7434,7 +7434,7 @@
       "zh-CN": "提审前，需在近 7 天内通过 Steam 启动并运行游戏至少 5 分钟。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/696528162820984745",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -7607,7 +7607,7 @@
       "zh-CN": "Defold 基金会写给 Poki 网页游戏的做法：免费网页玩家看缩略图和前 10 到 20 秒就决定去留，所以一进游戏就给出看得见的目标，在障碍旁提示要做的操作，失败后立刻重试而不是弹失败页，选关和商店都往后放。"
     },
     "sourceUrl": "https://defold.com/2026/11/03/Good-practices-for-web-games-on-Poki/",
-    "sourceName": "Defold 官方博客",
+    "sourceName": "Defold Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -8129,7 +8129,7 @@
       "zh-CN": "GitHub 一年一度、为期一个月的 Game Jam 第 14 次举办，11 月 1 日公布主题 SHIFT，怎么理解都行。作品须在 12 月 1 日 13:37（太平洋时间）前提交到 itch.io，只把代码推到 GitHub 不算参赛。截稿后由参赛者互相试玩打分决定名次。"
     },
     "sourceUrl": "https://github.blog/open-source/gaming/game-off-2026-the-theme-is-shift/",
-    "sourceName": "GitHub 官方博客",
+    "sourceName": "GitHub Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -8575,7 +8575,7 @@
       "zh-CN": "赛博朋克店铺经营模拟《Probably Stolen》的团队在 Steam 公告里晒出首日数据：24 小时卖出超过 35 万份，独立玩家超 32 万，同时在线峰值超 11.2 万，进入 Steam 在线人数前 12。两个月前它的愿望单是 10 万。"
     },
     "sourceUrl": "https://store.steampowered.com/news/app/4348910/view/676261964507252486",
-    "sourceName": "Steam · Probably Stolen 开发团队公告",
+    "sourceName": "Steam · Probably Stolen Dev Team",
     "sourceSite": "steam",
     "sourceType": "primary",
     "lang": "en",
@@ -9318,7 +9318,7 @@
       "zh-CN": "个人日历从 Steam Labs 毕业，成为商店首页的正式功能，专门按玩家口味推荐新发售和即将发售的游戏，热门和小众都有机会。Valve 称平均 24 小时内玩家会在日历里点开 2000 多款不同游戏，并发布了说明曝光规则的文档和视频。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/677385962174549810",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -9373,7 +9373,7 @@
       "zh-CN": "PlayCanvas 介绍 Snap 的 Web Lenses 测试版：网页游戏打成 zip（最大 8 MB，index.html 不超过 1 MB）经 My Lenses 上传，在 Snapchat 里竖屏全屏运行。沙盒内不能联网，可用排行榜、Bitmoji 和存储接口，可通过 Lens+ 分成赚钱。"
     },
     "sourceUrl": "https://blog.playcanvas.com/snapchat-now-supports-playcanvas-games/",
-    "sourceName": "PlayCanvas 官方博客",
+    "sourceName": "PlayCanvas Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -9990,7 +9990,7 @@
       "zh-CN": "Steamworks 重做了成就编辑器：支持 CSV 批量导入导出、批量移动、自动生成未解锁灰色图标。成就可以分组成“成就集”（按 DLC、角色、模式或赛季），可在仅开发者可见的成就集里测试；无法再获得的成就可以归档，已解锁的玩家仍保留。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/677385962174549063",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -10555,7 +10555,7 @@
       "zh-CN": "Valve 在 2026 年 10 月 8 日更新了 Steam 定价换算工具所用的数值，涵盖汇率换算、购买力换算和多变量换算三种方式。开发者不需要做任何操作：已有价格保持不变，下次自己调价时才会用到新数值。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/677385327761951395",
-    "sourceName": "Steamworks 官方公告",
+    "sourceName": "Steamworks",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -10777,7 +10777,7 @@
       "zh-CN": "小游戏介绍页最后更新于 2026 年 10 月 5 日，点名美国、日本、印尼、土耳其、沙特、泰国、巴西、马来西亚、菲律宾和越南。游戏在 TikTok 内免下载打开，支持 Cocos 和 Unity 引擎，变现方式是激励视频、插屏广告和应用内购买。"
     },
     "sourceUrl": "https://developers.tiktok.com/docs/en/mini-games-overview",
-    "sourceName": "TikTok for Developers 官方文档",
+    "sourceName": "TikTok for Developers Docs",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -10830,7 +10830,7 @@
       "zh-CN": "Valve 停用商店域名下的 appreviews 批量评测接口。2026 年 10 月 22 日起，开发者要用游戏对应的 WebAPI key 调用 IUserReviewsService/GetAppReviews。返回数据基本一致；迁移是为了避开商店高负载时的卡顿，并提高调用频率上限。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/676258795703241580",
-    "sourceName": "Steamworks 官方公告",
+    "sourceName": "Steamworks",
     "sourceSite": "steam",
     "sourceType": "official",
     "lang": "en",
@@ -11058,7 +11058,7 @@
       "zh-CN": "Valve 宣布首页“折扣与活动”区将在 2027 年初停用人工排期。测试中个性化推荐让该区每天展示的游戏数量达到原来的 10 倍，商店页访问、愿望单和加购都有提升。新的每日/周中/周末特惠已暂停排期，已排上的照常执行。"
     },
     "sourceUrl": "https://store.steampowered.com/news/group/4145017/view/676258795703240951",
-    "sourceName": "Steamworks Development 官方公告",
+    "sourceName": "Steamworks Development",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -11116,7 +11116,7 @@
       "zh-CN": "Poki 首份“Game Intelligence”报告统计了 154 款赛车类游戏 12 个月的美国数据：赛车类占美国总游玩量的 10%；Drive Mad 一款占品类 23.2%，接近第二名的 4 倍，12 个月全球收入超 100 万美元；前五名里 4 款是 Poki 独占。"
     },
     "sourceUrl": "https://poki.com/blog/game-intelligence-car-games",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -11400,7 +11400,7 @@
       "zh-CN": "Poki 回顾 2026 年 Green Game Jam：83 款参赛游戏里 34 款来自 Poki，6 月 5 日至 30 日各自加入珊瑚礁或雨林主题内容。《Snake vs Human》游玩量涨 170%，拿下 Poki 奖；《Blaze Drifter》获团队选择奖。整个活动筹得近 30 万美元。"
     },
     "sourceUrl": "https://poki.com/blog/ggj26-poki-winners",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -11460,7 +11460,7 @@
       "zh-CN": "OPNeon Games 的 Ding 在 1.0 发布公告里回顾：2023 年做手游做到倦怠，之后把自己的手游卡店经营游戏移植到 PC，连续 6 个月每周工作 90 小时。2024 年 9 月 15 日开启抢先体验；两年后完成大部分路线图，并借移植伙伴上了主机。"
     },
     "sourceUrl": "https://store.steampowered.com/news/app/3070070/view/1843481262702357",
-    "sourceName": "Steam 公告 · OPNeon Games（Ding）",
+    "sourceName": "Steam · OPNeon Games (Ding)",
     "sourceSite": "steam",
     "sourceType": "primary",
     "lang": "en",
@@ -11573,7 +11573,7 @@
       "zh-CN": "第 15 届 js13kGames 比赛共收到 317 款游戏，超过去年的 197 款和 2018 年 274 款的旧纪录。参赛者互评主题、创新、玩法、画面、音频、操作六项，投票期为 9 月 14 日至 10 月 4 日，另设 WebXR、Online、Wavedash 三个专家评审类别。"
     },
     "sourceUrl": "https://medium.com/js13kgames/js13kgames-2026-voting-is-open-91f166890cbc",
-    "sourceName": "js13kGames 官方博客（Medium）",
+    "sourceName": "js13kGames Blog (Medium)",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -12312,7 +12312,7 @@
       "zh-CN": "Game Events 是 Poki for Developers 里的新分析工具，事件通过 Poki SDK 上报。Smash Room 的开发者把三种开场道具随机分给玩家，看 3 分钟后还在玩的比例：玻璃杯 33.7%、蛋糕 27.4%、手机 23.8%，他原本最看好的手机反而垫底。"
     },
     "sourceUrl": "https://poki.com/blog/game-events-new-tool-for-understanding-your-players",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -12594,7 +12594,7 @@
       "zh-CN": "Phaser 复盘与 Reddit 合办的“Games with a Hook”黑客松：用 Devvit 做让人每天回来的游戏，瓜分 4 万美元。Reddit 统计 3071 人报名、700 多款游戏。14 个获奖作品中 5 个用 Phaser，Cattack! 获 5000 美元最佳 Phaser 奖。"
     },
     "sourceUrl": "https://phaser.io/news/2026/08/games-with-a-hook-hackathon-phaser-winners",
-    "sourceName": "Phaser 官方新闻",
+    "sourceName": "Phaser News",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -12821,7 +12821,7 @@
       "zh-CN": "Lefto Studio 在《BOMBANANA!》公告里说，几周前团队还只有 2 个人；试玩版成为 Steam 上游玩人数第二的 Demo 后，他们签了本地发行商，招了全职美术，补上 UI、联网和玩法设计人手。这款三人拆弹合作游戏 2026 年 9 月 2 日发售，售价 7.99 美元。"
     },
     "sourceUrl": "https://store.steampowered.com/news/app/4656000/view/1839676055890913",
-    "sourceName": "Steam 公告 · Lefto Studio",
+    "sourceName": "Steam · Lefto Studio",
     "sourceSite": "steam",
     "sourceType": "primary",
     "lang": "en",
@@ -13263,7 +13263,7 @@
       "zh-CN": "Poki 委托第三方调研了美英 2,000 名网页游戏玩家和 400 名开发者：37% 的玩家每天玩多次，62% 在网页上发现游戏后去下载或购买过。53% 的工作室计划 12 个月内把手游移植到浏览器，也有 36% 认为网页游戏收入不够。"
     },
     "sourceUrl": "https://poki.com/blog/state-of-web-gaming-report-2026",
-    "sourceName": "Poki 官方博客 · Will Freeman",
+    "sourceName": "Poki Blog · Will Freeman",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -13663,7 +13663,7 @@
       "zh-CN": "Poki 首席工程师 Erik Dubbelboer 谈做浏览器游戏：截至 2026 年 6 月，约 68% 的 Poki 玩家设备支持 WebGPU；Unity 用得最多，但要整包下载一个很大的 WebAssembly 文件，网页原生引擎加载更快。新手引导不能靠文字，每款游戏都要支持竖屏。"
     },
     "sourceUrl": "https://poki.com/blog/building-web-browser-games-2026",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -13838,7 +13838,7 @@
       "zh-CN": "Poki 讲什么是高质量浏览器游戏：为网页而设计、表现精致、有原创性、内容包容。加载速度的例子：《Stickman Hook》的 40MB WebGL 版中位加载 29.5 秒，只有 50% 的点击者开玩；换成 6MB 的 HTML5 版后加载 3.7 秒，转化升到 72%。"
     },
     "sourceUrl": "https://poki.com/blog/what-makes-high-quality-browser-game",
-    "sourceName": "Poki 官方博客",
+    "sourceName": "Poki Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -14844,7 +14844,7 @@
       "zh-CN": "官方博客称 2025 年 11 月给应用和游戏开发者的奖励比 10 月翻倍。"
     },
     "sourceUrl": "https://developers.reddit.com/docs/blog/2025/12/18/november-payouts",
-    "sourceName": "Reddit for Developers 官方博客",
+    "sourceName": "Reddit for Developers Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",
@@ -15116,7 +15116,7 @@
       "zh-CN": "Reddit 开发者博客采访 u/thejohnnyr：他辞职全职做网页游戏，先凭 Chook 拿下 Reddit 黑客松一等奖，几天后用一个周末在 Devvit 上做出 Honk。Honk 社区订阅数已超过 30 万，玩家自己设计关卡、互相挑战。"
     },
     "sourceUrl": "https://developers.reddit.com/docs/blog/honk",
-    "sourceName": "Reddit for Developers 官方博客",
+    "sourceName": "Reddit for Developers Blog",
     "sourceSite": "official",
     "sourceType": "official",
     "lang": "en",

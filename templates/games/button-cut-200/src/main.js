@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, STAGES, TOTAL_LEVELS } from './config.js';
 import { cutLine, findSolution, Game, levelInfo, makeLevel } from './game.js';
 import { Renderer } from './renderer.js';
@@ -14,7 +15,7 @@ const colors = { R: 'rose', C: 'teal', G: 'amber', P: 'lavender', B: 'blue', O: 
 const blankInteraction = () => ({ anchor: -1, cursor: -1, cells: [], hint: [], shears: null });
 let saved = {};
 try {
-  saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
 } catch {
   // Storage can be unavailable in a sandboxed preview.
 }
@@ -135,7 +136,7 @@ function rememberWin() {
     best: { ...saved.best, [game.level]: best },
   };
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(saved));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(saved));
   } catch {
     // Finishing a puzzle never depends on storage.
   }
@@ -449,3 +450,4 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+bootstrapGameSdk('button-cut-200');

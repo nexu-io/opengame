@@ -110,6 +110,7 @@ export const workflowRegistry = {
     sections: {
       start: 'skills/openmotion-game/SKILL.md',
       provenance: 'skills/openmotion-game/PROVENANCE.md',
+      sdk: 'skills/openmotion-game/references/game-sdk.md',
       brief: 'skills/openmotion-game/references/game-brief.md',
       gates: 'skills/openmotion-game/references/game-gates.md',
       controls: 'skills/openmotion-game/references/game-3c-modules.md',
@@ -140,7 +141,6 @@ export const workflowRegistry = {
       crazygames: 'skills/openmotion-game/references/crazygames-publish.md',
       playgama: 'skills/openmotion-game/references/playgama-publish.md',
       openpaas: 'skills/openmotion-game/references/openpaas-runtime3-port.md',
-      sdk: 'skills/openmotion-game/references/game-sdk.md',
       remake: 'skills/openmotion-game/references/game-original-remake.md',
     },
   },
@@ -191,6 +191,7 @@ const LEGACY_TO_KERNEL_V2_TOOLS: Readonly<Record<string, KernelV2ToolReplacement
   openmotion_game_playtest: { bare: 'opendesign_verify', label: 'opendesign_verify(studio="game", verifier="playtest")' },
   openmotion_game_capture_cover: { bare: 'opendesign_studio_action', label: 'opendesign_studio_action(studio="game", action="capture_cover")' },
   openmotion_game_trailer: { bare: 'opendesign_studio_action', label: 'opendesign_studio_action(studio="game", action="trailer")' },
+  openmotion_game_customize: { bare: 'opendesign_studio_action', label: 'opendesign_studio_action(studio="game", action="customize")' },
   openmotion_game_tune: { bare: 'opendesign_studio_action', label: 'opendesign_studio_action(studio="game", action="tune")' },
   openmotion_game_publish: { bare: 'opendesign_publish', label: 'opendesign_publish(target="local_market", action="publish", studio="game")' },
   openmotion_game_wechat: { bare: 'opendesign_publish', label: 'opendesign_publish(target="wechat_minigame", action="status", studio="game")' },
@@ -231,8 +232,8 @@ const LEGACY_TO_KERNEL_V2_TOOLS: Readonly<Record<string, KernelV2ToolReplacement
 
 function resolveContextualKernelV2Label(tool: string, before: string, after: string): string | null {
   if (tool === 'openmotion_design_project') {
-    const actionMatch = /^\s*\(?`?action="(export|import|open_in|open|create|get)"`?/.exec(after)
-      ?? /with `action="(export|import|open_in|open|create|get)"`/.exec(after.slice(0, 60));
+    const actionMatch = /^\s*\(?`?action="(export|import|open_in|open|create|get|apply_design_system)"`?/.exec(after)
+      ?? /with `action="(export|import|open_in|open|create|get|apply_design_system)"`/.exec(after.slice(0, 60));
     if (actionMatch) {
       const action = actionMatch[1];
       if (action === 'export' || action === 'import' || action === 'open_in') {
@@ -241,6 +242,9 @@ function resolveContextualKernelV2Label(tool: string, before: string, after: str
       if (action === 'open') return 'opendesign_present(target="artifact", studio="design")';
       if (action === 'create') return 'opendesign_project_write(action="create", studio="design")';
       if (action === 'get') return 'opendesign_project_read(action="get", studio="design")';
+      if (action === 'apply_design_system') {
+        return 'opendesign_asset_write(action="acquire_catalog", catalogId="design-system:<id>", params={ projectId })';
+      }
     }
   }
   if (tool === 'openmotion_design_edit') {
@@ -420,6 +424,10 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
     'opendesign_asset_write(action="import",',
   );
   adapted = adapted.replace(
+    /\bopenmotion_asset_manage\(\s*action\s*[:=]\s*"acquire_model"\s*,\s*projectId\s*[:=]\s*([^,)]+)\s*,\s*id\s*[:=]\s*("game-kit:[^"]+")\s*\)/g,
+    'opendesign_asset_write(action="acquire_catalog", catalogId=$2, params={ projectId: $1 })',
+  );
+  adapted = adapted.replace(
     /\bopenmotion_job_manage\(\s*action="(cancel|retry_save|resume)"/g,
     'opendesign_job_write(action="$1"',
   );
@@ -520,7 +528,7 @@ export async function resolveGuideFile(root: string, relative: string) {
   return file;
 }
 
-export async function readWorkflowResource(uri: unknown, dataDirectory: string) {
+export async function readWorkflowResource(uri: unknown, dataDirectory = '') {
   if (typeof uri !== 'string') throw new Error('INVALID_RESOURCE_URI');
   if (/^(?:opendesign|openmotion|opengame|motion):\/\/fonts\//.test(uri)) {
     const normalizedUri = uri.replace(/^(?:opendesign|opengame):\/\//, 'openmotion://');
@@ -577,8 +585,16 @@ export async function readWorkflowResource(uri: unknown, dataDirectory: string) 
   }
   const engine = /^(?:opendesign|openmotion|opengame|motion):\/\/engine\/([a-zA-Z0-9_/-]+\.md)$/.exec(uri);
   if (!engine) throw new Error('INVALID_RESOURCE_URI');
-  const { ensureRuntime } = await import('../hyperframes.ts');
-  const root = await realpath(path.join(await ensureRuntime(dataDirectory, false), 'node_modules/hyperframes/dist/skills/hyperframes'));
+  // In container/cloud deployments, resolve Hyperframes guide directly from app node_modules without local runtime bootstrapping.
+  let root: string | null = await realpath(fileURLToPath(new URL('../node_modules/hyperframes/dist/skills/hyperframes', import.meta.url))).catch(() => null);
+  if (!root && dataDirectory) {
+    const legacyRuntimeModule = '../hyperframes' + '.ts';
+    const { ensureRuntime } = (await import(legacyRuntimeModule)) as {
+      ensureRuntime(dir: string, install?: boolean): Promise<string>;
+    };
+    root = await realpath(path.join(await ensureRuntime(dataDirectory, false), 'node_modules/hyperframes/dist/skills/hyperframes'));
+  }
+  if (!root) throw new Error('INVALID_RESOURCE_URI');
   const file = await resolveGuideFile(root, engine[1]);
   return { uri, mimeType: 'text/markdown', text: await readFile(file, 'utf8').catch(() => { throw new Error('INVALID_RESOURCE_URI'); }) };
 }

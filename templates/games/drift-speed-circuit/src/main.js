@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { APEX, LEVELS, RULES } from './config.js';
 import { Race, clamp, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -224,3 +225,4 @@ function frame(now) {
 
 updatePanels();
 requestAnimationFrame(frame);
+bootstrapGameSdk('drift-speed-circuit');

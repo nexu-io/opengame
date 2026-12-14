@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WIDTH, HEIGHT, BOARD, CELL, COLS, STEP, LEVELS, PALETTE } from './config.js';
 import { SandGame, runSelfTests } from './game.js';
 import { SandRenderer } from './renderer.js';
@@ -337,3 +338,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('sand-tetris');

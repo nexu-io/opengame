@@ -7,6 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
+import { bundledCommunityItems } from '../motion/game/gameCommunityFeedData';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ConversationStream } from './ConversationStream';
 
 vi.mock('../motion/tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -23,7 +26,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes('/motion-api/games')) {
+    if (url.includes('/cloud-api/games')) {
       return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -37,6 +40,8 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
   vi.unstubAllGlobals();
 });
 
@@ -104,8 +109,8 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarO
   return harness;
 }
 
-async function openLeaderboards() {
-  const tab = container!.querySelector<HTMLButtonElement>('[role="tab"][data-tab-id="leaderboards"]');
+async function openShowcaseTab(id: 'leaderboards' | 'assets' | 'news') {
+  const tab = container!.querySelector<HTMLButtonElement>(`[role="tab"][data-tab-id="${id}"]`);
   expect(tab).toBeTruthy();
   await act(async () => { tab!.click(); });
   await flush();
@@ -113,6 +118,35 @@ async function openLeaderboards() {
 
 const boardAction = (board: 'market_trends' | 'opportunities') =>
   container!.querySelector<HTMLButtonElement>(`[data-board="${board}"] .om-game-board-action`);
+
+it('prefills the current composer from hosted News and Free assets, leaving both drafts editable', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('guest');
+  const post = { ...bundledCommunityItems[0], id: 'hosted-news', sourceUrl: 'https://example.com/hosted-news' };
+  const kitId = 'opengame-kits:vehicles/city_bus';
+  const catalog = vi.fn(() => Response.json({ models: [{ id: kitId, title: 'City bus', thumbnailUrl: '/motion-api/model-catalog/kit-preview/vehicles/city_bus.png' }] }));
+  vi.mocked(fetch).mockImplementation(async input => {
+    const path = new URL(String(input), location.origin).pathname;
+    if (path === '/motion-api/model-catalog/search') return catalog();
+    if (path.endsWith('/games/community-feed')) return Response.json({ source: 'remote', items: [post], authenticated: false });
+    return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
+  });
+  const harness = renderStream();
+  await openShowcaseTab('news');
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer [contenteditable="true"]')!;
+  const create = [...container!.querySelectorAll<HTMLButtonElement>('[data-community-item] button')].find(button => button.textContent?.includes('Make one like this'))!;
+  await act(async () => create.click());
+  expect(editor.textContent).toContain(post.sourceUrl);
+  expect(harness.sends).toEqual([]);
+
+  await openShowcaseTab('assets');
+  expect(catalog).toHaveBeenCalledOnce();
+  await act(async () => container!.querySelector<HTMLButtonElement>('.om-game-asset')!.click());
+  expect(editor.textContent).toContain(kitId);
+  expect(document.activeElement).toBe(editor);
+  expect(harness.sends).toEqual([]);
+});
 
 it('uses the composer model picker on the Game Studio landing and keeps a way to reopen the sidebar', async () => {
   renderStream([], true);
@@ -128,7 +162,7 @@ it('uses the composer model picker on the Game Studio landing and keeps a way to
 it('stages a leaderboard Remix pick as a reference template with an editable prompt and focuses the composer without auto-sending', async () => {
   const harness = renderStream();
   await flush();
-  await openLeaderboards();
+  await openShowcaseTab('leaderboards');
 
   const remix = boardAction('market_trends');
   expect(remix?.getAttribute('data-action')).toBe('remix');
@@ -167,7 +201,7 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
   const staleGame: SuperAgentResourceAttachment = { kind: 'game-project', id: 'g-prior', title: 'Prior Game' };
   const harness = renderStream([staleGame]);
   await flush();
-  await openLeaderboards();
+  await openShowcaseTab('leaderboards');
 
   // Every board is on one level, so the blue-ocean column is already on the page.
   expect(container!.querySelector('[data-board-chip="opportunities"]')).toBeTruthy();

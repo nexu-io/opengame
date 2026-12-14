@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, LEVELS } from "./config.js";
 import { Game, runSelfTests } from "./game.js";
 import { Renderer } from "./renderer.js";
@@ -203,3 +204,4 @@ function frame(time) {
 
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('zuma-marble-blast');

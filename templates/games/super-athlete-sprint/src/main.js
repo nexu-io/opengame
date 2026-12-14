@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ATHLETICS, EVENTS, STAGES, clamp } from './config.js';
 import { createGame, runSelfTests, timingFor } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -19,7 +20,7 @@ const ordinals = ['1ST', '2ND', '3RD'];
 
 let records = {};
 try {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   if (stored && typeof stored === 'object' && !Array.isArray(stored)) records = stored;
 } catch {
   // Records can stay in memory if browser storage is disabled.
@@ -53,7 +54,7 @@ function saveRecord(round) {
   if (typeof old !== 'number' || (throwing ? mark > old : mark < old)) {
     records[round.index] = mark;
     newRecord = true;
-    try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch { /* In-memory record is still available. */ }
+    try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch { /* In-memory record is still available. */ }
   }
 }
 
@@ -259,3 +260,4 @@ new ResizeObserver(renderer.resize).observe(elements.arena);
 renderer.resize();
 refreshScreen(game.round);
 requestAnimationFrame(frame);
+bootstrapGameSdk('super-athlete-sprint');

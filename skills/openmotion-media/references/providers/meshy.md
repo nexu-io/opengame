@@ -6,15 +6,15 @@ Meshy backs the `3d-asset` capability only. Image, video and audio generation co
 
 ## Setup and discovery
 
-Set `MESHY_API_KEY` in the environment that starts the local OpenGame server or MCP process (`MESHY_API_KEY_FILE` may point to a file containing the key instead). API keys require a paid Meshy plan; there is no free test key. Optional settings:
+Set `APP_MESHY_API_KEY` in the environment that starts the local OpenGame server or MCP process (`APP_MESHY_KEY_FILE` may point to a file containing the key instead). API keys require a paid Meshy plan; there is no free test key. Optional settings:
 
 | Variable | Purpose |
 | --- | --- |
-| `MESHY_BASE_URL` | API origin, default `https://api.meshy.ai` |
-| `MESHY_TASK_TIMEOUT_MS` | Per-task polling deadline, default `600000` (minimum `30000`) |
-| `OPENMOTION_MESHY_ENABLED=0` | Ignore a Meshy key that is present in the environment |
+| `APP_MESHY_BASE_URL` | API origin, default `https://api.meshy.ai` |
+| `APP_MESHY_TASK_TIMEOUT_MS` | Per-task polling deadline, default `600000` (minimum `30000`) |
+| `APP_MESHY_ENABLED=0` | Ignore a Meshy key that is present in the environment |
 
-When `MESHY_API_KEY` is set, `openmotion_capability_discover(modality="3d", refresh=true)` reports `3d-asset` available with the models `meshy:meshy-7.1` (default), `meshy:meshy-6` and `meshy:meshy-6-lite`. An `OPENMOTION_TRIPO_API_KEY` takes precedence when both are set; pass `model: "meshy:meshy-7.1"` to select Meshy explicitly. Agents never read the key or pass it in tool arguments.
+When `APP_MESHY_API_KEY` is set, `openmotion_capability_discover(modality="3d", refresh=true)` reports `3d-asset` available with the models `meshy:meshy-7.1` (default), `meshy:meshy-6` and `meshy:meshy-6-lite`. An `APP_TRIPO_API_KEY` takes precedence when both are set; pass `model: "meshy:meshy-7.1"` to select Meshy explicitly. Agents never read the key or pass it in tool arguments.
 
 ## Operations
 
@@ -63,7 +63,7 @@ Every task is read from `GET /openapi/v2/tasks/{id}`, waiting the `Retry-After` 
 
 | HTTP | `code` | Meaning |
 | --- | --- | --- |
-| 401 | | Missing or invalid `MESHY_API_KEY` |
+| 401 | | Missing or invalid `APP_MESHY_API_KEY` |
 | 402 | `insufficient_credits`, `credit_limit_reached`, `plan_upgrade_required` | Not enough credits, a credit limit, or a plan without API access |
 | 403 | `moderation_blocked…` | Content moderation rejected the input |
 | 403 | `ip_not_authorized` | The key's IP allowlist does not include this machine |

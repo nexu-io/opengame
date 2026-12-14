@@ -91,8 +91,8 @@ export function renderIconModules(spriteSvg) {
     const glyph = parseSymbolGlyph(body);
     if (id.startsWith('ri-')) {
       remixEntries.push([id.slice(3), glyph]);
-    } else if (id.startsWith('icon-')) {
-      motionEntries.push([id.slice(5), glyph]);
+    } else {
+      motionEntries.push([id.startsWith('icon-') ? id.slice(5) : id, glyph]);
     }
   }
   const remixConsts = remixEntries
@@ -115,4 +115,3 @@ export function renderIconModules(spriteSvg) {
     'react/motionIconPaths.generated.ts': `${banner}\n${ICON_GLYPH_TYPES}\nexport type MotionIconPathNode = IconPathNode;\nexport type MotionIconGlyph = IconGlyphData;\n\nexport const MOTION_ICON_GLYPHS: Readonly<Record<string, MotionIconGlyph>> = {\n${motionMap}\n};\n`,
   };
 }
-

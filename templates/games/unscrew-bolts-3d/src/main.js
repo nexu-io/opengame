@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, TUNING } from './config.js';
 import { Game, PHASES, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -263,3 +264,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('unscrew-bolts-3d');

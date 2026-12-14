@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bundledGames } from '../motion/game/gameCatalog';
 import {
   getStudioPromptStarters,
   getStudioRandomInspirations,
@@ -64,5 +65,24 @@ describe('studioPromptStarters', () => {
     expect(resolvePromptStarterStudio('audio', 'speech')).toBe('speech');
     expect(resolvePromptStarterStudio('coding')).toBeNull();
     expect(resolvePromptStarterStudio('research')).toBeNull();
+  });
+
+  it('backs every Game Studio starter card with a real bundled playable game template', () => {
+    const bundledIds = new Set(bundledGames.map(game => game.id));
+    const gameCards = getStudioPromptStarters('game', 'zh-CN');
+    expect(gameCards).toHaveLength(4);
+    for (const card of gameCards) {
+      expect(card.gameTemplateId).toBeTruthy();
+      expect(bundledIds.has(card.gameTemplateId!)).toBe(true);
+    }
+    const defaultCards = getStudioPromptStarters('default', 'en');
+    expect(defaultCards).toHaveLength(4);
+    for (const card of defaultCards) {
+      const hasTemplate = Boolean(card.gameTemplateId || card.motionTemplateId || card.designTemplate?.id);
+      expect(hasTemplate).toBe(true);
+      if (card.gameTemplateId) {
+        expect(bundledIds.has(card.gameTemplateId)).toBe(true);
+      }
+    }
   });
 });

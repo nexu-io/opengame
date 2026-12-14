@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Quest, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -292,3 +293,4 @@ buildRoomControls();
 syncView(false);
 renderer.draw(quest, 0, input);
 requestAnimationFrame(frame);
+bootstrapGameSdk('tower-climb-rpg');

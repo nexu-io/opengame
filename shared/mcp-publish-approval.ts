@@ -8,11 +8,11 @@ export function publishApprovalMcpResult(value: unknown, capabilities: unknown) 
   const elicitation = (capabilities as { elicitation?: { url?: object } } | undefined)?.elicitation;
   if (elicitation?.url) {
     return {
-      resultType: 'input_required',
+      resultType: 'input_required' as const,
       inputRequests: {
         [elicitationKey]: {
-          method: 'elicitation/create',
-          params: { mode: 'url', url: approvalUrl, message: 'Review the publication request in Studio, then retry this call.' },
+          method: 'elicitation/create' as const,
+          params: { mode: 'url' as const, url: approvalUrl, message: 'Review the publication request in Studio, then retry this call.' },
         },
       },
       requestState: approvalId,
@@ -20,8 +20,8 @@ export function publishApprovalMcpResult(value: unknown, capabilities: unknown) 
   }
   return {
     isError: true,
-    content: [{ type: 'text', text: message + '\n' + approvalUrl + '\nApproval ID: ' + approvalId }],
-    structuredContent: value,
+    content: [{ type: 'text' as const, text: message + '\n' + approvalUrl + '\nApproval ID: ' + approvalId }],
+    structuredContent: value as PublishApprovalRequired,
   };
 }
 

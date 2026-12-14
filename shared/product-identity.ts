@@ -3,11 +3,12 @@
  *
  * OpenMotion and OpenGame share identical source code; product identity is derived from the
  * distribution/runtime boundary rather than a hardcoded constant:
- *   Node:    OPENMOTION_PRODUCT env -> shared/build-info.json (`product`) -> GITHUB_REPOSITORY
+ *   Node:    APP_PRODUCT env -> shared/build-info.json (`product`) -> GITHUB_REPOSITORY
  *            -> .git remote URL (origin, then upstream; supports git worktrees) -> 'openmotion'
  *   Browser: window.__OM_SOURCE_PRODUCT__ (injected by editor-server.ts) -> __OM_BUILD_PRODUCT__
  *            (defined by Vite from the Node resolver) -> 'openmotion'
  */
+import { RuntimeEnv } from './runtime-env.ts';
 declare const __OM_BUILD_PRODUCT__: string | undefined;
 
 export type ProductId = 'openmotion' | 'opengame';
@@ -126,7 +127,7 @@ export function resolveNodeProductId(options: {
   const builtins = readNodeBuiltins();
   const env = options.env ?? builtins?.proc.env ?? {};
 
-  const fromEnv = parseProductId(env.OPENMOTION_PRODUCT);
+  const fromEnv = parseProductId(new RuntimeEnv(env).get('product'));
   if (fromEnv) return fromEnv;
 
   const rootDir = options.rootDir
@@ -167,7 +168,7 @@ export function currentProductId(): ProductId {
     return 'openmotion';
   }
   const proc = (globalThis as { process?: NodeProcessLike }).process;
-  const fromEnv = parseProductId(proc?.env?.OPENMOTION_PRODUCT);
+  const fromEnv = parseProductId(new RuntimeEnv(proc?.env ?? {}).get('product'));
   if (fromEnv) return fromEnv;
   if (!cachedNodeProductId) cachedNodeProductId = resolveNodeProductId();
   return cachedNodeProductId;

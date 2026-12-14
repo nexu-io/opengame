@@ -15,7 +15,7 @@ import { useI18n } from '../i18n/I18n';
 export type WebBrowserHandle = {
   command: (action: BrowserCommandAction, value?: unknown) => Promise<WebPageState>;
   inspectAt: (x: number, y: number) => Promise<BrowserInspectResult>;
-  screenshot: (clip?: BrowserRect) => Promise<BrowserScreenshotResult>;
+  screenshot: (clip?: BrowserRect, signal?: AbortSignal) => Promise<BrowserScreenshotResult>;
   getViewport: () => { width: number; height: number };
   getRenderedImage: () => HTMLImageElement | null;
   clearConsole: () => Promise<void>;
@@ -23,8 +23,8 @@ export type WebBrowserHandle = {
 
 export const browserEndpoint = (session: string, tab: string) => `/design-api/sessions/${encodeURIComponent(session)}/browser/${encodeURIComponent(tab)}`;
 
-export async function browserJsonRequest<T>(endpoint: string, data?: unknown, method = 'POST'): Promise<T> {
-  const response = await fetch(endpoint, { method, headers: { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+export async function browserJsonRequest<T>(endpoint: string, data?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
+  const response = await fetch(endpoint, { method, signal, headers: { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
   return value as T;
@@ -99,9 +99,9 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
       if (!ready.current) throw new Error(t('Browser is connecting. Please try again.'));
       return browserJsonRequest<BrowserInspectResult>(`${endpoint}/inspect`, { x, y });
     },
-    screenshot: async clip => {
+    screenshot: async (clip, signal) => {
       if (!ready.current) throw new Error(t('Browser is connecting. Please try again.'));
-      return browserJsonRequest<BrowserScreenshotResult>(`${endpoint}/screenshot`, clip ? { clip } : {});
+      return browserJsonRequest<BrowserScreenshotResult>(`${endpoint}/screenshot`, clip ? { clip } : {}, 'POST', signal);
     },
     getViewport: () => {
       const vp = frameViewport.current ?? fixedViewportRef.current;

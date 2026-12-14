@@ -1,16 +1,33 @@
-import type { GameRemixAssetOverride, GameRemixState } from './game-contract.ts';
+import type { GameCustomization, GameRemixAssetOverride, GameRemixFileOverride, GameRemixSpec, GameRemixState } from './game-contract.ts';
 
-const SAFE_SKIN_OR_THEME_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const SAFE_BUILT_IN_SKIN_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-const SAFE_KEY_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const SAFE_SKIN_OR_THEME_ID = /^[a-zA-Z0-9_-]{1,80}$/;
+const SAFE_BUILT_IN_SKIN_ID = SAFE_SKIN_OR_THEME_ID;
+const SAFE_KEY_ID = /^(?!(?:constructor|prototype|__proto__)$)[a-zA-Z0-9_-]{1,80}$/;
 const SAFE_REL_PATH = /^[A-Za-z0-9][A-Za-z0-9_./-]*$/;
 const MAX_REMIX_PARAMS = 64;
-const MAX_REMIX_ASSETS = 32;
+const MAX_REMIX_ASSETS = 40;
 
 export const REMIX_HOST_QUERY_PARAM = 'omRemixHost';
 
 function isSafeRelPath(value: unknown): value is string {
   return typeof value === 'string' && SAFE_REL_PATH.test(value) && !value.includes('..') && value.length <= 240;
+}
+
+/**
+ * The saved selection as the customization that saves it again unchanged: a drawn theme (`ai-…`) is layered over
+ * the first skin, and its pictures and the hero keep their stored paths. Edit only what changes and save the rest.
+ */
+export function remixStateCustomization(state: GameRemixState | undefined, spec: Pick<GameRemixSpec, 'skins'> | undefined): GameCustomization {
+  const themeId = state?.skinId.startsWith('ai-') ? state.skinId : undefined;
+  const images = Object.fromEntries(Object.entries(state?.assets ?? {}).map(([name, asset]) => [name, asset.src]));
+  return {
+    skinId: themeId || !state ? spec?.skins[0]?.id : state.skinId,
+    ...(themeId ? { themeId } : {}),
+    params: { ...state?.params },
+    ...(Object.keys(images).length ? { images } : {}),
+    ...(state?.hero ? { hero: state.hero } : {}),
+    ...(state?.agentHero ? { agentHero: true } : {}),
+  };
 }
 
 /**
@@ -62,6 +79,16 @@ export function normalizePersistedRemixState(raw: unknown): GameRemixState | nul
     if (count > 0) assets = cleaned;
   }
 
+  const fileOverrides: Record<string, GameRemixFileOverride> = {};
+  if (obj.fileOverrides && typeof obj.fileOverrides === 'object' && !Array.isArray(obj.fileOverrides)) {
+    for (const [file, value] of Object.entries(obj.fileOverrides).slice(0, MAX_REMIX_ASSETS + 1)) {
+      if (!isSafeRelPath(file) || !value || typeof value !== 'object') continue;
+      const { slot, applied, original } = value as Record<string, unknown>;
+      if (typeof slot !== 'string' || !SAFE_KEY_ID.test(slot) || typeof applied !== 'string' || !/^[a-f0-9]{64}$/.test(applied)) continue;
+      if (original !== undefined && (typeof original !== 'string' || !/^remix-assets\/base-[a-f0-9]{64}\.(?:png|webp|jpe?g)$/.test(original))) continue;
+      fileOverrides[file] = { slot, applied, ...(typeof original === 'string' ? { original } : {}) };
+    }
+  }
   const hasNonOriginalSkin = skinId !== 'original';
   const hasParams = Object.keys(params).length > 0;
   const hasHero = Boolean(hero && heroAsset);
@@ -74,6 +101,7 @@ export function normalizePersistedRemixState(raw: unknown): GameRemixState | nul
     ...(hero && heroAsset ? { hero, heroAsset } : heroAsset && hasAssets ? { heroAsset } : {}),
     ...(assets ? { assets } : {}),
     ...(agentHero ? { agentHero: true } : {}),
+    ...(Object.keys(fileOverrides).length ? { fileOverrides } : {}),
   };
 }
 
@@ -89,6 +117,8 @@ export type RemixRuntimeOverrides = {
 };
 
 export type GameRemixPreload = {
+  /** Fit of the template's hero slot when replaying an explicit hero selection. */
+  heroFit?: RemixRuntimeAsset['fit'];
   /** Game-relative path of the active skin JSON (e.g. `skins/candy/skin.json`). */
   skinJsonPath?: string;
   /** Compact serialized JSON string of the active skin JSON, served immediately to `fetch()`. */
@@ -142,7 +172,10 @@ function buildImageRewriteMap(
 }
 
 /** Computes the runtime query defaults and `og-asset` overrides for a persisted remix state. */
-export function resolveRemixRuntimeOverrides(raw: GameRemixState | null | undefined): RemixRuntimeOverrides | null {
+export function resolveRemixRuntimeOverrides(
+  raw: GameRemixState | null | undefined,
+  heroFit?: RemixRuntimeAsset['fit'],
+): RemixRuntimeOverrides | null {
   const state = normalizePersistedRemixState(raw);
   if (!state) return null;
 
@@ -166,7 +199,7 @@ export function resolveRemixRuntimeOverrides(raw: GameRemixState | null | undefi
     }
   }
   if (state.hero && state.heroAsset) {
-    assets.push({ name: state.heroAsset, src: state.hero });
+    assets.push({ name: state.heroAsset, src: state.hero, ...(heroFit ? { fit: heroFit } : {}) });
   }
 
   if (Object.keys(query).length === 0 && assets.length === 0) return null;
@@ -196,7 +229,7 @@ export function injectGameRemixStateHtml(
   preload?: GameRemixPreload,
 ): string {
   if (!html || /<script\b[^>]*\bdata-om-remix-defaults\b/i.test(html)) return html;
-  const overrides = resolveRemixRuntimeOverrides(state);
+  const overrides = resolveRemixRuntimeOverrides(state, preload?.heroFit);
   if (!overrides) return html;
 
   const skinCss = sanitizeSkinCss(preload?.skinCss);
@@ -257,6 +290,7 @@ if(qKeys.length&&OrigUSP){
       var key=qKeys[i];
       if(!cur.has(key)){cur.set(key,q[key]);changed=true;}
     }
+    window.OG_REMIX_SEARCH=cur.size?"?"+cur.toString():"";
     if(!changed){
       urlUpdated=true;
     }else if(window.history&&typeof window.history.replaceState==="function"){

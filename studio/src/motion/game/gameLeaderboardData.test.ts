@@ -401,7 +401,7 @@ it('uses neutral global geographic labels instead of domestic/overseas phrasing 
   expect(Object.values(leaderboardUiMessages['zh-CN']).every(value => !value.includes('海外'))).toBe(true);
   expect(leaderboardUiMessages.ja['Global H5']).toBe('グローバル H5');
   expect(leaderboardUiMessages.ja['Global H5 playable']).toBe('グローバル H5 即プレイ');
-  expect(getExternalPlayableGamesSnapshot().every(game => !game.cover || game.cover.startsWith('/motion-api/games/external-cover/'))).toBe(true);
+  expect(getExternalPlayableGamesSnapshot().every(game => !game.cover || game.cover.startsWith('/cloud-api/games/external-cover/'))).toBe(true);
 });
 
 it('admits scoped releases.open-design.ai feed covers and circuit-breaks dead cover origins without punishing healthy CDNs', () => {

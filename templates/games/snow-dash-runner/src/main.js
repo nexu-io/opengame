@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, VIEW } from "./config.js";
 import { SkiGame, clamp, rampLift, runSelfTests, snowLine } from "./game.js";
 import { SkiRenderer } from "./renderer.js";
@@ -212,3 +213,4 @@ function frame(time) {
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 renderHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('snow-dash-runner');

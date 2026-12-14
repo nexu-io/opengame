@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { formatStage, REALMS, RELICS, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -190,3 +191,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('immortal-cultivation-rpg');

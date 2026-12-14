@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { PLAYER, WAVES, WEAPONS, ZONES } from './config.js';
 import { SiegeGame, clamp, runSelfTests } from './game.js';
 import { Battlefield } from './renderer.js';
@@ -398,3 +399,4 @@ window.__omGame = {
   }
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('breakout-siege-3d');

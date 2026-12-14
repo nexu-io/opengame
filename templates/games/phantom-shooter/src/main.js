@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 (() => {
   const { levels, width, height, storageSlot, arena } = PHANTOM_CONFIG;
   const get = id => document.getElementById(id);
@@ -37,9 +38,9 @@
 
   function recordVictory() {
     try {
-      const records = JSON.parse(localStorage.getItem(storageSlot) || '{}') || {};
+      const records = JSON.parse(sdkStorage.getItem(storageSlot) || '{}') || {};
       const best = Math.max(game.score, Number(records[game.level + 1]) || 0);
-      localStorage.setItem(storageSlot, JSON.stringify({ ...records, [game.level + 1]: best }));
+      sdkStorage.setItem(storageSlot, JSON.stringify({ ...records, [game.level + 1]: best }));
       return best;
     } catch {
       return game.score;
@@ -246,3 +247,4 @@
   new ResizeObserver(() => renderer.resize()).observe(canvas);
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('phantom-shooter');

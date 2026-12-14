@@ -41,6 +41,7 @@ function mount(
   claims: () => number = () => 7,
 ) {
   const editHistory = {
+    projectWide: false,
     canUndo: true,
     canRedo: true,
     undo: vi.fn<EditHistoryHandle["undo"]>(async () => result),
@@ -88,6 +89,125 @@ describe("useEditHistoryActions", () => {
     expect(deps.waitForPendingDomEditSaves).not.toHaveBeenCalled();
     expect(deps.readProjectFile).not.toHaveBeenCalled();
     expect(deps.showToast).not.toHaveBeenCalled();
+  });
+  it("queues rapid cloud undo and redo in press order until the previous preview is restored", async () => {
+    const { deps, actions } = mount({ ok: true, label: "Edit title" });
+    deps.editHistory.projectWide = true;
+    deps.editHistory.canRedo = false;
+    const gate = Promise.withResolvers<void>();
+    deps.syncHistoryPreviewAfterApply.mockImplementationOnce(async () => {
+      await gate.promise;
+      deps.editHistory.canRedo = true;
+    });
+    await act(async () => {
+      const undo = actions.undo();
+      const redo = actions.redo();
+      await vi.waitFor(() => expect(deps.syncHistoryPreviewAfterApply).toHaveBeenCalledOnce());
+      expect(deps.editHistory.redo).not.toHaveBeenCalled();
+      gate.resolve();
+      await Promise.all([undo, redo]);
+    });
+    expect(deps.editHistory.redo).toHaveBeenCalledOnce();
+  });
+
+  it("drains a cloud save and steps shared history without reverting a local preview", async () => {
+    const { deps, actions } = mount({ ok: true, label: "Agent caption", paths: ["captions.srt"] });
+    deps.editHistory.projectWide = true;
+    const revert = vi.fn(() => () => {});
+    const saving = beginStudioPendingEdit(revert);
+    let finish!: () => void;
+    deps.waitForPendingDomEditSaves.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(undefined); }));
+    try {
+      const undo = actions.undo();
+      await vi.waitFor(() => expect(deps.waitForPendingDomEditSaves).toHaveBeenCalled());
+      expect(revert).not.toHaveBeenCalled();
+      expect(deps.editHistory.undo).not.toHaveBeenCalled();
+      saving.settle();
+      finish();
+      await act(() => undo);
+      expect(deps.editHistory.undo.mock.calls[0]![0].claimedAfter).toBeUndefined();
+      expect(deps.syncHistoryPreviewAfterApply).toHaveBeenCalledWith({ paths: ["captions.srt"], files: undefined });
+    } finally { saving.settle(); }
+  });
+
+  it("shows a cloud undo while its save is pending and confirms using the actual versioned source delta", async () => {
+    const file = { ...PREDICTED.files['index.html'], versions: {previous: new Set(['B']), previousVersion:'B', restored:'A'} };
+    const files = { 'index.html': file };
+    const { deps, actions } = mount({ok:true, label:'Move', undoes:'e1', paths:['index.html'], files}, PREDICTED);
+    deps.editHistory.projectWide = true;
+    const gate = Promise.withResolvers<void>();
+    deps.waitForPendingDomEditSaves.mockImplementationOnce(() => gate.promise);
+    await act(async () => {
+      const undone = actions.undo();
+      expect(deps.showHistoryRestoreNow).toHaveBeenCalledWith(PREDICTED.files, true);
+      expect(deps.editHistory.undo).not.toHaveBeenCalled();
+      gate.resolve();
+      await undone;
+    });
+    expect(deps.editHistory.undo.mock.calls[0]![0].predictedId).toBe('e1');
+    expect(deps.putBack).not.toHaveBeenCalled();
+    expect(deps.syncHistoryPreviewAfterApply).toHaveBeenCalledWith({paths:['index.html'], files});
+  });
+
+  it("keeps an unavailable cloud press from stepping a peer edit that arrives while an unknown save settles", async () => {
+    const {deps, actions} = mount({ok:true, label:'Peer move'});
+    deps.editHistory.projectWide = true;
+    deps.editHistory.canUndo = false;
+    const save = beginStudioPendingEdit(null);
+    try {
+      await act(() => actions.undo());
+      expect(deps.editHistory.undo).not.toHaveBeenCalled();
+      expect(deps.waitForPendingDomEditSaves).not.toHaveBeenCalled();
+    } finally { save.settle(); }
+  });
+
+  it("binds one subscription and the newest pending intent at the key, before either save acknowledges", async () => {
+    const {deps,actions} = mount({ok:true,label:'Move'});
+    deps.editHistory.projectWide = true;
+    deps.editHistory.canUndo = false;
+    const stop = vi.fn();
+    const watchSuperseded = vi.fn(() => stop);
+    const pendingUndoId = vi.fn(() => 'second-drag');
+    Object.assign(deps.editHistory,{pendingUndoId,watchSuperseded});
+    const gate = Promise.withResolvers<void>();
+    deps.waitForPendingDomEditSaves.mockImplementationOnce(() => gate.promise);
+    await act(async () => {
+      const step = actions.undo();
+      expect(watchSuperseded).toHaveBeenCalledOnce();
+      expect(pendingUndoId).toHaveBeenCalledOnce();
+      expect(deps.showHistoryRestoreNow).not.toHaveBeenCalled();
+      pendingUndoId.mockReturnValue('later-drag');
+      gate.resolve();
+      await step;
+    });
+    const callbacks = deps.editHistory.undo.mock.calls[0]![0];
+    expect(callbacks.pendingUndoId).toBe('second-drag');
+    expect(callbacks.onSuperseded).toBeUndefined();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("releases presentation for a newer peer before the old HTTP reply and never redraws the previous move", async () => {
+    const files = PREDICTED.files;
+    const {deps,actions} = mount({ok:true, label:'Move', undoes:'e1', paths:['index.html'], files}, PREDICTED);
+    deps.editHistory.projectWide = true;
+    const retire = vi.fn();
+    Object.assign(deps.putBack,{supersede:retire});
+    const gate = Promise.withResolvers<void>();
+    deps.editHistory.undo.mockImplementationOnce(async ({onSuperseded}) => {
+      onSuperseded!(['index.html']);
+      await gate.promise;
+      return {ok:true, label:'Move', paths:['index.html']};
+    });
+    await act(async () => {
+      const step = actions.undo();
+      await vi.waitFor(() => expect(retire).toHaveBeenCalledOnce());
+      expect(isStudioEditSaving()).toBe(false);
+      expect(isPreviewChanging()).toBe(false);
+      gate.resolve();
+      await step;
+    });
+    expect(deps.putBack).not.toHaveBeenCalled();
+    expect(deps.syncHistoryPreviewAfterApply).not.toHaveBeenCalled();
   });
   it("can still take back an edit saving before its history step is available", async () => {
     const { deps, actions } = mount({ ok: false, reason: "empty" });
@@ -278,6 +398,13 @@ describe("useEditHistoryActions", () => {
     await act(() => actions.redo());
     expect(deps.forceReloadSdkSession).not.toHaveBeenCalled();
     expect(deps.showToast).toHaveBeenCalledWith("Redid: Split clip", "info");
+  });
+
+  it.each([['undo', 'Undid'], ['redo', 'Redid']] as const)('identifies %s when cloud history returns a bare style label', async (direction, verb) => {
+    const label = 'Edit layer style: ["avatar_3",[["opacity","78%"]]]';
+    const { deps, actions } = mount({ ok: true, label });
+    await act(() => actions[direction]());
+    expect(deps.showToast).toHaveBeenCalledWith(`${verb}: ${label}`, 'info');
   });
 
   it("briefly explains a late undo conflict without exposing file paths", async () => {

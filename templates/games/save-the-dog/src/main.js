@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, STAGES } from './config.js';
 import { advance, clamp, createGame, drawAction, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -57,7 +58,7 @@ window.__omGame = {
 
 function readProgress() {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageSlot));
+    const saved = JSON.parse(sdkStorage.getItem(storageSlot));
     if (saved && Array.isArray(saved.stages)) {
       const stages = STAGES.map((_, index) => {
         const entry = saved.stages[index];
@@ -73,7 +74,7 @@ function readProgress() {
 }
 
 function saveProgress() {
-  try { localStorage.setItem(storageSlot, JSON.stringify(progress)); }
+  try { sdkStorage.setItem(storageSlot, JSON.stringify(progress)); }
   catch { /* The current session still retains progress. */ }
 }
 
@@ -356,3 +357,4 @@ document.addEventListener('visibilitychange', () => {
 setSound();
 load(0, 'title');
 requestAnimationFrame(frame);
+bootstrapGameSdk('save-the-dog');

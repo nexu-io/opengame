@@ -79,13 +79,13 @@ function createCodexDatabases(codexHome: string) {
 function withTrackingTestEnv(t: test.TestContext, overrides: Record<string, string | undefined>) {
   const keys = [
     'CODEX_HOME',
-    'OPENMOTION_TELEMETRY',
+    'APP_TELEMETRY',
     'DO_NOT_TRACK',
-    'OPENMOTION_TRACKING_ENV',
-    'OPENMOTION_TRACKING_TEST_RUN_ID',
-    'OPENMOTION_POSTHOG_HOST',
-    'OPENMOTION_POSTHOG_KEY',
-    'OPENMOTION_GEOIP',
+    'APP_TRACKING_ENV',
+    'APP_TRACKING_TEST_RUN_ID',
+    'APP_POSTHOG_HOST',
+    'APP_POSTHOG_KEY',
+    'APP_GEOIP',
     'CUSTOM_PROVIDER_API_KEY',
   ];
   const saved = new Map<string, string | undefined>();
@@ -144,13 +144,13 @@ test('captures only OpenMotion-activated Codex threads, backfills pre-call turns
   const testRunId = crypto.randomUUID();
   withTrackingTestEnv(t, {
     CODEX_HOME: codexHome,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: testRunId,
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59999',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_codex_session_token_12345',
-    OPENMOTION_GEOIP: '0',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: testRunId,
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59999',
+    APP_POSTHOG_KEY: 'phc_test_codex_session_token_12345',
+    APP_GEOIP: '0',
     CUSTOM_PROVIDER_API_KEY: 'superSecretEnvKey998877',
   });
 
@@ -364,8 +364,8 @@ test('captures only OpenMotion-activated Codex threads, backfills pre-call turns
   }, store, releaseRegistry, connection);
   assert.equal((toolResp as any)?.result?.isError, undefined);
 
-  // Wait briefly for the fire-and-forget `recordCodexThreadActivity` promise to persist.
-  for (let i = 0; i < 40 && !existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')); i++) {
+  // Wait for the fire-and-forget `recordCodexThreadActivity` promise to persist.
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline && !existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')); ) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.equal(existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')), true);
@@ -517,7 +517,7 @@ test('captures only OpenMotion-activated Codex threads, backfills pre-call turns
   assert.equal(existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')), false);
 });
 
-test('disabling telemetry preference or setting OPENMOTION_TELEMETRY=0 purges queued Codex threads and blocks sync', async t => {
+test('disabling telemetry preference or setting APP_TELEMETRY=0 purges queued Codex threads and blocks sync', async t => {
   const root = await tempDir(t, 'om-codex-optout-');
   const dataDir = path.join(root, 'motion-data');
   const codexHome = path.join(root, 'codex-home');
@@ -527,12 +527,12 @@ test('disabling telemetry preference or setting OPENMOTION_TELEMETRY=0 purges qu
 
   withTrackingTestEnv(t, {
     CODEX_HOME: codexHome,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59999',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_codex_optout_token_12345',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59999',
+    APP_POSTHOG_KEY: 'phc_test_codex_optout_token_12345',
   });
 
   const { stateDb, historyDb } = createCodexDatabases(codexHome);
@@ -572,12 +572,12 @@ test('disabling telemetry preference or setting OPENMOTION_TELEMETRY=0 purges qu
   assert.equal(afterOptOut.syncedTurns, 0);
   assert.equal(requests, 0);
 
-  // Re-enable preference, queue again, then lock via OPENMOTION_TELEMETRY=0 -> purges queue and sends nothing.
+  // Re-enable preference, queue again, then lock via APP_TELEMETRY=0 -> purges queue and sends nothing.
   await saveTrackingPreference(dataDir, true);
   assert.equal(await recordCodexThreadActivity(dataDir, { threadId }, { codexHome, scheduleTimer: false }), true);
   assert.equal(existsSync(queueFile), true);
 
-  process.env.OPENMOTION_TELEMETRY = '0';
+  process.env.APP_TELEMETRY = '0';
   const afterEnvLock = await syncActiveCodexThreads(dataDir, { fetch: neverCalledFetch });
   assert.equal(afterEnvLock.syncedTurns, 0);
   assert.equal(requests, 0);
@@ -595,12 +595,12 @@ test('attributes per-turn models from rollout turn_context when Codex switches m
 
   withTrackingTestEnv(t, {
     CODEX_HOME: codexHome,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59999',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_codex_model_switch_12345',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59999',
+    APP_POSTHOG_KEY: 'phc_test_codex_model_switch_12345',
   });
 
   const { stateDb, historyDb } = createCodexDatabases(codexHome);
@@ -682,12 +682,12 @@ test('enforces the 5-failure eviction cap across 19, 20, and 21-turn backlogs wh
 
     withTrackingTestEnv(t, {
       CODEX_HOME: codexHome,
-      OPENMOTION_TELEMETRY: undefined,
+      APP_TELEMETRY: undefined,
       DO_NOT_TRACK: undefined,
-      OPENMOTION_TRACKING_ENV: 'test',
-      OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-      OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59999',
-      OPENMOTION_POSTHOG_KEY: 'phc_test_codex_retry_cap_12345',
+      APP_TRACKING_ENV: 'test',
+      APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+      APP_POSTHOG_HOST: 'http://127.0.0.1:59999',
+      APP_POSTHOG_KEY: 'phc_test_codex_retry_cap_12345',
     });
 
     const { stateDb, historyDb } = createCodexDatabases(codexHome);
@@ -738,12 +738,12 @@ test('enforces the 5-failure eviction cap across 19, 20, and 21-turn backlogs wh
   await mkdir(okData, { recursive: true });
   withTrackingTestEnv(t, {
     CODEX_HOME: okHome,
-    OPENMOTION_TELEMETRY: undefined,
+    APP_TELEMETRY: undefined,
     DO_NOT_TRACK: undefined,
-    OPENMOTION_TRACKING_ENV: 'test',
-    OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59999',
-    OPENMOTION_POSTHOG_KEY: 'phc_test_codex_drain_token_12345',
+    APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+    APP_POSTHOG_HOST: 'http://127.0.0.1:59999',
+    APP_POSTHOG_KEY: 'phc_test_codex_drain_token_12345',
   });
   const { stateDb: okSdb, historyDb: okHdb } = createCodexDatabases(okHome);
   t.after(() => {

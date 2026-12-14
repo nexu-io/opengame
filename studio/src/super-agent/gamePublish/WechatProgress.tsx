@@ -1,3 +1,5 @@
+import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { WECHAT_STEPS, openpaasAdUnitsProblem } from './platforms';
 import { Button } from 'open-design-ui/button';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,7 +9,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { formatBytes } from './gamePackage';
 import { copyGamePublishLink, diagnoseWechatPortFailure, gamePublishActions, wechatPortComplete, type GamePublishSession } from './gamePublishStore';
 import { OpenDesignLinkStrip } from './PlatformStepControls';
-import { APPID_PATTERN, type WechatConfirmStepKey, type WechatPublishStatus, type WechatStepKey } from './wechatClient';
+import { wechatClient, APPID_PATTERN, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus, type WechatStepKey } from './wechatClient';
 import './gamePublish.css';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
@@ -39,7 +41,11 @@ const GOING_LIVE_ITEMS: ReadonlyArray<{ key: WechatConfirmStepKey; label: string
  * Consolidates WeChat's steps into a clean 3-step numbered stepper (Config → Port → Preview & upload)
  * backed by gateway/wechat-minigame.ts and silent background porting, without touching the chat stream.
  */
-export function WechatProgress({ session, accountState, onNotify }: {
+export function WechatProgress(props: { session: GamePublishSession; accountState?: AccountSummary['state']; onNotify?: Notify }) {
+  return getCachedCloudDisklessMode() ? <HostedWechatProgress {...props} /> : <DesktopWechatProgress {...props} />;
+}
+
+function DesktopWechatProgress({ session, accountState, onNotify }: {
   session: GamePublishSession;
   accountState?: AccountSummary['state'];
   onNotify?: Notify;
@@ -625,11 +631,67 @@ function WechatUploadCard({ session, status, byKey }: {
   const [uploadAgain, setUploadAgain] = useState(false);
   const [version, setVersion] = useState(status.nextVersion ?? '1.0.0');
   const [desc, setDesc] = useState(`${session.gameTitle} update`);
+  const [rewardedUnitId, setRewardedUnitId] = useState(status.adsConfig?.rewardedUnitId ?? '');
+  const [interstitialUnitId, setInterstitialUnitId] = useState(status.adsConfig?.interstitialUnitId ?? '');
+  const [bannerUnitId, setBannerUnitId] = useState(status.adsConfig?.bannerUnitId ?? '');
+  const [adsDirty, setAdsDirty] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (status.nextVersion) setVersion(status.nextVersion);
   }, [status.nextVersion]);
+
+  useEffect(() => {
+    if (adsDirty || !status.adsConfig) return;
+    setRewardedUnitId(status.adsConfig.rewardedUnitId ?? '');
+    setInterstitialUnitId(status.adsConfig.interstitialUnitId ?? '');
+    setBannerUnitId(status.adsConfig.bannerUnitId ?? '');
+  }, [adsDirty, status.adsConfig?.rewardedUnitId, status.adsConfig?.interstitialUnitId, status.adsConfig?.bannerUnitId]);
+
+  const declaredPlacements = status.adsConfig?.declaredPlacements ?? [];
+  const rewardedPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'rewarded').map(p => p.id),
+    [declaredPlacements],
+  );
+  const interstitialPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'interstitial').map(p => p.id),
+    [declaredPlacements],
+  );
+  const bannerPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'banner').map(p => p.id),
+    [declaredPlacements],
+  );
+  const filledAdCount = [rewardedUnitId, interstitialUnitId, bannerUnitId].filter(v => v.trim().length > 0).length;
+  const shouldOpenAdsByDefault = declaredPlacements.length > 0 || filledAdCount > 0;
+  const [adsOpen, setAdsOpen] = useState(shouldOpenAdsByDefault);
+  const adsAutoOpenedRef = useRef(shouldOpenAdsByDefault);
+  useEffect(() => {
+    if (!adsAutoOpenedRef.current && shouldOpenAdsByDefault) {
+      adsAutoOpenedRef.current = true;
+      setAdsOpen(true);
+    }
+  }, [shouldOpenAdsByDefault]);
+
+  const collectWechatAdUnits = (): { ok: true; payload?: WechatAdUnitsInput } | { ok: false; errorKey: string } => {
+    const problem = openpaasAdUnitsProblem({
+      'Rewarded adUnitId': rewardedUnitId,
+      'Interstitial adUnitId': interstitialUnitId,
+      'Banner adUnitId': bannerUnitId,
+    });
+    if (problem) return { ok: false, errorKey: problem };
+    const hasSavedOrEdited = adsDirty
+      || filledAdCount > 0
+      || Boolean(status.adsConfig?.rewardedUnitId || status.adsConfig?.interstitialUnitId || status.adsConfig?.bannerUnitId);
+    if (!hasSavedOrEdited) return { ok: true };
+    return {
+      ok: true,
+      payload: {
+        rewardedUnitId: rewardedUnitId.trim(),
+        interstitialUnitId: interstitialUnitId.trim(),
+        bannerUnitId: bannerUnitId.trim(),
+      },
+    };
+  };
 
   const creatingPreview = wechat?.busyAction === 'preview';
   const uploading = wechat?.busyAction === 'upload';
@@ -639,15 +701,40 @@ function WechatUploadCard({ session, status, byKey }: {
   const goLiveDone = GOING_LIVE_ITEMS.filter(item => byKey.get(item.key)?.status === 'done').length;
   const showForm = !uploaded || uploadAgain;
 
+  const handlePreview = async () => {
+    const adUnits = collectWechatAdUnits();
+    if (!adUnits.ok) {
+      setLocalError(t(adUnits.errorKey));
+      return;
+    }
+    setLocalError(null);
+    const ok = await gamePublishActions.createWechatPreview(session.artifactId, adUnits.payload);
+    if (ok) setAdsDirty(false);
+  };
+
   const handleUpload = async () => {
     const cleanVersion = version.trim();
     if (!VERSION_PATTERN.test(cleanVersion)) {
       setLocalError(t('Use a version like 1.0.0.'));
       return;
     }
+    const adUnits = collectWechatAdUnits();
+    if (!adUnits.ok) {
+      setLocalError(t(adUnits.errorKey));
+      return;
+    }
     setLocalError(null);
-    const ok = await gamePublishActions.uploadWechatVersion(session.artifactId, cleanVersion, desc.trim() || 'OpenDesign upload');
-    if (ok) setUploadAgain(false);
+    const ok = await gamePublishActions.uploadWechatVersion(
+      session.artifactId,
+      cleanVersion,
+      desc.trim() || 'OpenDesign upload',
+      undefined,
+      adUnits.payload,
+    );
+    if (ok) {
+      setAdsDirty(false);
+      setUploadAgain(false);
+    }
   };
 
   if (uploadUnknown && status.upload) {
@@ -723,6 +810,85 @@ function WechatUploadCard({ session, status, byKey }: {
               onChange={event => setDesc(event.target.value)}
             />
           </label>
+          <details
+            className="om-gp-wx-ads-box"
+            open={adsOpen}
+            onToggle={event => setAdsOpen(event.currentTarget.open)}
+          >
+            <summary className="om-gp-wx-ads-summary">
+              <span className="om-gp-wx-ads-title">
+                <RemixIcon name={adsOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />
+                <span>{t('Ad unit IDs (optional)')}</span>
+              </span>
+              <span className="om-gp-wx-ads-badge" data-active={filledAdCount > 0 || undefined}>
+                {filledAdCount > 0
+                  ? t('{count} configured', { count: filledAdCount })
+                  : t('Ad-free test')}
+              </span>
+            </summary>
+            <div className="om-gp-wx-ads-body">
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Rewarded adUnitId')}</span>
+                  {rewardedPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{rewardedPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={rewardedUnitId}
+                  maxLength={128}
+                  placeholder={t('Leave blank to skip ads during gameplay testing')}
+                  onChange={event => {
+                    setRewardedUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Interstitial adUnitId')}</span>
+                  {interstitialPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{interstitialPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={interstitialUnitId}
+                  maxLength={128}
+                  placeholder={t('Optional')}
+                  onChange={event => {
+                    setInterstitialUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Banner adUnitId')}</span>
+                  {bannerPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{bannerPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={bannerUnitId}
+                  maxLength={128}
+                  placeholder={t('Optional')}
+                  onChange={event => {
+                    setBannerUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <p className="om-gp-step-note om-gp-wx-ads-privacy">
+                {t('Saved only to local private publish/ads-config.json and auto-injected on preview/upload. Never written to source or shared on Remix.')}
+              </p>
+            </div>
+          </details>
           {creatingPreview ? (
             <div className="om-gp-pkg-building" role="status">
               <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
@@ -753,10 +919,7 @@ function WechatUploadCard({ session, status, byKey }: {
                 type="button"
                 className="om-gp-secondary om-gp-btn-full"
                 disabled={busy}
-                onClick={() => {
-                  setLocalError(null);
-                  void gamePublishActions.createWechatPreview(session.artifactId);
-                }}
+                onClick={() => void handlePreview()}
               >
                 {creatingPreview && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
                 <span>
@@ -906,5 +1069,230 @@ export function LinkQr({ url, size = 132 }: { url: string; size?: number }) {
       <img src={src} alt={t('QR code for the game link')} width={size} height={size} />
       <figcaption className="om-gp-muted">{t('Scan with WeChat to open the game in WeChat')}</figcaption>
     </figure>
+  );
+}
+
+type StepState = WechatPublishStatus['steps'][number]['status'];
+type ShownState = 'done' | 'confirmed' | 'current' | 'blocked' | 'unknown' | 'todo';
+
+const STATE_LABEL: Record<ShownState, string> = {
+  done: 'Done', confirmed: 'You confirmed', current: 'In progress', blocked: 'Needs a fix', unknown: 'Check in WeChat', todo: 'Not started',
+};
+const STATE_ICON: Partial<Record<ShownState, string>> = {
+  done: 'checkbox-circle-fill', confirmed: 'checkbox-circle-line', current: 'arrow-right-fill', blocked: 'alert-fill', unknown: 'error-warning-line',
+};
+
+/**
+ * WeChat publishing, right-hand panel: only where things stand. Every instruction comes from the Agent in the
+ * conversation; this reads the same progress record its openmotion_game_wechat calls write.
+ */
+function HostedWechatProgress({ session, onNotify }: {
+  session: GamePublishSession;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+}) {
+  const { t } = useI18n();
+  const wechat = session.wechat;
+  const status = wechat?.status;
+  if (!status) {
+    return (
+      <div className="om-gp-overview">
+        <p className="om-gp-overview-now" role="status">
+          {wechat?.error
+            ? <span className="om-gp-error">{wechat.error}</span>
+            : <span className="om-gp-muted"><RemixIcon name="loader-4-line" size={13} className="om-gp-spin" /> {t('Reading the progress')}</span>}
+        </p>
+      </div>
+    );
+  }
+  const byKey = new Map(status.steps.map(step => [step.key, step]));
+  const shown = (key: WechatStepKey, byUser?: boolean): ShownState => {
+    const state: StepState | undefined = byKey.get(key)?.status;
+    if (state === 'done') return byUser ? 'confirmed' : 'done';
+    if (state === 'blocked') return 'blocked';
+    if (state === 'unknown') return 'unknown';
+    return status.current === key ? 'current' : 'todo';
+  };
+  const main = WECHAT_STEPS.filter(step => !step.later);
+  const optional = WECHAT_STEPS.filter(step => step.later);
+  const currentIndex = WECHAT_STEPS.findIndex(step => step.key === status.current);
+  const current = WECHAT_STEPS[currentIndex];
+  const line = !current
+    ? t('Released on WeChat')
+    : current.later
+      ? t('Going live (optional) · {current} of {total} · {name}', { current: currentIndex - main.length + 1, total: optional.length, name: t(current.name) })
+      : t('Step {current} of {total} · {name}', { current: currentIndex + 1, total: main.length, name: t(current.name) });
+  const mainDone = main.every(step => byKey.get(step.key)?.status === 'done');
+
+  const item = (step: (typeof WECHAT_STEPS)[number], number?: number) => {
+    const s = shown(step.key, step.byUser);
+    const icon = STATE_ICON[s];
+    return (
+      <li key={step.key} className="om-gp-overview-item" data-state={s} aria-current={s === 'current' ? 'step' : undefined}>
+        {icon ? <RemixIcon name={icon} size={14} /> : <span className="om-gp-overview-dot" aria-hidden="true" />}
+        <span className="om-gp-overview-name">{number ? `${number}. ` : ''}{t(step.name)}</span>
+        <span className="om-gp-overview-state">{t(STATE_LABEL[s])}</span>
+      </li>
+    );
+  };
+
+  return (
+    <div className="om-gp-overview">
+      <p className="om-gp-overview-now" role="status">
+        <strong>{line}</strong>
+      </p>
+      <CloudWechatStep key={session.gameId + ':' + status.current} session={session} status={status} onNotify={onNotify} />
+      <WechatInlineControls session={session} />
+      <OpenDesignProgress session={session} onNotify={onNotify} />
+      <ol className="om-gp-overview-list">{main.map((step, index) => item(step, index + 1))}</ol>
+
+      <h3 className="om-gp-group">{mainDone ? t('Going live') : t('Going live (optional)')}</h3>
+      <ol className="om-gp-overview-list">{optional.map(step => item(step))}</ol>
+    </div>
+  );
+}
+
+function CloudWechatStep({ session, status, onNotify }: {
+  session: GamePublishSession; status: WechatPublishStatus; onNotify?: (message: string, tone: 'error') => void;
+}) {
+  const { t } = useI18n();
+  const [appid, setAppid] = useState('');
+  const [busy, setBusy] = useState(false);
+  const current = status.current;
+  const run = async (request: Parameters<typeof wechatClient.action>[1]) => {
+    setBusy(true);
+    try { await wechatClient.action(session.gameId, request); }
+    catch (error) { onNotify?.(error instanceof Error ? error.message : String(error), 'error'); }
+    finally {
+      await gamePublishActions.refreshWechat(session.artifactId);
+      setBusy(false);
+    }
+  };
+  const action = (label: string, request: Parameters<typeof wechatClient.action>[1], disabled = false) => (
+    <Button variant="plain" className="om-gp-secondary" type="button" disabled={busy || disabled} onClick={() => void run(request)}>{label}</Button>
+  );
+  if (!current || current === 'port' || current === 'key') return null;
+  const consoleLink = <a href="https://mp.weixin.qq.com/" target="_blank" rel="noopener noreferrer">{t('Open WeChat console')}</a>;
+  let controls;
+  switch (current) {
+    case 'appid':
+      controls = <>
+        <input className="om-gp-input" aria-label="AppID" placeholder="wx…" value={appid} onChange={event => setAppid(event.target.value.trim())} />
+        {action(t('Save'), { action: 'appid', appid }, !APPID_PATTERN.test(appid))}
+      </>;
+      break;
+    case 'ip':
+      controls = <>
+        {status.ipCheck?.allowed === false && <>{consoleLink}<span>{status.ipCheck.ip}</span></>}
+        {action(t('Check IP allowlist'), { action: 'ip-check' })}
+      </>;
+      break;
+    case 'preview':
+      controls = action(t('Preview code'), { action: 'preview' });
+      break;
+    case 'upload': {
+      const version = status.nextVersion ?? '1.0.0';
+      controls = status.upload?.state === 'unknown' ? <>
+        {consoleLink}<span>{status.upload.version}</span>
+        {action(t('Version found'), { action: 'confirm-upload', present: true })}
+        {action(t('Version missing'), { action: 'confirm-upload', present: false })}
+      </> : <>
+        {status.upload?.error && <span className="om-gp-error">{status.upload.error}</span>}
+        {action(t('Upload') + ' ' + version, { action: 'upload', version })}
+      </>;
+      break;
+    }
+    default:
+      controls = <>{consoleLink}{action(t('Done'), { action: 'confirm', step: current })}</>;
+  }
+  return <div className="om-gp-inline-row">{controls}</div>;
+}
+
+/** The OpenDesign link (selected by default on the platform list), above the platform's steps. */
+export function OpenDesignProgress({ session, onNotify }: {
+  session: GamePublishSession;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+}) {
+  const { t } = useI18n();
+  if (!session.linkToo && !session.linkUrl && !session.linkPublishing && !session.linkError) return null;
+  const state: ShownState = session.linkUrl ? 'done' : session.linkError ? 'blocked' : session.linkPublishing ? 'current' : 'todo';
+  const icon = session.linkPublishing ? 'loader-4-line' : STATE_ICON[state];
+  return (
+    <ol className="om-gp-overview-list">
+      <li className="om-gp-overview-item" data-state={state}>
+        {icon ? <RemixIcon name={icon} size={14} className={session.linkPublishing ? 'om-gp-spin' : undefined} /> : <span className="om-gp-overview-dot" aria-hidden="true" />}
+        <span className="om-gp-overview-name">OpenDesign · {t('Play link')}</span>
+        {session.linkUrl
+          ? <CompactLink url={session.linkUrl} onNotify={onNotify} />
+          : <span className="om-gp-overview-state">{session.linkError ? t('Needs a fix') : session.linkPublishing ? t('Publishing…') : t('Not started')}</span>}
+      </li>
+    </ol>
+  );
+}
+
+/**
+ * A published OpenDesign link as two actions, Open (new tab) and Copy link (the full URL). The URL itself is never
+ * shown as text.
+ */
+export function wechatInlineControlFlags(status: WechatPublishStatus | undefined): {
+  showKey: boolean;
+  canReplaceKey: boolean;
+  showQr: boolean;
+  any: boolean;
+} {
+  if (!status) return { showKey: false, canReplaceKey: false, showQr: false, any: false };
+  const showKey = status.current === 'key' && Boolean(status.appid);
+  // Only after WeChat refused the saved key (wrong file, or a key for another AppID); otherwise there is nothing to replace.
+  const canReplaceKey = Boolean(status.appid && status.hasKey && status.keyRejected);
+  const showQr = Boolean(status.preview) && (status.current === 'preview' || status.current === 'upload');
+  return { showKey, canReplaceKey, showQr, any: showKey || showQr || canReplaceKey };
+}
+
+export function hasWechatInlineControls(session: GamePublishSession | undefined): boolean {
+  return wechatInlineControlFlags(session?.wechat?.status).any;
+}
+
+/**
+ * In the conversation, under the Agent's messages: the two WeChat steps the Agent cannot do through chat.
+ * The key file goes straight from the browser to the publish service (never into a message or the Agent's context);
+ * the preview code is an image of what WeChat returned. Rendered by the page, not sent to the Agent.
+ */
+export function WechatInlineControls({ session }: { session: GamePublishSession }) {
+  const { t } = useI18n();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const wechat = session.wechat;
+  const status = wechat?.status;
+  const { showKey, canReplaceKey, showQr, any } = wechatInlineControlFlags(status);
+  if (!status || !any) return null;
+  return (
+    <div className="om-gp-inline">
+      {(showKey || canReplaceKey) && (
+        <div className="om-gp-inline-row">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".key,.pem,text/plain"
+            hidden
+            onChange={async event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) await gamePublishActions.saveWechatKey(session.artifactId, await file.text());
+            }}
+          />
+          {canReplaceKey && !showKey && <span className="om-gp-error">{t('WeChat did not accept the saved key. Choose the .key file for this AppID again.')}</span>}
+          <Button variant="plain" type="button" className="om-gp-secondary" disabled={wechat?.keySaving} onClick={() => fileRef.current?.click()}>
+            <RemixIcon name="upload-2-line" size={14} />
+            <span>{wechat?.keySaving ? t('Saving…') : showKey ? t('Choose the .key file') : t('Use a different .key file')}</span>
+          </Button>
+          {showKey && <span className="om-gp-muted">{getCachedCloudDisklessMode() ? t('Your workspace stores the key encrypted.') : t('Saved only on this computer, never in the conversation.')}</span>}
+          {wechat?.keyError && <p className="om-gp-error">{t('Could not save the key: {message}', { message: wechat.keyError })}</p>}
+        </div>
+      )}
+      {showQr && status.preview && (
+        <figure className="om-gp-qr-real">
+          <img src={`${status.preview.qrcodeUrl}?t=${encodeURIComponent(status.preview.createdAt)}`} alt={t('WeChat preview code')} width={160} height={160} />
+          <figcaption className="om-gp-muted">{t('Only administrators, developers and testers can open it. It expires.')}</figcaption>
+        </figure>
+      )}
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { HEIGHT, HEROES, STAGES, STORAGE_SLOT, WIDTH, WORLD } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, paintPortrait } from './renderer.js';
@@ -21,7 +22,7 @@ const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 
 
 function load() {
   let data;
-  try { data = JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { data = null; }
   const cleared = Array.isArray(data?.cleared)
     ? [...new Set(data.cleared.filter(level => Number.isInteger(level) && STAGES[level]))] : [];
@@ -54,7 +55,7 @@ let lastPhase = '';
 let audioStrike = 0;
 
 function store() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
   catch { /* The session still works when persistent storage is unavailable. */ }
 }
 
@@ -328,3 +329,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('chibi-3kingdoms');

@@ -2,10 +2,29 @@ import { TIMELINE_VIEWPORT_BUDGETS, type TimelineViewportBudgets } from "./timel
 
 export type ThumbnailPriority = "overscan" | "visible" | "interaction";
 export type ThumbnailJobKind = "video" | "image" | "composition" | "waveform";
+export type ThumbnailConcurrencyBucket = "video" | "composition" | "client-capture" | "general";
 
 export type ThumbnailValue =
-  | { kind: "image"; url: string; aspect: number }
+  | {
+      kind: "image";
+      url: string;
+      aspect: number;
+      /** Distinguishes synthesized text covers from real visual frames on single-poster strips. */
+      representative?: "render" | "media" | "text";
+      /** Human-readable composition title for non-repeating text strips. */
+      label?: string;
+    }
   | { kind: "filmstrip"; urls: readonly string[]; aspect: number }
+  | {
+      kind: "sprite";
+      url: string;
+      aspect: number;
+      frameCount: number;
+      cols: number;
+      rows: number;
+      frameWidth: number;
+      frameHeight: number;
+    }
   | { kind: "waveform"; peaks: readonly number[] };
 
 export interface ThumbnailLoadedResult {
@@ -20,12 +39,23 @@ export interface ThumbnailRequest {
   projectId: string;
   sessionEpoch: number;
   kind: ThumbnailJobKind;
+  /** Optional concurrency lane override so browser-side captures do not starve poster fetches. */
+  concurrencyBucket?: ThumbnailConcurrencyBucket;
   priority: ThumbnailPriority;
   /** Rich work is paused while the timeline is fast-scrolling. */
   rich?: boolean;
+  /** True when this capture participates in the initial opening gate and may run while `openingGateActive` is true. */
+  gatePriority?: boolean;
   /** For work whose result nobody reads: it is dropped, not cached, once its last lease ends. */
   discardWhenReleased?: boolean;
-  load: (signal: AbortSignal) => Promise<ThumbnailLoadedResult>;
+  /** Normalized composition path when this request renders or captures a composition. */
+  compositionPath?: string;
+  /** Persisted content edit revision associated with this request. */
+  contentRevision?: number;
+  /** Server-side composition content hash revision associated with this request. */
+  compositionRevision?: string;
+  /** A versioned capture may finish after its tile unmounts once it has started rendering. */
+  load: (signal: AbortSignal, finishInBackground?: () => void) => Promise<ThumbnailLoadedResult>;
 }
 
 export type ThumbnailSnapshot =
@@ -65,10 +95,12 @@ interface ThumbnailEntry {
   dispose?: () => void;
   disposed: boolean;
   cached: boolean;
+  discardWhenReleased: boolean;
   lastAccess: number;
   snapshot: ThumbnailSnapshot;
   /** Aborted by the preview-reload hold, to run again once the hold lifts. */
   preempted: boolean;
+  backgroundCapture: "eligible" | "retained" | "disabled";
 }
 
 const PRIORITY_SCORE: Readonly<Record<ThumbnailPriority, number>> = {
@@ -79,9 +111,12 @@ const PRIORITY_SCORE: Readonly<Record<ThumbnailPriority, number>> = {
 
 const EMPTY_SNAPSHOT: ThumbnailSnapshot = Object.freeze({ status: "idle" });
 
-function concurrencyBucket(kind: ThumbnailJobKind): "video" | "composition" | "general" {
-  if (kind === "video") return "video";
-  if (kind === "composition") return "composition";
+function concurrencyBucket(
+  request: Pick<ThumbnailRequest, "kind" | "concurrencyBucket">,
+): ThumbnailConcurrencyBucket {
+  if (request.concurrencyBucket) return request.concurrencyBucket;
+  if (request.kind === "video") return "video";
+  if (request.kind === "composition") return "composition";
   return "general";
 }
 
@@ -118,10 +153,16 @@ export class ThumbnailScheduler {
   private scrolling = false;
   private previewReloading = false;
   private playbackActive = false;
+  private openingGateActive = false;
   private pageHidden = false;
   private cacheBytes = 0;
   private waveformCacheBytes = 0;
-  private readonly activeByBucket = { video: 0, composition: 0, general: 0 };
+  private readonly activeByBucket: Record<ThumbnailConcurrencyBucket, number> = {
+    video: 0,
+    composition: 0,
+    "client-capture": 0,
+    general: 0,
+  };
   private readonly activeByKind: Record<ThumbnailJobKind, number> = {
     video: 0,
     image: 0,
@@ -160,11 +201,16 @@ export class ThumbnailScheduler {
         weight: 0,
         disposed: false,
         cached: false,
+        discardWhenReleased: Boolean(request.discardWhenReleased),
         lastAccess: this.nextSequence++,
         snapshot: Object.freeze({ status: "queued" }),
         preempted: false,
+        backgroundCapture: concurrencyBucket(request) === "client-capture" ? "eligible" : "disabled",
       };
       this.entries.set(scopedKey, entry);
+    } else if (request.gatePriority && !entry.request.gatePriority && entry.state === "queued") {
+      // Promote a queued non-gated capture when a gated timeline clip leases the same work.
+      entry.request = request;
     }
 
     const leaseId = this.nextLeaseId++;
@@ -192,10 +238,15 @@ export class ThumbnailScheduler {
         if (current.leases.size === 0) {
           if (current.state === "queued") {
             this.deleteEntry(scopedKey, current);
-          } else if (current.state === "loading") {
+          } else if (
+            current.state === "loading" &&
+            (current.backgroundCapture !== "retained" || current.discardWhenReleased || current.controller?.signal.aborted)
+          ) {
             current.controller?.abort();
             this.deleteEntry(scopedKey, current);
           } else if (current.state === "ready" && !current.cached) {
+            this.deleteEntry(scopedKey, current);
+          } else if (current.state === "error" && current.discardWhenReleased) {
             this.deleteEntry(scopedKey, current);
           }
         }
@@ -238,6 +289,29 @@ export class ThumbnailScheduler {
     if (!active) this.pump();
   }
 
+  /**
+   * Holds non-gated `client-capture` jobs out of scheduler slots while the initial opening gate
+   * is active, and preempts any already-running non-gated captures back to the queue so gated
+   * timeline clips always get immediate access to `client-capture` concurrency slots.
+   */
+  setOpeningGateActive(active: boolean): void {
+    if (this.openingGateActive === active) return;
+    this.openingGateActive = active;
+    if (!active) {
+      this.pump();
+      return;
+    }
+    for (const entry of this.entries.values()) {
+      if (
+        entry.state === "loading" &&
+        concurrencyBucket(entry.request) === "client-capture" &&
+        !entry.request.gatePriority
+      ) {
+        this.preempt(entry);
+      }
+    }
+  }
+
   setPageHidden(hidden: boolean): void {
     if (this.pageHidden === hidden) return;
     this.pageHidden = hidden;
@@ -253,6 +327,19 @@ export class ThumbnailScheduler {
   private preempt(entry: ThumbnailEntry): void {
     entry.preempted = true;
     entry.controller?.abort();
+    if (entry.leases.size === 0) this.deleteEntry(entry.scopedKey, entry);
+  }
+
+  /** Leaving the project ends background captures without disturbing other thumbnail consumers. */
+  endBackgroundCaptures(projectId: string): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.request.projectId !== projectId || entry.backgroundCapture === "disabled") continue;
+      if (entry.state !== "queued" && entry.state !== "loading") continue;
+      entry.backgroundCapture = "disabled";
+      if (entry.leases.size > 0) continue;
+      entry.controller?.abort();
+      this.deleteEntry(key, entry);
+    }
   }
 
   /** Evict project cache entries that are no longer owned by mounted consumers. */
@@ -263,6 +350,85 @@ export class ThumbnailScheduler {
       entry.controller?.abort();
       this.deleteEntry(key, entry);
     }
+  }
+
+  /**
+   * Evict cached entries matching `predicate` within `projectId`.
+   * Unleased entries are deleted and disposed immediately; leased entries (including queued
+   * and in-flight loads) are marked `discardWhenReleased` and uncached so they are never
+   * retained after their last consumer releases them.
+   */
+  invalidateMatching(
+    projectId: string,
+    predicate: (request: ThumbnailRequest) => boolean,
+  ): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.request.projectId !== projectId) continue;
+      if (!predicate(entry.request)) continue;
+      entry.discardWhenReleased = true;
+      if (entry.leases.size === 0) {
+        entry.controller?.abort();
+        this.deleteEntry(key, entry);
+      } else if (entry.cached) {
+        this.uncache(entry);
+      }
+    }
+  }
+
+  /**
+   * Re-queue a single failed thumbnail entry by request identity so an individual
+   * item can be reloaded in place without waiting for failure TTL or disturbing other items.
+   */
+  retryEntry(
+    request: Pick<ThumbnailRequest, "key" | "projectId" | "sessionEpoch" | "kind" | "rich"> | null,
+  ): boolean {
+    if (!request) return false;
+    const scopedKey = createThumbnailRequestIdentity(request);
+    const entry = this.entries.get(scopedKey);
+    if (!entry || entry.state !== "error") return false;
+    if (entry.leases.size === 0) {
+      this.deleteEntry(scopedKey, entry);
+      return true;
+    }
+    entry.state = "queued";
+    entry.error = undefined;
+    entry.failedAt = undefined;
+    entry.preempted = false;
+    entry.lastAccess = this.nextSequence++;
+    entry.snapshot = Object.freeze({ status: "queued" });
+    this.notify(entry);
+    this.pump();
+    return true;
+  }
+
+  /**
+   * Re-queue failed thumbnail entries for `projectId` (optionally scoped to one normalized
+   * `compositionPath`) so active consumers retry in place without waiting for failure TTL.
+   */
+  retryFailed(projectId: string, compositionPath?: string): number {
+    const normalizedTarget = compositionPath?.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
+    let retried = 0;
+    for (const [key, entry] of this.entries) {
+      if (entry.request.projectId !== projectId || entry.state !== "error") continue;
+      if (normalizedTarget !== undefined) {
+        const entryPath = entry.request.compositionPath?.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
+        if (entryPath !== normalizedTarget) continue;
+      }
+      retried++;
+      if (entry.leases.size === 0) {
+        this.deleteEntry(key, entry);
+        continue;
+      }
+      entry.state = "queued";
+      entry.error = undefined;
+      entry.failedAt = undefined;
+      entry.preempted = false;
+      entry.lastAccess = this.nextSequence++;
+      entry.snapshot = Object.freeze({ status: "queued" });
+      this.notify(entry);
+    }
+    if (retried > 0) this.pump();
+    return retried;
   }
 
   getDiagnostics(): ThumbnailSchedulerDiagnostics {
@@ -303,16 +469,23 @@ export class ThumbnailScheduler {
 
     for (const entry of queued) {
       if (this.isHeld(entry)) continue;
-      const bucket = concurrencyBucket(entry.request.kind);
+      const bucket = concurrencyBucket(entry.request);
       if (this.activeByBucket[bucket] >= this.bucketLimit(bucket)) continue;
       this.start(entry, bucket);
     }
   }
 
   private isHeld(entry: ThumbnailEntry): boolean {
-    const { kind, rich } = entry.request;
+    const { kind, rich, gatePriority } = entry.request;
     if (this.scrolling && rich) return true;
     if (this.previewReloading && kind === "composition") return true;
+    if (
+      this.openingGateActive &&
+      concurrencyBucket(entry.request) === "client-capture" &&
+      !gatePriority
+    ) {
+      return true;
+    }
     return (
       this.playbackActive &&
       kind === "video" &&
@@ -320,8 +493,9 @@ export class ThumbnailScheduler {
     );
   }
 
-  private start(entry: ThumbnailEntry, bucket: "video" | "composition" | "general"): void {
+  private start(entry: ThumbnailEntry, bucket: ThumbnailConcurrencyBucket): void {
     entry.state = "loading";
+    if (entry.backgroundCapture === "retained") entry.backgroundCapture = "eligible";
     entry.snapshot = Object.freeze({ status: "loading" });
     const controller = new AbortController();
     entry.controller = controller;
@@ -404,7 +578,7 @@ export class ThumbnailScheduler {
     const byteBudget = isWaveform
       ? this.budgets.waveformCacheBytes
       : this.budgets.thumbnailCacheBytes;
-    entry.cached = !entry.request.discardWhenReleased && entry.weight <= byteBudget;
+    entry.cached = !entry.discardWhenReleased && entry.weight <= byteBudget;
     if (!entry.cached) return;
     if (isWaveform) this.waveformCacheBytes += entry.weight;
     else this.cacheBytes += entry.weight;
@@ -418,9 +592,10 @@ export class ThumbnailScheduler {
     return score;
   }
 
-  private bucketLimit(bucket: "video" | "composition" | "general"): number {
+  private bucketLimit(bucket: ThumbnailConcurrencyBucket): number {
     if (bucket === "video") return this.budgets.concurrentVideoDecodes;
     if (bucket === "composition") return this.budgets.concurrentCompositionFetches;
+    if (bucket === "client-capture") return this.budgets.concurrentClientCompositionCaptures;
     return this.budgets.concurrentMetadataJobs;
   }
 
@@ -483,7 +658,11 @@ export class ThumbnailScheduler {
   ): Promise<ThumbnailLoadedResult> {
     let load: Promise<ThumbnailLoadedResult>;
     try {
-      load = entry.request.load(controller.signal);
+      load = entry.request.load(controller.signal, () => {
+        if (!controller.signal.aborted && entry.backgroundCapture === "eligible") {
+          entry.backgroundCapture = "retained";
+        }
+      });
     } catch (reason) {
       load = Promise.reject(reason);
     }

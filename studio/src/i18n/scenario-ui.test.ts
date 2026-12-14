@@ -5,7 +5,7 @@ import { scenarioCategories, scenarioDefinitions, socialPlatforms } from '../../
 import { isKnownMessage, languages, translate } from './messages';
 import scenarioUi from './scenario-ui.json';
 import studioNavigationUi from './studio-navigation-ui.json';
-import mcpUi from './mcp-ui.json';
+import mcpUi from './mcp-ui';
 
 const nonEnglishLocales = languages.map(language => language.locale).filter(locale => locale !== 'en');
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();

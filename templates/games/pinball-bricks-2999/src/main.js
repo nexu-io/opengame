@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD as B, STAGES, STAGE_COUNT, STORAGE_SLOT, stageFor } from './config.js';
 import { createGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -19,7 +20,7 @@ let paintedPhase = '';
 let paintedLevel = 0;
 let progress = { level: 1, best: 0, muted: false };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && Number.isInteger(saved.level) && saved.level >= 1 && saved.level <= STAGE_COUNT) progress.level = saved.level;
   if (saved && Number.isFinite(saved.best) && saved.best >= 0) progress.best = saved.best;
   if (saved) progress.muted = saved.muted === true;
@@ -28,7 +29,7 @@ try {
 }
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch {
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch {
     // The current session can still track scores and progress in memory.
   }
 }
@@ -310,3 +311,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('pinball-bricks-2999');

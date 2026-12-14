@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, STAGES } from './config.js';
 import { createGame, selfTests, stepGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -27,7 +28,7 @@ const bindings = new Map([
 
 let game = createGame();
 let muted = false, lastFrame, bank = 0;
-try { muted = localStorage.getItem(storageSlot) === 'muted'; } catch { /* Storage is optional. */ }
+try { muted = sdkStorage.getItem(storageSlot) === 'muted'; } catch { /* Storage is optional. */ }
 
 window.__omGame = {
   getState() {
@@ -205,7 +206,7 @@ soundButton.addEventListener('click', () => {
   muted = !muted;
   updateSound();
   if (!muted) audio.unlock();
-  try { localStorage.setItem(storageSlot, muted ? 'muted' : 'on'); } catch { /* Storage is optional. */ }
+  try { sdkStorage.setItem(storageSlot, muted ? 'muted' : 'on'); } catch { /* Storage is optional. */ }
 });
 
 arena.addEventListener('click', event => {
@@ -302,3 +303,4 @@ function frame(now) {
 showPhase();
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('soccer-blitz-2d');

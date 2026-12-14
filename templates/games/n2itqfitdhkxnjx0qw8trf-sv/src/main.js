@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { PALETTES, SETTINGS, STAGES } from './config.js';
 import { createGame, getState, getStats, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -184,3 +185,4 @@ function frame(now) {
 window.addEventListener('resize', renderer.resize);
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('n2itqfitdhkxnjx0qw8trf-sv');

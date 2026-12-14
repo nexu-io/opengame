@@ -12,6 +12,8 @@ import { ChoiceTiles } from '../ui/ChoiceTiles';
 import { Skeleton } from '../ui/Skeleton';
 import { StudioToastViewport } from '../StudioToastViewport';
 import { ExportCompositionSelect } from './ExportCompositionSelect';
+import { trackV2ElementClicked } from '../../motion/trackingV2';
+import { sanitizeV2EntityId } from '../../../../tracking/v2/contract';
 
 export function CaptionExportPanel({ onClose }: { onClose: () => void }) {
   const shell = useStudioShellContext();
@@ -62,10 +64,24 @@ function CaptionExportContent({ onClose }: { onClose: () => void }) {
           {(tracks.length > 1 || !captions.length) && <Select label={t('Caption track')} value={selected} disabled={busy} options={[{ value: 'all', label: t('All visible captions'), disabled: !captions.length }, ...tracks.map((track, index) => ({ value: track.id, label: `${track.kind === 'text' ? 'T' : 'C'}${index + 1} · ${t(track.label)}`, description: t('{count} caption cues', { count: track.cueCount }) }))]} onCommit={select} />}
           <ChoiceTiles label={t('Subtitle format')} value={format} disabled={busy} className="grid grid-cols-2 gap-2" onChange={setFormat} options={['srt', 'vtt'].map(value => ({ value: value as 'srt' | 'vtt', label: value.toUpperCase(), icon: <RemixIcon name="file-text-line" size={20} /> }))} />
           <p className="text-step-11 text-text-3">{t('Uses the text and timing on your timeline.')}</p>
-        </> : <div className="flex flex-col items-center gap-3 py-6 text-center"><RemixIcon name="closed-captioning-line" size={24} className="text-text-4" /><span className="text-step-12">{t('No visible captions to export')}</span><Button onClick={() => { onClose(); useDockLayoutStore.getState().activatePanel('captions'); }}>{t('Add captions')}</Button></div>}
+        </> : <div className="flex flex-col items-center gap-3 py-6 text-center"><RemixIcon name="closed-captioning-line" size={24} className="text-text-4" /><span className="text-step-12">{t('No visible captions to export')}</span><Button onClick={() => {
+          trackV2ElementClicked({ page: 'studio', area: 'modal', element: 'cta_secondary', option_value: 'add_captions' }, { studio: 'motion' });
+          onClose();
+          useDockLayoutStore.getState().activatePanel('captions');
+        }}>{t('Add captions')}</Button></div>}
       </div>
     </div>
-    <div className="shrink-0 border-t border-border p-3"><Button className="w-full" variant="primary" size="lg" icon={<RemixIcon name="download-2-line" size={16} />} disabled={loading || failed || !count || Boolean(shell.writeBlockedReason)} loading={busy} onClick={() => void download()}>{t('Download {format}', { format: format.toUpperCase() })}</Button></div>
+    <div className="shrink-0 border-t border-border p-3"><Button className="w-full" variant="primary" size="lg" icon={<RemixIcon name="download-2-line" size={16} />} disabled={loading || failed || !count || Boolean(shell.writeBlockedReason)} loading={busy} onClick={() => {
+      const workId = sanitizeV2EntityId(shell.projectId ?? undefined);
+      trackV2ElementClicked({
+        page: 'studio',
+        area: 'modal',
+        element: 'download_resource',
+        ...(workId ? { work_id: workId } : {}),
+        option_value: format,
+      }, { studio: 'motion' });
+      void download();
+    }}>{t('Download {format}', { format: format.toUpperCase() })}</Button></div>
     <StudioToastViewport {...toast} />
   </div>;
 }

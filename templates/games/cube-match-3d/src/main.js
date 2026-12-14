@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, TILES } from './config.js';
 import { CubeGame, runSelfTests } from './game.js';
 import { CubeRenderer } from './renderer.js';
@@ -331,3 +332,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('cube-match-3d');

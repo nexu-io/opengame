@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DairyAudio } from './audio.js';
 import { LEVELS, TUNING, VIEW } from './config.js';
 import { Puzzle, runSelfTests } from './game.js';
@@ -288,3 +289,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('milk-for-cat');

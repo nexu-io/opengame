@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS } from './config.js';
 import { createGame, step, nearby, interact, canBuild, publicState, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -292,3 +293,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('dino-island-3d');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES, TIMING, palette } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -25,7 +26,7 @@ audio.muted = preferences.muted === true;
 
 function readPreferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   } catch {
     return {};
@@ -34,7 +35,7 @@ function readPreferences() {
 
 function storePreferences() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted: audio.muted }));
   } catch {
     // Storage may be disabled in embedded previews.
   }
@@ -240,3 +241,4 @@ syncSound();
 syncHud();
 renderer.render(game, hover);
 requestAnimationFrame(frame);
+bootstrapGameSdk('cloud-2048-match');

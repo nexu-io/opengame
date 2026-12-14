@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const metadata = JSON.parse(fs.readFileSync(path.join(root, 'release.json'), 'utf8'));
@@ -27,4 +27,6 @@ process.env.PATH = [node, media, ...system, process.env.PATH || ''].join(path.de
 process.env.HYPERFRAMES_NO_TELEMETRY = '1';
 process.env.HYPERFRAMES_NO_UPDATE_CHECK = '1';
 process.env.HYPERFRAMES_NO_AUTO_INSTALL = '1';
-process.env.MOTION_DATA_DIR ||= path.join(os.homedir(), 'OpenMotion-test-data');
+// The bundle ships shared/ next to this file at its root; this file is copied there from scripts/bundle/.
+const { runtimeEnv } = await import(pathToFileURL(path.join(root, 'shared/runtime-env.ts')).href);
+runtimeEnv.setDefault('dataDir', path.join(os.homedir(), 'OpenMotion-test-data'));

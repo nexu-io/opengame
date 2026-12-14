@@ -142,10 +142,12 @@ it('puts a post\'s first picture beside its text and shows no picture slot when 
   click(button('Back to the feed'));
 });
 
-it('lists communities in the rail without Follow controls, since nothing reads follows yet', () => {
+it('keeps community navigation in the rail and offers following after a selection', () => {
   const rows = [...document.querySelectorAll('.om-game-community-follow-row')];
   expect(rows.length).toBeGreaterThan(0);
   expect(document.querySelector('.om-game-community-follow-list .om-game-community-follow')).toBeNull();
+  click(rows[0].querySelector('.om-game-community-follow-main')!);
+  expect(button('Follow')).toBeTruthy();
 });
 
 it('narrows the feed to a community picked in the rail and clears it from the chip', () => {
@@ -373,5 +375,93 @@ it('leaves modified clicks (including Alt and Meta) to native link navigation in
       expect(event.defaultPrevented, `${selector} ${JSON.stringify(init)}`).toBe(false);
       expect(document.querySelector('[data-community-detail]')).toBeNull();
     }
+  }
+});
+
+it('renders clean English source labels with zero Chinese characters across cards, leaderboard, and detail view', async () => {
+  const mixedRemoteItems: CommunityFeedItem[] = [
+    make('roblox-remote', {
+      type: 'platform',
+      sourceType: 'official',
+      sourceSite: 'official',
+      sourceName: 'Roblox 开发者论坛官方公告',
+      gamePlatform: 'roblox',
+      publishedAt: '2026-12-09',
+      excerpt: { text: 'Rolling out web play beta.', lang: 'en' },
+    }),
+    make('steam-remote', {
+      type: 'platform',
+      sourceType: 'official',
+      sourceSite: 'official',
+      sourceName: 'Steamworks 官方公告与平台规则',
+      gamePlatform: 'steam',
+      publishedAt: '2026-12-08',
+    }),
+    make('gcores-remote', {
+      type: 'trend',
+      sourceType: 'reported',
+      sourceSite: 'gcores',
+      lang: 'zh',
+      region: 'cn',
+      sourceName: '机核游戏开发/行业观察文章',
+      gamePlatform: 'steam',
+      publishedAt: '2026-12-07',
+    }),
+    make('astrocade-remote', {
+      type: 'platform',
+      sourceType: 'official',
+      sourceSite: 'official',
+      sourceName: 'Astrocade 官方博客',
+      gamePlatform: 'web',
+      publishedAt: '2026-12-06',
+    }),
+    make('gi-remote', {
+      type: 'trend',
+      sourceType: 'reported',
+      sourceSite: 'media',
+      sourceName: 'GamesIndustry.biz 行业数据与平台政策报道',
+      gamePlatform: 'multi',
+      publishedAt: '2026-12-05',
+    }),
+    make('bili-remote', {
+      type: 'trend',
+      sourceType: 'primary',
+      sourceSite: 'bilibili',
+      lang: 'zh',
+      region: 'cn',
+      sourceName: '哔哩哔哩 · 原作追踪',
+      gamePlatform: 'steam',
+      publishedAt: '2026-12-04',
+    }),
+  ];
+
+  await act(async () => { root.render(<GameCommunityFeed items={mixedRemoteItems} />); });
+
+  const cjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+  const authors = [...document.querySelectorAll('.om-game-community-author')].map(el => el.textContent ?? '');
+  expect(authors).toEqual([
+    'Roblox DevForum',
+    'Steamworks',
+    'GCORES',
+    'Astrocade Blog',
+    'GamesIndustry.biz',
+    'Bilibili · Original Trace',
+  ]);
+  for (const text of [
+    ...authors,
+    ...[...document.querySelectorAll('.om-game-community-source')].map(el => el.textContent ?? ''),
+    ...[...document.querySelectorAll('.om-game-community-topic-meta')].map(el => el.textContent ?? ''),
+  ]) {
+    expect(text).not.toMatch(cjk);
+  }
+
+  // Open detail view and confirm origin header, excerpt caption, source link, and related posts are also CJK-free.
+  click(document.querySelector('[data-community-item="roblox-remote"] .om-game-community-open')!);
+  const detail = document.querySelector('[data-community-detail="roblox-remote"]')!;
+  expect(detail.querySelector('.om-game-community-origin')?.textContent).toContain('Roblox DevForum');
+  expect(detail.querySelector('.om-game-community-post-quote figcaption')?.textContent).toContain('Roblox DevForum');
+  expect(detail.querySelector('.om-game-community-post-source-name')?.textContent).toBe('Official source · Roblox DevForum');
+  for (const el of detail.querySelectorAll('.om-game-community-origin, .om-game-community-post-quote figcaption, .om-game-community-post-source-name, .om-game-community-topic-meta')) {
+    expect(el.textContent ?? '').not.toMatch(cjk);
   }
 });

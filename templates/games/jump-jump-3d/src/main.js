@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { JUMP, LEVELS } from './config.js';
 import { JumpGame, runSelfTests } from './game.js';
 import { JumpRenderer } from './renderer.js';
@@ -244,3 +245,4 @@ try {
 }
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('jump-jump-3d');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, TABLE } from './config.js';
 import { HockeyGame, runSelfTests } from './game.js';
 import { RinkAudio } from './audio.js';
@@ -235,3 +236,4 @@ renderer.resize();
 updateHud();
 renderer.render(game, 0, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('air-hockey-2pg');

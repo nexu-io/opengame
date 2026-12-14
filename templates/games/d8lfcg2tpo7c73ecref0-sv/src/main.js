@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -262,3 +263,4 @@ syncScreen();
 new ResizeObserver(resize).observe(root);
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8lfcg2tpo7c73ecref0-sv');

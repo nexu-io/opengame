@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -185,3 +186,4 @@ function frame(now) {
 }
 updateView();
 requestAnimationFrame(frame);
+bootstrapGameSdk('two-player-party');

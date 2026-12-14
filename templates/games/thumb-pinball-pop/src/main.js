@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, LEVELS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -19,7 +20,7 @@ const pad = value => String(value).padStart(2, '0');
 
 function readSave() {
   try {
-    const save = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const save = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       best: Number.isFinite(save?.best) ? Math.max(0, save.best) : 0,
       muted: save?.muted === true,
@@ -32,7 +33,7 @@ function readSave() {
 const save = readSave();
 function writeSave() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(save));
   } catch {
     // Progress remains available in memory when storage is disabled.
   }
@@ -288,3 +289,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('thumb-pinball-pop');

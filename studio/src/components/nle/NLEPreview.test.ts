@@ -12,7 +12,7 @@ import { readPreviewComplexity } from "../../player/hooks/usePreviewFirstFrameTe
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const playerMounts: string[] = [];
-let livePlayerProps: { onReadyToShowChange?: (ready: boolean) => void } = {};
+let livePlayerProps: { showInitialLoading?: boolean; onReadyToShowChange?: (ready: boolean) => void } = {};
 
 const measured = vi.hoisted(() => ({ size: null as { width: number; height: number } | null }));
 vi.mock("../../utils/previewCompositionSize", async (original) => ({
@@ -107,22 +107,22 @@ function renderPreview(
   const render = (directUrl?: string, projectId = "timeline-edit-playground", presentationMode = false) =>
     act(() => {
       root.render(
-        React.createElement(StudioHostContext.Provider, { value: { mvpEditor: mvp } }, React.createElement(NLEPreview, {
-          projectId,
-          directUrl,
-          iframeRef,
-          onIframeLoad: () => {},
-          previewSlots,
-          onShadowIframeLoad: () => {},
-          onShadowReadyChange: () => {},
-          onShadowError: () => {},
-          setShadowIframeNode: () => {},
-          resetPreviewSlots: () => {},
-          fillBox,
-          presentationMode,
-          zoomControlsTarget,
-          compositionSizeHint,
-        })),
+          React.createElement(StudioHostContext.Provider, { value: { mvpEditor: mvp } }, React.createElement(NLEPreview, {
+            projectId,
+            directUrl,
+            iframeRef,
+            onIframeLoad: () => {},
+            previewSlots,
+            onShadowIframeLoad: () => {},
+            onShadowReadyChange: () => {},
+            onShadowError: () => {},
+            setShadowIframeNode: () => {},
+            resetPreviewSlots: () => {},
+            fillBox,
+            presentationMode,
+            zoomControlsTarget,
+            compositionSizeHint,
+          })),
       );
     });
   render();
@@ -522,16 +522,46 @@ describe("NLEPreview", () => {
     }
   });
 
-  it("clips a shadow reload so its own loading overlay cannot paint over the live frame", () => {
+  it("holds the last stage size through a blank load, then fits the incoming frame", () => {
+    measured.size = { width: 1080, height: 1920 };
+    const view = renderPreview();
+    const size = () => [view.stage.style.width, view.stage.style.height];
+    try {
+      const portrait = size();
+      measured.size = null;
+      view.render("/preview/comp/first.html");
+      expect(size()).toEqual(portrait);
+      measured.size = { width: 800, height: 800 };
+      act(() => livePlayerProps.onReadyToShowChange?.(true));
+      expect(size()).toEqual(["584px", "584px"]);
+
+      measured.size = null;
+      view.render("/preview/comp/without-dimensions.html");
+      expect(size()).toEqual(["584px", "584px"]);
+      act(() => livePlayerProps.onReadyToShowChange?.(true));
+      expect(size()).toEqual(["784px", "441px"]);
+    } finally {
+      measured.size = null;
+      view.cleanup();
+    }
+  });
+
+  it("stacks a shadow reload behind the live frame at near-zero opacity without clipping OOPIF compositing", () => {
     const view = renderPreview([
       { gen: 0, role: "live" },
       { gen: 1, role: "shadow", url: "/api/projects/p/preview?_t=1" },
     ]);
     const players = [...view.stage.querySelectorAll<HTMLElement>('[data-testid="mock-player"]')];
     expect(players).toHaveLength(2);
-    expect(players[0].style.clipPath).toBe("");
-    expect(players[1].style.clipPath).toBe("inset(100%)");
-    expect(players[1].style.visibility).toBe("hidden");
+    expect(players[0].style.position).toBe("absolute");
+    expect(players[0].style.zIndex).toBe("1");
+    expect(players[0].style.opacity).toBe("");
+    expect(players[1].style.position).toBe("absolute");
+    expect(players[1].style.zIndex).toBe("0");
+    expect(Number(players[1].style.opacity)).toBeGreaterThan(0);
+    expect(Number(players[1].style.opacity)).toBeLessThanOrEqual(0.001);
+    expect(players[1].style.visibility).toBe("");
+    expect(players[1].style.clipPath).toBe("");
     expect(players[1].style.pointerEvents).toBe("none");
     view.cleanup();
   });
@@ -545,6 +575,7 @@ describe("NLEPreview", () => {
     );
     expect(poster()?.style.zIndex).toBe("2");
 
+    expect(livePlayerProps.showInitialLoading).toBe(true);
     act(() => livePlayerProps.onReadyToShowChange?.(false));
     expect(poster()?.hidden).toBe(false);
     act(() => livePlayerProps.onReadyToShowChange?.(true));

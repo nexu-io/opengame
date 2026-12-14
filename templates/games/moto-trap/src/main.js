@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BIKE, STAGES, STAGE_NUMBER } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -195,3 +196,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('moto-trap');

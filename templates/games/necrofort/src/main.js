@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, CLASSES, ZONES, MODES, RESEARCH, dailySetup, clamp } from './config.js';
 import { Game, makeProfile, purchaseResearch, researchCost, recordId, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -26,7 +27,7 @@ const selfId = 'player-1';
 
 let saved = {};
 try {
-  saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}') ?? {};
+  saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}') ?? {};
 } catch {
   // An unavailable store leaves the game playable for this session.
 }
@@ -72,7 +73,7 @@ function setText(id, value) {
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile, muted: audio.muted }));
   } catch {
     // Gameplay can continue when the browser denies persistent storage.
   }
@@ -573,3 +574,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('necrofort');

@@ -66,6 +66,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/game', 'game', false, true],
     ['/skills', 'skills', false, true],
     ['/skills/editorial-poster', 'skills', false, true],
+    ['/plugins', 'plugins', false, true],
+    ['/plugins/motionmaxxing', 'plugins', false, true],
     ['/models/veo-3', 'model-overview', false, true],
     ['/models/fal:fal-ai/suno/v4', 'model-overview', false, true],
     ['/model-hub/gemini-4', 'model-hub', false, true],
@@ -81,6 +83,9 @@ describe('createAppRouter semantic route handles', () => {
     ['/templates', 'templates', false, true],
     ['/editor', 'editor', true, false],
     ['/editor/proj-123', 'editor', true, false],
+    ['/404', 'not-found', false, true],
+    ['/brand-kits', 'not-found', false, true],
+    ['/does-not-exist', 'not-found', false, true],
   ];
 
   it.each(cases)(

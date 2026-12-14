@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, UPGRADES } from './config.js';
 import { Bistro, clamp, runSelfTests } from './game.js';
 import { BistroRenderer } from './renderer.js';
@@ -327,3 +328,4 @@ try {
   get('play').disabled = true;
   write(get('howto'), 'A browser with WebGL 2 is needed to play.');
 }
+bootstrapGameSdk('my-burger-bistro');

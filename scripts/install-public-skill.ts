@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 const execute = promisify(execFile);
 const source = 'nexu-io/openmotion';
@@ -63,8 +64,8 @@ export async function resolvePublicSkillRef(
 // telemetry or reinstall an existing entry merely to produce another event.
 export async function installPublicSkill(options: Options) {
   const { host, repoRoot, homeDirectory = os.homedir(), env = process.env, run = execute, projectDirectory } = options;
+  if (runtimeEnv.with(env).get('skipPublicSkill') === '1') return { status: 'skipped', reason: 'disabled' };
   const ref = options.ref ?? (repoRoot ? await resolvePublicSkillRef(repoRoot) : 'main');
-  if (env.OPENMOTION_SKIP_PUBLIC_SKILL === '1') return { status: 'skipped', reason: 'disabled' };
   const scopedDsh = host === 'deepseek' && Boolean(projectDirectory);
   if (!Object.hasOwn(agents, host) && !scopedDsh) return { status: 'skipped', reason: 'no Skills CLI host adapter' };
   if (projectDirectory && (!scopedDsh || !path.isAbsolute(projectDirectory))) throw new Error('Use an absolute DSH profile Skill scope');

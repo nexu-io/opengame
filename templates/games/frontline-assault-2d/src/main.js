@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CARDS, GRID, HEIGHT, LEVELS, MODES, PREP_TIME, REGROUP_TIME, TOTAL_WAVES, WIDTH, laneX, rowY } from './config.js';
 import { DefenseGame, runSelfTests } from './game.js';
 import { FieldAudio } from './audio.js';
@@ -256,3 +257,4 @@ document.addEventListener('visibilitychange', () => {
 refresh();
 renderer.draw(game, null, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('frontline-assault-2d');

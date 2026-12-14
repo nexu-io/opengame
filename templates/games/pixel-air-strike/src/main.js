@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Flight, runSelfTests } from './game.js';
 import { FlightRenderer } from './renderer.js';
@@ -25,7 +26,7 @@ let storedBest = 0;
 let resultAction = 'resume';
 let shownPhase;
 try {
-  const saved = Number(localStorage.getItem(STORAGE_SLOT));
+  const saved = Number(sdkStorage.getItem(STORAGE_SLOT));
   best = Number.isSafeInteger(saved) && saved >= 0 ? saved : 0;
   storedBest = best;
 } catch {}
@@ -41,7 +42,7 @@ function stopInput() {
 function saveScore() {
   if (best <= storedBest) return;
   try {
-    localStorage.setItem(STORAGE_SLOT, String(best));
+    sdkStorage.setItem(STORAGE_SLOT, String(best));
     storedBest = best;
   } catch {}
 }
@@ -305,3 +306,4 @@ function frame(now) {
 
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('pixel-air-strike');

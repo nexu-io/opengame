@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTE, RULES } from './config.js';
 import { SortGame, runSelfTests, sealed, top } from './game.js';
 import { Renderer } from './renderer.js';
@@ -306,3 +307,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('pill-syringe-sort');

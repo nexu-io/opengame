@@ -4,14 +4,16 @@ import { gatewayRequest } from './gatewayClient';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, setMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { clearUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
-import { openExternalUrl } from '../utils/platformHost';
+import { buildCloudSubscriptionUrl } from './accountOffer';
+import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
+import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import type { MonetizationModality } from '../../../shared/product-identity';
 
 /**
- * Where an upgrade click lands, reported as `destination` on the click. `sign_in` is a guest whose click started the
- * local sign-in; the console plans dialog opens by itself once that sign-in finishes.
+ * Where an upgrade click lands, reported as `destination` on the click. `sign_in` is a guest whose click started a
+ * sign-in (locally, or through the cloud handoff); the console plans page opens by itself once that sign-in finishes.
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
@@ -31,11 +33,34 @@ export function upgradeDestination(): UpgradeDestination {
 }
 
 /**
+ * Cloud builds have no local account service, so `/auth/upgrade-handoff` owns both halves of an upgrade: a signed-in
+ * browser session gets a plans landing bound to that account, and a guest is sent through sign-in and comes back to the
+ * same landing (`requireAuth` is what makes the handoff sign a guest in). A browser tab opens synchronously, before this
+ * function's first await, so a click that calls it keeps its activation; a blocked popup rejects so the click can fall
+ * back to Pricing. Never reads `settings/account` or starts `settings/account/login`.
+ */
+async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<UpgradeDestination> {
+  const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
+  if (isDesktopApp()) {
+    await openExternalUrl(url);
+    return 'amr_plans';
+  }
+  const page = window.open(url, '_blank');
+  if (!page) throw new Error('Popup blocked');
+  page.opener = null;
+  return 'sign_in';
+}
+
+/**
  * Opens the console plans dialog for a signed-in account through the local service, the same way Settings › Upgrade
  * does: the system browser that holds the OpenDesign session, with a one-time account intent when available.
  * `hookId` becomes `od_entry_source`.
  */
 export async function openPlansDialogWith(attribution: PlansAttribution) {
+  if (getCachedCloudDisklessMode() || await resolvePendingCloudDisklessMode()) {
+    await openCloudPlansHandoff(attribution);
+    return;
+  }
   const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
   if (opened) return;
   // Through the host (system browser in the desktop app, a new tab otherwise); never navigate the editor itself.
@@ -100,6 +125,10 @@ async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, 
  * could start, so the caller falls back to public Pricing.
  */
 async function signInThenOpenPlans(run: number, attribution: PlansAttribution, pricingHref: string): Promise<UpgradeDestination> {
+  // Cloud before the first await, so a known cloud shell opens the handoff inside the click gesture.
+  if (getCachedCloudDisklessMode()) return openCloudPlansHandoff(attribution);
+  // Only a probe still in flight can change the answer, so a local click still starts its account read in this tick.
+  if (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode()) return openCloudPlansHandoff(attribution);
   let summary = await gatewayRequest<AccountSummary>('settings/account');
   if (summary.state !== 'signed-in') {
     if (run !== pendingSignIn) return 'sign_in';
@@ -125,17 +154,18 @@ async function signInThenOpenPlans(run: number, attribution: PlansAttribution, p
  * Click handler step for an upgrade link whose `href` is the Pricing page. It cancels the Pricing navigation and sends
  * the click to the console plans dialog, so nobody picks a plan on Pricing and has to sign in or subscribe again there.
  * Signed in, the dialog opens at once. A guest, or an account not known yet, signs in first (the browser sign-in the
- * header uses) and the dialog opens as soon as that finishes. Public Pricing stays the fallback whenever the local
- * service cannot do either. Call it after the link's `href` is final for this click. `report` receives where the click
- * actually landed, once the request settles: `amr_plans`, `sign_in` (sign-in started, plans follow), or
- * `landing_pricing` when it fell back to Pricing.
+ * header uses) and the dialog opens as soon as that finishes. Cloud builds have no local account service, so there the
+ * same click opens the same-origin upgrade handoff instead, which signs a guest in and lands the plans page itself.
+ * Public Pricing stays the fallback whenever neither can start. Call it after the link's `href` is final for this click.
+ * `report` receives where the click actually landed, once the request settles: `amr_plans`, `sign_in` (sign-in started,
+ * plans follow), or `landing_pricing` when it fell back to Pricing.
  */
 export function routeUpgradeClick(
   event: MouseEvent<HTMLAnchorElement>,
   source: CampaignEntrySource,
   entryId: string,
   options: {
-    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>;
+    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>;
     /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
     signedIn?: boolean;
     report?: (destination: UpgradeDestination) => void;

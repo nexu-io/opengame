@@ -5,16 +5,20 @@ import { RemixIcon } from '../icons/RemixIcons';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { gatewayRequest } from './gatewayClient';
+import { startAccountLogin } from './accountLogin';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import styles from './StartEntry.module.css';
 
 /**
  * Top-right / sidebar call to action for visitors who are not signed in: it takes the avatar's place. One click starts
- * the OpenDesign browser sign-in (the same handoff as Settings > Account) and the visitor stays on the current page;
- * the control follows the sign-in and turns into the avatar once it completes. Only when sign-in cannot start does it
+ * the same OpenDesign sign-in as Settings > Account. The hosted browser returns to this page after login;
+ * the local control follows the connector and turns into the avatar once it completes. Only when sign-in cannot start does it
  * open Settings > Account, where the reason is shown. While waiting, a portaled collision-aware popover says to approve
  * on the opened page and offers to reopen it or cancel, without breaking sidebar sizing or clipping in overflow containers.
  * The header and the collapsed sidebar can both hold this entry; only the one on screen shows the popover.
@@ -32,6 +36,7 @@ export function resetStartEntrySession() { countedEntryId = undefined; ownedEntr
 
 export function StartEntry({ account, trackingPage, openAccount }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -113,19 +118,25 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       entry_id: entryId,
       interaction_method: interactionMethod,
     });
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'header',
+      element: 'start_entry',
+      hook_id: 'header_signin',
+      entry_id: entryId,
+    });
     own(entryId);
     setBusy(true);
     try {
-      const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', {
-        hookId: 'header_signin',
-        entryId,
-      });
+      const started = await startAccountLogin({ hookId: 'header_signin', entryId });
+      if (!started) return;
       notifyProvidersChanged();
       // A sign-in already running elsewhere answers with its own entry id: the visitor asked for it here, so guide it here.
       if (started?.state === 'authorizing' && started.signInEntryId) own(started.signInEntryId);
       window.dispatchEvent(new Event('motion:account-changed'));
       // A sign-in that fails as it starts still answers normally: show its reason and recovery.
-      if (started?.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') openAccount();
+      if (started.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') openAccount();
     } catch {
       // Settings > Account reads the account again and shows why sign-in could not start.
       openAccount();

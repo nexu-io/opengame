@@ -30,12 +30,12 @@ function PostCover({ src, onBroken }: { src: string; onBroken: () => void }) {
 
 const EXPLORE_COMMUNITY_LIMIT = 8;
 
-function PostMeta({ item }: { item: CommunityFeedItem }) {
+function PostMeta({ item, sourceName }: { item: CommunityFeedItem; sourceName: string }) {
   const { locale } = useI18n();
   const heat = communityHeat(item);
   return (
     <span className="om-explore-community-meta">
-      <span className="om-explore-community-source">{item.sourceName}</span>
+      <span className="om-explore-community-source">{sourceName}</span>
       <span aria-hidden="true">·</span>
       <span>{formatCommunityDate(item.publishedAt, locale)}</span>
       {heat > 0 && <span className="om-explore-community-heat"><RemixIcon name="fire-line" size={13} aria-hidden="true" />{formatCommunityCount(heat, locale)}</span>}
@@ -92,7 +92,7 @@ export function GameCommunityExploreSection({ onOpen }: { onOpen: () => void }) 
             <span className="om-scene-tile-art"><PostCover src={communityCover(item)!} onBroken={() => setBroken(previous => new Set(previous).add(item.id))} /></span>
             <span className="om-explore-community-copy">
               <strong>{text.title(item)}</strong>
-              <PostMeta item={item} />
+              <PostMeta item={item} sourceName={text.sourceName(item)} />
             </span>
           </Button>
         ))} />

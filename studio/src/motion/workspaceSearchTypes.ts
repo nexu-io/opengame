@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { featuredTemplateIds, isEditableTemplate, isShortFormTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { findDesignScenario } from '../../../shared/design-project';
+import { parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { extractHighlightTerms } from '../../../shared/fuzzy-search';
 import type { Model, Modality } from '../../../shared/gateway';
 import type { ScenarioDefinition } from '../../../shared/scenarios';
@@ -169,6 +170,7 @@ export function defaultScopeForLocation(
     || path.startsWith('/scenarios')
     || path.startsWith('/models')
     || path.startsWith('/model-hub')
+    || parseLocalizedModelHubPath(pathname) !== null
     || params.get('page') === 'skills'
     || params.get('page') === 'model-hub'
   ) {

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FRUITS, HEIGHT, MAX_FRAME, STAGES, STORAGE_SLOT, WIDTH } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -19,7 +20,7 @@ const stageButtons = [...title.querySelectorAll('[data-step]')];
 const formatted = new Intl.NumberFormat('en');
 
 try {
-  const saved = Number(localStorage.getItem(STORAGE_SLOT));
+  const saved = Number(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(saved) && saved > 0) game.best = saved;
 } catch {
   // Storage may be unavailable in an embedded preview.
@@ -106,7 +107,7 @@ function consumeEvents() {
   }
   if (game.best > savedBest) {
     savedBest = game.best;
-    try { localStorage.setItem(STORAGE_SLOT, String(savedBest)); } catch {
+    try { sdkStorage.setItem(STORAGE_SLOT, String(savedBest)); } catch {
       // The best score is still available for the current session.
     }
   }
@@ -245,3 +246,4 @@ window.addEventListener('resize', resize);
 resize();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('fruit-link-match');

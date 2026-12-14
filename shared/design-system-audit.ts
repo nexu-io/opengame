@@ -968,6 +968,46 @@ function scanCssFileForHardcodedLiterals(css: string, filePath: string, acc: Sca
   scanCssSlice(css, 0, filePath, lineStarts, false, acc);
 }
 
+function extractCssCustomPropertiesTransitively(
+  tokensFile: string,
+  files: Map<string, string>,
+): {
+  nonEmpty: Map<string, string>;
+  emptied: Set<string>;
+  tokenFiles: Set<string>;
+} {
+  const nonEmpty = new Map<string, string>();
+  const emptied = new Set<string>();
+  const visited = new Set<string>();
+
+  const visit = (file: string, depth: number) => {
+    if (visited.has(file) || depth > MAX_IMPORT_DEPTH) return;
+    visited.add(file);
+    const content = files.get(file);
+    if (!content) return;
+    // Follow local CSS @import edges first so cascade order matches CSS semantics
+    // (imported base tokens load before declarations in the importing file).
+    for (const imp of extractCssImports(content)) {
+      const resolved = resolveLocalAssetRef(file, imp);
+      if (resolved && resolved.toLowerCase().endsWith('.css') && files.has(resolved) && !visited.has(resolved)) {
+        visit(resolved, depth + 1);
+      }
+    }
+    const extracted = extractCssCustomProperties(content);
+    for (const [prop, val] of extracted.nonEmpty) {
+      nonEmpty.set(prop, val);
+      emptied.delete(prop);
+    }
+    for (const prop of extracted.emptied) {
+      nonEmpty.delete(prop);
+      emptied.add(prop);
+    }
+  };
+
+  visit(tokensFile, 0);
+  return { nonEmpty, emptied, tokenFiles: visited };
+}
+
 function findTokensFile(files: Map<string, string>): string | null {
   if (files.has('tokens.css')) return 'tokens.css';
   const sorted = [...files.keys()].sort((a, b) => a.localeCompare(b));
@@ -1014,6 +1054,7 @@ export function auditDesignSystem(input: DesignSystemAuditInput): DesignSystemAu
   const entryHtml = files.get(entry);
   let tokensLinked = false;
   let definedTokenCount = 0;
+  let tokenFiles = new Set<string>();
 
   // 1. Check tokens.css presence & core custom property integrity.
   if (!tokensFile) {
@@ -1026,8 +1067,8 @@ export function auditDesignSystem(input: DesignSystemAuditInput): DesignSystemAu
       });
     }
   } else {
-    const tokensCss = files.get(tokensFile) ?? '';
-    const current = extractCssCustomProperties(tokensCss);
+    const current = extractCssCustomPropertiesTransitively(tokensFile, files);
+    tokenFiles = current.tokenFiles;
     definedTokenCount = current.nonEmpty.size;
 
     if (current.nonEmpty.size === 0) {
@@ -1091,7 +1132,7 @@ export function auditDesignSystem(input: DesignSystemAuditInput): DesignSystemAu
   const acc: ScanAccumulator = { hardcodedCount: 0, tokenReferenceCount: 0, occurrences: [] };
   const sortedPaths = [...files.keys()].sort((a, b) => a.localeCompare(b));
   for (const filePath of sortedPaths) {
-    if (filePath === tokensFile || /(?:^|\/)tokens\.css$/i.test(filePath)) continue;
+    if (filePath === tokensFile || tokenFiles.has(filePath) || /(?:^|\/)tokens\.css$/i.test(filePath)) continue;
     if (/(?:^|\/)(?:vendor|node_modules)\//i.test(filePath) || /\.min\.css$/i.test(filePath)) continue;
     const ext = path.posix.extname(filePath).toLowerCase();
     const content = files.get(filePath) ?? '';

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, STAGES, TASKS } from "./config.js";
 import { createGame, runSelfTests } from "./game.js";
 import { createRenderer } from "./renderer.js";
@@ -78,7 +79,7 @@ function applyMute() {
   sound.setAttribute("aria-pressed", String(muted));
   sound.setAttribute("aria-label", muted ? "Unmute sound" : "Mute sound");
 }
-try { muted = localStorage.getItem(STORAGE_SLOT) === "1"; } catch {}
+try { muted = sdkStorage.getItem(STORAGE_SLOT) === "1"; } catch {}
 applyMute();
 
 function resize() {
@@ -195,7 +196,7 @@ root.addEventListener("click", (event) => {
     muted = !muted;
     applyMute();
     if (!muted) audio.unlock();
-    try { localStorage.setItem(STORAGE_SLOT, muted ? "1" : "0"); } catch {}
+    try { sdkStorage.setItem(STORAGE_SLOT, muted ? "1" : "0"); } catch {}
     return;
   }
   const button = event.target.closest("[data-action]");
@@ -259,3 +260,4 @@ function frame(now) {
 window.addEventListener("resize", resize);
 render();
 requestAnimationFrame(frame);
+bootstrapGameSdk('comeback-life-quest');

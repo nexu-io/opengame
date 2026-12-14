@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ART, ATTRIBUTES, RULES, STAGES, TALENTS } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -266,3 +267,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('life-restart-sim');

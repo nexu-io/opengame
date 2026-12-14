@@ -2,9 +2,13 @@
 // Motion landing and model overview). They follow the page_name + area + element convention of the
 // other page reporters. Destinations are catalogue ids only; prompts, example copy and model labels never leave the browser.
 import type { GameCard } from '../../../shared/game-contract';
+import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import type { V2Page } from '../../../tracking/v2/enums.ts';
 import type { StudioDestination } from './creativeStudios';
+import type { YearEndFields } from './yearEndTracking';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 
 type Click = Fields<'ui_click'>;
 export type CreativePage = NonNullable<Click['page_name']>;
@@ -34,15 +38,48 @@ function targetFields(target: CreativeTarget) {
   };
 }
 
+function creativePageV2(page: CreativePage): V2Page {
+  switch (page) {
+    case 'home':
+    case 'settings':
+    case 'studio':
+    case 'explore':
+      return page;
+    case 'mcp':
+    case 'brand_kit':
+      return 'settings';
+    case 'skills':
+      return 'explore';
+    case 'assets':
+      return 'home';
+    case 'model_hub':
+    case 'model_overview':
+      return 'explore';
+    default:
+      return 'studio';
+  }
+}
+
 export function reportCreativeClick(
   page: CreativePage,
   area: CreativeArea,
   element: Click['element'],
   target: CreativeTarget = {},
-  attribution?: { hookId?: Click['hook_id']; entryId?: string; hook_id?: Click['hook_id']; entry_id?: string },
+  attribution?: { hookId?: Click['hook_id']; entryId?: string; hook_id?: Click['hook_id']; entry_id?: string; gameId?: string; templateId?: string },
+  options?: { v2Only?: boolean },
 ) {
   const hookId = attribution?.hook_id ?? attribution?.hookId;
   const entryId = attribution?.entry_id ?? attribution?.entryId;
+  const { model_id: modelId } = modelFields(target.model);
+  const option = target.client ?? target.skill ?? target.slide ?? modelId?.replace(/\//g, '-') ?? target.scene ?? target.collection ?? target.community ?? target.medium ?? target.studio;
+  trackV2ElementClicked({
+    page: creativePageV2(page), area, element,
+    position: target.position,
+    option_value: sanitizeSnakeEnum(option), nav_target: sanitizeSnakeEnum(target.navTarget),
+    template_id: sanitizeV2EntityId(target.template ?? attribution?.templateId), work_id: sanitizeV2EntityId(attribution?.gameId),
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  });
+  if (options?.v2Only) return;
   send('ui_click', {
     page_name: page,
     area,
@@ -62,7 +99,7 @@ function pageNavLayout(page: string, community: string | null | undefined, mediu
   if (typeof window === 'undefined' || window.innerWidth < 768) return NAV_LAYOUT;
   const path = window.location.pathname.replace(/\/$/, '');
   if (page === 'explore' && !community && (!medium || medium === 'all')) return 'top';
-  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path === '/explore/community') return 'top';
+  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path.startsWith('/plugins') || path === '/explore/community') return 'top';
   return NAV_LAYOUT;
 }
 
@@ -78,6 +115,7 @@ export function reportCreativePageView(page: ViewPage, hasProject: boolean, targ
 
 
 export function reportExploreCollectionBannerView(collectionId: string) {
+  trackV2ElementViewed({ page: 'explore', area: 'explore_collection', element: 'banner' }, { viewKey: sanitizeSnakeEnum(collectionId) });
   send('surface_view', {
     page_name: 'explore',
     area: 'explore_collection',
@@ -91,13 +129,52 @@ export function reportExploreCollectionBannerView(collectionId: string) {
 type HubArea = Extract<Click['area'], `hub_${string}`>;
 /** A model hub click. Video titles, creators and search text never become fields; a scene filter is sent as a stable id. */
 export function reportHubClick(hub: string, area: HubArea, element: Click['element'],
-  fields: { video?: string; position?: number; model?: string; signedIn?: boolean; filter?: string; action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string; campaignId?: Click['campaign_id']; collection?: string; game?: GameCard | null; destination?: Click['destination'] } = {}) {
-  const { video, position, model, signedIn, filter, action, hookId, entryId, campaignId, collection, game, destination } = fields;
+  fields: {
+    video?: string; template?: string; position?: number; model?: string; signedIn?: boolean; filter?: string;
+    action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string;
+    campaignId?: Click['campaign_id']; promptEdited?: boolean; copyStatus?: Click['copy_status'];
+    collection?: string; game?: GameCard | null; destination?: Click['destination'];
+    interactionMethod?: Click['interaction_method'];
+    /** Year-End touchpoint fields (yearEndTracking.ts); they carry their own campaign_id. v1 only. */
+    yearEnd?: YearEndFields;
+  } = {}) {
+  const { video, template, position, model, signedIn, filter, action, hookId, entryId, campaignId, promptEdited, copyStatus, interactionMethod, collection, game, destination, yearEnd } = fields;
   const filterId = filter === undefined ? {} : optionId(filter);
-  send('ui_click', { page_name: 'model_hub', area, element, ...slugField('hub_id', hub), ...slugField('collection_id', collection), ...slugField('hub_video_id', video), ...modelFields(model),
-    ...(game ? gameFields(game) : {}),
+  const { model_id: modelId } = modelFields(model);
+  trackV2ElementClicked({
+    // The v2 dictionary names a campaign claim `cta_primary`, as on the campaign banner.
+    page: 'explore', area, element: element === 'claim_offer' ? 'cta_primary' : element,
+    position,
+    option_value: sanitizeSnakeEnum(filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
+    template_id: sanitizeV2EntityId(template), work_id: sanitizeV2EntityId(game?.id),
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  });
+  send('ui_click', { page_name: 'model_hub', area, element, ...slugField('hub_id', hub), ...slugField('hub_video_id', video), ...slugField('collection_id', collection), ...(game ? gameFields(game) : {}), ...(destination ? { destination } : {}), ...slugField('template_id', template), ...modelFields(model),
     ...(position === undefined ? {} : { position }), ...(signedIn === undefined ? {} : { signed_in: signedIn }), ...filterId, ...(action ? { template_action: action } : {}),
-    ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}), ...(destination ? { destination } : {}) });
+    ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}),
+    ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }), ...(copyStatus ? { copy_status: copyStatus } : {}),
+    ...(interactionMethod ? { interaction_method: interactionMethod } : {}), ...yearEnd });
+}
+/** The model hub's campaign pill was shown (v2). Its v1 surface_view stays in ModelHub; clicks go through reportHubClick. */
+export function reportHubPromoPillViewV2(hub: string, entryId: string) {
+  trackV2ElementViewed({
+    page: 'explore', area: 'hub_header', element: 'banner',
+    hook_id: normalizeHookId('model_hub_bf_pill'), entry_id: sanitizeV2EntityId(entryId),
+  }, { viewKey: sanitizeSnakeEnum(`${hub}_${entryId}`) });
+}
+export function reportHubCardImpression(hub: string, template: string, position: number, signedIn: boolean, filter?: string) {
+  const filterId = filter === undefined ? {} : optionId(filter);
+  trackV2ElementViewed({ page: 'explore', area: 'hub_videos', element: 'card', template_id: sanitizeV2EntityId(template), position }, { viewKey: sanitizeSnakeEnum(hub) });
+  send('surface_view', {
+    page_name: 'model_hub',
+    area: 'hub_videos',
+    element: 'card',
+    ...slugField('hub_id', hub),
+    ...slugField('template_id', template),
+    position,
+    signed_in: signedIn,
+    ...filterId,
+  });
 }
 export function reportHubPageView(hub: string, hasProject: boolean, signedIn: boolean) {
   send('page_view', { page_name: 'model_hub', view_id: newTrackingId(), embedded: embeddedView(), has_project: hasProject, ...slugField('hub_id', hub), signed_in: signedIn });

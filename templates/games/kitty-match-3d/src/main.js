@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, PIECES } from './config.js';
 import { Game, collectable, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -362,3 +363,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('kitty-match-3d');

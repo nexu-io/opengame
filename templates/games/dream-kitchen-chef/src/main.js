@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { HEIGHT, RECIPES, RULES, STAGES, STORAGE_SLOT, THEMES, UPGRADES, WIDTH } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, hitTest } from './renderer.js';
@@ -15,12 +16,12 @@ const audio = createAudio();
 const renderer = createRenderer(canvas, matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { return null; }
 }
 
 function save(progress) {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); }
   catch { /* The session still keeps its progress when storage is unavailable. */ }
 }
 
@@ -344,3 +345,4 @@ function frame(timestamp) {
 
 updateUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('dream-kitchen-chef');

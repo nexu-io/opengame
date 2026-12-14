@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, SHIP } from './config.js';
 import { Game, clamp, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -214,3 +215,4 @@ new ResizeObserver(() => renderer.resize()).observe(canvas);
 updateUI();
 renderer.draw(game, 0, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('virus-buster-blast');

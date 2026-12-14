@@ -4,6 +4,8 @@
  */
 import { designExportFormats, designScenarios } from '../design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from '../game-contract.ts';
+import { GAME_RUNTIME_KIT_IDS } from '../game-runtime-kit.ts';
+import { gameCustomizeFields } from '../game-tools.ts';
 import { canvasPresets } from '../composition-canvas.ts';
 import type { StudioApprovalPolicy, StudioOperationSpec, StudioSpec } from './types.ts';
 import { webPublishReadOnlySubActions } from '../web-publish.ts';
@@ -68,12 +70,14 @@ const gameStudioSpec: StudioSpec = {
   createConfigSchema: obj(
     {
       prompt: { type: 'string', minLength: 1, maxLength: 20000 },
+      title: { type: 'string', minLength: 1, maxLength: 200 },
       genre: { enum: [...gameGenres] },
       style: { enum: [...gameStyles] },
       setting: { enum: [...gameSettings] },
       orientation: { enum: ['landscape', 'portrait'] },
       playableAd: { type: 'boolean' },
       multiplayer: { type: 'boolean' },
+      runtimeKits: { type: 'array', maxItems: 10, items: { enum: [...GAME_RUNTIME_KIT_IDS] } },
     },
     ['prompt'],
   ),
@@ -149,6 +153,12 @@ const gameStudioSpec: StudioSpec = {
     },
   },
   actions: {
+    customize: {
+      id: 'customize',
+      summary: 'Read or save an owned game copy’s remix settings. For save, supply the full customization and the shelfRevision returned by get for hosted games.',
+      readOnly: false, readOnlySubActions: ['get'], schemaMode: 'on_demand',
+      inputSchema: obj(gameCustomizeFields, ['subAction']), responseEnvelope: 'json',
+    },
     capture_cover: {
       id: 'capture_cover',
       summary: 'Capture 1280x720 cover image to assets/cover.png via server-owned headless Chrome.',

@@ -6,18 +6,18 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { accountDirectory } from './account-directory.ts';
+import { resolveRemoteFeedUrl } from '../shared/external-playable-loader.ts';
 import { isValidCommunityItem, sanitizeCommunityItem } from '../shared/game-community-contract.ts';
 import { communityPresetLikes, communityPresetReactions, type CommunityPresetItem } from '../shared/game-community-presets.ts';
-import { resolveRemoteFeedUrl, type RemoteFeedResolveOptions } from '../shared/remote-feed.ts';
 import { DEFAULT_COMMUNITY_FEED_URL } from '../shared/trend-board-feed.ts';
 
 const FEED_TTL = 5 * 60 * 1000;
 const FAILURE_TTL = 60 * 1000;
 const FEED_MAX_BYTES = 8 * 1024 * 1024;
-const MAX_REMOTE_CACHE_ENTRIES = 8;
+const MAX_CACHED_SOURCES = 8;
 const WRITE_MAX_BYTES = 4 * 1024;
 const STATE_LIMIT = 2000;
-const reactionIds = new Set(['love', 'unicorn', 'mindblown', 'hands', 'fire', 'money']);
+export const communityReactionIds = new Set(['love', 'unicorn', 'mindblown', 'hands', 'fire', 'money']);
 const bundledFeedPath = fileURLToPath(new URL('../shared/game-community-feed.json', import.meta.url));
 
 type JsonObject = Record<string, unknown>;
@@ -48,28 +48,24 @@ function isoDate(value: unknown): value is string {
   return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value.slice(0, 10) && Number.isFinite(Date.parse(value));
 }
 
-/** The shipped snapshot is a top-level array; preserve all authored fields. Items must pass the shared contract. */
+/** Each valid refresh replaces the list. An empty array is valid, but a nonempty array of unusable posts is a failed refresh. */
 export function parseCommunityFeed(payload: unknown): CommunityItem[] | null {
   if (!Array.isArray(payload)) return null;
   const seen = new Set<string>();
   const items: CommunityItem[] = [];
   for (const item of payload) {
-    if (!isValidCommunityItem(item) || seen.has((item as CommunityItem).id)) continue;
-    seen.add((item as CommunityItem).id);
-    items.push(sanitizeCommunityItem(item as CommunityItem));
+    if (!isValidCommunityItem(item) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    items.push(sanitizeCommunityItem(item));
   }
-  // Treat a non-empty payload with zero valid entries as invalid so a broken schema cannot wipe stale cache.
-  if (payload.length > 0 && items.length === 0) return null;
+  if (payload.length && !items.length) return null;
   return items.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 }
 
-function setBoundedEntry<T>(map: Map<string, T>, key: string, value: T): void {
-  map.delete(key);
-  if (map.size >= MAX_REMOTE_CACHE_ENTRIES) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
+function cacheSource<T>(cache: Map<string, T>, url: string, value: T) {
+  cache.delete(url);
+  cache.set(url, value);
+  if (cache.size > MAX_CACHED_SOURCES) cache.delete(cache.keys().next().value!);
 }
 
 async function boundedBody(response: Response): Promise<Buffer> {
@@ -96,35 +92,20 @@ async function boundedBody(response: Response): Promise<Buffer> {
   } finally { reader.releaseLock(); }
 }
 
-/**
- * Resolve the community feed URL: `OPENGAME_COMMUNITY_FEED_URL` when explicitly set, or the hosted
- * R2 feed (`DEFAULT_COMMUNITY_FEED_URL`) outside automated tests. Returns `''` when disabled via
- * `OPENGAME_FEEDS_OFFLINE=1`, `<ENV>=off|none|local|false|0`, or an unsafe/non-public HTTPS URL.
- */
-export function resolveCommunityFeedUrl(options?: RemoteFeedResolveOptions): string {
-  return resolveRemoteFeedUrl('OPENGAME_COMMUNITY_FEED_URL', DEFAULT_COMMUNITY_FEED_URL, options);
-}
-
 export class CommunityFeedLoader {
   private snapshotPath: string;
-  private resolveUrl: () => string;
   private bundled?: { expiresAt: number; feed: Feed };
   private remote = new Map<string, { expiresAt: number; feed: Feed }>();
   private failures = new Map<string, number>();
   private inflight = new Map<string, Promise<Feed>>();
-  constructor(snapshotPath = bundledFeedPath, resolveUrl: () => string = () => resolveCommunityFeedUrl()) {
-    this.snapshotPath = snapshotPath;
-    this.resolveUrl = resolveUrl;
-  }
+  constructor(snapshotPath = bundledFeedPath) { this.snapshotPath = snapshotPath; }
 
   async load(): Promise<Feed> {
-    const url = this.resolveUrl();
+    const url = resolveRemoteFeedUrl('communityFeedUrl', DEFAULT_COMMUNITY_FEED_URL);
     const now = Date.now();
-    const cached = url ? this.remote.get(url) : undefined;
-    if (cached && cached.expiresAt > now) return cached.feed;
-    const failedUntil = url ? this.failures.get(url) : undefined;
-    const cooling = Boolean(url && failedUntil !== undefined && failedUntil > now);
-    if (cooling && cached) return cached.feed;
+    const cached = this.remote.get(url);
+    const cooling = (this.failures.get(url) ?? 0) > now;
+    if (cached && (cached.expiresAt > now || cooling)) return cached.feed;
     const key = url && !cooling ? url : '__bundled__';
     const pending = this.inflight.get(key);
     if (pending) return pending;
@@ -139,14 +120,12 @@ export class CommunityFeedLoader {
           const items = parseCommunityFeed(JSON.parse((await boundedBody(response)).toString('utf8')));
           if (!items) throw new Error('Invalid community feed');
           const feed: Feed = { items, source: 'remote', generatedAt: new Date().toISOString() };
-          setBoundedEntry(this.remote, url, { expiresAt: Date.now() + FEED_TTL, feed });
+          cacheSource(this.remote, url, { expiresAt: Date.now() + FEED_TTL, feed });
           this.failures.delete(url);
           return feed;
         } catch {
-          setBoundedEntry(this.failures, url, Date.now() + FAILURE_TTL);
-          // Keep serving the stale remote cache for this exact URL on transient refresh errors.
-          const stale = this.remote.get(url);
-          if (stale) return stale.feed;
+          cacheSource(this.failures, url, Date.now() + FAILURE_TTL);
+          if (cached) return cached.feed;
         }
       }
       if (this.bundled && this.bundled.expiresAt > Date.now()) return this.bundled.feed;
@@ -167,12 +146,7 @@ export class CommunityFeedLoader {
 }
 const feedLoader = new CommunityFeedLoader();
 
-/**
- * The Community feed as the server serves it: the hosted R2 feed (`DEFAULT_COMMUNITY_FEED_URL` outside automated
- * tests, overridable via `OPENGAME_COMMUNITY_FEED_URL`, cached five minutes with stale-while-error fallback)
- * or the shipped snapshot when disabled (`off` / `OPENGAME_FEEDS_OFFLINE=1`) or unreachable. The read-only
- * `openmotion_game_community` MCP tool reads through this same loader, so an Agent sees the posts the Community tab shows.
- */
+/** HTTP and MCP share the hosted feed, its last successful refresh and the bundled offline snapshot. */
 export function loadCommunityFeed(): Promise<Feed> {
   return feedLoader.load();
 }
@@ -182,7 +156,7 @@ export function isCommunityFeedUnavailable(error: unknown): boolean {
   return error instanceof CommunityError && error.status === 503;
 }
 
-function followsInput(value: unknown): Follows {
+export function followsInput(value: unknown): Follows {
   if (!object(value)) throw new CommunityError('Expected communities and topics arrays');
   const list = (entries: unknown) => {
     if (!Array.isArray(entries) || entries.length > 200 || entries.some(entry => typeof entry !== 'string' || entry.length > 64 || !/^[a-z0-9][a-z0-9._-]*$/i.test(entry))) {
@@ -200,7 +174,7 @@ function parseState(value: unknown): State {
     if (!object(raw) || !Array.isArray(raw.liked) || raw.liked.some(id => typeof id !== 'string') || !object(raw.reactions) || !isoDate(raw.updatedAt)) throw new Error('Invalid viewer state');
     const reactions = dictionary<string[]>();
     for (const [itemId, entries] of Object.entries(raw.reactions)) {
-      if (!Array.isArray(entries) || entries.some(id => typeof id !== 'string' || !reactionIds.has(id))) throw new Error('Invalid reaction state');
+      if (!Array.isArray(entries) || entries.some(id => typeof id !== 'string' || !communityReactionIds.has(id))) throw new Error('Invalid reaction state');
       if (entries.length) reactions[itemId] = [...new Set(entries)] as string[];
     }
     const viewer: Viewer = { liked: [...new Set(raw.liked)] as string[], reactions, follows: followsInput(raw.follows), updatedAt: raw.updatedAt };
@@ -225,10 +199,7 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 /**
- * State belongs to this workspace on one desktop machine. In cloud mode
- * (MOTION_DEPLOYMENT_MODE=cloud), readers of this server/workspace share totals.
- * Without a signed-in account they also share the writable `local` viewer.
- * Multiple processes/servers do not share this in-process queue or totals cache.
+ * Local installations persist viewer state in their workspace. Hosted requests use the account database.
  */
 export class CommunityStore {
   private root: string;
@@ -328,7 +299,7 @@ export class CommunityStore {
   }
 
   react(viewerId: string, itemId: string, reaction: string, on: boolean) {
-    if (!reactionIds.has(reaction) || typeof on !== 'boolean') throw new CommunityError('Invalid community reaction');
+    if (!communityReactionIds.has(reaction) || typeof on !== 'boolean') throw new CommunityError('Invalid community reaction');
     return this.update(viewerId, viewer => {
       const mine = new Set(viewer.reactions[itemId] ?? []);
       if (on) mine.add(reaction); else mine.delete(reaction);
@@ -418,7 +389,7 @@ export async function gameCommunityHttp(req: IncomingMessage, res: ServerRespons
       const result = await store.like(viewerId, parts[1], body.liked);
       return json(200, { ...result, recordedLikes: result.likes, likes: shownTotals(target!, { likes: result.likes, reactions: {} }).likes });
     }
-    if (typeof body.reaction !== 'string' || !reactionIds.has(body.reaction) || typeof body.on !== 'boolean') throw new CommunityError('Invalid community reaction');
+    if (typeof body.reaction !== 'string' || !communityReactionIds.has(body.reaction) || typeof body.on !== 'boolean') throw new CommunityError('Invalid community reaction');
     const result = await store.react(viewerId, parts[1], body.reaction, body.on);
     return json(200, { ...result, recordedReactions: result.reactions, reactions: shownTotals(target!, { likes: 0, reactions: result.reactions }).reactions });
   } catch (error) {

@@ -1,5 +1,5 @@
 /** Local CLI identities, not model-server providers. See docs/local-agents.md for sources. */
-export type AgentModel = { id: string; label: string; source: 'cli' | 'alias' | 'custom'; reasoning?: string[] };
+export type AgentModel = { id: string; label: string; source: 'cli' | 'alias' | 'custom'; reasoning?: string[]; /** Preselected model of a cloud runtime. */ default?: boolean };
 export type AgentAuth = 'signed-in' | 'signed-out' | 'unknown';
 type AgentDiscoveryKind = 'codex' | 'lines' | 'pi' | 'acp' | 'claude' | 'qwen' | 'help' | 'vibe' | 'amp';
 export type AgentDefinition = {

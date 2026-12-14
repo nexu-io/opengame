@@ -2,10 +2,11 @@ import { planMediaEntitlement } from '../../../shared/account-plan';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import type { MonetizationModality } from '../../../shared/product-identity';
+import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { gatewayRequest } from './gatewayClient';
 import { reportUpgradeResumeOpen, settingsEntryFrom } from './pageTracking';
 import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
-import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from './trackingContext';
+import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { openPlansDialogWith } from './upgradeRouting';
 
 /**
@@ -63,6 +64,64 @@ export function clearUpgradeIntent() {
 
 export function peekUpgradeIntent(): Readonly<StoredIntent> | null { return read(); }
 
+/** What deciding whether to open the plans dialog needs: signed in or not, the plan, and whether billing answered. */
+type UpgradePlanRead = { signedIn: boolean; plan?: string; billingUnavailable?: boolean };
+
+/** The fields this decision reads from `/motion-api/account/summary`; AccountSettings owns the full normalization. */
+type CloudUpgradeSummary = {
+  authenticated?: boolean;
+  state?: 'signed-in' | 'signed-out' | 'authorizing' | 'reauth-required' | 'unavailable';
+  plan?: string;
+  billingUnavailable?: boolean;
+  billing?: { plan?: string; unavailable?: boolean };
+};
+
+function cloudSummaryPlan(value: CloudUpgradeSummary): UpgradePlanRead {
+  // `state` is the older account shape; the cloud API answers `authenticated` + `billing.plan`.
+  return value.state
+    ? { signedIn: value.state === 'signed-in', plan: value.plan, billingUnavailable: value.billingUnavailable }
+    : { signedIn: Boolean(value.authenticated), plan: value.billing?.plan, billingUnavailable: value.billing?.unavailable };
+}
+
+/** The local account service, used by the desktop app and a local Studio gateway. */
+async function readLocalUpgradePlan(): Promise<UpgradePlanRead> {
+  let summary = await gatewayRequest<AccountSummary>('settings/account');
+  if (summary.state !== 'signed-in') return { signedIn: false };
+  // Right after sign-in the first billing read may not have landed yet: read once with refresh before deciding.
+  if (!summary.billingUnavailable && !summary.plan) summary = await gatewayRequest<AccountSummary>('settings/account?refresh=true').catch(() => summary);
+  return { signedIn: summary.state === 'signed-in', plan: summary.plan, billingUnavailable: summary.billingUnavailable };
+}
+
+/** True when the cloud shell reports no session for this visitor; an unanswered probe falls through to the summary. */
+async function cloudVisitorHasNoSession(): Promise<boolean> {
+  // The app already confirmed a signed-out state: no request is needed to know a saved intent must wait.
+  if (getMotionSignedIn() === false) return true;
+  try {
+    // Guest-safe like the account panel's own probe: `/account/summary` answers a guest with a 401.
+    const response = await fetch('/auth/session', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) return false;
+    const data = (await response.json().catch(() => null)) as { authenticated?: unknown } | null;
+    return data?.authenticated === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The cloud API has no local account service: `settings/account` does not exist there and only
+ * `/motion-api/account/summary` answers. Kept here rather than imported from AccountSettings, which imports this module
+ * (a cycle through the plans dialog).
+ */
+async function readCloudUpgradePlan(): Promise<UpgradePlanRead> {
+  if (await cloudVisitorHasNoSession()) return { signedIn: false };
+  const read = (refresh: boolean) => gatewayRequest<CloudUpgradeSummary>(refresh ? 'account/summary?refresh=true' : 'account/summary');
+  const summary = cloudSummaryPlan(await read(false));
+  if (!summary.signedIn || summary.plan || summary.billingUnavailable) return summary;
+  // The plan can lag the sign-in by one billing read, exactly like the local service: read once more before deciding.
+  const refreshed = await read(true).catch(() => null);
+  return refreshed ? cloudSummaryPlan(refreshed) : summary;
+}
+
 /**
  * Opens the plans dialog once for a saved intent when the account is signed in on Free or Go. Returns whether it
  * opened. Concurrent callers (the header and the sidebar both announce a sign-in) share one attempt.
@@ -73,14 +132,15 @@ export function resumeUpgradeIntent(): Promise<boolean> {
   if (resuming) { retryAfter = true; return resuming; }
   resuming = (async () => {
     try {
-      let summary = await gatewayRequest<AccountSummary>('settings/account');
-      if (summary.state !== 'signed-in') return false;
-      // Right after sign-in the first billing read may not have landed yet: read once with refresh before deciding.
-      if (!summary.billingUnavailable && !summary.plan) summary = await gatewayRequest<AccountSummary>('settings/account?refresh=true').catch(() => summary);
+      // Cloud has no local account service; `readCloudUpgradePlan` reads `/motion-api/account/summary` instead.
+      const cloud = getCachedCloudDisklessMode()
+        || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+      const account = cloud ? await readCloudUpgradePlan() : await readLocalUpgradePlan();
+      if (!account.signedIn) return false;
       const intent = read();
       if (!intent) return false;
-      if (summary.billingUnavailable) return false; // keep the note: the plan is unknown, a later sign-in event may know it
-      const entitlement = planMediaEntitlement(summary.plan);
+      if (account.billingUnavailable) return false; // keep the note: the plan is unknown, a later sign-in event may know it
+      const entitlement = planMediaEntitlement(account.plan);
       if (entitlement === 'included') { clearUpgradeIntent(); return false; }
       if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
       await openPlansDialogWith(intent.attribution);
@@ -92,7 +152,7 @@ export function resumeUpgradeIntent(): Promise<boolean> {
       window.dispatchEvent(new CustomEvent<UpgradePlansOpenedDetail>(UPGRADE_PLANS_OPENED_EVENT, { detail }));
       // Entries claim it in a microtask. No live entry owns this hook (e.g. agent_media_gate): refresh on return here.
       await new Promise(resolve => setTimeout(resolve, 0));
-      if (!detail.claimed) armReturnRefresh(intent.attribution, summary.plan);
+      if (!detail.claimed) armReturnRefresh(intent.attribution, account.plan);
       return true;
     } catch {
       return false;

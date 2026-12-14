@@ -11,6 +11,7 @@ const { UPGRADE_PLANS_OPENED_EVENT, setMotionSignedIn } = await import('./tracki
 const { installUpgradeIntentResume, peekUpgradeIntent, resetUpgradeIntent, resumeUpgradeIntent, saveUpgradeIntent, UPGRADE_INTENT_TTL_MS } = await import('./upgradeIntent');
 const { resetPendingUpgradeSignIn, routeUpgradeClick } = await import('./upgradeRouting');
 const { campaignPricingUrl } = await import('./campaignAttribution');
+const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
 const { studioEvents } = await import('../../../tracking/events.ts');
 const { validProperties } = await import('../../../tracking/core.ts');
 
@@ -32,7 +33,7 @@ const calls = (path: string) => request.mock.calls.filter(call => call[0] === pa
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 beforeEach(() => { request.mockReset(); vi.mocked(send).mockReset(); resetUpgradeIntent(); });
-afterEach(() => { resetUpgradeIntent(); resetPendingUpgradeSignIn(); setMotionSignedIn(undefined); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { resetUpgradeIntent(); resetPendingUpgradeSignIn(); setMotionSignedIn(undefined); setCachedCloudDisklessMode(null); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('opens the plans dialog once, with the saved attribution, when the account comes back on Free', async () => {
   saveUpgradeIntent(attribution, 'agent_media_sign_in');
@@ -184,4 +185,77 @@ it('remembers an upgrade click whose sign-in was cancelled, and a newer upgrade 
   serve({ 'settings/account': [{ state: 'signed-out', consoleUrl: 'https://open-design.ai' }], 'settings/account/login': [{ state: 'authorizing', consoleUrl: 'https://open-design.ai' }] });
   routeUpgradeClick(anchor(), 'openmotion_header_pricing', entryId, { context: { studioId: 'header', modality: 'all' } });
   expect(peekUpgradeIntent()).toBeNull();
+});
+
+// Cloud builds have no local account service (`settings/account` does not exist there): the note is resumed from
+// `/motion-api/account/summary` behind the guest-safe `/auth/session` probe, and the plans page opens through the
+// same-origin upgrade handoff.
+function cloudSession(authenticated: boolean) {
+  const probe = vi.fn(async () => new Response(JSON.stringify({ authenticated }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  }));
+  vi.stubGlobal('fetch', probe);
+  return probe;
+}
+
+function openedCloudHandoffUrl(): URL {
+  const call = vi.mocked(window.open).mock.calls[0];
+  expect(call?.[1]).toBe('_blank');
+  return new URL(String(call?.[0]));
+}
+
+it('resumes a cloud note from the account summary and opens the upgrade handoff on Free', async () => {
+  setCachedCloudDisklessMode(true);
+  saveUpgradeIntent(attribution, 'agent_media_sign_in');
+  const probe = cloudSession(true);
+  serve({ 'account/summary': [{ authenticated: true, billing: { plan: 'free' } }] });
+  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  const opened = vi.fn();
+  window.addEventListener(UPGRADE_PLANS_OPENED_EVENT, opened);
+  expect(await resumeUpgradeIntent()).toBe(true);
+  expect(probe).toHaveBeenCalledWith('/auth/session', expect.objectContaining({ method: 'GET' }));
+  expect(calls('account/summary')).toHaveLength(1);
+  expect(calls('settings/account')).toHaveLength(0);
+  const handoff = openedCloudHandoffUrl();
+  expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+  expect(handoff.searchParams.get('requireAuth')).toBe('1');
+  expect(handoff.searchParams.get('od_entry_source')).toBe('agent_media_gate');
+  expect(handoff.searchParams.get('od_placement_id')).toBe('gui__studio__game__image');
+  expect((opened.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ hookId: 'agent_media_gate', entryId, studioId: 'game' });
+  // Used once: the handoff opened, so the note is gone.
+  expect(peekUpgradeIntent()).toBeNull();
+  window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, opened);
+});
+
+it('reads the cloud plan with a billing refresh when the summary has none yet', async () => {
+  setCachedCloudDisklessMode(true);
+  saveUpgradeIntent(attribution, 'upgrade_sign_in_retry');
+  cloudSession(true);
+  serve({ 'account/summary': [{ authenticated: true }], 'account/summary?refresh=true': [{ authenticated: true, billing: { plan: 'go' } }] });
+  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  expect(await resumeUpgradeIntent()).toBe(true);
+  expect(calls('account/summary?refresh=true')).toHaveLength(1);
+});
+
+it('keeps the cloud note while the visitor has no session and never reads the summary', async () => {
+  setCachedCloudDisklessMode(true);
+  saveUpgradeIntent(attribution, 'agent_media_sign_in');
+  cloudSession(false);
+  expect(await resumeUpgradeIntent()).toBe(false);
+  expect(request).not.toHaveBeenCalled();
+  expect(peekUpgradeIntent()).not.toBeNull();
+});
+
+it('keeps the cloud note while billing is unavailable or the plan is still unknown', async () => {
+  setCachedCloudDisklessMode(true);
+  saveUpgradeIntent(attribution, 'agent_media_sign_in');
+  cloudSession(true);
+  serve({ 'account/summary': [{ authenticated: true, billing: { unavailable: true } }] });
+  expect(await resumeUpgradeIntent()).toBe(false);
+  expect(peekUpgradeIntent()).not.toBeNull();
+  serve({ 'account/summary': [{ authenticated: true }], 'account/summary?refresh=true': [new Error('billing read failed')] });
+  expect(await resumeUpgradeIntent()).toBe(false);
+  expect(peekUpgradeIntent()).not.toBeNull();
+  expect(calls('settings/account')).toHaveLength(0);
 });

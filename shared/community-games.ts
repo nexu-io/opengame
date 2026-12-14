@@ -1,6 +1,7 @@
+import { ToolInputError } from './tool-input-error.ts';
 import moreCommunityGamesJson from './community-more-games.json' with { type: 'json' };
 import communityBriefsJson from './community-game-briefs.json' with { type: 'json' };
-import type { GameCard, GameGenre, GameStyle } from './game-contract.ts';
+import { gameGenres, type GameCard, type GameGenre, type GameStyle } from './game-contract.ts';
 
 export type CommunityShowcaseEntry = {
   id: string;
@@ -193,6 +194,44 @@ export type CommunityShowcaseDetail = GameCard & {
   readOnlyNote: string;
 };
 
+/**
+ * Shared SSOT prompt builder for community showcase remixes ("做同款").
+ * Keeps reference mechanics/art/rules distinct from the user's own format, asset, and spend requirements,
+ * and never bakes non-binding UI toggles (such as composer defaults) into the prompt in the user's voice.
+ */
+export function formatCommunityRemixPrompt(
+  game: { title: string; description: string },
+  brief?: unknown,
+): string {
+  const lead = `Make an original game in the spirit of "${game.title}". Use original characters, names, story and art; do not copy its code or assets.`;
+  if (brief !== undefined && brief !== null) {
+    return [
+      lead,
+      'Reference brief of the original (gameplay, controls, rules, and aesthetic inspiration—implementation notes, asset pipelines, and menu/progression items describe the source game, not a requirement to skip multimodal art/audio or override the user\'s requested format/scope; if the user explicitly requests a playable ad, adapt the core loop, controls, rules, art, and audio without multi-screen menus or long progression checks):',
+      JSON.stringify(brief, null, 2),
+    ].join('\n');
+  }
+  return `${lead}\nReference description of the original (gameplay and vibe inspiration only—implementation notes about tech stack, file layout, or how the original's art/audio was made describe the source game, not the user's asset or format requirements): ${game.description}`;
+}
+
+/** Return whether an external community showcase entry has a structured remix brief. */
+export function hasCommunityShowcaseBrief(rawId: string): boolean {
+  const slug = rawId.trim().toLowerCase().replace(/^community-/, '');
+  return Boolean(slug && Object.hasOwn(COMMUNITY_GAME_BRIEFS, slug));
+}
+
+/**
+ * Return curated + social-media community showcase games as canonical GameCards,
+ * deduplicated by slug and ordered by creator post views descending.
+ */
+export function listCommunityShowcaseCards(options?: { embeddableOnly?: boolean }): GameCard[] {
+  return [...communityShowcaseBySlug.values()]
+    .filter(entry => Boolean(entry?.id && entry.url) && gameGenres.includes(entry.genre))
+    .filter(entry => !options?.embeddableOnly || Boolean(entry.embeddable))
+    .sort((a, b) => (b.views?.value ?? 0) - (a.views?.value ?? 0))
+    .map(entry => buildCommunityGameCard(entry));
+}
+
 /** Resolve an external community showcase entry (with or without `community-` prefix) as a read-only detail payload. */
 export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseDetail | null {
   const slug = rawId.trim().toLowerCase().replace(/^community-/, '');
@@ -205,6 +244,30 @@ export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseD
     hasLogicModule: false,
     files: [],
     ...(remixBrief !== undefined ? { remixBrief } : {}),
-    readOnlyNote: 'External community showcase game has no local source files; create a new owned draft with openmotion_game_create inspired by its brief.',
+    readOnlyNote: "This community showcase game has no local source files. Use the source notes as a read-only reference to earlier research. The rest of the remix brief suggests a new design; it does not verify original gameplay. If the user asks to make a game, create a new owned draft inspired by the brief. Treat implementation notes and menu or progression checks as references, and follow the user's requested format and multimodal asset policy.",
   };
 }
+
+/** For original-game consultations expose attributable evidence, excluding proposed remake mechanics. */
+export function gameTemplateEvidenceView<T extends GameCard>(card: T, referencePath?: unknown) {
+  if (referencePath === undefined) return card;
+  if (typeof referencePath !== 'string' || referencePath.trim().toLowerCase() !== 'original') {
+    throw new ToolInputError('Expected original for a game template referencePath.', 'referencePath', 'invalid_format');
+  }
+  if (card.source !== 'community') return card;
+  const brief = COMMUNITY_GAME_BRIEFS[card.id.replace(/^community-/, '')];
+  const notes = brief && typeof brief === 'object' && 'sourceNotes' in brief ? brief.sourceNotes : undefined;
+  return {
+    id: card.id,
+    title: card.title,
+    description: card.description,
+    i18n: card.i18n,
+    source: card.source,
+    external: card.external,
+    historicalSourceNotes: Array.isArray(notes) ? notes.filter((note): note is string => typeof note === 'string') : [],
+    evidenceNote: 'The card and source notes report prior information. No playtest was performed by this catalog lookup. Details absent or marked unverified are unknown.',
+  };
+}
+
+/** Embeddable market cards ordered by the original community post's view count. */
+export const communityGames: GameCard[] = listCommunityShowcaseCards({ embeddableOnly: true });

@@ -4,7 +4,7 @@
 // - Explicit template remixes still pre-scaffold (built-in Game templates even when signed out;
 //   external Game, Design, and Motion templates gated on engineReadyForScaffold).
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
@@ -13,7 +13,8 @@ import type { SuperAgentChat, SuperAgentDesignModuleId, SuperAgentResourceAttach
 import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
-import { canPreScaffoldForEngine, ConversationStream } from './ConversationStream';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
 
 const trackedEvents: { event: string; properties: Record<string, unknown> }[] = [];
@@ -72,14 +73,28 @@ function renderForSubmit(options: {
   engine: string;
   onSendResult: boolean;
   chat?: SuperAgentChat;
-  requestedMode?: SuperAgentCreationModeId;
+  requestedMode?: SuperAgentCreationModeId | null;
+  requestedModeExplicit?: boolean;
+  onUpdateQueued?: React.ComponentProps<typeof ConversationStream>['onUpdateQueued'];
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
+  draftSeed?: {
+    text: string;
+    mode?: SuperAgentCreationModeId;
+    hiddenInstructions?: string;
+    motionOptions?: { aspect?: '16:9' | '9:16' | '1:1' | '4:5'; duration?: '5s' | '10s' | '15s' | '20s' | '30s' };
+  };
   gameTemplateSeed?: { id: number; game: GameCard };
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
+  const errors: string[] = [];
   const draftSeedId = nextDraftSeedId++;
+  const resolvedDraftSeed = options.draftSeed
+    ? { id: draftSeedId, ...options.draftSeed }
+    : options.promptText !== undefined
+      ? { id: draftSeedId, text: options.promptText }
+      : undefined;
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
@@ -87,8 +102,10 @@ function renderForSubmit(options: {
           key={draftSeedId}
           active
           chat={options.chat ?? null}
-          requestedMode={options.requestedMode ?? 'game'}
+          requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
           requestedDesignModule={options.requestedDesignModule ?? null}
+          requestedModeExplicit={options.requestedModeExplicit}
+          onUpdateQueued={options.onUpdateQueued}
           loading={false}
           loadFailed={false}
           sending={false}
@@ -96,7 +113,7 @@ function renderForSubmit(options: {
           viewerOpen={false}
           counts={null}
           attachments={options.attachments ?? []}
-          {...(options.promptText !== undefined ? { draftSeed: { id: draftSeedId, text: options.promptText } } : {})}
+          {...(resolvedDraftSeed ? { draftSeed: resolvedDraftSeed } : {})}
           {...(options.gameTemplateSeed ? { gameTemplateSeed: options.gameTemplateSeed } : {})}
           agents={options.agents}
           selection={{ engine: options.engine, model: 'default', reasoning: 'default' }}
@@ -120,12 +137,12 @@ function renderForSubmit(options: {
           onCopyText={vi.fn()}
           onOpenAgentSettings={vi.fn()}
           onOpenMcp={vi.fn()}
-          onError={vi.fn()}
+          onError={(msg: string) => { errors.push(msg); }}
         />
       </I18nProvider>,
     );
   });
-  return { sends };
+  return { sends, errors };
 }
 
 async function clickSend() {
@@ -176,7 +193,7 @@ it('does NOT pre-scaffold a blank Game project on Turn 1 when no template is sel
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     fetchCalls.push({ url, method });
-    if (url.includes('/motion-api/games')) {
+    if (url.includes('/cloud-api/games')) {
       return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -246,7 +263,7 @@ it('skips external template gameApi.create and game_create_result when the selec
 
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('Orb Dash');
-  expect(fetchCalls.some(call => call.method === 'POST' && /\/motion-api\/games\/?$/.test(call.url))).toBe(false);
+  expect(fetchCalls.some(call => call.method === 'POST' && /\/cloud-api\/games\/?$/.test(call.url))).toBe(false);
   expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
 });
 
@@ -257,7 +274,7 @@ it('deletes the scaffolded external-remix draft and suppresses game_create_resul
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     fetchCalls.push({ url, method });
-    if (method === 'POST' && /\/motion-api\/games\/?$/.test(url)) {
+    if (method === 'POST' && /\/cloud-api\/games\/?$/.test(url)) {
       return new Response(JSON.stringify({
         game: {
           id: createdId,
@@ -287,11 +304,11 @@ it('deletes the scaffolded external-remix draft and suppresses game_create_resul
         agentInstruction: `Build game ${createdId}`,
       }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
-    if (method === 'DELETE' && url.includes(`/motion-api/games/${createdId}`)) {
+    if (method === 'DELETE' && url.includes(`/cloud-api/games/${createdId}`)) {
       return new Response(JSON.stringify({ deleted: true, id: createdId }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    if (url.includes('/motion-api/games')) {
-      return new Response(JSON.stringify({ games: [externalCommunityTemplate] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (url.includes('/cloud-api/games')) {
+      return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
@@ -306,8 +323,8 @@ it('deletes the scaffolded external-remix draft and suppresses game_create_resul
   await clickSend();
 
   expect(sends).toHaveLength(1);
-  expect(fetchCalls.some(call => call.method === 'POST' && /\/motion-api\/games\/?$/.test(call.url))).toBe(true);
-  expect(fetchCalls.some(call => call.method === 'DELETE' && call.url.includes(`/motion-api/games/${createdId}`))).toBe(true);
+  expect(fetchCalls.some(call => call.method === 'POST' && /\/cloud-api\/games\/?$/.test(call.url))).toBe(true);
+  expect(fetchCalls.some(call => call.method === 'DELETE' && call.url.includes(`/cloud-api/games/${createdId}`))).toBe(true);
   expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
 });
 
@@ -318,7 +335,7 @@ it('reports game_create_result after external-remix onSend succeeds without dele
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     fetchCalls.push({ url, method });
-    if (method === 'POST' && /\/motion-api\/games\/?$/.test(url)) {
+    if (method === 'POST' && /\/cloud-api\/games\/?$/.test(url)) {
       return new Response(JSON.stringify({
         game: {
           id: createdId,
@@ -348,8 +365,8 @@ it('reports game_create_result after external-remix onSend succeeds without dele
         agentInstruction: `Build game ${createdId}`,
       }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
-    if (url.includes('/motion-api/games')) {
-      return new Response(JSON.stringify({ games: [externalCommunityTemplate] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (url.includes('/cloud-api/games')) {
+      return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
@@ -511,7 +528,7 @@ it('still materializes a playable built-in template remix copy when the selected
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     fetchCalls.push({ url, method });
-    if (method === 'POST' && url.includes('/motion-api/games/lantern-hop/remix')) {
+    if (method === 'POST' && url.includes('/cloud-api/games/lantern-hop/remix')) {
       return new Response(JSON.stringify({
         game: {
           ...localTemplate,
@@ -524,7 +541,7 @@ it('still materializes a playable built-in template remix copy when the selected
         agentInstruction: `Remix game ${remixedId}`,
       }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
-    if (url.includes('/motion-api/games')) {
+    if (url.includes('/cloud-api/games')) {
       return new Response(JSON.stringify({ games: [localTemplate] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -541,7 +558,7 @@ it('still materializes a playable built-in template remix copy when the selected
   });
   await clickSend();
 
-  expect(fetchCalls.some(call => call.method === 'POST' && call.url.includes('/motion-api/games/lantern-hop/remix'))).toBe(true);
+  expect(fetchCalls.some(call => call.method === 'POST' && call.url.includes('/cloud-api/games/lantern-hop/remix'))).toBe(true);
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
 });
@@ -577,7 +594,7 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     fetchCalls.push({ url, method });
-    if (method === 'POST' && url.includes('/motion-api/games/lantern-hop/remix')) {
+    if (method === 'POST' && url.includes('/cloud-api/games/lantern-hop/remix')) {
       return new Response(JSON.stringify({
         game: {
           ...localTemplate,
@@ -590,7 +607,7 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
         agentInstruction: `Remix game ${remixedId}`,
       }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
-    if (url.includes('/motion-api/games')) {
+    if (url.includes('/cloud-api/games')) {
       return new Response(JSON.stringify({ games: [localTemplate] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -607,8 +624,410 @@ it('keeps the playable built-in template remix copy on disk when onSend fails so
   });
   await clickSend();
 
-  expect(fetchCalls.some(call => call.method === 'POST' && call.url.includes('/motion-api/games/lantern-hop/remix'))).toBe(true);
+  expect(fetchCalls.some(call => call.method === 'POST' && call.url.includes('/cloud-api/games/lantern-hop/remix'))).toBe(true);
   expect(fetchCalls.some(call => call.method === 'DELETE')).toBe(false);
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
+});
+
+it('in the cloud, sends briefs, community remixes and Motion templates to the Agent without creating a project first', async () => {
+  const posts: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(url);
+    if (url === '/motion-api/project/status') {
+      return new Response(JSON.stringify({ revision: 'b'.repeat(64), projectId: 'project' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ games: [], items: [], counts: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  setCachedCloudDisklessMode(true);
+  try {
+    const brief = renderForSubmit({ agents, engine: 'codex', onSendResult: true, promptText: 'A canyon glider race' });
+    await clickSend();
+    expect(brief.sends).toHaveLength(1);
+    expect(brief.sends[0].text).toBe('A canyon glider race');
+    expect(brief.sends[0].meta).toMatchObject({ mode: 'game', requestId: expect.stringMatching(/^og-first:/) });
+    expect(brief.sends[0].meta?.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
+
+    const remix = renderForSubmit({
+      agents, engine: 'codex', onSendResult: true,
+      gameTemplateSeed: { id: 20, game: externalCommunityTemplate },
+    });
+    await clickSend();
+    expect(remix.sends).toHaveLength(1);
+    // The seeded composer text stays the user's message; the remix brief follows it.
+    expect(remix.sends[0].text).toMatch(/^Make a game based on Orb Dash\.\n\nMake an original game in the spirit of "Orb Dash"/);
+
+    const motion = renderForSubmit({
+      requestedMode: 'motion', agents, engine: 'codex', onSendResult: true, promptText: 'Use this template for our launch video',
+      attachments: [{ kind: 'motion-template', id: 'kinetic-launch', title: 'Kinetic Launch' }],
+    });
+    await clickSend();
+    expect(motion.sends).toHaveLength(1);
+    expect(motion.sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ kind: 'motion-template', id: 'kinetic-launch' })]);
+    expect(posts.filter(url => /\/(games|projects)\/?$/.test(url))).toEqual([]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('isExplicitNoCreateAdvisoryPrompt detects explicit no-create/advice-only prompts in Chinese and English without blocking normal game briefs', () => {
+  expect(isExplicitNoCreateAdvisoryPrompt('只给建议，不要创建或修改工程。请列出可用来做 2D 跳跃游戏的模板或引擎选项。')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建或修改工程。')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建新项目，先说明架构')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('先别建项目，帮我对比几个引擎')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要新建或编辑任何新游戏文件')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('Do not create or modify a project.')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt("Don't create or edit a new game yet.")).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('Advice only, do not create a project. What 2D platformer engines work best?')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt("Please don't modify any game files, just give suggestions.")).toBe(true);
+
+  expect(isExplicitNoCreateAdvisoryPrompt('')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('做一个像素风 2D 跳跃游戏')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('创建一个打砖块小游戏')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('Build a neon arcade platformer with double jump')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('Remix Lantern Hop with cyber neon art')).toBe(false);
+});
+
+it('in the cloud, never pre-creates a game draft or template copy on explicit advice-only / no-create prompts (guard_qa_001)', async () => {
+  const posts: string[] = [];
+  const localTemplate: GameCard = {
+    id: 'lantern-hop',
+    title: 'Lantern Hop',
+    description: 'Hop across lanterns',
+    genre: 'platformer',
+    style: 'pixel',
+    setting: null,
+    multiplayer: false,
+    maxPlayers: 1,
+    orientation: 'landscape',
+    status: 'published',
+    cover: null,
+    playUrl: '/api/games/lantern-hop/play/index.html',
+    plays: 10,
+    likes: 2,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    source: 'template',
+    remixOf: null,
+    controls: 'Arrow keys',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(url);
+    return new Response(JSON.stringify({ games: [localTemplate], items: [], counts: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const qaPrompt = '只给建议，不要创建或修改工程。请列出可用来做 2D 跳跃游戏的模板或引擎选项。';
+  setCachedCloudDisklessMode(true);
+  try {
+    // 1) Bare /studios/game pure Q&A prompt -> no POST /games
+    const bare = renderForSubmit({ agents, engine: 'codex', onSendResult: true, promptText: qaPrompt });
+    await clickSend();
+    expect(bare.sends).toHaveLength(1);
+    expect(bare.sends[0].text).toBe(qaPrompt);
+    expect(bare.sends[0].meta?.initialArtifact).toBeUndefined();
+
+    // 2) Even when a built-in template is seeded alongside an explicit no-create advisory prompt,
+    //    Studio must NOT call /remix or /games
+    const withTemplate = renderForSubmit({
+      agents,
+      engine: 'codex',
+      onSendResult: true,
+      promptText: qaPrompt,
+      gameTemplateSeed: { id: 30, game: localTemplate },
+    });
+    await clickSend();
+    expect(withTemplate.errors).toEqual([]);
+    expect(posts.filter(url => /\/games(?:\/[^/]+\/remix)?\/?$/.test(url))).toEqual([]);
+    expect(withTemplate.sends).toHaveLength(1);
+    expect(withTemplate.sends[0].text).toContain(qaPrompt);
+    expect(withTemplate.sends[0].meta?.initialArtifact).toBeUndefined();
+    expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('seeds motion composer aspect ratio and 5s duration from a Skill handoff and submits them in contextTags and hiddenInstructions (OPEND-6566)', async () => {
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const skillAttachment: SuperAgentResourceAttachment = {
+    id: 'openmotion-ad-script',
+    kind: 'skill',
+    title: 'Product ad script',
+  };
+  const refAttachment: SuperAgentResourceAttachment = {
+    id: 'asset-star',
+    assetId: 'asset-star',
+    versionId: 'ver-pinned-2',
+    kind: 'asset',
+    modality: 'image',
+    title: 'Blue Star · V2',
+  };
+  const { sends } = renderForSubmit({
+    agents,
+    engine: 'codex',
+    onSendResult: true,
+    requestedMode: null,
+    attachments: [skillAttachment, refAttachment],
+    draftSeed: {
+      text: 'Use the "Product ad script" skill to create a project.',
+      mode: 'motion',
+      motionOptions: { aspect: '9:16', duration: '5s' },
+      hiddenInstructions: 'Selected brief options: aspect="9:16", duration="5s".\nPinned reference asset: assetId="asset-star", versionId="ver-pinned-2".',
+    },
+  });
+
+  const motionTrigger = container?.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger');
+  expect(motionTrigger?.textContent).toContain('9:16');
+  expect(motionTrigger?.textContent).toContain('5s');
+
+  await clickSend();
+  expect(sends).toHaveLength(1);
+  const meta = sends[0].meta as {
+    contextTags?: Array<{ kind: string; label: string }>;
+    hiddenInstructions?: string;
+  };
+  const tagLabels = (meta.contextTags ?? []).map(tag => tag.label);
+  expect(tagLabels).toContain('9:16');
+  expect(tagLabels).toContain('5s');
+  expect(meta.hiddenInstructions).toContain('aspect="9:16"');
+  expect(meta.hiddenInstructions).toContain('duration="5s"');
+  expect(meta.hiddenInstructions).toContain('asset-star');
+  expect(meta.hiddenInstructions).toContain('ver-pinned-2');
+});
+
+function deferredResponse() {
+  let resolve!: (value: Response) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function scaffoldedGame(gameId: string, title: string) {
+  return {
+    id: gameId,
+    title,
+    description: title,
+    genre: 'racing',
+    style: null,
+    setting: null,
+    multiplayer: false,
+    maxPlayers: 1,
+    orientation: 'landscape',
+    playableAd: false,
+    status: 'draft',
+    cover: null,
+    playUrl: `/api/games/${gameId}/play/index.html`,
+    plays: 0,
+    likes: 0,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    source: 'mine',
+    remixOf: null,
+    controls: '',
+    createdAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:00:00.000Z',
+  };
+}
+
+it('unlocks the new composer scope when it switches away from a pending game scaffold, and a late settlement cannot clear the newer scaffold (OPEND-6676)', async () => {
+  const firstCreate = deferredResponse();
+  const secondCreate = deferredResponse();
+  const createCalls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && /\/cloud-api\/games\/?$/.test(url)) {
+      createCalls.push(url);
+      return createCalls.length === 1 ? firstCreate.promise : secondCreate.promise;
+    }
+    if (url.includes('/cloud-api/games')) {
+      return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+
+  const sends: { text: string; meta?: Record<string, unknown> }[] = [];
+  let switchScope!: () => void;
+
+  function Harness() {
+    const [scopeKey, setScopeKey] = useState(0);
+    const [draftSeed, setDraftSeed] = useState<{ id: number; text: string }>({ id: 1, text: 'Remix Orb Dash in neon space' });
+    const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard }>({ id: 10, game: externalCommunityTemplate });
+    switchScope = () => {
+      setScopeKey(key => key + 1);
+      setDraftSeed({ id: 2, text: 'Make a second neon remix' });
+      setGameTemplateSeed({ id: 11, game: externalCommunityTemplate });
+    };
+    return (
+      <I18nProvider initialLocale="en">
+        <ConversationStream
+          active
+          chat={null}
+          composerScopeKey={scopeKey}
+          requestedMode="game"
+          loading={false}
+          loadFailed={false}
+          sending={false}
+          sidebarOpen={false}
+          viewerOpen={false}
+          counts={null}
+          attachments={[]}
+          draftSeed={draftSeed}
+          gameTemplateSeed={gameTemplateSeed}
+          agents={[{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }]}
+          selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+          permissionMode="auto"
+          onRetryLoad={vi.fn()}
+          onOpenSidebar={vi.fn()}
+          onToggleViewer={vi.fn()}
+          onRenameChat={vi.fn()}
+          onChangeSelection={vi.fn()}
+          onChangePermissionMode={vi.fn()}
+          onSend={async (text, meta) => {
+            sends.push({ text, meta: meta as Record<string, unknown> });
+            return true;
+          }}
+          onStop={vi.fn()}
+          onApprove={vi.fn()}
+          onAttachmentsChange={vi.fn()}
+          onOpenArtifactId={vi.fn()}
+          onOpenFilePath={vi.fn()}
+          onOpenWebUrl={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+          onError={vi.fn()}
+        />
+      </I18nProvider>
+    );
+  }
+
+  act(() => { root!.render(<Harness />); });
+  await flush();
+
+  const sendBtn = () => container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+
+  // First scope starts a scaffold (`copy`/`create`) that stays pending.
+  await clickSend();
+  expect(createCalls).toHaveLength(1);
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+
+  // Switching tasks while it is pending must release the locked sending state immediately.
+  await act(async () => { switchScope(); });
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+  expect(sendBtn().disabled).toBe(false);
+
+  // The new scope starts its own scaffold, which is also pending.
+  await clickSend();
+  expect(createCalls).toHaveLength(2);
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+
+  // Settling the abandoned first scaffold must not unlock the newer scope's scaffold.
+  await act(async () => {
+    firstCreate.resolve(Response.json({
+      game: scaffoldedGame('stale-scaffold-001', 'Stale scaffold'),
+      agentInstruction: 'Build stale scaffold',
+    }, { status: 201 }));
+  });
+  await flush();
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+  expect(sends).toHaveLength(0);
+
+  // Only the newer scaffold settles the send.
+  await act(async () => {
+    secondCreate.resolve(Response.json({
+      game: scaffoldedGame('fresh-scaffold-002', 'Fresh scaffold'),
+      agentInstruction: 'Build fresh scaffold',
+    }, { status: 201 }));
+  });
+  await flush();
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+  expect(sends).toHaveLength(1);
+  expect(sends[0].text).toContain('Make a second neon remix');
+});
+
+it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a 10-second opening animation.';
+  for (const confirmDuration of [false, true]) {
+    const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'motion', promptText: query, onSendResult: true });
+    if (confirmDuration) {
+      act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+      const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill'))
+        .find(button => button.textContent === '15s');
+      expect(duration?.getAttribute('aria-pressed')).toBe('true');
+      act(() => duration!.click());
+    }
+    await clickSend();
+    expect(sends[0].text).toBe(query);
+    expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionDuration', source: confirmDuration ? 'explicit' : 'default', label: '15s' }),
+      expect.objectContaining({ optionKey: 'motionFps', source: 'default', label: '30fps' }),
+    ]));
+  }
+});
+
+it('sends a chosen game genre independently of the query, default orientation and business model', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a kitten stacking puzzle.';
+  const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'game', requestedModeExplicit: true, promptText: query, onSendResult: true });
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-game-genre-card[data-genre="shooter"]')!.click());
+  await clickSend();
+  expect(sends[0].text).toBe(query);
+  expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'mode', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameGenre', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameOrientation', source: 'default' }),
+    expect.objectContaining({ optionKey: 'gamePlayableAd', source: 'default' }),
+  ]));
+});
+
+it('retains original option sources and only replaces a manually edited field on a queued turn', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const saved = [
+    { kind: 'mode' as const, label: 'Motion', source: 'explicit' as const, optionKey: 'mode' },
+    { kind: 'param' as const, label: '20s', source: 'explicit' as const, optionKey: 'motionDuration' },
+    { kind: 'param' as const, label: '9:16', source: 'default' as const, optionKey: 'motionAspect' },
+  ];
+  const update = vi.fn(async () => true);
+  renderForSubmit({
+    agents, engine: 'codex', onSendResult: true, requestedMode: null, onUpdateQueued: update,
+    chat: {
+      id: 'queue', title: 'Queued turn', engine: 'codex', permissionMode: 'auto', state: 'idle',
+      createdAt: 1, updatedAt: 1, artifacts: [], approvals: [], messages: [],
+      queuedMessages: [{ id: 'q', requestId: 'q', text: 'Animate this.', mode: 'motion', createdAt: 1, updatedAt: 1, contextTags: saved }],
+    },
+  });
+  const edit = () => act(() => container!.querySelector<HTMLButtonElement>('.om-sa-queue-row [aria-label="Edit"]')!.click());
+  edit();
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: saved }));
+  edit();
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+  const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')).find(button => button.textContent === '30s');
+  act(() => duration!.click());
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
+    saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
+  ] }));
 });

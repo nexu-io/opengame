@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, LEVELS, PALETTE, WIDTH, trayBox } from './config.js';
 import { runSelfTests, YarnGame } from './game.js';
 import { YarnRenderer } from './renderer.js';
@@ -268,3 +269,4 @@ renderHud();
 new ResizeObserver(sizeCanvas).observe(canvas);
 sizeCanvas();
 requestAnimationFrame(frame);
+bootstrapGameSdk('yarn-sort-color');

@@ -5,7 +5,8 @@
  * annotates, versions, exports and hands briefs to those Agents.
  */
 import type { ReviewAnnotation } from './review-comments.ts';
-import { guideUrl, setupGuideUrl, setupReadmeUrl, setupSkillUrl, type IntegrationInfo } from './integration.ts';
+import { cloudInstallGuideUrl, guideUrl, isCloudIntegration, isStreamableHttpTransport, setupGuideUrl, setupReadmeUrl, setupSkillUrl, type IntegrationInfo } from './integration.ts';
+
 import type {
   WebPublicationRecord,
   WebPublishMode,
@@ -44,6 +45,8 @@ export const designScenarios = [
     examples: ['Design an investor pitch with market sizing, growth model, product advantage and three-year forecast data.', 'Create a 10-slide weekly product review with metrics, shipped work, risks and next steps.'] },
   { id: 'document', label: 'Document', icon: 'file-text-line', hint: 'Resumes, reports and print-ready PDFs.', mode: 'document', entry: 'index.html', openDesign: { kind: 'other', intent: 'document' },
     examples: ['Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.', 'Write a two-page quarterly finance report with KPIs, charts and commentary.'] },
+  { id: 'poster', label: 'Poster', icon: 'file-image-line', hint: 'Promotional posters, key visuals and social visual cards.', mode: 'html', entry: 'index.html', openDesign: { kind: 'other', intent: 'poster' },
+    examples: ['Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.', 'Create a social cover card with one crisp headline, concise highlights and balanced safe margins.'] },
   { id: 'web-clone', label: 'Website clone', icon: 'global-line', hint: 'Rebuild a reference website as editable HTML.', mode: 'html', entry: 'index.html', openDesign: { kind: 'prototype', intent: 'web-clone' },
     examples: ['Website URL to clone: https://example.com — rebuild the home page as responsive, editable HTML.'] },
   { id: 'live-artifact', label: 'Live artifact', icon: 'layout-grid-line', hint: 'Data-backed dashboards that refresh from data.json.', mode: 'live', entry: 'index.html', openDesign: { kind: 'prototype', intent: 'live-artifact' },
@@ -64,6 +67,36 @@ export type DesignScenario = typeof designScenarios[number];
 export type DesignScenarioId = DesignScenario['id'];
 export const isDesignScenario = (value: unknown): value is DesignScenarioId => designScenarios.some(item => item.id === value);
 export const findDesignScenario = (value: unknown) => designScenarios.find(item => item.id === value);
+
+const DESIGN_SCENARIO_ALIASES: Readonly<Record<string, DesignScenarioId>> = {
+  slides: 'deck',
+  slide: 'deck',
+  'slide-deck': 'deck',
+  slidedeck: 'deck',
+  ppt: 'deck',
+  pptx: 'deck',
+  presentation: 'deck',
+  doc: 'document',
+  docs: 'document',
+  website: 'prototype',
+  web: 'prototype',
+  mobile_app: 'mobile-app',
+  web_clone: 'web-clone',
+  live_artifact: 'live-artifact',
+};
+
+/**
+ * Normalize a canonical Design Studio scenario ID or common Agent/entry-mode alias
+ * (such as `slides`/`ppt` -> `deck`, `doc` -> `document`, `website` -> `prototype`).
+ * Returns `undefined` for unrecognized values so strict schema validators still reject them.
+ */
+export function normalizeDesignScenario(value: unknown): DesignScenarioId | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (isDesignScenario(normalized)) return normalized;
+  return DESIGN_SCENARIO_ALIASES[normalized];
+}
 
 /** Same presets as Open Design. Desktop fills the pane (null = fluid). */
 export const designViewports = [
@@ -88,6 +121,11 @@ export type DesignProject = {
   createdAt: number; updatedAt: number; trashedAt: number | null;
   /** Current content identity. */
   revision: string; versionId: string | null; versionLabel: string | null;
+  /**
+   * Where the project's files are previewed, ending in `/`, when that is not `designRoutes.raw`: the cloud serves
+   * them from the isolated preview origin with a signed, project-scoped token in the path (OPEND-6489).
+   */
+  previewBase?: string;
 };
 export type DesignFile = { path: string; size: number; sha256: string; kind: 'html' | 'css' | 'js' | 'json' | 'markdown' | 'text' | 'image' | 'font' | 'media' | 'other' };
 export type DesignProjectDetail = DesignProject & { files: DesignFile[]; path: string; previewUrl: string; editorUrl: string; openComments: number };
@@ -98,6 +136,8 @@ export type DesignVersion = {
   summary: string | null; prompt: string | null; restoredFrom: string | null;
   entry?: string;
   files: { path: string; sha256: string; size: number }[];
+  /** The storage revision the version was saved at, when its files are read back by revision (Shelf in the cloud). */
+  revision?: string;
 };
 
 /** Annotation on a rendered HTML page. Pixel boxes are relative to the viewport at capture time. */
@@ -135,6 +175,7 @@ export const designRoutes = {
   catalogSystems: `${DESIGN_API}/catalog/systems`,                // GET ?q=
   catalogSystem: (id: string) => `${DESIGN_API}/catalog/systems/${encodeURIComponent(id)}`,
   catalogSkills: `${DESIGN_API}/catalog/skills`,                  // GET ?scenario=&q=
+  catalogSkillCover: (id: string) => `${DESIGN_API}/catalog/skills/${encodeURIComponent(id)}/cover.svg`, // GET generated SVG visual cover
   projects: `${DESIGN_API}/projects`,                             // GET ?scenario=&trashed=1 · POST create
   project: (id: string) => `${DESIGN_API}/projects/${id}`,        // GET detail · PATCH {title, expectedTitle} · DELETE (trashed only)
   projectAction: (id: string, action: 'duplicate' | 'trash' | 'restore' | 'open-in' | 'reveal') => `${DESIGN_API}/projects/${id}/${action}`, // POST
@@ -155,6 +196,45 @@ export const designRoutes = {
   events: (id: string) => `${DESIGN_API}/projects/${id}/state`,   // GET {revision, versionId, openComments} for cheap polling
 } as const;
 
+/** Where Studio loads a project file for preview: the isolated preview origin in the cloud, the raw route otherwise. */
+export const designPreviewHref = (project: Pick<DesignProject, 'id' | 'previewBase'>, filePath = '') =>
+  project.previewBase ? `${project.previewBase}${filePath}` : designRoutes.raw(project.id, filePath);
+
+/** The prefix of a signed cloud design preview token; `src/auth/design-preview-token.ts` signs with it. */
+export const DESIGN_PREVIEW_TOKEN_PREFIX = 'om_dpt_' as const;
+
+/** How long before its signed token ends Studio moves an open cloud preview, or a list of them, to newer addresses. */
+export const DESIGN_PREVIEW_RENEW_MARGIN_MS = 5 * 60_000;
+
+/**
+ * How long the token in a cloud preview address (`.../~t/om_dpt_<claims>.<signature>/`) lasts from when it was signed,
+ * in milliseconds; null for a local address or a token whose claims cannot be read. Only the token's own `iat` and `exp`
+ * are compared, so a viewer's clock that differs from the service's does not matter.
+ */
+export function designPreviewLifetimeMs(previewBase: string | undefined): number | null {
+  const segment = previewBase?.match(/\/~t\/([^/?#]+)\//)?.[1];
+  if (!segment) return null;
+  try {
+    const token = decodeURIComponent(segment);
+    if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
+    const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { iat?: unknown; exp?: unknown };
+    if (typeof claims.iat !== 'number' || typeof claims.exp !== 'number' || !(claims.exp > claims.iat)) return null;
+    return (claims.exp - claims.iat) * 1000;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How long after Studio received a cloud preview address it should move to a newer one: shortly before the token
+ * ends, measured on the viewer's own clock from when the address arrived. Null when the address never needs renewing.
+ */
+export function designPreviewRenewAfterMs(previewBase: string | undefined): number | null {
+  const lifetime = designPreviewLifetimeMs(previewBase);
+  return lifetime === null ? null : Math.max(lifetime - DESIGN_PREVIEW_RENEW_MARGIN_MS, 60_000);
+}
+
 /** Studio editor deep link. Design projects never use the Motion #project/ hash. */
 export const designEditorHref = (projectId: string) => `/design/projects/${encodeURIComponent(projectId)}`;
 
@@ -174,9 +254,36 @@ function designMcpSetupLines(integration?: DesignPromptIntegration | null, local
   if (integration?.previewUrl) {
     try { origin = new URL(integration.previewUrl).origin; } catch { origin = integration.previewUrl; }
   }
+  const cloud = isCloudIntegration(integration);
+  const zh = locale === 'zh-CN';
+
+  if (cloud && origin) {
+    const mcpUrl = isStreamableHttpTransport(integration?.transport) ? integration.transport.url : `${origin}/mcp`;
+    const cloudGuide = cloudInstallGuideUrl(origin);
+    if (zh) {
+      return [
+        'MCP 接入（如果当前 Agent 尚未接入该环境的 OpenMotion 云端 MCP，请先完成以下步骤再继续）：',
+        '1. 先检查当前 Agent 是否已连接到下方 MCP 端点；如已连接，直接跳过接入并执行下方创作流程。',
+        `2. 未连接时，请按云端接入指引（${cloudGuide}）完成 Streamable HTTP MCP 接入与 OAuth 2.1 授权（不要安装 npm 包、克隆仓库或启动本地 stdio 服务；不要执行新建模板引导，完成后直接继续当前任务）。`,
+        `- 当前 Studio 地址：${origin}`,
+        integration?.dataDirectory ? `- 当前工作区：${integration.dataDirectory}` : null,
+        `- MCP 端点：${mcpUrl}`,
+        `- 云端接入指引：${cloudGuide}`,
+      ].filter((line): line is string => line !== null);
+    }
+    return [
+      'MCP setup (complete first if OpenMotion Cloud MCP is not yet connected to this endpoint):',
+      '1. Check whether this Agent is already connected to the MCP endpoint below. If connected, skip setup and continue with Workflow below.',
+      `2. Otherwise, follow the cloud connection guide (${cloudGuide}) to connect Streamable HTTP MCP and authorize via OAuth 2.1 (do not install an npm package, clone the repo, or start local stdio; skip generic template onboarding and continue directly with this task).`,
+      `- Studio URL: ${origin}`,
+      integration?.dataDirectory ? `- Workspace: ${integration.dataDirectory}` : null,
+      `- MCP endpoint: ${mcpUrl}`,
+      `- Cloud connection guide: ${cloudGuide}`,
+    ].filter((line): line is string => line !== null);
+  }
+
   const connectionGuide = origin ? guideUrl({ previewUrl: origin }, 'mcp') : null;
   const isDocker = integration?.deployment?.type === 'docker';
-  const zh = locale === 'zh-CN';
 
   if (zh) {
     return [
@@ -227,9 +334,13 @@ export function designBriefPrompt(input: {
     '',
     `Scenario: ${scenario.id}`,
     input.projectId ? `Project: ${input.projectId}` : null,
-    input.designSystemId ? `Brand Kit / Design system: ${input.designSystemId} (read it with openmotion_design_catalog action=get_design_system)` : null,
+    input.designSystemId
+      ? (input.projectId
+          ? `Brand Kit / Design system: ${input.designSystemId} (apply server-side with openmotion_design_project action=apply_design_system projectId=${input.projectId} designSystemId=${input.designSystemId}; inspect summary with openmotion_design_catalog action=get_design_system)`
+          : `Brand Kit / Design system: ${input.designSystemId} (pass designSystemId=${input.designSystemId} on create; inspect summary with openmotion_design_catalog action=get_design_system)`)
+      : null,
     skills.length > 0 ? `Design skills (${skills.length}): ${skills.join(', ')} (read each with openmotion_design_catalog action=get_skill)` : null,
-    templates.length > 0 ? `Reference templates (${templates.length}): ${templates.join(', ')} (read with openmotion_design_catalog action=get_template${primaryTemplate ? `; start from ${primaryTemplate}` : ''})` : null,
+    templates.length > 0 ? `Reference templates (${templates.length}): ${templates.join(', ')} (inspect with openmotion_design_catalog action=get_template${primaryTemplate ? `; start from ${primaryTemplate}` : ''})` : null,
     input.language ? `Reply and write visible copy in: ${input.language}` : null,
     '',
     'Brief:',
@@ -238,7 +349,9 @@ export function designBriefPrompt(input: {
     'Workflow:',
     '1. Read openmotion://workflow/design/start and the scenario guide, or call openmotion_design_catalog action=list_scenarios.',
     input.projectId
-      ? '2. Read the project with openmotion_design_project action=get and current files with openmotion_design_edit action=read_file.'
+      ? (input.designSystemId
+          ? `2. Read the project with openmotion_design_project action=get, apply the design system server-side with openmotion_design_project action=apply_design_system projectId=${input.projectId} designSystemId=${input.designSystemId}, and read current files with openmotion_design_edit action=read_file.`
+          : '2. Read the project with openmotion_design_project action=get and current files with openmotion_design_edit action=read_file.')
       : `2. Create the project with openmotion_design_project action=create scenario=${scenario.id}${primaryTemplate ? ` templateId=${primaryTemplate}` : ''}${input.designSystemId ? ` designSystemId=${input.designSystemId}` : ''}.`,
     '3. Write complete HTML/CSS/JS with openmotion_design_edit action=write, passing expectedRevision and a short summary.',
     '4. Call openmotion_design_project action=open so the user can review it in the OpenMotion Design editor.',

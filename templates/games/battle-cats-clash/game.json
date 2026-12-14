@@ -83,5 +83,20 @@
   ],
   "badges": [
     "top-earning"
-  ]
+  ],
+  "ads": {
+    "placements": [
+      {
+        "id": "fortress_revive",
+        "kind": "rewarded",
+        "label": "Watch ad to repair fortress 50% & push enemies back"
+      },
+      {
+        "id": "stage_clear",
+        "kind": "interstitial",
+        "label": "Interstitial between stages",
+        "minIntervalSec": 90
+      }
+    ]
+  }
 }

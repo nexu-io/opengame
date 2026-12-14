@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, PILOT, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -260,3 +261,4 @@ function frame(now) {
 selectStage(0);
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('plane-fight-arcade');

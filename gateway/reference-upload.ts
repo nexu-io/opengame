@@ -11,10 +11,11 @@ import {
   OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES,
   OPEN_DESIGN_UPLOAD_SOFT_BUDGET_BYTES,
 } from '../shared/asset-limits.ts';
+import { detectRasterImageMime as detectReferenceImageMime, type RasterImageMime as SupportedReferenceMime } from '../shared/raster-image-mime.ts';
 import { pngMayHaveTransparency } from './glb-optimize.ts';
 import { ProviderError, withErrorMeta } from './network.ts';
 
-export type SupportedReferenceMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export { detectReferenceImageMime, type SupportedReferenceMime };
 
 export const OPEN_DESIGN_SOURCE_LIMIT_MESSAGE = 'The reference image is larger than the 30 MiB OpenDesign limit.';
 export const OPEN_DESIGN_UPLOAD_LIMIT_REJECTED_MESSAGE = 'OpenDesign rejected this reference image because it exceeds the upload size limit.';
@@ -109,24 +110,6 @@ export function setLearnedOpenDesignUploadLimit(urlOrOrigin: string, maxBytes: n
   const origin = normalizeUploadLimitOrigin(urlOrOrigin);
   const existing = learnedUploadLimits.get(origin);
   learnedUploadLimits.set(origin, existing !== undefined ? Math.min(existing, maxBytes) : maxBytes);
-}
-
-/** Sniff PNG, JPEG, or WebP from actual file magic bytes. */
-export function detectReferenceImageMime(bytes: Buffer): SupportedReferenceMime | undefined {
-  if (bytes.length >= 8
-    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
-    return 'image/png';
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  if (bytes.length >= 12
-    && bytes.toString('ascii', 0, 4) === 'RIFF'
-    && bytes.toString('ascii', 8, 12) === 'WEBP') {
-    return 'image/webp';
-  }
-  return undefined;
 }
 
 /** Determine whether a supported reference image may contain transparent pixels. */

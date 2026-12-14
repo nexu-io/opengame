@@ -128,3 +128,30 @@ it('does not attach a second listener for a hook the parent already owns', async
   expect(reported).toHaveBeenCalledTimes(1);
   expect(reported.mock.calls[0]!.slice(0, 3)).toEqual(['explore', 'explore_bf_hero', secondEntryId]);
 });
+
+/** Two entries in the same studio sharing a hook (the Agent model picker and the build-wait strip); the second one is clicked. */
+let markSecond: ((id: string) => void) | undefined;
+function SameStudioEntries({ secondEnabled = true }: { secondEnabled?: boolean }) {
+  useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' });
+  markSecond = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: secondEnabled });
+  return null;
+}
+
+it('lets the entry holding the click re-arm on plans-opened, so one checkout reports once', async () => {
+  await act(async () => { root.render(<SameStudioEntries />); });
+  await act(async () => { markSecond!(entryId); });
+  await act(async () => { window.dispatchEvent(new CustomEvent(UPGRADE_PLANS_OPENED_EVENT, { detail: { hookId: 'header_pricing', entryId, studioId: 'game' } })); });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(reported).toHaveBeenCalledOnce();
+  expect(reported.mock.calls[0]!.slice(0, 3)).toEqual(['creative_studio', 'header_pricing', entryId]);
+});
+
+it('still reports a checkout started before the entry was disabled (the campaign ended meanwhile)', async () => {
+  await act(async () => { root.render(<SameStudioEntries />); });
+  await act(async () => { markSecond!(entryId); });
+  await act(async () => { root.render(<SameStudioEntries secondEnabled={false} />); });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(reported).toHaveBeenCalledOnce();
+  expect(reported.mock.calls[0]!.slice(0, 3)).toEqual(['creative_studio', 'header_pricing', entryId]);
+});

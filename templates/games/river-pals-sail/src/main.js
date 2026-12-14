@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PALETTE } from './config.js';
 import { HarborGame, selfTests } from './game.js';
 import { HarborRenderer } from './renderer.js';
@@ -152,7 +153,7 @@ function refresh() {
 }
 
 LEVELS.forEach(({ name }, index) => ui['stage-select'].add(new Option(name, index)));
-try { setSound(localStorage.getItem(STORAGE_SLOT) === 'muted'); } catch { setSound(false); }
+try { setSound(sdkStorage.getItem(STORAGE_SLOT) === 'muted'); } catch { setSound(false); }
 try {
   renderer = new HarborRenderer(ui.harbor, ui.effects);
 } catch {
@@ -181,7 +182,7 @@ ui['stage-select'].addEventListener('change', event => setup(Number(event.target
 ui.sound.addEventListener('click', () => {
   setSound(!audio.muted);
   audio.unlock();
-  try { localStorage.setItem(STORAGE_SLOT, audio.muted ? 'muted' : 'on'); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, audio.muted ? 'muted' : 'on'); } catch {}
 });
 
 ui.harbor.addEventListener('pointerdown', event => {
@@ -226,3 +227,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('river-pals-sail');

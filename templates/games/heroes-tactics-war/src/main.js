@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, MODES, TROOPS, UPGRADES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer, drawPortrait } from './renderer.js';
@@ -247,3 +248,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('heroes-tactics-war');

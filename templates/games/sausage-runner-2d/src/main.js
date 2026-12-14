@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { KitchenAudio } from './audio.js';
@@ -214,3 +215,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('sausage-runner-2d');

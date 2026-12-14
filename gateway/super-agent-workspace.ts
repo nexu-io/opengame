@@ -5,9 +5,14 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
+import { clientDirectoriesAllowed, clientDirectory } from './client-directory.ts';
+import { gameShelf, listShelfFiles, type ShelfClient } from './cloud/shelf/client.ts';
 import { accountDirectory } from './account-directory.ts';
 import { isLocalDirectEnabled } from './agent-runtimes.ts';
+import { chatOutputsRootKey, chatOutputsShelfProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../shared/agent-projects.ts';
 import { detectGameAssetPreview, MAX_PREVIEW_JSON_BYTES } from '../shared/game-asset-preview.ts';
 import {
   buildUnifiedDiffPreview,
@@ -77,6 +82,141 @@ export interface TaskProjectRoot {
   label: string;
   artifactId?: string;
   previewBaseUrl?: string;
+  /** Set when the root's files are in this Shelf project (a cloud game) instead of under `dir`. */
+  shelfProjectId?: string;
+}
+
+/** What callers do with an opened file; a disk `FileHandle` and a Shelf file both provide it. */
+export interface WorkspaceFileHandle {
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
+  readFile(): Promise<Buffer>;
+  stat(): Promise<{ size: number }>;
+  createReadStream(options: { start: number; end: number }): Readable;
+  close(): Promise<void>;
+}
+
+export interface OpenedWorkspaceFile {
+  rootKey: string;
+  path: string;
+  sizeBytes: number;
+  mimeType: string;
+  handle: WorkspaceFileHandle;
+}
+
+/** Game files could not be read from Shelf right now; the request can be tried again. */
+export const GAME_FILES_UNAVAILABLE = 'GAME_FILES_UNAVAILABLE';
+
+type RootEntry = { name: string; isDir: boolean; size(): Promise<number | undefined> };
+/** Lists one folder of a root by its path relative to the root; null when the folder cannot be read. */
+type RootDirectoryReader = (relPrefix: string) => Promise<RootEntry[] | null>;
+
+function shelfErrorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/** Runs one Shelf read for a game root and turns Shelf's errors into the ones file requests answer with. */
+async function fromGameShelf<T>(run: (shelf: ShelfClient) => Promise<T>): Promise<T> {
+  const shelf = gameShelf();
+  if (!shelf) throw new Error(GAME_FILES_UNAVAILABLE);
+  try {
+    return await run(shelf);
+  } catch (error) {
+    const code = shelfErrorCode(error);
+    if (code === 'not_found') throw new Error('FILE_NOT_FOUND');
+    if (code === 'invalid_path') throw new Error('INVALID_FILE_PATH');
+    throw new Error(GAME_FILES_UNAVAILABLE, { cause: error });
+  }
+}
+
+function diskDirectoryReader(root: TaskProjectRoot): RootDirectoryReader {
+  return async relPrefix => {
+    const absDir = relPrefix ? path.join(root.dir, ...relPrefix.split('/')) : root.dir;
+    const entries = await readdir(absDir, { withFileTypes: true }).catch(() => null);
+    if (!entries) return null;
+    return entries
+      .filter(entry => !entry.isSymbolicLink() && (entry.isDirectory() || entry.isFile()))
+      .map(entry => ({
+        name: entry.name,
+        isDir: entry.isDirectory(),
+        size: async () => (await stat(path.join(absDir, entry.name)).catch(() => null))?.size,
+      }));
+  };
+}
+
+/** Shelf lists a project as flat file paths; this rebuilds the folders the listing walks. */
+async function shelfDirectoryReader(shelfProjectId: string): Promise<RootDirectoryReader> {
+  const files = await fromGameShelf(shelf => listShelfFiles(shelf, shelfProjectId));
+  const folders = new Map<string, Map<string, RootEntry>>();
+  for (const file of files) {
+    const parts = file.path.split('/');
+    let prefix = '';
+    parts.forEach((name, index) => {
+      const isFile = index === parts.length - 1;
+      const folder = folders.get(prefix) ?? new Map<string, RootEntry>();
+      folders.set(prefix, folder);
+      if (!folder.has(name)) folder.set(name, { name, isDir: !isFile, size: async () => (isFile ? file.size : undefined) });
+      prefix = prefix ? `${prefix}/${name}` : name;
+    });
+  }
+  return async relPrefix => {
+    const folder = folders.get(relPrefix);
+    return folder ? [...folder.values()] : null;
+  };
+}
+
+const SHELF_STREAM_CHUNK_BYTES = 1024 * 1024;
+
+function shelfFileHandle(shelfProjectId: string, relPath: string, sizeBytes: number): WorkspaceFileHandle {
+  const range = (start: number, end: number) => fromGameShelf(async shelf => {
+    const result = await shelf.read({ projectId: shelfProjectId, path: relPath, range: `bytes=${start}-${end}` });
+    if (result.status !== 'ok') throw new Error(GAME_FILES_UNAVAILABLE);
+    return Buffer.from(result.body);
+  });
+  return {
+    async read(buffer, offset, length, position) {
+      if (length <= 0 || position >= sizeBytes) return { bytesRead: 0 };
+      const data = await range(position, Math.min(sizeBytes, position + length) - 1);
+      return { bytesRead: data.copy(buffer, offset, 0, Math.min(data.length, length)) };
+    },
+    readFile: () => (sizeBytes ? range(0, sizeBytes - 1) : Promise.resolve(Buffer.alloc(0))),
+    stat: async () => ({ size: sizeBytes }),
+    createReadStream({ start, end }) {
+      return Readable.from((async function* () {
+        for (let at = start; at <= end; at += SHELF_STREAM_CHUNK_BYTES) {
+          yield await range(at, Math.min(end, at + SHELF_STREAM_CHUNK_BYTES - 1));
+        }
+      })());
+    },
+    close: async () => {},
+  };
+}
+
+async function openShelfFile(root: TaskProjectRoot, relPath: string): Promise<OpenedWorkspaceFile> {
+  const shelfProjectId = root.shelfProjectId!;
+  const meta = await fromGameShelf(shelf => shelf.stat({ projectId: shelfProjectId, path: relPath }));
+  if (!meta) throw new Error('FILE_NOT_FOUND');
+  return {
+    rootKey: root.key,
+    path: relPath,
+    sizeBytes: meta.size,
+    mimeType: inferAttachmentMimeType(relPath),
+    handle: shelfFileHandle(shelfProjectId, relPath, meta.size),
+  };
+}
+
+/** The Shelf project of a game in this data directory, when the game keeps its files there. */
+async function shelfProjectOfGame(storeDir: string, gameId: string): Promise<string | undefined> {
+  if (!gameShelf()) return undefined;
+  const { gameProjectsFor } = await import('../game-projects.ts');
+  return (await gameProjectsFor(storeDir).shelfProject(gameId).catch(() => undefined))?.projectId;
+}
+
+/** The Shelf project of a design project in this data directory, when it keeps its files there. */
+async function shelfProjectOfDesign(storeDir: string, designId: string): Promise<string | undefined> {
+  if (!gameShelf()) return undefined;
+  const { designProjectsFor } = await import('../design-projects.ts');
+  return designProjectsFor(storeDir).shelfProject(designId).catch(() => undefined);
 }
 
 export interface SnapshotFileEntry {
@@ -817,7 +957,7 @@ export function inferAttachmentMimeType(filePath: string): string {
 
 export async function resolveBrowsableRoots(
   storeDir: string,
-  chat: Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> | null,
+  chat: (Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> & Partial<Pick<SuperAgentChat, 'remote'>>) | null,
   workingDir?: string,
   fallbackRepoDir?: string,
   options: { allowCustomRoots?: boolean } = {},
@@ -825,11 +965,33 @@ export async function resolveBrowsableRoots(
   const allowCustomRoots = options.allowCustomRoots ?? isLocalDirectEnabled();
   const roots: TaskProjectRoot[] = [];
   const seenDirs = new Set<string>();
+  // Where the server is shared, the client does not get to name folders: one given now is refused,
+  // and neither a saved working directory nor the server's own directory is offered.
+  workingDir = clientDirectory(workingDir) || undefined;
+  if (!clientDirectoriesAllowed()) {
+    fallbackRepoDir = undefined;
+    if (chat?.workingDir) chat = { ...chat, workingDir: undefined };
+  }
 
   const pushRoot = async (candidate: TaskProjectRoot) => {
     if (!allowCustomRoots && candidate.kind === 'custom') return;
     const resolved = path.resolve(candidate.dir);
     if (seenDirs.has(resolved)) return;
+    let shelfProjectId = candidate.shelfProjectId;
+    if (!shelfProjectId && candidate.kind === 'game' && candidate.key.startsWith('game:')) {
+      shelfProjectId = await shelfProjectOfGame(storeDir, candidate.key.slice('game:'.length));
+    } else if (!shelfProjectId && candidate.kind === 'design' && candidate.key.startsWith('design:')) {
+      shelfProjectId = await shelfProjectOfDesign(storeDir, candidate.key.slice('design:'.length));
+    } else if (!shelfProjectId && candidate.kind === 'workspace' && chat && candidate.key === chatOutputsRootKey(chat.id)) {
+      // In the cloud the conversation's own files are what the Agent saved into its outputs project (OPEND-6755).
+      shelfProjectId = chatOutputsShelfProject(chat);
+    }
+    if (shelfProjectId) {
+      // Cloud diskless Shelf-backed game/design projects have no local directory on the API pod's disk.
+      seenDirs.add(resolved);
+      roots.push({ ...candidate, dir: resolved, shelfProjectId });
+      return;
+    }
     const st = await lstat(resolved).catch(() => null);
     if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
     seenDirs.add(resolved);
@@ -1073,7 +1235,7 @@ export async function normalizeRegisteredAttachmentRootKeys(
 export async function resolveAuthorizedWorkspaceRoots(input: {
   storeDir: string;
   chatId?: string;
-  chat?: Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> | null;
+  chat?: (Pick<SuperAgentChat, 'id' | 'workingDir' | 'artifacts'> & Partial<Pick<SuperAgentChat, 'remote'>>) | null;
   rootId?: string;
   workingDir?: string;
   registry: SuperAgentFileRootRegistry;
@@ -1083,9 +1245,8 @@ export async function resolveAuthorizedWorkspaceRoots(input: {
   const allowCustomRoots = input.allowCustomRoots ?? isLocalDirectEnabled();
   const chatId = input.chatId?.trim() || undefined;
   const rootId = input.rootId?.trim() || undefined;
-  const rawWorkingDir = input.workingDir?.trim() || undefined;
 
-  if (rawWorkingDir) {
+  if (clientDirectory(input.workingDir)) {
     throw new Error('UNAUTHORIZED_FILE_ROOT');
   }
   if (rootId && !allowCustomRoots) {
@@ -1096,35 +1257,21 @@ export async function resolveAuthorizedWorkspaceRoots(input: {
   }
 
   const roots: TaskProjectRoot[] = [];
-  const seenDirs = new Set<string>();
-  const pushVerified = async (candidate: TaskProjectRoot) => {
-    if (!allowCustomRoots && candidate.kind === 'custom') return;
-    const resolved = path.resolve(candidate.dir);
-    if (seenDirs.has(resolved)) return;
-    const st = await lstat(resolved).catch(() => null);
-    if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
-    seenDirs.add(resolved);
-    roots.push({ ...candidate, dir: resolved });
-  };
-
   let authorizedRootId: string | undefined;
   if (rootId) {
     const registered = input.registry.resolve(rootId);
     if (!registered) throw new Error('FILE_ROOT_NOT_FOUND');
-    await pushVerified({
-      key: registered.rootKey,
-      kind: 'custom',
-      dir: registered.dir,
-      label: registered.label,
-    });
-    if (!roots.length) throw new Error('FILE_ROOT_NOT_FOUND');
+    const dir = path.resolve(registered.dir);
+    const st = await lstat(dir).catch(() => null);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new Error('FILE_ROOT_NOT_FOUND');
+    roots.push({ key: registered.rootKey, kind: 'custom', dir, label: registered.label });
     authorizedRootId = registered.rootId;
   }
 
   if (chatId && input.chat) {
-    for (const root of collectTaskProjectRoots(input.storeDir, input.chat)) {
-      await pushVerified(root);
-    }
+    const chatRoots = await resolveBrowsableRoots(input.storeDir, input.chat, undefined, undefined, { allowCustomRoots });
+    const registeredDir = roots[0]?.dir;
+    roots.push(...chatRoots.filter(root => root.dir !== registeredDir));
   }
 
   if (!chatId && !authorizedRootId) {
@@ -1167,18 +1314,18 @@ export async function listTaskWorkspaceEntries(
     const rootReal = await realpath(root.dir).catch(() => path.resolve(root.dir));
     const queue: { relPrefix: string; depth: number }[] = [{ relPrefix: '', depth: 0 }];
     let scannedInRoot = 0;
+    const readDir = root.shelfProjectId ? await shelfDirectoryReader(root.shelfProjectId) : diskDirectoryReader(root);
 
     while (queue.length > 0 && scannedInRoot < maxScanEntries && candidates.length < maxScanEntries) {
       const next = queue.shift()!;
       const absDir = next.relPrefix ? path.join(rootReal, ...next.relPrefix.split('/')) : rootReal;
-      const entries = await readdir(absDir, { withFileTypes: true }).catch(() => null);
+      const entries = await readDir(next.relPrefix);
       if (!entries) continue;
 
-      entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+      entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
       for (const entry of entries) {
         if (scannedInRoot >= maxScanEntries) break;
-        if (entry.isSymbolicLink()) continue;
-        const isDir = entry.isDirectory();
+        const isDir = entry.isDir;
         const relPath = next.relPrefix ? `${next.relPrefix}/${entry.name}` : entry.name;
         if (shouldIgnoreEntry(root.kind, relPath, entry.name, isDir)) continue;
         if (
@@ -1235,9 +1382,8 @@ export async function listTaskWorkspaceEntries(
           continue;
         }
 
-        if (!entry.isFile() || !matches) continue;
-        const absFile = path.join(root.dir, ...relPath.split('/'));
-        const st = await stat(absFile).catch(() => null);
+        if (!matches) continue;
+        const sizeBytes = await entry.size();
         const dotIdx = lowerTitle.lastIndexOf('.');
         const stem = dotIdx > 0 ? lowerTitle.slice(0, dotIdx) : lowerTitle;
         const score = terms.length === 0
@@ -1259,7 +1405,7 @@ export async function listTaskWorkspaceEntries(
             filePath: relPath,
             rootKey: root.key,
             ...(root.artifactId ? { artifactId: root.artifactId } : {}),
-            ...(st ? { sizeBytes: st.size } : {}),
+            ...(sizeBytes !== undefined ? { sizeBytes } : {}),
             mimeType: inferAttachmentMimeType(relPath),
           },
         });
@@ -1284,7 +1430,7 @@ async function openResolvedWorkspaceFile(
   rootReal: string,
   targetReal: string,
   protectedPolicy: ProtectedPathPolicy | null = null,
-) {
+): Promise<OpenedWorkspaceFile> {
   if (
     protectedPolicy
     && isProtectedStoreFile(protectedPolicy.storeReal, targetReal, {
@@ -1317,7 +1463,7 @@ async function openResolvedWorkspaceFile(
   }
 }
 
-export async function workspaceFileMetadata(file: Awaited<ReturnType<typeof openResolvedWorkspaceFile>>) {
+export async function workspaceFileMetadata(file: OpenedWorkspaceFile) {
   let previewKind = detectGameAssetPreview(file.path);
   if (isBinaryFilePath(file.path)) return { binary: true, previewKind };
   const inspectJson = !previewKind && /\.json$/i.test(file.path) && file.sizeBytes <= MAX_PREVIEW_JSON_BYTES;
@@ -1356,12 +1502,34 @@ function isWithinRootLexical(rootDir: string, candidateAbs: string): boolean {
   return Boolean(relative) && isRelativeWithin(relative);
 }
 
+/**
+ * The Shelf-backed root and path of a file the cloud Agent names by its sandbox path, `/workspace/projects/<mount>/<path>`
+ * or `/workspace/refs/<mount>/<path>` (OPEND-6755): the `_outputs` mount is the conversation's own workspace, any other
+ * mount the game or design project of that ID. Undefined when no such root is open to the caller.
+ */
+function sandboxProjectFile(raw: string, roots: readonly TaskProjectRoot[]): { root: TaskProjectRoot; path: string } | undefined {
+  const normalized = raw.replace(/\\/g, '/');
+  const prefix = [`${SANDBOX_PROJECTS_DIR}/`, `${SANDBOX_REFS_DIR}/`].find(item => normalized.startsWith(item));
+  if (!prefix) return undefined;
+  const [mount, ...rest] = normalized.slice(prefix.length).split('/');
+  const relPath = normalizeRelPath(rest.join('/'));
+  if (!mount || !relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
+  const root = roots.find(item => item.shelfProjectId && (mount === OUTPUTS_MOUNT
+    ? item.kind === 'workspace'
+    : item.key === `game:${mount}` || item.key === `design:${mount}`));
+  return root ? { root, path: relPath } : undefined;
+}
+
+function isOutputsRoot(root: TaskProjectRoot): boolean {
+  return root.kind === 'workspace' && Boolean(root.shelfProjectId);
+}
+
 export async function openTaskWorkspaceFile(
   roots: TaskProjectRoot[],
   rootKey: string,
   rawRelPath: string,
   options: { storeDir?: string } = {},
-) {
+): Promise<OpenedWorkspaceFile> {
   const trimmedRaw = typeof rawRelPath === 'string' ? rawRelPath.trim() : '';
   if (!trimmedRaw || trimmedRaw.includes('\0')) {
     throw new Error('INVALID_FILE_PATH');
@@ -1379,6 +1547,7 @@ export async function openTaskWorkspaceFile(
     if (!root) {
       throw new Error('FILE_ROOT_NOT_FOUND');
     }
+    if (root.shelfProjectId) return openShelfFile(root, relPath);
 
     const rootReal = await realpath(root.dir).catch(() => null);
     if (!rootReal) throw new Error('FILE_ROOT_NOT_FOUND');
@@ -1398,7 +1567,13 @@ export async function openTaskWorkspaceFile(
     throw new Error('FILE_ROOT_NOT_FOUND');
   }
 
+  const sandboxFile = sandboxProjectFile(trimmedRaw, roots);
+  if (sandboxFile) return openShelfFile(sandboxFile.root, sandboxFile.path);
+
   if (path.isAbsolute(trimmedRaw)) {
+    // A conversation that can browse only its outputs project has no root for any other absolute path, as before the
+    // outputs project existed (OPEND-6755).
+    if (roots.every(isOutputsRoot)) throw new Error('FILE_ROOT_NOT_FOUND');
     if (trimmedRaw.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
       throw new Error('INVALID_FILE_PATH');
     }
@@ -1408,6 +1583,7 @@ export async function openTaskWorkspaceFile(
       throw new Error(lexicallyAllowed ? 'FILE_NOT_FOUND' : 'INVALID_FILE_PATH');
     }
     for (const root of roots) {
+      if (root.shelfProjectId) continue;
       const rootReal = await realpath(root.dir).catch(() => null);
       if (!rootReal) continue;
       const relative = path.relative(rootReal, targetReal);
@@ -1421,7 +1597,18 @@ export async function openTaskWorkspaceFile(
   if (!relPath || relPath.split('/').some(seg => seg === '..')) {
     throw new Error('INVALID_FILE_PATH');
   }
-  for (const root of roots) {
+  // The conversation's outputs project (OPEND-6755) is looked in last: a path the game or design project also has
+  // names the file the conversation works on now.
+  const outputsLast = [...roots.filter(root => !isOutputsRoot(root)), ...roots.filter(isOutputsRoot)];
+  for (const root of outputsLast) {
+    if (root.shelfProjectId) {
+      const found = await openShelfFile(root, relPath).catch(error => {
+        if ((error as Error).message === 'FILE_NOT_FOUND') return null;
+        throw error;
+      });
+      if (found) return found;
+      continue;
+    }
     const rootReal = await realpath(root.dir).catch(() => null);
     if (!rootReal) continue;
     const absTarget = path.join(rootReal, ...relPath.split('/'));

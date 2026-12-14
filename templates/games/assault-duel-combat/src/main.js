@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GEAR, H, STAGES, TUNING, W } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -352,3 +353,4 @@ renderer.resize();
 renderUI();
 renderer.draw(game, null);
 requestAnimationFrame(frame);
+bootstrapGameSdk('assault-duel-combat');

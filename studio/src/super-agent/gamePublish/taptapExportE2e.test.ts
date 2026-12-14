@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gameHttp, GameProjects } from '../../../../game-projects.ts';
 import { AssetLibrary } from '../../../../gateway/asset-library.ts';
 import { clearPublishBundleCache } from '../../../../gateway/web-publish-bundle.ts';
@@ -243,6 +243,7 @@ describe('TapTap /export end-to-end packaging', () => {
     const port = (server.address() as { port: number }).port;
     const origin = `http://127.0.0.1:${port}`;
 
+    vi.stubGlobal('location', new URL(origin));
     try {
       const { game } = await games.create({
         prompt: 'Starlight Runner',
@@ -427,6 +428,7 @@ describe('TapTap /export end-to-end packaging', () => {
         reason: expect.stringContaining('skipped drawing a second title'),
       });
     } finally {
+      vi.unstubAllGlobals();
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
     }

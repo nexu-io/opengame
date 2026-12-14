@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Game, buildBoard, deal, findPair, isFree } from './game.js';
 import { Renderer } from './renderer.js';
@@ -300,3 +301,4 @@ sync();
 renderer.resize();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('vita-mahjong-pairs');

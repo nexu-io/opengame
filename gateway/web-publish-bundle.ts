@@ -2,21 +2,14 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import {
-  escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
-  insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
-} from '@hyperframes/core/compiler/html-document';
-import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
-import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
-import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
 import { injectWebFallbackSdkHtml, type WebFallbackAnalyticsOptions } from '../shared/game-sdk/web-fallback-script.ts';
 import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
-import { loadGameRemixPreload } from './game-remix-preload.ts';
 import { optimizeGamePublishBundle, type GamePublishBundleMode } from './game-publish-bundler.ts';
 import { optimizeGlbTexturesForPublish, transcodeRasterToWebp } from './glb-optimize.ts';
+import { allocatePublishAssetPath, publishAssetExtension, relativePosixPath, REWRITABLE_TEXT_FILE, rewritePublishAssetRefs, runtimeUrlBase } from './publish-asset-refs.ts';
 
 export const MAX_PUBLISH_FILES = 500;
 export const MAX_PUBLISH_BYTES = 50 * 1024 * 1024;
@@ -217,8 +210,6 @@ type LocalGameMetadata = {
   description?: string;
   cover?: string;
   playableAd?: boolean;
-  remix?: GameRemixSpec;
-  remixState?: GameRemixState;
 };
 
 async function readLocalGameMetadata(sourcePath: string): Promise<LocalGameMetadata> {
@@ -227,17 +218,11 @@ async function readLocalGameMetadata(sourcePath: string): Promise<LocalGameMetad
     const resolved = path.resolve(sourcePath);
     const raw = await readFile(path.join(resolved, 'game.json'), 'utf8');
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const remixState = normalizePersistedRemixState(parsed.remixState) ?? undefined;
-    const remix = parsed.remix && typeof parsed.remix === 'object' && !Array.isArray(parsed.remix)
-      ? (parsed.remix as GameRemixSpec)
-      : undefined;
     return {
       title: typeof parsed.title === 'string' ? parsed.title : undefined,
       description: typeof parsed.description === 'string' ? parsed.description : undefined,
       cover: typeof parsed.cover === 'string' ? parsed.cover : undefined,
       ...(parsed.playableAd === true ? { playableAd: true } : {}),
-      ...(remix ? { remix } : {}),
-      ...(remixState ? { remixState } : {}),
     };
   } catch {
     return {};
@@ -245,7 +230,6 @@ async function readLocalGameMetadata(sourcePath: string): Promise<LocalGameMetad
 }
 
 async function maybeCompressRasterForPublish(
-  sourcePath: string,
   originalBytes: Buffer,
   ext: string,
   mimeType?: string,
@@ -255,7 +239,7 @@ async function maybeCompressRasterForPublish(
   if (originalBytes.length < WEBP_COMPRESS_MIN_BYTES || (!isPng && !isJpeg)) {
     return { data: originalBytes, ext, optimized: false };
   }
-  const compressed = await transcodeRasterToWebp(sourcePath, originalBytes, isPng ? 'image/png' : 'image/jpeg', {
+  const compressed = await transcodeRasterToWebp(originalBytes, originalBytes, isPng ? 'image/png' : 'image/jpeg', {
     losslessPng: false,
     quality: 82,
   });
@@ -284,28 +268,56 @@ const EXCLUDED_NAMES = new Set([
   '.pypirc',
 ]);
 
-const REWRITABLE_TEXT_FILE = /\.(?:html?|css|m?js|cjs|json|svg|webmanifest)$/i;
-const DOCUMENT_RELATIVE_URL_FILE = /\.(?:m?js|cjs|json)$/i;
-const JS_MODULE_FILE = /\.(?:m?js|cjs)$/i;
-const ASSET_MEDIA_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/assets\/([A-Za-z0-9_-]+)\/versions\/([A-Za-z0-9_-]+)\/(?:file|media)(?:\?[^"'`\s)\\]*)?/g;
-const GAME_PLAY_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/games\/([^/]+)\/play\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
-const DESIGN_RAW_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/design\/raw\/([^/]+)\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
+const DESIGN_EXCLUDED_NAMES = new Set([
+  ...EXCLUDED_NAMES,
+  '__MACOSX',
+  'dist',
+  'build',
+  '.next',
+]);
 
-const MIME_EXTENSIONS: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
-  'image/svg+xml': '.svg',
-  'video/mp4': '.mp4',
-  'video/webm': '.webm',
-  'audio/mpeg': '.mp3',
-  'audio/mp3': '.mp3',
-  'audio/wav': '.wav',
-  'audio/ogg': '.ogg',
-  'audio/mp4': '.m4a',
-  'model/gltf-binary': '.glb',
-};
+export function isDesignPublishFilePath(filePath: string): boolean {
+  if (!filePath || filePath.length > 240 || /[\\:\x00-\x1f\x7f]/.test(filePath)) return false;
+  return filePath.split('/').every(part =>
+    Boolean(part) && part !== '.' && part !== '..' && !part.startsWith('.') && !DESIGN_EXCLUDED_NAMES.has(part),
+  );
+}
+
+const JS_MODULE_FILE = /\.(?:m?js|cjs)$/i;
+const GAME_PLAY_REF = /(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/(?:motion-api|api)\/games\/([^/]+)\/play\/([^"'`\s)\\?#]+(?:\?[^"'`\s)\\#]*)?(?:#[^"'`\s)\\]*)?)/g;
+const DESIGN_RAW_REF = /(?:(?:https?:)?\/\/[a-zA-Z0-9.-]+(?::\d+)?)?\/(?:motion-api|cloud-api|api)\/design\/raw\/([^/"'`\s<>\\]+)\/(?:~t\/[^/"'`\s<>\\]+\/)?([^"'`\s<>),\\?#]*(?:\?[^"'`\s<>),\\#]*)?(?:#[^"'`\s<>),\\]*)?)/g;
+const DESIGN_PREVIEW_TOKEN_SEGMENT_RE = /\/~t\/om_dpt_[A-Za-z0-9._%-]+(?=\/|$)/g;
+
+function rewriteDesignRawRefsInText(
+  text: string,
+  filePath: string,
+  runtimeBasePath: string,
+  targetId: string,
+): string {
+  const rewritten = text.replace(DESIGN_RAW_REF, (matched, rawDesignId: string, relSuffix: string) => {
+    let sameProject = false;
+    try {
+      sameProject = decodeURIComponent(rawDesignId).toLowerCase() === targetId.toLowerCase();
+    } catch {
+      sameProject = false;
+    }
+    if (!sameProject) {
+      return matched.replace(DESIGN_PREVIEW_TOKEN_SEGMENT_RE, '');
+    }
+    const cleanTarget = relSuffix.replace(/[?#].*$/, '');
+    const suffix = relSuffix.slice(cleanTarget.length);
+    if (!cleanTarget) {
+      const rootRel = path.posix.relative(path.posix.dirname(runtimeBasePath), '.');
+      const dirPrefix = rootRel ? `${rootRel}/` : './';
+      return `${dirPrefix}${suffix}`;
+    }
+    const basePath = JS_MODULE_FILE.test(filePath) && JS_MODULE_FILE.test(cleanTarget)
+      ? filePath
+      : runtimeBasePath;
+    return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
+  });
+  return rewritten.replace(DESIGN_PREVIEW_TOKEN_SEGMENT_RE, '');
+}
 
 export interface StagedPublishFile {
   file: string;
@@ -380,12 +392,6 @@ async function computeSourceStatSignature(
   }
   await walkStat('');
   return createHash('sha256').update(lines.join('\n')).digest('hex');
-}
-
-function relativePosixPath(fromFilePath: string, targetFilePath: string): string {
-  const dir = path.posix.dirname(fromFilePath);
-  const rel = path.posix.relative(dir === '.' ? '' : dir, targetFilePath);
-  return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
 async function collectSourceFiles(
@@ -470,15 +476,22 @@ async function collectSourceFiles(
 }
 
 /** Compile only the files approved for publication, using the same engine as the editor. */
-async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
+async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<boolean> {
   const entry = files.find(file => file.file === entryPath);
-  if (!entry) return;
+  if (!entry) return false;
   const source = entry.data.toString('utf8');
-  if (!hasCompositionOutsideTemplates(source) && !isTemplateEntry(source)) return;
+  const {
+    escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
+    insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
+  } = await import('@hyperframes/core/compiler/html-document');
+  if (!hasCompositionOutsideTemplates(source) && !isTemplateEntry(source)) return false;
 
   const snapshot = await mkdtemp(path.join(tmpdir(), 'om-motion-share-'));
   try {
-    const { bundleToSingleHtml } = await import('@hyperframes/core/compiler');
+    const [{ bundleToSingleHtml }, { getHyperframeRuntimeScript }] = await Promise.all([
+      import('@hyperframes/core/compiler'),
+      import('@hyperframes/core/runtime-script'),
+    ]);
     await stagePublishFiles(snapshot, files);
     const compiled = await bundleToSingleHtml(snapshot, {
       entryFile: entryPath, inlineAssets: false, staticGuard: false, runtime: 'placeholder',
@@ -512,6 +525,7 @@ async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPat
   <hyperframes-player controls sandbox-origin="opaque" aria-label="${escapeHtmlAttr(title)}" srcdoc="${escapeHtmlAttr(preview)}"></hyperframes-player>
 </body>
 </html>`, 'utf8');
+    return true;
   } finally {
     await rm(snapshot, { recursive: true, force: true });
   }
@@ -526,12 +540,8 @@ async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPat
  * - Computes a deterministic SHA-256 content fingerprint over the final bundle tree.
  */
 export async function buildPublishBundle(input: {
-  dataDirectory: string;
-  kind: WebPublishTargetKind;
   targetId: string;
-  sourcePath: string;
   entryPath: string;
-  virtualEntryHtml?: string;
   maxBytes?: number;
   title?: string;
   description?: string;
@@ -547,7 +557,23 @@ export async function buildPublishBundle(input: {
   analytics?: WebFallbackAnalyticsOptions;
   /** Inject Open Graph / Twitter Card share metadata into game entry HTML. Defaults to `true`. */
   includeSocialMeta?: boolean;
-}): Promise<PublishBundle> {
+} & ({
+  kind: WebPublishTargetKind;
+  dataDirectory: string;
+  sourcePath: string;
+  virtualEntryHtml?: string;
+  motionSource?: never;
+} | {
+  kind: 'motion' | 'design';
+  motionSource: {
+    appOrigin?: string;
+    files: Array<{ path: string; data: Buffer }>;
+    resolveAsset(assetId: string, versionId: string): Promise<{ data: Buffer; filename: string; mimeType: string }>;
+  };
+  dataDirectory?: never;
+  sourcePath?: never;
+  virtualEntryHtml?: never;
+})): Promise<PublishBundle> {
   const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
   const bundleMode = input.bundleMode ?? 'default';
   const product = currentProductId();
@@ -585,12 +611,12 @@ export async function buildPublishBundle(input: {
               input.analytics.enabled !== false,
               input.analytics.endpoint ?? '',
               input.analytics.spmA ?? 0,
+              input.analytics.scopeId ?? '',
               input.analytics.environment ?? 'prod',
               input.analytics.captureRuntimeErrors === true,
             ]
           : null,
         gameMeta.playableAd ?? false,
-        gameMeta.remixState ?? null,
         process.env.CWEBP_PATH ?? '',
         process.env.HYPERFRAMES_FFMPEG_PATH ?? '',
         statSig,
@@ -605,17 +631,21 @@ export async function buildPublishBundle(input: {
     if (cached) bundleCache.delete(cacheKey);
   }
 
-  const rawFiles = input.virtualEntryHtml !== undefined
+  const rawFiles = input.motionSource ? input.motionSource.files : input.virtualEntryHtml !== undefined
     ? [{ path: input.entryPath, data: Buffer.from(input.virtualEntryHtml, 'utf8') }]
     : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind, maxBytes);
 
   let assetLibrary: AssetLibrary | null = null;
-  const getAssetLibrary = () => {
-    if (!assetLibrary) {
-      assetLibrary = new AssetLibrary(new WorkspaceStore(input.dataDirectory));
+  async function readAsset(assetId: string, versionId: string) {
+    if (input.motionSource) return input.motionSource.resolveAsset(assetId, versionId);
+    assetLibrary ??= new AssetLibrary(new WorkspaceStore(input.dataDirectory));
+    try {
+      const { filename, version } = await assetLibrary.resolve({ assetId, versionId });
+      return { data: await readFile(filename), filename: version.filename, mimeType: version.mimeType };
+    } catch {
+      return null;
     }
-    return assetLibrary;
-  };
+  }
 
   const bundledAssets = new Map<string, StagedPublishFile>();
   const knownPaths = new Set(rawFiles.map(f => f.path));
@@ -630,31 +660,24 @@ export async function buildPublishBundle(input: {
     const existing = bundledAssets.get(key);
     if (existing) return existing.file;
 
-    let resolved;
-    try {
-      resolved = await getAssetLibrary().resolve({ assetId, versionId });
-    } catch {
-      return null;
-    }
-    const rawBytes = await readFile(resolved.filename).catch(() => null);
-    if (!rawBytes) return null;
+    const asset = await readAsset(assetId, versionId);
+    if (!asset) return null;
+    const rawBytes = asset.data;
     originalBytes += rawBytes.length;
 
-    const rawExt = path.extname(resolved.version.filename || '') || MIME_EXTENSIONS[resolved.version.mimeType || ''] || '';
-    const safeRawExt = /^\.[A-Za-z0-9]{1,10}$/.test(rawExt) ? rawExt.toLowerCase() : '';
+    const safeRawExt = publishAssetExtension(asset.filename, asset.mimeType);
     let bytes: Buffer;
     let safeExt: string;
-    if (safeRawExt === '.glb' || resolved.version.mimeType === 'model/gltf-binary') {
+    if (safeRawExt === '.glb' || asset.mimeType === 'model/gltf-binary') {
       const optimized = await optimizeGlbTexturesForPublish(rawBytes);
       bytes = optimized.data;
       safeExt = '.glb';
       if (optimized.optimized) optimizedGlbCount++;
     } else {
       const optimized = await maybeCompressRasterForPublish(
-        resolved.filename,
         rawBytes,
         safeRawExt,
-        resolved.version.mimeType,
+        asset.mimeType,
       );
       bytes = optimized.data;
       safeExt = optimized.ext;
@@ -670,12 +693,7 @@ export async function buildPublishBundle(input: {
       throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${Math.round(rawCollectLimit / (1024 * 1024))} MiB raw limit`);
     }
 
-    let targetPath = `_shared-assets/${assetId}-${versionId}${safeExt}`;
-    let collisionIndex = 1;
-    while (knownPaths.has(targetPath)) {
-      targetPath = `_shared-assets/${assetId}-${versionId}-${collisionIndex++}${safeExt}`;
-    }
-    knownPaths.add(targetPath);
+    const targetPath = allocatePublishAssetPath(assetId, versionId, safeExt, knownPaths);
     bundledAssets.set(key, { file: targetPath, data: bytes });
     return targetPath;
   };
@@ -689,6 +707,12 @@ export async function buildPublishBundle(input: {
         const optimized = await optimizeGlbTexturesForPublish(file.data);
         data = optimized.data;
         if (optimized.optimized) optimizedGlbCount++;
+      } else if (input.kind === 'design' && data.includes('om_dpt_')) {
+        const runtimeBasePath = runtimeUrlBase(file.path, input.entryPath);
+        data = Buffer.from(
+          rewriteDesignRawRefsInText(data.toString('utf8'), file.path, runtimeBasePath, input.targetId),
+          'utf8',
+        );
       }
       totalBytes += data.length;
       if (!deferGameBudgetCheck && totalBytes > maxBytes) {
@@ -697,28 +721,14 @@ export async function buildPublishBundle(input: {
       stagedFiles.push({ file: file.path, data });
       continue;
     }
-    let text = file.data.toString('utf8');
-    // Runtime URL strings in JS/JSON (fetch, GLTFLoader, TextureLoader, Audio, img.src)
-    // resolve against document.baseURI (entryPath), whereas HTML/CSS/SVG/webmanifest resolve against file.path.
-    const runtimeBasePath = DOCUMENT_RELATIVE_URL_FILE.test(file.path) ? input.entryPath : file.path;
-
-    const assetMatches = [...text.matchAll(ASSET_MEDIA_REF)];
-    if (assetMatches.length > 0) {
-      const replacements = new Map<string, string>();
-      for (const match of assetMatches) {
-        const full = match[0];
-        if (replacements.has(full)) continue;
-        const bundledPath = await resolveBundledAssetPath(match[1], match[2]);
-        if (bundledPath) {
-          replacements.set(full, relativePosixPath(runtimeBasePath, bundledPath));
-        } else if (unresolvedLocalAssetRefs.length < 10) {
-          unresolvedLocalAssetRefs.push(`${file.path}: ${full}`);
-        }
-      }
-      if (replacements.size > 0) {
-        text = text.replace(ASSET_MEDIA_REF, matched => replacements.get(matched) ?? matched);
-      }
-    }
+    const runtimeBasePath = runtimeUrlBase(file.path, input.entryPath);
+    let text = await rewritePublishAssetRefs(file.data.toString('utf8'), runtimeBasePath, {
+      appOrigin: input.motionSource?.appOrigin,
+      resolveAssetPath: resolveBundledAssetPath,
+      unresolved(url) {
+        if (unresolvedLocalAssetRefs.length < 10) unresolvedLocalAssetRefs.push(`${file.path}: ${url}`);
+      },
+    });
 
     if (input.kind === 'game') {
       text = text.replace(GAME_PLAY_REF, (matched, rawGameId: string, relSuffix: string) => {
@@ -735,19 +745,7 @@ export async function buildPublishBundle(input: {
         return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
       });
     } else if (input.kind === 'design') {
-      text = text.replace(DESIGN_RAW_REF, (matched, rawDesignId: string, relSuffix: string) => {
-        try {
-          if (decodeURIComponent(rawDesignId) !== input.targetId) return matched;
-        } catch {
-          return matched;
-        }
-        const cleanTarget = relSuffix.replace(/[?#].*$/, '');
-        const suffix = relSuffix.slice(cleanTarget.length);
-        const basePath = JS_MODULE_FILE.test(file.path) && JS_MODULE_FILE.test(cleanTarget)
-          ? file.path
-          : runtimeBasePath;
-        return `${relativePosixPath(basePath, cleanTarget)}${suffix}`;
-      });
+      text = rewriteDesignRawRefsInText(text, file.path, runtimeBasePath, input.targetId);
     }
 
     const nextBuf = Buffer.from(text, 'utf8');
@@ -763,28 +761,17 @@ export async function buildPublishBundle(input: {
   }
   stagedFiles.sort((a, b) => a.file.localeCompare(b.file));
 
-  // Inject persisted quick-remix defaults before VFS packing so `_om_packs/vfs.js` still lands
-  // first in `<head>`, followed immediately by remix defaults before any game scripts execute.
-  if (input.kind === 'game' && input.virtualEntryHtml === undefined && gameMeta.remixState) {
-    const entryIdx = stagedFiles.findIndex(item => item.file === input.entryPath);
-    if (entryIdx >= 0) {
-      const prevEntry = stagedFiles[entryIdx];
-      const preload = await loadGameRemixPreload(input.sourcePath, gameMeta.remixState, gameMeta.remix);
-      const nextHtml = injectGameRemixStateHtml(prevEntry.data.toString('utf8'), gameMeta.remixState, preload);
-      if (nextHtml !== prevEntry.data.toString('utf8')) {
-        const nextEntryBuf = Buffer.from(nextHtml, 'utf8');
-        totalBytes += nextEntryBuf.length - prevEntry.data.length;
-        stagedFiles[entryIdx] = { file: prevEntry.file, data: nextEntryBuf };
-      }
-    }
-  }
-
   let finalFiles = stagedFiles;
   let optimization: WebPublishOptimizationSummary | undefined;
   let extraAdvisories: string[] = [];
 
   if (input.kind === 'motion') {
-    await replaceMotionEntryWithPlayer(finalFiles, input.entryPath, input.title || input.targetId);
+    const compiled = await replaceMotionEntryWithPlayer(finalFiles, input.entryPath, input.title || input.targetId);
+    if (input.motionSource) {
+      if (!compiled) throw new Error('INVALID_ARGUMENT: The preview entry must contain a Motion composition.');
+      // Mounted HTML scenes are already part of the player. Keep their source documents private.
+      finalFiles = finalFiles.filter(file => file.file === input.entryPath || !/\.html?$/i.test(file.file));
+    }
     totalBytes = finalFiles.reduce((sum, file) => sum + file.data.length, 0);
     if (totalBytes > maxBytes) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);

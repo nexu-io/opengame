@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, POWERS, SKINS, STAGES, VARIANTS } from './config.js';
 import { Flight, goalId, runFlightTests, saveGoal } from './game.js';
 import { FlightArt } from './renderer.js';
@@ -25,7 +26,7 @@ let dirty = false;
 
 function loadProgress() {
   let data;
-  try { data = JSON.parse(localStorage.getItem(STORAGE_SLOT)); } catch { /* A clean profile also works. */ }
+  try { data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); } catch { /* A clean profile also works. */ }
   const stored = data && typeof data === 'object' ? data : {};
   const owned = SKINS.filter(item => item.cost === 0 || (Array.isArray(stored.owned) && stored.owned.includes(item.id))).map(item => item.id);
   const goals = Array.isArray(stored.goals)
@@ -50,7 +51,7 @@ function loadProgress() {
 const progress = loadProgress();
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch { /* Progress stays available in memory. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch { /* Progress stays available in memory. */ }
   dirty = false;
 }
 
@@ -382,3 +383,4 @@ flight.reset(selection.mode, selection.index, selection.goal);
 syncSelection();
 syncVisibility();
 requestAnimationFrame(frame);
+bootstrapGameSdk('hzyqilwh8wppdftkjd4ejs-sv');

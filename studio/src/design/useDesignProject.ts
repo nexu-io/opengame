@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesignComment, DesignEditorApp, DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
+import { isDeferredP2Error } from '../motion/p2Deferred';
 import { designClient } from './designClient';
 
 export type DesignProjectState = {
@@ -11,15 +12,20 @@ export type DesignProjectState = {
   editors: DesignEditorApp[];
   loading: boolean;
   error: string | null;
+  deferred: boolean;
   refresh: () => Promise<void>;
   setProject: (next: DesignProjectDetail) => void;
   setComments: (next: DesignComment[]) => void;
 };
 
+/** Reload the project, and so its signed preview address, well before the cloud's one-hour preview token ends. */
+const PREVIEW_ADDRESS_REFRESH_MS = 30 * 60_000;
+
 /**
  * Loads a Design Studio project and polls its lightweight state endpoint while visible
  * so external Agent writes via MCP automatically refresh the preview, files and comments.
  */
+
 export function useDesignProject(projectId: string): DesignProjectState {
   const [project, setProject] = useState<DesignProjectDetail | null>(null);
   const [versions, setVersions] = useState<DesignVersion[]>([]);
@@ -27,14 +33,18 @@ export function useDesignProject(projectId: string): DesignProjectState {
   const [editors, setEditors] = useState<DesignEditorApp[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deferred, setDeferred] = useState(false);
   const revRef = useRef<string | null>(null);
   const versionRef = useRef<string | null>(null);
   const commentsCountRef = useRef<number | null>(null);
+  // When the project's preview address carries a signed token (cloud), when it was issued.
+  const previewIssuedAtRef = useRef<number | null>(null);
 
   const applyProject = useCallback((next: DesignProjectDetail) => {
     revRef.current = next.revision;
     versionRef.current = next.versionId;
     commentsCountRef.current = next.openComments;
+    previewIssuedAtRef.current = next.previewBase ? Date.now() : null;
     setProject(next);
   }, []);
 
@@ -46,12 +56,15 @@ export function useDesignProject(projectId: string): DesignProjectState {
         designClient.listVersions(projectId).catch(() => ({ versions: [] as DesignVersion[], currentVersionId: null })),
         designClient.listComments(projectId).catch(() => ({ comments: [] as DesignComment[] })),
       ]);
+      setDeferred(false);
       applyProject(detail);
       setVersions(Array.isArray(verRes?.versions) ? verRes.versions : []);
       setComments(Array.isArray(comRes?.comments) ? comRes.comments : []);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load design project');
+      const unavailable = isDeferredP2Error(err);
+      setDeferred(unavailable);
+      setError(unavailable ? null : err instanceof Error ? err.message : 'Failed to load design project');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -66,15 +79,16 @@ export function useDesignProject(projectId: string): DesignProjectState {
     async signal => {
       const state = await designClient.getState(projectId);
       if (signal.aborted) return;
-      if (state.revision !== revRef.current || state.versionId !== versionRef.current || state.openComments !== commentsCountRef.current) {
+      const previewExpiring = previewIssuedAtRef.current !== null && Date.now() - previewIssuedAtRef.current > PREVIEW_ADDRESS_REFRESH_MS;
+      if (previewExpiring || state.revision !== revRef.current || state.versionId !== versionRef.current || state.openComments !== commentsCountRef.current) {
         await loadAll(true);
       }
     },
-    { enabled: Boolean(projectId), intervalMs: 2500, immediate: false, resetKey: projectId },
+    { enabled: Boolean(projectId) && !deferred, intervalMs: 2500, immediate: false, resetKey: projectId },
   );
 
   return {
-    project, versions, currentVersionId: project?.versionId ?? null, comments, editors, loading, error,
+    project, versions, currentVersionId: project?.versionId ?? null, comments, editors, loading, error, deferred,
     refresh: () => loadAll(true),
     setProject: applyProject,
     setComments,

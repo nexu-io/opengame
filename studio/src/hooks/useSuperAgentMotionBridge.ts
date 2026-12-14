@@ -12,6 +12,7 @@ import {
   getSuperAgentMotionEmbedConfig,
   postMotionBridgeMessage,
   SA_MOTION_REQUEST_ATTACH_EVENT,
+  setMotionBridgeGenerating,
   type MotionAttachRequestDetail,
   type MotionBridgeParentCommand,
   type MotionDomElementSummary,
@@ -286,6 +287,8 @@ export function useSuperAgentMotionBridge({
         }
       } else if (msg.command === "sync-theme" && (msg.theme === "light" || msg.theme === "dark")) {
         setStudioTheme(msg.theme);
+      } else if (msg.command === "sync-generating" && typeof msg.generating === "boolean") {
+        setMotionBridgeGenerating(msg.generating);
       }
     };
 
@@ -320,6 +323,7 @@ export function useSuperAgentMotionBridge({
     window.addEventListener("message", onMessage);
     window.addEventListener(SA_MOTION_REQUEST_ATTACH_EVENT, onRequestAttach);
     return () => {
+      setMotionBridgeGenerating(false);
       window.removeEventListener("message", onMessage);
       window.removeEventListener(SA_MOTION_REQUEST_ATTACH_EVENT, onRequestAttach);
     };

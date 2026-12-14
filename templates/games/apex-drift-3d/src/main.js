@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, TUNING } from './config.js';
 import { clamp, createGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -365,3 +366,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('apex-drift-3d');

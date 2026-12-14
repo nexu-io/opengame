@@ -3,17 +3,23 @@
  * Covers templates, skills, design systems, game assets, community, and L2 workflow docs
  * (enabling workflow discovery even for MCP hosts without resources/read).
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { WorkspaceStore } from './workspace.ts';
 import type { OmTracking } from './shared/tracking.ts';
 import { gameAssetCatalogDimensions, isGameAssetCatalogKind, type CatalogKind } from './shared/registries/types.ts';
+import { describeGameRuntimeKitReference, listGameRuntimeKits } from './shared/game-runtime-kit.ts';
 import { ToolInputError } from './shared/tool-input-error.ts';
 import { templateCatalogFor } from './prism-templates.ts';
-import { designCatalog } from './shared/design-catalog.ts';
+import {
+  buildDesignSystemMcpDetail,
+  buildDesignTemplateMcpDetail,
+  designCatalog,
+} from './shared/design-catalog.ts';
 import { isShortFormTemplate, matchesTemplateCategory } from './shared/catalog.ts';
 import { rankSearchResults } from './shared/fuzzy-search.ts';
-import { gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
+import { GameError, gameProjectsFor, queryGameCommunityFeed } from './game-projects.ts';
+import type { GameCard } from './shared/game-contract.ts';
+import { gameTemplateEvidenceView, hasCommunityShowcaseBrief, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
+import { searchGameTemplateCards } from './shared/game-template-search.ts';
 import type { CommunityFeedQuery } from './shared/game-community-feed.ts';
 import { assetManage } from './gateway/capability-center.ts';
 import { opendesignStartSkillByDomain, phase1WorkflowNames, readWorkflowResource, workflowRegistry } from './shared/workflow.ts';
@@ -37,6 +43,81 @@ function matchesQuery(fields: Array<string | undefined>, query?: string): boolea
   if (!query || !query.trim()) return true;
   const q = query.trim().toLowerCase();
   return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(q));
+}
+
+const DEFAULT_GAME_TEMPLATE_LIMIT = 20;
+const MAX_GAME_TEMPLATE_LIMIT = 200;
+
+function summarizeGameTemplateForCatalog(game: GameCard) {
+  const zh = game.i18n?.['zh-CN'];
+  const zhTitle = zh?.title?.trim() || undefined;
+  const zhDescription = zh?.description?.trim() || undefined;
+  const external = game.external
+    ? {
+        url: game.external.url,
+        author: game.external.author,
+        ...(game.external.postUrl ? { postUrl: game.external.postUrl } : {}),
+        embeddable: game.external.embeddable,
+      }
+    : undefined;
+  return {
+    id: game.id,
+    title: game.title,
+    ...(zhTitle ? { zhTitle } : {}),
+    description: game.description,
+    ...(zhDescription ? { zhDescription } : {}),
+    genre: game.genre,
+    ...(game.genreId && game.genreId !== game.genre ? { genreId: game.genreId } : {}),
+    ...(game.style ? { style: game.style } : {}),
+    ...(game.orientation ? { orientation: game.orientation } : {}),
+    source: game.source,
+    ...(game.tags?.length ? { tags: game.tags } : {}),
+    ...(game.editableKind ? { editableKind: game.editableKind } : {}),
+    playUrl: game.playUrl,
+    ...(external ? { external } : {}),
+    ...(game.source === 'community' && hasCommunityShowcaseBrief(game.id) ? { hasRemixBrief: true } : {}),
+  };
+}
+
+async function searchGameTemplates(
+  store: WorkspaceStore,
+  options: { query?: string; category?: string; limit?: number; cursor?: string },
+) {
+  const catalog = await gameProjectsFor(store.directory).catalog();
+  const { matches, relaxed, catalogTotal } = searchGameTemplateCards(catalog.games ?? [], options);
+  const effectiveLimit = typeof options.limit === 'number'
+    ? Math.max(1, Math.min(MAX_GAME_TEMPLATE_LIMIT, Math.floor(options.limit)))
+    : DEFAULT_GAME_TEMPLATE_LIMIT;
+  const page = sliceCatalogItems(matches, effectiveLimit, options.cursor);
+  return {
+    total: page.total,
+    catalogTotal,
+    templates: page.items.map(summarizeGameTemplateForCatalog),
+    nextCursor: page.nextCursor,
+    ...(relaxed ? { matchMode: 'relaxed' as const } : {}),
+  };
+}
+
+async function getGameTemplateDetail(
+  store: WorkspaceStore,
+  id: string,
+  options: { templatesOnly?: boolean } = {},
+) {
+  try {
+    const game = await gameProjectsFor(store.directory).get(id);
+    if (!options.templatesOnly || game?.source === 'template') {
+      return game;
+    }
+  } catch (error) {
+    const isNotFound = error instanceof GameError && (error.code === 'GAME_NOT_FOUND' || error.status === 404);
+    if (!isNotFound && !options.templatesOnly) {
+      throw error;
+    }
+  }
+  const communityDetail = lookupCommunityShowcaseDetail(id);
+  if (communityDetail) return communityDetail;
+  if (options.templatesOnly) return null;
+  throw new GameError('Game not found', 404, 'GAME_NOT_FOUND');
 }
 
 function sliceCatalogItems<T>(
@@ -244,9 +325,12 @@ export async function dispatchCatalogQuery(
     const catalog = designCatalog();
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for design_systems get', 'id', 'missing');
-      const detail = catalog.system(id);
-      if (!detail) throw new Error(`NOT_FOUND: Design system ${id} not found`);
-      return { system: detail };
+      const lookup = buildDesignSystemMcpDetail(catalog, id, referencePath);
+      if (lookup.kind === 'not_found') throw new Error(`NOT_FOUND: Design system ${id} not found`);
+      if (lookup.kind === 'reference_not_found') {
+        throw new Error(`NOT_FOUND: Design system file ${id}/${lookup.referencePath} not found`);
+      }
+      return lookup.payload;
     }
     const systems = catalog.systems({ q: query, category });
     const page = sliceCatalogItems(systems, limit, cursor);
@@ -260,6 +344,13 @@ export async function dispatchCatalogQuery(
 
   if (isGameAssetCatalogKind(kind)) {
     if (action === 'get') {
+      if (kind === 'audio') {
+        throw new ToolInputError(
+          'Audio catalog packs are source-only; use opendesign_catalog(kind="audio", action="list"|"search") and use the returned sourceUrl instead of acquire_catalog',
+          'action',
+          'invalid_combination',
+        );
+      }
       throw new ToolInputError('Use opendesign_asset_write(action="acquire_catalog") to adopt a downloadable catalog asset', 'action', 'invalid_combination');
     }
     return assetManage(
@@ -302,6 +393,19 @@ export async function dispatchCatalogQuery(
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for skills get', 'id', 'missing');
+      if (studio === 'game' && id === 'game' && (referencePath === 'kits' || referencePath === 'kits/')) {
+        return {
+          studio,
+          id,
+          referencePath,
+          runtimeKits: listGameRuntimeKits(),
+          installHint: 'Install runtime kits server-side via create(runtimeKits=[...]) or opendesign_asset_write(action="acquire_catalog", catalogId="game-kit:<id>", params={ projectId }). Raw source code is not returned through catalog.',
+        };
+      }
+      if (studio === 'game' && id === 'game' && referencePath?.startsWith('kits/')) {
+        const runtimeKit = describeGameRuntimeKitReference(referencePath);
+        return { studio, id, referencePath, runtimeKit, installHint: runtimeKit.installHint };
+      }
       if (studio !== 'motion' && studio !== 'game') {
         const catalog = designCatalog();
         const designDetail = catalog.skill(id);
@@ -350,28 +454,30 @@ export async function dispatchCatalogQuery(
   if (action === 'get') {
     if (!id) throw new ToolInputError('id is required for templates get', 'id', 'missing');
     if (studio === 'design') {
-      const detail = designCatalog().template(id);
-      if (!detail) throw new Error(`NOT_FOUND: Design template ${id} not found`);
-      const entryContent = await readFile(path.join(detail.dir, detail.entry), 'utf8').catch(() => null);
-      return { studio: 'design', template: detail, entryContent };
+      const lookup = buildDesignTemplateMcpDetail(designCatalog(), id, referencePath);
+      if (lookup.kind === 'not_found') throw new Error(`NOT_FOUND: Design template ${id} not found`);
+      if (lookup.kind === 'reference_not_found') {
+        throw new Error(`NOT_FOUND: Design template file ${id}/${lookup.referencePath} not found`);
+      }
+      return { studio: 'design', ...lookup.payload };
     }
     if (studio === 'game') {
-      const game = await gameProjectsFor(store.directory).get(id);
-      return { studio: 'game', template: game };
+      const game = await getGameTemplateDetail(store, id);
+      return { studio: 'game', template: game && gameTemplateEvidenceView(game, referencePath) };
     }
     if (studio === 'motion') {
       return templateCatalogFor(store.directory).detail(id);
     }
-    // Auto-detect across design -> game -> motion
-    const designDetail = designCatalog().template(id);
-    if (designDetail) {
-      const entryContent = await readFile(path.join(designDetail.dir, designDetail.entry), 'utf8').catch(() => null);
-      return { studio: 'design', template: designDetail, entryContent };
+    // Auto-detect across design -> game (built-in templates + community showcase) -> motion
+    const designLookup = buildDesignTemplateMcpDetail(designCatalog(), id, referencePath);
+    if (designLookup.kind === 'reference_not_found') {
+      throw new Error(`NOT_FOUND: Design template file ${id}/${designLookup.referencePath} not found`);
     }
-    try {
-      const game = await gameProjectsFor(store.directory).get(id);
-      if (game?.source === 'template') return { studio: 'game', template: game };
-    } catch { /* fall through to motion templates */ }
+    if (designLookup.kind === 'ok') {
+      return { studio: 'design', ...designLookup.payload };
+    }
+    const gameDetail = await getGameTemplateDetail(store, id, { templatesOnly: true });
+    if (gameDetail) return { studio: 'game', template: gameTemplateEvidenceView(gameDetail, referencePath) };
     return templateCatalogFor(store.directory).detail(id);
   }
 
@@ -379,17 +485,10 @@ export async function dispatchCatalogQuery(
     return { kind: 'templates', studio: 'design', ...designCatalog().templates({ scenario, q: query, limit, cursor }) };
   }
   if (studio === 'game') {
-    const catalog = await gameProjectsFor(store.directory).catalog();
-    const templates = (catalog.games ?? [])
-      .filter((g: any) => g.source === 'template')
-      .filter((g: any) => matchesQuery([g.id, g.title, g.description, g.genre, g.style], query));
-    const page = sliceCatalogItems(templates, limit, cursor);
     return {
       kind: 'templates',
       studio: 'game',
-      total: page.total,
-      templates: page.items,
-      nextCursor: page.nextCursor,
+      ...(await searchGameTemplates(store, { query, category, limit, cursor })),
     };
   }
   if (studio === 'motion') {
@@ -404,21 +503,17 @@ export async function dispatchCatalogQuery(
     return { kind: 'templates', studio: 'motion', ...(await templateCatalogFor(store.directory).index()) };
   }
   const hasFilter = action === 'search' || Boolean(query?.trim()) || typeof limit === 'number' || Boolean(category) || Boolean(cursor);
-  const [motionResult, designTemplates, gameCatalog] = await Promise.all([
+  const [motionResult, designTemplates, gameTemplates] = await Promise.all([
     hasFilter
       ? searchMotionTemplates(store, { query, category, limit: limit ?? 20, cursor })
       : templateCatalogFor(store.directory).index(),
     Promise.resolve(designCatalog().templates({ scenario, q: query, limit: limit ?? 20, cursor })),
-    gameProjectsFor(store.directory).catalog(),
+    searchGameTemplates(store, { query, category, limit: limit ?? 20, cursor }),
   ]);
-  const gameTemplates = (gameCatalog.games ?? [])
-    .filter((g: any) => g.source === 'template')
-    .filter((g: any) => matchesQuery([g.id, g.title, g.description, g.genre], query));
-  const gamePage = sliceCatalogItems(gameTemplates, limit ?? 20, cursor);
   return {
     kind: 'templates',
     motion: motionResult,
     design: designTemplates,
-    game: { total: gamePage.total, templates: gamePage.items, nextCursor: gamePage.nextCursor },
+    game: gameTemplates,
   };
 }

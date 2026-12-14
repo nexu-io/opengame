@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { clamp, cubeColor, FIELD, PHYSICS, STAGES } from './config.js';
 import { Game, selfTests } from './game.js';
 import { View } from './renderer.js';
@@ -243,3 +244,4 @@ function frame(now) {
 
 updateHUD();
 requestAnimationFrame(frame);
+bootstrapGameSdk('cube-chain-2048');

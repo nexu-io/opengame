@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { COLORS, HEIGHT, STAGES, WIDTH, XP_TARGET } from './config.js';
 import { IslandGame, runSelfTests } from './game.js';
 import { IslandRenderer } from './renderer.js';
@@ -43,7 +44,7 @@ let lastChoices = null;
 let nextPaint = 0;
 let records = {};
 try {
-  const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (stored && typeof stored === 'object') records = stored;
 } catch {
   // Private browsing or an embedded host may disable storage.
@@ -64,7 +65,7 @@ function recordRun() {
   if (game.kills === 0 || game.score <= (records[game.stage] || 0)) return;
   records[game.stage] = game.score;
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
   } catch {
     // The current session still keeps the record.
   }
@@ -380,3 +381,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('island-raider-mow');

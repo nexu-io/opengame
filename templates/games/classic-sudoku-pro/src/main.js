@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { colOf, rowOf, runSelfTests, Sudoku } from './game.js';
 import { Renderer } from './renderer.js';
@@ -294,3 +295,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('classic-sudoku-pro');

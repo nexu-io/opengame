@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FACES, STAGES, TIMING } from './config.js';
 import { MahjongGame, runSelfTests } from './game.js';
 import { TileAudio } from './audio.js';
@@ -270,3 +271,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mahjong-pairs');

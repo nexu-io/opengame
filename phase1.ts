@@ -52,6 +52,7 @@ export type Phase1Context = {
 export type Phase1CallOptions = {
   attributeEntry?: boolean;
   requireGameSelfTests?: boolean;
+  readOnly?: boolean;
   channel?: 'gui' | 'mcp';
   mcpChannel?: McpChannel;
   callerSurface?: McpCallerSurface;
@@ -202,8 +203,9 @@ export class Phase1Service {
     args: any,
     result: any,
     host?: HostContext,
-    options?: { channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; callerSurface?: McpCallerSurface },
+    options?: { channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; callerSurface?: McpCallerSurface; readOnly?: boolean },
   ): Promise<void> {
+    if (options?.readOnly) return;
     const event = resolveGameProvenanceEvent(name, args, result);
     if (!event) return;
     const games = gameProjectsFor(this.store.directory, this.runtimeRoot);
@@ -341,6 +343,7 @@ export class Phase1Service {
           ...(effectiveBudgetCap !== undefined ? { budget3dCapUnits: effectiveBudgetCap } : {}),
           ...(options?.preReserved3dSlot !== undefined ? { preReserved3dSlot: options.preReserved3dSlot } : {}),
         },
+        options?.readOnly,
       );
       if (name === 'motion_edit_project' || name === 'motion_restore_version') {
         const owner = this.store.projectCatalog().sessions!.find(session => session.artifacts.some(artifact => artifact.projectId === args.projectId))!;
@@ -487,10 +490,11 @@ export class Phase1Service {
     signal?: AbortSignal,
     requireGameSelfTests = false,
     budgetOptions?: { trackingContext?: string; budgetScopeId?: string; budget3dCapUnits?: number; preReserved3dSlot?: boolean },
+    readOnly = false,
   ): Promise<any> {
-    if (name.startsWith('motion_game_')) return dispatchGameTool(name, args, this.store.directory, this.runtimeRoot, { requireSelfTests: requireGameSelfTests });
+    if (name.startsWith('motion_game_')) return dispatchGameTool(name, args, this.store.directory, this.runtimeRoot, { requireSelfTests: requireGameSelfTests, ...(readOnly ? { persistVerification: false } : {}) });
     if (name === 'motion_design_catalog' || name === 'motion_design_project' || name === 'motion_design_edit' || name === 'motion_design_comments' || name === 'motion_design_verify') {
-      return dispatchDesignTool(name, args, this.store.directory, this.context.origin(), ref => new AssetLibrary(this.store).resolve(ref));
+      return dispatchDesignTool(name, args, this.store.directory, this.context.origin(), ref => new AssetLibrary(this.store).resolve(ref), undefined, readOnly ? { persistVerification: false } : undefined);
     }
     if (name === 'motion_manage_project') return this.motion.manageProject(args);
     if (name === 'motion_project_archive') return this.motion.archiveProject(args);

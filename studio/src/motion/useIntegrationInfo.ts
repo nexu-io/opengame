@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isIntegrationInfo, type IntegrationInfo } from '../../../shared/integration';
+import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 const INTEGRATION_CACHE_TTL_MS = 30_000;
@@ -13,24 +15,49 @@ export function clearIntegrationInfoCache(): void {
   cachedIntegration = null;
 }
 
+subscribePrivateCacheInvalidation(clearIntegrationInfoCache);
+
+function freshIntegration() {
+  return isClientCacheEnabled() && cachedIntegration && cachedIntegration.expiresAt > Date.now() ? cachedIntegration.value : null;
+}
+
 export function prefetchIntegrationInfo(): void {
   if (!isClientCacheEnabled()) return;
   if (cachedIntegration && cachedIntegration.expiresAt > Date.now()) return;
   void subscribeIntegration(false).promise.catch(() => {});
 }
 
+async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
+  const accountEpoch = getPrivateCacheEpoch();
+  const assertCurrent = () => {
+    if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+  };
+  const cloud = await resolvePendingCloudDisklessMode();
+  assertCurrent();
+  const endpoints = cloud
+    ? isKnownCloudGuest() ? ['/connect/integration'] : ['/motion-api/account/integration', '/motion-api/integration', '/connect/integration']
+    : ['/motion-api/integration', '/connect/integration'];
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { signal: requestSignal });
+      if (!response.ok) continue;
+      const value = await response.json() as IntegrationInfo;
+      assertCurrent();
+      if (isIntegrationInfo(value)) return value;
+    } catch {
+      assertCurrent();
+      requestSignal.throwIfAborted();
+    }
+  }
+  throw new Error('Unavailable');
+}
+
 function subscribeIntegration(forceRefresh: boolean): { promise: Promise<IntegrationInfo>; cancel: () => void } {
   const cacheEnabled = isClientCacheEnabled();
   if (!cacheEnabled) {
     const controller = new AbortController();
-    const promise = (async () => {
-      const response = await fetch('/motion-api/integration', { signal: controller.signal });
-      if (!response.ok) throw new Error('Unavailable');
-      const value = await response.json() as IntegrationInfo;
-      if (!isIntegrationInfo(value)) throw new Error('Invalid integration');
-      return value;
-    })();
-    return { promise, cancel: () => controller.abort() };
+    return { promise: fetchIntegration(controller.signal), cancel: () => controller.abort() };
   }
   if (!forceRefresh && cachedIntegration && cachedIntegration.expiresAt > Date.now()) {
     return { promise: Promise.resolve(cachedIntegration.value), cancel: () => {} };
@@ -40,21 +67,16 @@ function subscribeIntegration(forceRefresh: boolean): { promise: Promise<Integra
     const entry = {
       controller,
       subscribers: 0,
-      promise: (async () => {
-        const response = await fetch('/motion-api/integration', { signal: controller.signal });
-        if (!response.ok) throw new Error('Unavailable');
-        const value = await response.json() as IntegrationInfo;
-        if (!isIntegrationInfo(value)) throw new Error('Invalid integration');
-        if (isClientCacheEnabled()) {
+      promise: fetchIntegration(controller.signal).then(value => {
+        if (inflightIntegration?.controller === controller && isClientCacheEnabled()) {
           cachedIntegration = { value, expiresAt: Date.now() + INTEGRATION_CACHE_TTL_MS };
         }
         return value;
-      })(),
+      }).finally(() => {
+        if (inflightIntegration?.controller === controller) inflightIntegration = null;
+      }),
     };
     inflightIntegration = entry;
-    void entry.promise.finally(() => {
-      if (inflightIntegration === entry) inflightIntegration = null;
-    }).catch(() => { /* Aborted when no subscribers remain. */ });
   }
   const active = inflightIntegration!;
   active.subscribers++;
@@ -74,19 +96,15 @@ function subscribeIntegration(forceRefresh: boolean): { promise: Promise<Integra
 }
 
 export function useIntegrationInfo() {
-  const [info, setInfo] = useState<IntegrationInfo | null>(() =>
-    isClientCacheEnabled() && cachedIntegration
-      ? cachedIntegration.value
-      : null,
-  );
+  const [info, setInfo] = useState<IntegrationInfo | null>(freshIntegration);
   const [failed, setFailed] = useState(false), [attempt, retry] = useState(0);
   useEffect(() => {
     let cancelled = false;
     const forceRefresh = attempt > 0;
-    const staleCached = !forceRefresh && isClientCacheEnabled() ? cachedIntegration?.value ?? null : null;
+    const staleCached = !forceRefresh ? freshIntegration() : null;
     if (staleCached) {
       setInfo(staleCached);
-    } else if (forceRefresh || !isClientCacheEnabled()) {
+    } else {
       setInfo(null);
     }
     setFailed(false);
@@ -99,5 +117,12 @@ export function useIntegrationInfo() {
       sub.cancel();
     };
   }, [attempt]);
+  useEffect(() => {
+    const onAccountChanged = () => {
+      setInfo(null);
+      retry(value => value + 1);
+    };
+    return subscribePrivateCacheInvalidation(onAccountChanged);
+  }, []);
   return { info, failed, retry: () => retry(value => value + 1) };
 }

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, TRACK } from './config.js';
 import { Flight, clamp, runSelfTests } from './game.js';
 import { FlightView } from './renderer.js';
@@ -35,14 +36,14 @@ window.__omGame = {
 
 function load() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch { /* Flight also works with storage disabled. */ }
   return {};
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(saved)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(saved)); }
   catch { /* Records remain available for the current session. */ }
 }
 
@@ -223,3 +224,4 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('star-escape-3d');

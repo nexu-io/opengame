@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, stageLabel } from './config.js';
 import { RangeGame, runSelfTests } from './game.js';
 import { RangeRenderer } from './renderer.js';
@@ -225,3 +226,4 @@ function frame(now) {
 syncPhase(false);
 renderer.draw(game, 0, titleTime, showReticle);
 requestAnimationFrame(frame);
+bootstrapGameSdk('target-range-shot');

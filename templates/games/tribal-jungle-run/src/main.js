@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, MODES, RULES, VIEW } from './config.js';
 import { action, advance, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -273,3 +274,4 @@ document.addEventListener('visibilitychange', () => {
 touchLayout.addEventListener('change', sync);
 openStage(0, 'trail', 'title');
 requestAnimationFrame(frame);
+bootstrapGameSdk('tribal-jungle-run');

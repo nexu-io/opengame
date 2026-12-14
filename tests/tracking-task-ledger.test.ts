@@ -110,3 +110,13 @@ test('north-star evidence events keep closed, content-free schemas', () => {
   assert.equal(validProperties(omEvents, 'host_preview_observed', { run_id: runId, project_id: 'project', revision: 'private/path', version_id: versionId, visibility: 'visible', content_verified: true, observation_source: 'host_reported' }), false);
   assert.equal(validProperties(omEvents, 'check_completed', { check_id: checkId, check_type: 'technical_export', project_id: projectId, version_id: 'native-history-id', subject_id: checkId.slice(0, 32), checklist_version: 'export-v1', checker_type: 'automated', result: 'pass' }), true);
 });
+
+test('corrupted task ledger JSON raises TASK_LEDGER_UNREADABLE cleanly on read', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'openmotion-task-ledger-corrupt-'));
+  try {
+    await mkdir(path.join(directory, 'tracking'), { recursive: true });
+    await writeFile(path.join(directory, 'tracking', 'tasks.json'), 'corrupted');
+    const ledger = new TaskLedger(directory);
+    await assert.rejects(ledger.snapshot(), /TASK_LEDGER_UNREADABLE/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

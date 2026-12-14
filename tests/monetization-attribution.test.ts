@@ -26,7 +26,7 @@ import { createTracker, deviceContext, type PendingEvent, validProperties } from
 import { omEvents } from '../tracking/events.ts';
 import { previewTrackingContext } from '../tracking/host.ts';
 import { createPosthogSender, posthogCommonProperties } from '../tracking/node.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 import { transport } from './http.ts';
 
 const accountFixtureBinary = path.resolve(import.meta.dirname, 'fixtures/account-cli.mjs');
@@ -36,15 +36,15 @@ function coreTracker(send: (batch: PendingEvent[]) => Promise<'accepted'>) {
 }
 
 async function withTelemetryEnvUnlocked<T>(fn: () => Promise<T>): Promise<T> {
-  const prevTelemetry = process.env.OPENMOTION_TELEMETRY;
+  const prevTelemetry = process.env.APP_TELEMETRY;
   const prevDnt = process.env.DO_NOT_TRACK;
-  delete process.env.OPENMOTION_TELEMETRY;
+  delete process.env.APP_TELEMETRY;
   delete process.env.DO_NOT_TRACK;
   try {
     return await fn();
   } finally {
-    if (prevTelemetry === undefined) delete process.env.OPENMOTION_TELEMETRY;
-    else process.env.OPENMOTION_TELEMETRY = prevTelemetry;
+    if (prevTelemetry === undefined) delete process.env.APP_TELEMETRY;
+    else process.env.APP_TELEMETRY = prevTelemetry;
     if (prevDnt === undefined) delete process.env.DO_NOT_TRACK;
     else process.env.DO_NOT_TRACK = prevDnt;
   }
@@ -192,17 +192,17 @@ test('posthogCommonProperties stamps resolved product and source_product, and pr
   assert.ok(common.product === 'openmotion' || common.product === 'opengame');
   assert.equal(common.channel, 'standalone');
 
-  const priorProductEnv = process.env.OPENMOTION_PRODUCT;
+  const priorProductEnv = process.env.APP_PRODUCT;
   try {
     for (const override of ['openmotion', 'opengame'] as const) {
-      process.env.OPENMOTION_PRODUCT = override;
+      process.env.APP_PRODUCT = override;
       const overridden = posthogCommonProperties(baseInput);
       assert.equal(overridden.product, override);
       assert.equal(overridden.source_product, override);
     }
   } finally {
-    if (priorProductEnv === undefined) delete process.env.OPENMOTION_PRODUCT;
-    else process.env.OPENMOTION_PRODUCT = priorProductEnv;
+    if (priorProductEnv === undefined) delete process.env.APP_PRODUCT;
+    else process.env.APP_PRODUCT = priorProductEnv;
   }
 
   const batches: any[] = [];
@@ -434,11 +434,7 @@ test('previewTrackingContext preserves /settings/providers tracking_context and 
     assert.equal(loginRes.status, 200);
     await mkdir(gateway.account.home, { recursive: true });
     await writeFile(path.join(gateway.account.home, 'authorize'), 'yes');
-    for (let i = 0; i < 40; i++) {
-      const summary = await gateway.account.summary();
-      if (summary.state === 'signed-in') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    await pollUntil(() => gateway.account.summary(), summary => summary.state === 'signed-in');
     assert.equal((await gateway.account.summary()).state, 'signed-in');
     await tracking.flush();
     const signInEvent = events.find(event => event.event === 'account_sign_in_result');

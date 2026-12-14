@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, LEVELS, RULES } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -129,7 +130,7 @@ let previousTime = 0;
 let lastHud = '';
 let overlayAction = 'resume';
 
-try { muted = localStorage.getItem(STORE_SLOT) === '1'; } catch { /* Storage may be unavailable in embedded previews. */ }
+try { muted = sdkStorage.getItem(STORE_SLOT) === '1'; } catch { /* Storage may be unavailable in embedded previews. */ }
 
 for (const [index, level] of LEVELS.entries()) {
   const label = String(index + 1).padStart(2, '0');
@@ -227,7 +228,7 @@ sound.addEventListener('click', () => {
   muted = !muted;
   audio.mute(muted);
   updateSound();
-  try { localStorage.setItem(STORE_SLOT, muted ? '1' : '0'); } catch { /* The current session still honors the setting. */ }
+  try { sdkStorage.setItem(STORE_SLOT, muted ? '1' : '0'); } catch { /* The current session still honors the setting. */ }
 });
 
 canvas.addEventListener('pointerdown', event => {
@@ -293,3 +294,4 @@ if (muted) audio.mute(true);
 updateSound();
 updateScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('pixel-fish-ocean');

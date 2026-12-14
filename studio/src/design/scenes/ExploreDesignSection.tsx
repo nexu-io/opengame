@@ -6,7 +6,10 @@ import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
 import { reportCreativeClick } from '../../motion/exploreTracking';
+import { trackV2ElementClicked } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { designClient } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
@@ -27,24 +30,31 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
 }) {
   const { t, locale } = useI18n();
   const { info: integrationInfo } = useIntegrationInfo();
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const accountEpoch = useCloudAccountEpoch();
   const toast = useToast();
   const [templates, setTemplates] = useState<DesignTemplateSummary[]>([]);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [remixing, setRemixing] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement>(null);
-  const loadedRef = useRef(false);
+  const loadedEpochRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (loadedRef.current) return;
+    if (knownCloudGuest) {
+      loadedEpochRef.current = null;
+      setTemplates([]);
+      return;
+    }
+    if (loadedEpochRef.current === accountEpoch) return;
     let active = true;
     designClient.listTemplates({ limit: 8 }).then(res => {
       if (active && Array.isArray(res?.items)) {
-        loadedRef.current = true;
+        loadedEpochRef.current = accountEpoch;
         setTemplates(res.items);
       }
     }).catch(() => { /* optional in offline/mocked tests */ });
     return () => { active = false; };
-  }, []);
+  }, [knownCloudGuest, accountEpoch]);
 
   const openPreview = (index: number, trigger: HTMLButtonElement) => {
     const template = templates[index];
@@ -93,20 +103,39 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
     <div className="om-design-explore-block" data-design-explore-section="">
       <div className="om-design-section-head">
         <span className="om-design-muted">{t('HTML design scenarios · built with your MCP Agent')}</span>
-        <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => onSelectDesignScene('projects')}>
+        <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => {
+          trackV2ElementClicked(
+            { page: 'explore', area: 'explore_design', element: 'view_all', nav_target: 'studio' },
+            { studio: 'design', workType: 'design' },
+          );
+          onSelectDesignScene('projects');
+        }}>
           {t('All design projects')}
         </Button>
       </div>
 
       <div className="om-design-scenario-grid">
-        {designScenarios.map(scenario => (
+        {designScenarios.map((scenario, idx) => (
           <Button
             key={scenario.id}
             type="button"
             variant="ghost"
             className="om-design-scenario-card"
             data-design-scenario={scenario.id}
-            onClick={() => onSelectDesignScene(scenario.id)}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: 'explore',
+                  area: 'explore_design',
+                  element: 'open',
+                  option_value: sanitizeSnakeEnum(scenario.id),
+                  position: idx + 1,
+                  nav_target: 'studio',
+                },
+                { studio: 'design', workType: 'design' },
+              );
+              onSelectDesignScene(scenario.id);
+            }}
           >
             <div className="om-design-scenario-inner">
               <div className="om-design-scenario-top">
@@ -150,7 +179,20 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                       className="om-button om-design-gallery-action om-design-explore-use"
                       data-primary="media"
                       disabled={remixing}
-                      onClick={() => void remix(tpl)}
+                      onClick={() => {
+                        trackV2ElementClicked(
+                          {
+                            page: 'explore',
+                            area: 'explore_design',
+                            element: 'remix',
+                            template_id: sanitizeV2EntityId(tpl.id),
+                            option_value: sanitizeSnakeEnum(tpl.scenario),
+                            position: idx + 1,
+                          },
+                          { studio: 'design', workType: 'design' },
+                        );
+                        void remix(tpl);
+                      }}
                     >
                       {t('Use')}
                     </Button>

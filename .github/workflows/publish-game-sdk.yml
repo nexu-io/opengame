@@ -31,7 +31,7 @@ concurrency:
 jobs:
   publish:
     name: Build, verify, and publish @opendesignai/game-sdk
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -39,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '24'
+          node-version: '26.11.1'
           registry-url: 'https://registry.npmjs.org'
           cache: 'npm'
 

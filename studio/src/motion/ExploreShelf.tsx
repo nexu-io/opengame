@@ -1,16 +1,16 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Button } from 'open-design-ui/button';
 import { CategoryStrip } from './CategoryStrip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 
-export function ExploreShelf<T extends string>({ title, categoriesLabel, categories, selected, onCategory, action, onOpen, renderCategory, filters, extraAction, plainCategoryArrows, animateSelection, children }: {
+export function ExploreShelf<T extends string>({ title, categoriesLabel, categories, selected, onCategory, action, onOpen, renderCategory, filters, extraAction, plainCategoryArrows, animateSelection, sectionRef, children }: {
   title: string; categoriesLabel: string; categories: readonly (readonly [T, string])[]; selected: T;
   renderCategory?: (id: T) => ReactNode; onCategory: (id: T) => void; action?: string; onOpen?: (trigger: HTMLButtonElement) => void;
-  filters?: ReactNode; extraAction?: ReactNode; plainCategoryArrows?: boolean; animateSelection?: boolean; children: ReactNode;
+  filters?: ReactNode; extraAction?: ReactNode; plainCategoryArrows?: boolean; animateSelection?: boolean; sectionRef?: Ref<HTMLElement>; children: ReactNode;
 }) {
   const { t } = useI18n();
-  return <section className="om-explore-shelf" aria-label={t(title)}>
+  return <section ref={sectionRef} className="om-explore-shelf" aria-label={t(title)}>
     <header className="om-discovery-heading">
       <h2>{t(title)}</h2>
       {(action && onOpen || extraAction) && <div className="om-control-row">

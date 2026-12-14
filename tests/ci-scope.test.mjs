@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
+import { evaluateBudget } from '../.github/scripts/ci-timing.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
   const before = '# Overview\nOriginal copy\n## Install\nChoose your host.\n### Manual\nKeep the configuration.\n## Showcase\nA film.\n```sh\nnpm ci\n```\n';
@@ -21,9 +22,18 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
-    full: false, maintainability: false, documents: ['README.md'], gameRules: true,
+    full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
+  });
+  assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
+    full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
   });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
+  assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
+  assert.equal(classifyChanges(['src/routes/games.ts']).dockerSmoke, false);
+  for (const file of ['deploy/Dockerfile', 'package.json', 'package-lock.json', 'server.ts', 'tests/compose-chromium-sandbox.sh', '.github/workflows/ci.yml']) {
+    assert.equal(classifyChanges([file]).dockerSmoke, true, file);
+  }
+  assert.equal(classifyChanges([]).dockerSmoke, true, 'An unknown diff must retain dockerSmoke');
   assert.equal(classifyChanges(['templates/games/racer/cover.webp']).gameRules, false);
   assert.equal(classifyChanges(['templates/games/racer/index.html']).gameRules, true);
   for (const file of [
@@ -104,22 +114,74 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
+  const ci = await readFile(ciPath, 'utf8');
+  const policy = jobBody(ci, 'policy');
+  assert.equal(ci.match(/run: node \.github\/scripts\/ci-scope\.mjs$/gm)?.length, 1);
+  assert(policy.includes('run: node .github/scripts/ci-scope.mjs\n'));
+  assert(policy.includes('full: ${{ steps.scope.outputs.full }}'));
+  assert(policy.includes('fetch-depth: 0') && policy.includes('persist-credentials: false'));
+  assert.doesNotMatch(policy, /^    (if|needs):|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
+
+  const validation = stepBody(policy, 'Validate scope outputs');
+  assert(validation.includes('FULL: ${{ steps.scope.outputs.full }}'));
+  assert(validation.includes('DOCUMENTS: ${{ steps.scope.outputs.documents }}'));
+  const validate = (full, documents) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
+    env: { FULL: full, DOCUMENTS: documents }, encoding: 'utf8',
+  }).status;
+  assert.equal(validate('true', '[]'), 0);
+  assert.equal(validate('false', '["README.md"]'), 0);
+  for (const [full, docs] of [['', '[]'], ['TRUE', '[]'], ['invalid', '[]'], ['false', ''], ['true', 'null'], ['false', '[123]']]) {
+    assert.equal(validate(full, docs), 1, `${full}, ${docs}`);
+  }
+
+  for (const job of ['checks', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
+    const lane = jobBody(ci, job);
+    assert.match(lane, /^    needs: policy$/m, job);
+    const platform = job === 'platform-reliability' ? "github.event_name != 'pull_request' && " : '';
+    const templateRules = job === 'checks' ? " || needs.policy.outputs.game_rules == 'true'" : '';
+    assert(lane.includes(`\n    if: ${platform}needs.policy.outputs.full == 'true'${templateRules}\n`), job);
+    assert(!lane.includes('steps.scope.'), job);
+  }
+  const checks = jobBody(ci, 'checks');
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
+  assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
+  assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
+  for (const job of ['cloud', 'cloud-unit', 'studio', 'distribution']) {
+    const lane = jobBody(ci, job);
+    assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
+  }
+  const cloud = jobBody(ci, 'cloud');
+  assert.match(cloud, /^    needs: policy$/m);
+  assert(cloud.includes('postgres:16-alpine'));
+  assert(cloud.includes('npm run db:migrate'));
+  assert(cloud.includes('npm run test:cloud'));
+  const cloudUnit = jobBody(ci, 'cloud-unit');
+  assert.match(cloudUnit, /^    needs: policy$/m);
+  assert(!cloudUnit.includes('postgres:16-alpine'), 'cloud-unit must not start a PostgreSQL service container');
+  assert(!cloudUnit.includes('npm run build:studio'), 'cloud-unit must not run Studio build');
+  assert(!cloudUnit.includes('apt-get'), 'cloud-unit must not install apt packages');
+  assert(!cloudUnit.includes('tests/cloud/'), 'cloud-unit must not duplicate tests/cloud/*.test.ts already run by npm run test:cloud');
+});
+
 test('OpenGame CI covers source and runtime regressions independently of OpenMotion releases', async () => {
   const ci = await readFile(ciPath, 'utf8');
+  const policy = jobBody(ci, 'policy');
   const checks = jobBody(ci, 'checks');
   const studio = jobBody(ci, 'studio');
   const distribution = jobBody(ci, 'distribution');
-  const platformReliability = jobBody(ci, 'platform-reliability');
   const motionRelease = await readFile(new URL('../.github/workflows/motion-release-checks.yml', import.meta.url), 'utf8');
   const dshIntegration = await readFile(new URL('../.github/workflows/dsh-integration.yml', import.meta.url), 'utf8');
   assert(jobBody(motionRelease, 'controls').includes("if: github.repository == 'nexu-io/openmotion'"));
   assert(jobBody(dshIntegration, 'plugin').includes("if: github.repository == 'nexu-io/openmotion'"));
   assert(!ci.includes('\n  maintainability:\n'), 'Advisory maintainability job should not consume a PR runner');
   assert(!ci.includes('\n  distribution-browser:\n'), 'Workspace browser regression shares setup with distribution');
-  assert(!ci.includes('\n  template-library:\n'), 'Template policy checks run inside Source checks without an extra runner');
-  assert(platformReliability.includes("if: github.event_name != 'pull_request'"));
-  assert(!stepBody(checks, 'Scan tracked source without publication credentials').includes('if:'));
-  assert(!checks.includes('lfs pull'), 'Source checks must not download LFS media');
+  assert(!ci.includes('\n  template-library:\n'), 'Template policy checks share the policy runner');
+  for (const name of ['Check the final merge tree and media policy', 'Install scanner',
+    'Scan tracked source without publication credentials', 'Check template publication and source scanning']) {
+    assert(!stepBody(policy, name).includes('        if:'), name);
+  }
+  assert(!policy.includes('lfs pull') && !checks.includes('lfs pull'), 'Source checks must not download LFS media');
   const mediaStep = stepBody(distribution, 'Download regression media');
   assert(!mediaStep.includes('templates/games'), 'Runtime CI must not pull all on-demand game template LFS assets');
   assert(mediaStep.includes('--include="docs/readme/**,library/**,examples/**"'), 'LFS pull must stay aligned with the cached media-key trees');
@@ -128,15 +190,11 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
   assert(!distribution.includes('npm run test:studio'));
-  assert(stepBody(checks, 'Check presentation documentation').includes('ci-scope.mjs --check-docs'));
-  assert(stepBody(checks, 'Check the final merge tree and media policy').includes('tests/ci-scope.test.mjs'));
-  for (const lane of [checks, studio, distribution]) {
-    assert(!lane.includes('    needs:'), 'Independent lanes start without waiting for scope detection');
-    assert(lane.includes('run: node .github/scripts/ci-scope.mjs'));
-    assert(stepBody(lane, 'Install locked dependencies').includes("steps.scope.outputs.full == 'true'"));
-  }
+  const docs = stepBody(policy, 'Check presentation documentation');
+  assert(docs.includes("if: steps.scope.outputs.full == 'false' && steps.scope.outputs.documents != '[]'"));
+  assert(docs.includes('ci-scope.mjs --check-docs'));
+  assert(stepBody(policy, 'Check the final merge tree and media policy').includes('tests/ci-scope.test.mjs'));
   const sourceStep = stepBody(checks, 'Check source and Studio types');
-  assert(sourceStep.includes("steps.scope.outputs.full == 'true'"));
   assert(sourceStep.includes('npm run check'));
   assert(sourceStep.includes('npm run design:test'));
   assert(sourceStep.includes('npm run typecheck:studio'));
@@ -145,60 +203,121 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(stepBody(distribution, 'OpenGame runtime regression').includes('tests/inline-video.test.ts'));
   assert(stepBody(distribution, 'Validate two-round inline rendering').includes('tests/inline-video-runtime.test.ts'));
   assert(!distribution.includes('npm run design:test'));
-  for (const name of ['Related template preview browser regression', 'Transcript workflow browser regression',
-    'Video review comments and annotation regression', 'Platform export Studio and MCP end-to-end regression',
-    'Brand Kit capture, package and showcase regression', 'Repository template runtime regression',
-    'Workspace, wrapper and session regression', 'Built-in template playback and export regression']) {
-    assert(stepBody(distribution, name).includes("steps.scope.outputs.full == 'true'"), name);
+  for (const [suite, names] of Object.entries({
+    runtime: ['Related template preview browser regression', 'Repository template runtime regression',
+      'Workspace, wrapper and session regression', 'Built-in template playback and export regression'],
+    transcript: ['Transcript workflow browser regression', 'Brand Kit capture, package and showcase regression'],
+    export: ['Video review comments and annotation regression', 'Platform export Studio and MCP end-to-end regression'],
+  })) {
+    for (const name of names) assert(stepBody(distribution, name).includes(`if: matrix.suite == '${suite}'`), name);
   }
   const regressionBuild = stepBody(distribution, 'Build regression inputs');
   assert(regressionBuild.includes('npm run build:studio') && regressionBuild.includes('npm run build:tracking'));
-  assert(stepBody(distribution, 'Validate tracking').includes('node --test tests/design-system.test.ts'));
+  assert(stepBody(distribution, 'Validate tracking').includes('tests/design-system.test.ts'));
   const matrix = distribution.match(/suite: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}/);
-  const suites = JSON.parse(matrix[2]);
-  assert.deepEqual(JSON.parse(matrix[1]), ['runtime']);
-  assert.deepEqual(suites, ['runtime', 'rendering', 'transcript', 'export']);
-  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.includes(suite), `Unknown suite: ${suite}`);
+  const prSuites = JSON.parse(matrix[1]);
+  const fullSuites = JSON.parse(matrix[2]);
+  assert.deepEqual(prSuites, ['runtime', 'runtime-core']);
+  assert.deepEqual(fullSuites, ['runtime', 'rendering', 'transcript', 'export']);
+  const suites = new Set([...prSuites, ...fullSuites]);
+  for (const [, suite] of distribution.matchAll(/matrix\.suite == '([\w-]+)'/g)) assert(suites.has(suite), `Unknown suite: ${suite}`);
+  assert(stepBody(distribution, 'OpenGame runtime regression').includes(
+    "if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')",
+  ));
   assert(distribution.includes('fail-fast: false'));
   assert(stepBody(distribution, 'Super Agent regression').includes("matrix.suite == 'runtime'"));
   assert(stepBody(distribution, 'Workspace, wrapper and session regression').includes("matrix.suite == 'runtime'"));
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes("steps.scope.outputs.full == 'true'"));
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
+  // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).
+  assert(policy.includes('timeout-minutes: 7'));
+  assert(policy.includes("PR_BUDGET_SECONDS: '300'"));
+  assert(policy.includes('node .github/scripts/ci-timing.mjs'));
+  for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
+    const lane = jobBody(ci, job);
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
+    assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
+  }
+  assert(!checks.includes('fetch-depth: 0'), 'checks only compares HEAD^1 and HEAD^2');
+  assert(!studio.includes('docker build'), 'studio regression must not build docker images');
+  assert(!jobBody(ci, 'cloud').includes('docker build'), 'cloud backend job must not build docker images');
+  assert(!jobBody(ci, 'cloud-unit').includes('docker build'), 'cloud-unit job must not build docker images');
+  assert(!distribution.includes('docker build'), 'distribution runtime keeps docker smoke in checks');
 });
 
-test('the existing standalone gate rejects failed, cancelled, skipped and missing lanes', async () => {
+test('CI timing budget fails pull_request jobs over 10 minutes and stays informational on push', () => {
+  const within = evaluateBudget({ jobLabel: 'Studio regression (1/2)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1600, prBudgetSeconds: 600 });
+  assert.equal(within.exceeded, false);
+  assert.equal(within.elapsedSeconds, 600);
+  assert(within.summaryLine.includes('within budget'));
+
+  const exceeded = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1601, prBudgetSeconds: 600 });
+  assert.equal(exceeded.exceeded, true);
+  assert.equal(exceeded.elapsedSeconds, 601);
+  assert(exceeded.summaryLine.includes('EXCEEDED'));
+
+  const pushSlow = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'push', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 2500, prBudgetSeconds: 600 });
+  assert.equal(pushSlow.exceeded, false);
+  assert(pushSlow.summaryLine.includes('informational'));
+
+  const missing = evaluateBudget({ jobLabel: 'Source checks', eventName: 'pull_request', startEpochSeconds: '' });
+  assert.equal(missing.skipped, true);
+  assert.equal(missing.exceeded, false);
+});
+
+test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['checks', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
-  assert(gate.includes("ALLOW_SKIPPED_PLATFORM: ${{ github.event_name == 'pull_request' }}"));
   const script = gate.split("node --input-type=module <<'NODE'\n")[1].split('          NODE')[0];
-  const success = Object.fromEntries(jobs.map(job => [job, { result: 'success' }]));
-  const run = (results, allowSkipped = false) => spawnSync(process.execPath, ['--input-type=module'], {
+  const run = (results, event, target = { ref: 'refs/heads/main', baseRef: 'main' }) => spawnSync(process.execPath, ['--input-type=module'], {
     input: script, encoding: 'utf8',
-    env: { ...process.env, VALIDATION_RESULTS: JSON.stringify(results), ALLOW_SKIPPED_PLATFORM: String(allowSkipped) },
+    env: {
+      ...process.env,
+      VALIDATION_RESULTS: JSON.stringify(results),
+      GITHUB_EVENT_NAME: event,
+      GITHUB_REF: target.ref ?? '',
+      PR_BASE_REF: target.baseRef ?? '',
+    },
   });
-  assert.equal(run(success).status, 0);
-  for (const job of jobs) {
-    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      const results = { ...success, [job]: result === undefined ? undefined : { result } };
-      const rejected = run(results);
-      assert.equal(rejected.status, 1, `${job}: ${result}`);
-      assert(rejected.stderr.includes(job));
+  for (const target of [
+    { label: 'main', ref: 'refs/heads/main', baseRef: 'main', cloud: true },
+    { label: 'cloud/main', ref: 'refs/heads/cloud/main', baseRef: 'cloud/main', cloud: true },
+    { label: 'other', ref: 'refs/heads/release/other', baseRef: 'release/other', cloud: false },
+  ]) {
+    for (const [event, full, gameRules = 'false'] of [['push', 'true'], ['pull_request', 'true'], ['workflow_dispatch', 'true'],
+      ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true']]) {
+      const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
+      results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
+      if (gameRules === 'true') results.checks.result = 'success';
+      if (event === 'pull_request') results['platform-reliability'].result = 'skipped';
+      if (!target.cloud || event === 'workflow_dispatch') {
+        results.cloud.result = 'skipped';
+        results['cloud-unit'].result = 'skipped';
+      }
+      assert.equal(run(results, event, target).status, 0, `${target.label} ${event}, full=${full}`);
+      for (const job of jobs) {
+        for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
+          if (result === results[job].result) continue;
+          const invalid = { ...results, [job]: result === undefined ? undefined : { ...results[job], result } };
+          const rejected = run(invalid, event, target);
+          assert.equal(rejected.status, 1, `${target.label} ${event}, full=${full}, ${job}: ${result}`);
+          assert(rejected.stderr.includes(job));
+        }
+      }
+      for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid } } }, event, target).status, 1);
+      }
     }
   }
-  const pr = { ...success, 'platform-reliability': { result: 'skipped' } };
-  assert.equal(run(pr, true).status, 0, 'Pull requests intentionally skip macOS/Windows platform reliability');
-  for (const result of ['failure', 'cancelled', undefined]) {
-    assert.equal(run({ ...pr, 'platform-reliability': { result } }, true).status, 1);
-  }
-  assert.equal(run({ ...pr, studio: { result: 'skipped' } }, true).status, 1);
 });
 
 // Root test files without an OpenGame workflow command.

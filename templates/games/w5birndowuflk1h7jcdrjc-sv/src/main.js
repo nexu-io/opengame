@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, LIMITS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -207,3 +208,4 @@ function finishBackground(loaded) {
 background.addEventListener('load', () => finishBackground(true), { once: true });
 background.addEventListener('error', () => finishBackground(false), { once: true });
 background.src = './assets/bg.jpg';
+bootstrapGameSdk('w5birndowuflk1h7jcdrjc-sv');

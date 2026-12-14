@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CANDIES, LEVELS, SIZE } from './config.js'
 import { Game, runSelfTests } from './game.js'
 import { Renderer } from './renderer.js'
@@ -20,7 +21,7 @@ const STORAGE_SLOT = 'daily-match-pop.progress.v2'
 
 function loadProgress() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}')
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}')
     return { best: Number.isFinite(saved?.best) ? Math.max(0, saved.best) : 0, muted: saved?.muted === true }
   } catch {
     return { best: 0, muted: false }
@@ -29,7 +30,7 @@ function loadProgress() {
 
 const progress = loadProgress()
 function saveProgress() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)) }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)) }
   catch { /* Private browsing may restrict storage. */ }
 }
 
@@ -311,3 +312,4 @@ function frame(now) {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+bootstrapGameSdk('daily-match-pop');

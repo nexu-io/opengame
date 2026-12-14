@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { WorkspaceStore } from './workspace.ts';
 import { ensureEditor, editorRequest, readEditor, sharedEditorEnabled } from './editor-runtime.ts';
 import { supportsPhase1Tool } from './shared/phase1-tools.ts';
+import { RuntimeEnv, runtimeEnv } from './shared/runtime-env.ts';
 import { isProcessLockHeld, waitForProcessLockRelease, withProcessLock } from './shared/process-lock.ts';
 
 const pluginRoot = fileURLToPath(new URL('./', import.meta.url));
@@ -44,7 +45,7 @@ async function launch(port: number, directory: string, log: string, background =
   try {
     child = spawn(process.execPath, ['--experimental-strip-types', path.join(pluginRoot, 'server.ts')], {
       cwd: pluginRoot, detached: true, stdio: ['ignore', file.fd, file.fd],
-      env: { ...process.env, PORT: String(port), MOTION_DATA_DIR: directory, MOTION_HEADLESS: background ? '1' : '0' },
+      env: { ...process.env, ...RuntimeEnv.childEnv({ port, dataDir: directory, headless: background ? '1' : '0' }) },
     });
     child.on('error', error => { message = error.message; closed = true; });
     child.on('exit', () => { closed = true; });
@@ -57,7 +58,7 @@ async function launch(port: number, directory: string, log: string, background =
 const runtime: PreviewRuntime = { probe, launch, wait: () => new Promise(resolve => setTimeout(resolve, 150)), attempts: 2000 };
 
 function initialPort() {
-  const value = Number(process.env.PORT || 4173);
+  const value = Number(runtimeEnv.raw('port') || 4173);
   if (!Number.isInteger(value) || value < 1024 || value > 65526) throw new Error('PORT 必须在 1024–65526 之间');
   return value;
 }
@@ -186,7 +187,7 @@ export async function openPreview(
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const headless = process.env.MOTION_HEADLESS === '1' || process.argv.includes('--headless');
+    const headless = runtimeEnv.get('headless') === '1' || process.argv.includes('--headless');
     console.log(JSON.stringify(await openPreview(undefined, undefined, { editor: !headless }), null, 2));
   }
   catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }

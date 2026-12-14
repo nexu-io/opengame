@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, LEVELS } from './config.js';
 import { createAudio } from './audio.js';
 import { createGame, orbitPoint, runSelfTests } from './game.js';
@@ -205,3 +206,4 @@ function frame(now) {
 sync();
 renderer.draw(game.state, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('grab-a-baozi');

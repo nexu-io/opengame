@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, OBJECTS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -39,7 +40,7 @@ const ICONS = {
 };
 
 function loadMuted() {
-  try { return localStorage.getItem(SOUND_SLOT) === 'muted'; }
+  try { return sdkStorage.getItem(SOUND_SLOT) === 'muted'; }
   catch { return false; }
 }
 
@@ -62,7 +63,7 @@ function sendAction(action) {
   if (typeof action === 'string' && action === 'mute') {
     audio.muted = !audio.muted;
     if (!audio.muted) audio.unlock();
-    try { localStorage.setItem(SOUND_SLOT, audio.muted ? 'muted' : 'on'); }
+    try { sdkStorage.setItem(SOUND_SLOT, audio.muted ? 'muted' : 'on'); }
     catch { /* A sandboxed player can still mute for the current session. */ }
     updateSound();
     return true;
@@ -260,3 +261,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('quirky-tile-match');

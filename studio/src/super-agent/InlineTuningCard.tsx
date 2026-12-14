@@ -16,6 +16,8 @@ import {
   type SuperAgentTuningCard,
 } from '../../../shared/game-tuning';
 import { useI18n } from '../i18n/I18n';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { ArrowCounterClockwise, Check, SlidersHorizontal, Sparkle } from '../icons/RemixIcons';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
 import './gameTuning.css';
@@ -270,7 +272,17 @@ export function InlineTuningCard({
                   type="button"
                   className="om-sa-tune-preset-btn"
                   data-active={state?.activePreset === preset.id || undefined}
-                  onClick={() => gameTuningActions.applyPreset(card.gameId, preset.id, presets)}
+                  onClick={() => {
+                    const workId = sanitizeV2EntityId(card.gameId);
+                    trackV2ElementClicked({
+                      page: 'chat',
+                      area: 'game_remix',
+                      element: 'filter',
+                      ...(workId ? { work_id: workId } : {}),
+                      option_value: sanitizeSnakeEnum(preset.id) ?? 'preset',
+                    }, { studio: 'game' });
+                    gameTuningActions.applyPreset(card.gameId, preset.id, presets);
+                  }}
                 >
                   {preset.label}
                 </Button>
@@ -319,7 +331,16 @@ export function InlineTuningCard({
               variant="plain"
               type="button"
               className="om-sa-tune-link-btn"
-              onClick={handleOpenAllDrawer}
+              onClick={() => {
+                const workId = sanitizeV2EntityId(card.gameId);
+                trackV2ElementClicked({
+                  page: 'chat',
+                  area: 'game_remix',
+                  element: 'remix_panel',
+                  ...(workId ? { work_id: workId } : {}),
+                }, { studio: 'game' });
+                handleOpenAllDrawer();
+              }}
             >
               <SlidersHorizontal size={12} />
               <span>{t('All {count} params', { count: totalCount })}</span>

@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import readme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   savedAutoMultimodalGeneration,
   savedFollowUpBehavior,
@@ -18,6 +19,7 @@ import { SettingsCenter } from './SettingsCenter';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  setCachedCloudDisklessMode(null);
   localStorage.removeItem('hf-studio-ui-preferences');
   setFollowUpBehavior('steer');
   setCachedAutoMultimodalGeneration(true);
@@ -44,9 +46,9 @@ it.each([
   }
 });
 
-it('renders Follow-up behavior in General settings defaulting to Steer and persists Queue changes', async () => {
+it('renders Follow-up behavior in General settings defaulting to Queue and persists Steer changes', async () => {
   localStorage.removeItem('hf-studio-ui-preferences');
-  expect(savedFollowUpBehavior()).toBe('steer');
+  expect(savedFollowUpBehavior()).toBe('queue');
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -63,21 +65,34 @@ it('renders Follow-up behavior in General settings defaulting to Steer and persi
     expect(container.textContent).toContain('Follow-ups');
     const trigger = container.querySelector<HTMLElement>('[role="combobox"][aria-label="Follow-up behavior"]')!;
     expect(trigger).toBeTruthy();
-    expect(trigger.textContent).toContain('Steer');
+    expect(trigger.textContent).toContain('Queue');
 
     await act(async () => trigger.click());
-    const queueOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-      el => el.textContent?.includes('Queue'),
+    const steerOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      el => el.textContent?.includes('Steer'),
     )!;
-    expect(queueOption).toBeTruthy();
-    await act(async () => queueOption.click());
+    expect(steerOption).toBeTruthy();
+    await act(async () => steerOption.click());
 
-    expect(savedFollowUpBehavior()).toBe('queue');
-    expect(trigger.textContent).toContain('Queue');
+    expect(savedFollowUpBehavior()).toBe('steer');
+    expect(trigger.textContent).toContain('Steer');
   } finally {
     act(() => root.unmount());
     container.remove();
   }
+});
+
+it('defaults Follow-up behavior to Queue across local and cloud modes while honoring an explicit Steer override', () => {
+  localStorage.removeItem('hf-studio-ui-preferences');
+  setCachedCloudDisklessMode(true);
+  expect(savedFollowUpBehavior()).toBe('queue');
+
+  setFollowUpBehavior('steer');
+  expect(savedFollowUpBehavior()).toBe('steer');
+
+  localStorage.removeItem('hf-studio-ui-preferences');
+  setCachedCloudDisklessMode(false);
+  expect(savedFollowUpBehavior()).toBe('queue');
 });
 
 it('renders Auto-generate multimodal assets toggle in General settings defaulting to ON and syncs updates with backend', async () => {
@@ -88,7 +103,7 @@ it('renders Auto-generate multimodal assets toggle in General settings defaultin
   let failNextPatch = false;
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (url.endsWith('/motion-api/super-agent/preferences')) {
+    if (url.endsWith('/cloud-api/super-agent/preferences')) {
       if (init?.method === 'PATCH') {
         if (failNextPatch) {
           return new Response(JSON.stringify({ error: 'Disk full' }), { status: 500 });
@@ -134,7 +149,7 @@ it('renders Auto-generate multimodal assets toggle in General settings defaultin
     expect(savedAutoMultimodalGeneration()).toBe(false);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/motion-api/super-agent/preferences',
+      '/cloud-api/super-agent/preferences',
       expect.objectContaining({ method: 'PATCH' }),
     );
   } finally {
@@ -150,7 +165,7 @@ it('ignores a slow mount GET response that arrives after the user toggles Auto-g
   let resolveSlowGet!: (res: Response) => void;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (url.endsWith('/motion-api/super-agent/preferences')) {
+    if (url.endsWith('/cloud-api/super-agent/preferences')) {
       if (init?.method === 'PATCH') {
         const body = JSON.parse(String(init.body ?? '{}')) as { autoMultimodalGeneration?: boolean };
         return Promise.resolve(new Response(JSON.stringify({ preferences: { autoMultimodalGeneration: Boolean(body.autoMultimodalGeneration) } }), { status: 200 }));
@@ -193,6 +208,111 @@ it('ignores a slow mount GET response that arrives after the user toggles Auto-g
     expect(savedAutoMultimodalGeneration()).toBe(false);
   } finally {
     act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it('falls back to the liveness probe version when the readiness health check fails in cloud mode (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/motion-api/health')) {
+      return new Response(JSON.stringify({ ok: false }), { status: 503 });
+    }
+    if (url.endsWith('/api/health/live')) {
+      return new Response(JSON.stringify({ ok: true, version: '0.0.1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchSpy).toHaveBeenCalledWith('/api/health/live');
+    expect(container.querySelector('.om-about-identity .om-badge')?.textContent).toBe('版本 0.0.1');
+    expect(container.textContent).not.toContain('版本信息不可用');
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it('omits the About version badge instead of showing Version unavailable when every cloud health probe fails (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ok: false }), { status: 503 }));
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).not.toContain('版本信息不可用');
+    expect(container.querySelector('.om-about-identity .om-badge')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it('displays the bootstrap cloud app version immediately on About (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  const cfgScript = document.createElement('script');
+  cfgScript.type = 'application/json';
+  cfgScript.id = 'openmotion-tracking-config';
+  cfgScript.textContent = JSON.stringify({
+    enabled: true,
+    posthogEnabled: false,
+    allowlistEnabled: true,
+    locked: true,
+    reason: 'cloud',
+    tracert: null,
+    appVersion: '0.0.1',
+    appCommit: 'abc1234',
+  });
+  document.head.appendChild(cfgScript);
+
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/motion-api/health')) {
+      return new Response(JSON.stringify({ ok: false }), { status: 503 });
+    }
+    if (url.endsWith('/api/health/live')) {
+      return new Response(JSON.stringify({ ok: true, version: '0.0.1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    expect(container.textContent).toContain('版本 0.0.1 (abc1234)');
+    expect(container.textContent).not.toContain('版本信息不可用');
+  } finally {
+    cfgScript.remove();
     container.remove();
   }
 });

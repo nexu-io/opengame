@@ -204,6 +204,24 @@ export class Game {
     this.emit(state, this.player.x, this.player.y - 32);
   }
 
+  revive() {
+    if (this.state !== 'gameover') return false;
+    this.health = Math.min(RUN.health, 2);
+    this.invuln = 2.0;
+    this.boosts.shield = Math.max(this.boosts.shield, 4);
+    if (this.player.y > ground + 20) {
+      Object.assign(this.player, makePlayer(), { x: this.checkpoint });
+      this.camera = this.player.x - VIEW.lead;
+    } else {
+      this.player.vy = -240;
+      this.player.grounded = false;
+      this.player.fallingFast = false;
+    }
+    this.state = 'playing';
+    this.emit('shield', this.player.x, this.player.y - 40);
+    return true;
+  }
+
   interact(object) {
     const p = this.player;
     const dx = Math.abs(p.x - object.x);

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CARS, LANES, RACE, ROAD, STAGES, clamp } from './config.js';
 import { DriftGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -10,7 +11,7 @@ const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 
 const popupNames = { boost: 'Turbo', hit: 'Traffic hit', drift: 'Drift', close: 'Near miss', pass: 'Overtake' };
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; }
   catch { return {}; }
 }
 const saved = load();
@@ -21,7 +22,7 @@ const audio = createAudio();
 audio.setMuted(muted);
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ garage: game.garage, level: game.level, muted })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ garage: game.garage, level: game.level, muted })); }
   catch { /* Progress remains available for this session. */ }
 }
 
@@ -426,3 +427,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('daily-drift-3d');

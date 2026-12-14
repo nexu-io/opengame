@@ -17,6 +17,7 @@ export const DESIGN_DECK_SCENARIO_ORDER: readonly DesignScenarioId[] = [
   'live-artifact',
   'prototype',
   'document',
+  'poster',
   'webgl',
 ];
 
@@ -104,6 +105,18 @@ export function DesignDeckArtwork({ id }: { id: DesignDeckModuleId }) {
           <rect x="15" y="23.6" width="10" height="2" rx="1" fill="var(--motion-muted)" fillOpacity="0.65" />
           <circle cx="33.5" cy="25.5" r="5" fill="var(--motion-accent)" stroke="var(--motion-bg)" strokeWidth="1.5" />
           <path d="M31.3 25.5L32.8 27L35.8 23.9" stroke="var(--motion-bg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'poster':
+      return (
+        <svg viewBox="0 0 48 36" fill="none" aria-hidden="true">
+          <rect x="13" y="3.5" width="22" height="29" rx="4" fill="var(--motion-panel)" stroke={DECK_STROKE_FRAME} strokeWidth="1.25" />
+          <rect x="16" y="6.5" width="16" height="12" rx="2.4" fill="var(--motion-strong)" />
+          <circle cx="21" cy="11.2" r="2.1" fill="var(--motion-accent)" />
+          <path d="M17.5 17L21.5 13L25 16L27.5 13.8L30.5 17" stroke="var(--motion-bg)" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="16" y="21" width="12.5" height="2.6" rx="1.2" fill="var(--motion-strong)" />
+          <rect x="16" y="25.4" width="16" height="2" rx="1" fill={DECK_INK_SOFT} />
+          <rect x="16" y="28.8" width="9" height="1.8" rx="0.9" fill={DECK_ALT_ACCENT} />
         </svg>
       );
     case 'web-clone':

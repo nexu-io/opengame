@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COSTS, HEIGHT, HEROES, LEVELS, MODES, STARTING_HEALTH, WIDTH } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -300,3 +301,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('tower-defense-heroes');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, STAGES } from './config.js';
 import { advance, createGame, hint, isOpen, runSelfTests, tap, undo } from './game.js';
 import { createAudio } from './audio.js';
@@ -314,3 +315,4 @@ function frame(now) {
 
 load(0, 'ready');
 requestAnimationFrame(frame);
+bootstrapGameSdk('idiom-sheep-match');

@@ -1,3 +1,4 @@
+import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CategoryStrip } from './CategoryStrip';
@@ -14,6 +15,8 @@ import type { AssetDraft } from './AssetComposer';
 import { mediaEditorDestination, studioIconTone, studioComingSoon, type StudioDestination } from './creativeStudios';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
+import { assetMediaUrl } from '../../../shared/asset-library';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { StudioTemplateShelf } from './StudioTemplateShelf';
 import { SkillMedia } from './SkillMedia';
@@ -21,12 +24,17 @@ import { ComingSoonGuide } from './ComingSoonGuide';
 import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
 import { MotionIcon } from './icons';
 import { motionApi } from './useWorkspace';
-import { setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
+import { isStreamableHttpTransport, setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { hasDismissedLocalAgentHandoff, TemplateAiMediaPrepStrip, TemplateCopiedHandoffCard } from './TemplateHandoffInfo';
+import { useCloudWebMode } from './entitlementModalBus';
 import { AssetPicker } from './AssetBrowser';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { Collapsible } from '@base-ui/react/collapsible';
 import * as tracking from './pageTracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { useSkillLayoutMotion } from './useSkillLayoutMotion';
 import './skills.css';
 import './sceneDiscovery.css';
@@ -48,10 +56,30 @@ function githubRepositoryOf(source?: string): string | null {
   } catch { return null; }
 }
 
+/** Cloud-safe Super Agent execution context carrying selected skill options and pinned reference asset. */
+function buildSkillSuperAgentInstructions(
+  skill: MotionSkill,
+  title: string,
+  parameters: SkillParameters,
+): string {
+  const style = parameters.style.trim();
+  const lines = [
+    `Apply OpenDesign library Skill "${title}" (id="${skill.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${skill.id}") and present the completed deliverable in the Artifact Viewer.`,
+    `Initial skill brief options: aspect="${parameters.aspect}", duration="${parameters.duration}s"${style ? `, style="${style}"` : ''} (use the structured option sources to distinguish user choices from fallbacks; later user changes take precedence).`,
+  ];
+  if (parameters.reference) {
+    lines.push(
+      `Pinned reference asset: "${parameters.reference.label}" (assetId="${parameters.reference.assetId}", versionId="${parameters.reference.versionId}"${parameters.reference.modality ? `, modality="${parameters.reference.modality}"` : ''}). Inspect and incorporate this exact asset version rather than substituting another asset.`,
+    );
+  }
+  return lines.join('\n');
+}
+
 /** Open-source motion techniques the user can hand to an Agent through OpenMotion MCP. */
 export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryChange, studio, onExplore, onClose, onCreate, briefs, previewsEnabled = true, hasProject = false, detailOnly = false }: { routeCategory?: SkillCategory | null; onCategoryChange?: (value: SkillCategory | null) => void; detailOnly?: boolean; studio?: TechniqueStudio; previewsEnabled?: boolean; briefs?: Map<string, SkillParameters>; onCreate?: (destination: StudioDestination, draft?: AssetDraft) => void; onExplore?: () => void; onClose?: () => void; skillId: string | null; onSkillChange: (id: string | null) => void; hasProject?: boolean }) {
   const { t, locale } = useI18n(), toast = useToast(), displayName = displayNameOf(t);
   const chrome = useOptionalWorkspaceChrome();
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   const comingSoon = studioComingSoon(studio);
   const [query, setQuery] = useState(''), [localCategory, setLocalCategory] = useState<SkillCategory | null>(null);
   const category = routeCategory === undefined ? localCategory : routeCategory;
@@ -64,13 +92,34 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const detailClose = useRef<HTMLButtonElement>(null);
   const studioDefaults = useMemo<SkillParameters>(() => studioSkillDefaults(studio?.id), [studio]);
   const [parameters, setParameters] = useState<SkillParameters>(studioDefaults), [manualCopy, setManualCopy] = useState<{ text: string; surface: 'instruction' | 'command' } | null>(null);
-  // Same install guide as template instructions; the repository guide is the fallback until the service answers.
-  const [installUrl, setInstallUrl] = useState(() => setupGuideUrl(null));
+  // Same install guide as template instructions; cloud web points at /install.md, local falls back to the repository guide.
+  const [cloudMcp, setCloudMcp] = useState(() => getCachedCloudDisklessMode());
+  const [installUrl, setInstallUrl] = useState(() => (
+    getCachedCloudDisklessMode() && typeof window !== 'undefined'
+      ? `${window.location.origin.replace(/\/+$/, '')}/install.md`
+      : setupGuideUrl(null)
+  ));
   useEffect(() => {
+    if (!externalAgentSetup) return;
     let cancelled = false;
-    motionApi<IntegrationInfo>('/integration').then(info => { if (!cancelled) setInstallUrl(setupGuideUrl(info)); }).catch(() => {});
+    const fetchPublicConnect = async () => {
+      const res = await fetch('/connect/integration');
+      if (!res.ok) throw new Error('Unavailable');
+      return res.json() as Promise<IntegrationInfo>;
+    };
+    const load = isKnownCloudGuest()
+      ? fetchPublicConnect()
+      : motionApi<IntegrationInfo>('/integration').catch(fetchPublicConnect);
+    load
+      .then(info => {
+        if (cancelled) return;
+        const isCloud = isStreamableHttpTransport(info.transport);
+        setCloudMcp(isCloud);
+        setInstallUrl(setupGuideUrl(info));
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [externalAgentSetup]);
   const instruction = useRef<HTMLPreElement>(null), command = useRef<HTMLPreElement>(null), search = useRef<HTMLInputElement>(null);
   // Select the failed text in its own visible surface so one ⌘C copies the requested content.
   useEffect(() => {
@@ -113,10 +162,21 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     const reference = parameters.reference;
     if (reference && reference.modality !== 'image') return;
     const destination = mediaEditorDestination(reference ? 'image-to-video' : 'text-to-video');
+    const workId = sanitizeV2EntityId(selected.id);
+    trackV2ElementClicked({
+      page: 'template_detail',
+      area: 'skills_library',
+      element: 'use_template',
+      ...(workId ? { work_id: workId } : {}),
+      option_value: reference ? 'image_to_video' : 'text_to_video',
+    }, { studio: 'motion' });
     onCreate(destination, { modality: 'video', prompt: skillShotPrompt(selected, parameters, t), shotPreferences: { aspect: parameters.aspect, duration: parameters.duration },
       references: reference ? [{ reference: { assetId: reference.assetId, versionId: reference.versionId }, name: reference.label }] : [] });
   };
-  const updateBrief = (next: SkillParameters) => {
+  const updateBrief = (next: SkillParameters, selectedOption?: 'aspect' | 'duration' | 'style') => {
+    if (selectedOption && !next.explicitOptions?.includes(selectedOption)) {
+      next = { ...next, explicitOptions: [...(next.explicitOptions ?? []), selectedOption] };
+    }
     if (studio && selected) briefs?.set(selected.id, next);
     setParameters(next);
   };
@@ -142,14 +202,16 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     tracking.reportSkillCategory(value, matching(value, query).length);
   };
   // The instruction follows the interface language, including the example brief and borrowed technique.
-  const prompt = selected ? localizedSkillPrompt(selected, parameters, locale, installUrl, t) : '';
-  const shortcut = selected ? skillShortcut({ ...selected, title: displayName(selected), example: t(selected.example) }, parameters, locale, installUrl) : '';
+  const prompt = selected ? localizedSkillPrompt(selected, parameters, locale, installUrl, t, cloudMcp) : '';
+  const shortcut = selected ? skillShortcut({ ...selected, title: displayName(selected), example: t(selected.example) }, parameters, locale, installUrl, cloudMcp) : '';
   const latest = useRef({ instruction: prompt, command: shortcut }); latest.current = { instruction: prompt, command: shortcut };
   const open = (skill: MotionSkill, position: number) => { if (!selected) captureLayout(); tracking.reportSkillCardOpened(skill, position, searchId.current); onSkillChange(skill.id); };
+  const [copiedHandoff, setCopiedHandoff] = useState(false);
+  const cloudWeb = useCloudWebMode();
   // A failed copy keeps its exact text for manual copying only until the brief changes; then show the live text again.
   useEffect(() => { setManualCopy(null); }, [prompt, shortcut]);
   // The brief belongs to one skill; any route change (card, history, link) starts a fresh brief.
-  useEffect(() => { setPicking(false); setParameters((skillId && briefs?.get(skillId)) || studioDefaults); setManualCopy(null); setCommandOpen(false); }, [skillId, studioDefaults, briefs]);
+  useEffect(() => { setPicking(false); setParameters((skillId && briefs?.get(skillId)) || studioDefaults); setManualCopy(null); setCopiedHandoff(false); setCommandOpen(false); }, [skillId, studioDefaults, briefs]);
   async function copy(surface: 'instruction' | 'command' = 'instruction') {
     if (!selected) return;
     const text = surface === 'command' ? shortcut : prompt, attempt = tracking.newTrackingId(), brief = parameters, view = detailView.current;
@@ -158,13 +220,16 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     try {
       const method = await copyTextWithMethod(text);
       if (!method) throw new Error('Clipboard copy failed');
-      setManualCopy(null); toast.showToast(t('Copied. Paste into your Agent.'), 'info');
+      setManualCopy(null);
+      if (surface === 'instruction' && latest.current[surface] === text) setCopiedHandoff(!hasDismissedLocalAgentHandoff());
+      toast.showToast(t('Copied. Paste into your Agent.'), 'info');
       tracking.reportSkillCopyResult(selected, surface, 'clipboard_written', attempt, brief, view, method);
     }
     catch {
       // A late failure for a brief that has since changed must not restore stale text.
       if (latest.current[surface] !== text) return;
       tracking.reportSkillCopyResult(selected, surface, 'manual_fallback_shown', attempt, brief, view);
+      setCopiedHandoff(false);
       setManualCopy({ text, surface }); toast.showToast(t(surface === 'command' ? 'Copy failed. Select and copy the command below.' : 'Copy failed. Select and copy the instruction below.'), 'error', 'feedback');
     }
   }
@@ -203,6 +268,8 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           </div>
           <p>{t('Pick a skill, fill in the brief and copy the instruction. Your Agent builds an editable project in OpenMotion.')}</p>
         </section>}
+        {studio && chrome && !query.trim() && <StudioTemplateShelf key={studio.id + locale} studio={studio.id} root={main} active={previewsEnabled && !selected} />}
+        {studio && <header className="om-studio-skills-heading"><h2 className="om-title om-studio-techniques-title">{t(studio.id === '3d' ? '3D Creative Skills' : 'Creative Skills')}</h2>{comingSoon && <p className="om-muted">{t('While the Studio is coming soon, choose a Skill below and copy its brief to your Agent to start creating.')}</p>}</header>}
         <div className="om-gallery-sticky-header">
           <div className="om-gallery-toolbar om-skills-toolbar">
             {!studio && <CategoryStrip label="Skill category" selection={category} neutral>
@@ -212,8 +279,6 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             {!chrome && <label className="om-field om-search-field"><MotionIcon name="search" size={18} /><input ref={search} type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search skills...')} aria-label={t('Search skills')} /></label>}
           </div>
         </div>
-        {studio && chrome && !query.trim() && <StudioTemplateShelf key={studio.id + locale} studio={studio.id} root={main} active={previewsEnabled && !selected} />}
-        {studio && <header className="om-studio-skills-heading"><h2 className="om-title om-studio-techniques-title">{t(studio.id === '3d' ? '3D Creative Skills' : 'Creative Skills')}</h2>{comingSoon && <p className="om-muted">{t('While the Studio is coming soon, choose a Skill below and copy its brief to your Agent to start creating.')}</p>}</header>}
         <div className="om-gallery-masonry om-skills-grid">
           {cards.map((skill, index) => <SkillCard key={skill.id} skill={skill} name={displayName(skill)} useWhen={t(skill.useWhen)} selected={skill.id === skillId} onSelect={() => open(skill, index + (featureInHero ? 2 : 1))} />)}
         </div>
@@ -238,16 +303,16 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         <details className="om-skill-options" onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_options', detailView.current, undefined, event.currentTarget.open)}>
           <summary className="om-subtitle">{t('Customize options (optional)')}</summary>
           <div className="om-skill-options-body">
-            <fieldset><legend className="om-subtitle">{t('Duration')}</legend><div className="om-segmented">{durations.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.duration === value} onClick={() => updateBrief({ ...parameters, duration: value })}>{t('{count}s', { count: value })}</Button>)}</div></fieldset>
-            <fieldset><legend className="om-subtitle">{t('Aspect ratio')}</legend><div className="om-segmented">{aspectRatios.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.aspect === value} onClick={() => updateBrief({ ...parameters, aspect: value })}>{value}</Button>)}</div></fieldset>
-            <label><span className="om-subtitle">{t('Style (optional)')}</span><span className="om-field"><input maxLength={200} value={parameters.style} placeholder={t('e.g. dark background, neon green accents')} onChange={event => updateBrief({ ...parameters, style: event.target.value })} /></span></label>
+            <fieldset><legend className="om-subtitle">{t('Duration')}</legend><div className="om-segmented">{durations.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.duration === value} onClick={() => updateBrief({ ...parameters, duration: value }, 'duration')}>{t('{count}s', { count: value })}</Button>)}</div></fieldset>
+            <fieldset><legend className="om-subtitle">{t('Aspect ratio')}</legend><div className="om-segmented">{aspectRatios.map(value => <Button variant="plain" key={value} className="om-nav-item" aria-pressed={parameters.aspect === value} onClick={() => updateBrief({ ...parameters, aspect: value }, 'aspect')}>{value}</Button>)}</div></fieldset>
+            <label><span className="om-subtitle">{t('Style (optional)')}</span><span className="om-field"><input maxLength={200} value={parameters.style} placeholder={t('e.g. dark background, neon green accents')} onChange={event => updateBrief({ ...parameters, style: event.target.value }, 'style')} /></span></label>
           </div>
         </details>
       </section>
-      <details className="om-skill-prompt" open={manualCopy?.surface === 'instruction' || undefined} aria-label={t('Agent instruction')} onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_instruction', detailView.current, undefined, event.currentTarget.open)}>
+      {externalAgentSetup && <details className="om-skill-prompt" open={manualCopy?.surface === 'instruction' || undefined} aria-label={t('Agent instruction')} onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_instruction', detailView.current, undefined, event.currentTarget.open)}>
         <summary className="om-subtitle">{t('Agent instruction')}</summary>
         <pre ref={instruction} data-manual={manualCopy?.surface === 'instruction'} tabIndex={0}>{manualCopy?.surface === 'instruction' ? manualCopy.text : prompt}</pre>
-      </details>
+      </details>}
       <div className="om-skill-provenance">
       {selected.repository ? <a className="om-skill-source" href={selected.repository} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSkillDetailClick(selected, 'view_source', detailView.current)}><GitHubMark width={14} height={14} /><span>{selected.repository.replace(/^https?:\/\/github\.com\//, '')}</span><span className="om-skill-license">{selected.license === 'See repository' ? t('See repository') : selected.license}</span><MotionIcon name="arrow-up-right" size={14} /></a>
         : <p className="om-skill-source"><RemixIcon name="flashlight-line" size={16} /><span>{t('OpenMotion skill')}</span></p>}
@@ -256,20 +321,61 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         : selected.cover.source}</p>}
       </div>
       <footer className="om-skill-footer">
+        {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} kind="skill" onOpenConnections={chrome ? () => chrome.openConnections('home_composer') : undefined} onDismiss={() => setCopiedHandoff(false)} />}
         {studio && !comingSoon && onCreate && (recording
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
           : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
         <div className="om-skill-actions">
-          {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => { tracking.reportSkillDetailClick(selected, 'run_super_agent', detailView.current); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'skill', id: selected.id, title: displayName(selected), subtitle: t(selected.tagline) }, { prompt: parameters.subject.trim() || undefined, hiddenInstructions: prompt || undefined, locale })); }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
-          <Button variant="ghost" className="om-button h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
-          <Popover open={commandOpen} onOpenChange={open => { setCommandOpen(open); setManualCopy(null); if (open) tracking.reportSkillDetailClick(selected, 'open_command', detailView.current); }} side="top" align="end" aria-label={t('Use in another AI Agent')} className="om-skill-shortcut"
-            trigger={<Button variant="ghost" className="om-button h-auto"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</Button>}>
-            <strong>{t('Use in another AI Agent')}</strong>
-            <p className="om-muted">{t('Copy this command into a chat with Codex, Claude or another AI Agent to run this skill.')}</p>
-            <pre ref={command} data-manual={manualCopy?.surface === 'command'} tabIndex={0}>{manualCopy?.surface === 'command' ? manualCopy.text : shortcut}</pre>
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy('command')}><RemixIcon name="file-copy-line" size={16} />{t('Copy command')}</Button>
-          </Popover>
+          {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => {
+            tracking.reportSkillDetailClick(selected, 'run_super_agent', detailView.current);
+            const title = displayName(selected);
+            const referenceAttachment: SuperAgentResourceAttachment | undefined = parameters.reference
+              ? {
+                  id: parameters.reference.assetId,
+                  assetId: parameters.reference.assetId,
+                  versionId: parameters.reference.versionId,
+                  kind: 'asset',
+                  title: parameters.reference.label,
+                  ...(parameters.reference.modality ? { modality: parameters.reference.modality } : {}),
+                  previewUrl: assetMediaUrl(parameters.reference.assetId, parameters.reference.versionId),
+                }
+              : undefined;
+            const option = (key: 'aspect' | 'duration' | 'style', optionKey: string, label: string): SuperAgentContextTag => ({
+              kind: 'param', optionKey, label, source: parameters.explicitOptions?.includes(key) ? 'explicit' : 'default',
+            });
+            chrome.openInSuperAgent!(buildSuperAgentHandoff(
+              { kind: 'skill', id: selected.id, title, subtitle: t(selected.tagline), tags: [selected.category], ...(studio?.id === 'game' ? { studio: 'game' as const } : (studio || !externalAgentSetup) ? { studio: 'motion' as const } : {}) },
+              {
+                prompt: parameters.subject.trim() || undefined,
+                hiddenInstructions: externalAgentSetup
+                  ? (prompt || undefined)
+                  : buildSkillSuperAgentInstructions(selected, title, parameters),
+                ...(referenceAttachment ? { attachments: [referenceAttachment] } : {}),
+                contextTags: [
+                  option('aspect', 'motionAspect', parameters.aspect),
+                  option('duration', 'motionDuration', `${parameters.duration}s`),
+                  ...(parameters.style.trim() ? [option('style', 'skillStyle', parameters.style.trim())] : []),
+                ],
+                motionOptions: { aspect: parameters.aspect, duration: `${parameters.duration}s` },
+                locale,
+              },
+            ));
+          }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
+          {externalAgentSetup && <>
+            <Button variant="ghost" className="om-button h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
+            <Popover open={commandOpen} onOpenChange={open => { setCommandOpen(open); setManualCopy(null); if (open) tracking.reportSkillDetailClick(selected, 'open_command', detailView.current); }} side="top" align="end" aria-label={t('Use in another AI Agent')} className="om-skill-shortcut"
+              trigger={<Button variant="ghost" className="om-button h-auto"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</Button>}>
+              <strong>{t('Use in another AI Agent')}</strong>
+              <p className="om-muted">{t('Copy this command into a chat with Codex, Claude or another AI Agent to run this skill.')}</p>
+              <pre ref={command} data-manual={manualCopy?.surface === 'command'} tabIndex={0}>{manualCopy?.surface === 'command' ? manualCopy.text : shortcut}</pre>
+              <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy('command')}><RemixIcon name="file-copy-line" size={16} />{t('Copy command')}</Button>
+            </Popover>
+          </>}
         </div>
+        {(chrome || onCreate) && <TemplateAiMediaPrepStrip pageName="skills" skillId={selected.id} onGenerate={() => {
+          if (onCreate) { onCreate(mediaEditorDestination('text-to-image')); return; }
+          chrome?.openAssets();
+        }} />}
       </footer>
       </> : null}</RetainedDetailContent>
     </Collapsible.Panel>
@@ -289,7 +395,7 @@ function RetainedDetailContent({ children }: { children: ReactElement | null }) 
   return children ?? content;
 }
 
-function SkillCard({ skill, name, useWhen, selected, onSelect }: { skill: MotionSkill; name: string; useWhen: string; selected: boolean; onSelect: () => void }) {
+export function SkillCard({ skill, name, useWhen, selected, onSelect }: { skill: MotionSkill; name: string; useWhen: string; selected: boolean; onSelect: () => void }) {
   const [hovered, setHovered] = useState(false), [visible, setVisible] = useState(false);
   const card = useRef<HTMLButtonElement>(null);
   // Autoplay while at least half the card is on screen (paused off screen, so only the visible few load).

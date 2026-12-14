@@ -3,7 +3,8 @@ import { designRoutes, type DesignComment, type DesignProjectDetail } from '../.
 import type { ReviewAnnotation } from '../../../shared/review-comments';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { PickedElement } from './previewBridge';
-import { uploadSuperAgentAnnotationImage } from '../super-agent/superAgentClient';
+import { computeBoundedCanvasSize, loadImageElement } from '../super-agent/annotationImageCompression';
+import { tryUploadSuperAgentAnnotationScreenshot } from '../super-agent/superAgentClient';
 import { readCommentPreviewSlideIndex } from './designClient';
 
 export type DesignDraftSelection = {
@@ -83,14 +84,12 @@ export async function compositeDesignAnnotationPng(
 ): Promise<string | null> {
   if (!baseDataUrl || typeof document === 'undefined') return baseDataUrl;
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const node = new Image();
-      node.onload = () => resolve(node);
-      node.onerror = () => reject(new Error('Image load failed'));
-      node.src = baseDataUrl;
-    });
-    const w = img.naturalWidth || Math.max(1, viewport.width);
-    const h = img.naturalHeight || Math.max(1, viewport.height);
+    const img = await loadImageElement(baseDataUrl);
+    if (!img) return baseDataUrl;
+    const { width: w, height: h } = computeBoundedCanvasSize(
+      img.naturalWidth || viewport.width,
+      img.naturalHeight || viewport.height,
+    );
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -175,24 +174,16 @@ export async function buildDesignSelectionAttachment({
   };
   comment?: string;
   commentId?: string;
-  captureBase?: () => Promise<string | null>;
+  captureBase?: (signal: AbortSignal) => Promise<string | null>;
 }): Promise<SuperAgentResourceAttachment> {
-  let screenshotUrl: string | undefined;
-  let screenshotPath: string | undefined;
-
-  if (chatId && captureBase) {
-    try {
-      const base = await captureBase();
-      const composited = await compositeDesignAnnotationPng(base, draft, viewport);
-      if (composited) {
-        const uploaded = await uploadSuperAgentAnnotationImage(chatId, composited);
-        screenshotUrl = uploaded.screenshotUrl;
-        screenshotPath = uploaded.screenshotPath;
-      }
-    } catch {
-      // Visual screenshot upload is best-effort; element/region metadata still attaches.
-    }
-  }
+  const uploaded = chatId && captureBase
+    ? await tryUploadSuperAgentAnnotationScreenshot(chatId, async signal => {
+      const base = await captureBase(signal);
+      return signal.aborted ? null : compositeDesignAnnotationPng(base, draft, viewport);
+    })
+    : null;
+  const screenshotUrl = uploaded?.screenshotUrl;
+  const screenshotPath = uploaded?.screenshotPath;
 
   const mode = commentId
     ? 'design-comment'
@@ -273,11 +264,13 @@ export async function designCommentToAttachment(params: {
 }): Promise<SuperAgentResourceAttachment> {
   const { anchor } = params.comment;
   const filePath = anchor.filePath || params.project.entry;
-  const snapshot = params.chatId ? await readDesignCommentSnapshot(params.project.id, params.comment.id) : null;
+  // The cloud renders no comment snapshots (OPEND-6489); the attachment carries the page link and the anchor.
+  const snapshot = params.chatId && !params.project.previewBase ? await readDesignCommentSnapshot(params.project.id, params.comment.id) : null;
   return buildDesignSelectionAttachment({
     project: params.project,
     artifactId: params.artifactId,
     chatId: params.chatId,
+    // The plain raw path: a cloud preview address carries a signed token that must not reach chat or the Agent.
     pageUrl: designRoutes.raw(params.project.id, filePath),
     filePath,
     slideIndex: snapshot?.slideIndex ?? anchor.slideIndex,

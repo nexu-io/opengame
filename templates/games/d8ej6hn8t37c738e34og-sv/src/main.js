@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MAX_FRAME, MAX_LETTERS, STAGES } from './config.js';
 import { createGame, parseWish, randomWish } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -341,3 +342,4 @@ window.addEventListener('resize', resize);
 updateHud();
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8ej6hn8t37c738e34og-sv');

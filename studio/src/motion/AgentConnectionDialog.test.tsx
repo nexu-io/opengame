@@ -3,15 +3,17 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { buildCloudIntegrationInfo } from '../../../shared/integration';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ConnectionDialog } from './ConnectionDialog';
 
 vi.mock('./StudioHost', () => ({ useMvpEditor: () => true }));
 vi.mock('./TemplateLibraryDialog', () => ({ TemplateLibraryDialog: () => <div>Template library fixture</div> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const info = { name: 'OpenMotion', version: '1.2.3', previewUrl: 'http://127.0.0.1:4567', dataDirectory: '/fixture/data',
-  transport: { type: 'stdio', command: 'node', args: ['/fixture/mcp.ts'], cwd: '/fixture', env: { MOTION_DATA_DIR: '/fixture/data' } }, tools: [] };
+  transport: { type: 'stdio', command: 'node', args: ['/fixture/mcp.ts'], cwd: '/fixture', env: { APP_DATA_DIR: '/fixture/data' } }, tools: [] };
 let root: Root | undefined;
-afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); setCachedCloudDisklessMode(null); });
 async function mount(section: 'setup' | 'templates' = 'setup') {
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   const close = vi.fn();
@@ -36,9 +38,38 @@ it('opens connection setup in the MVP and copies public installation instruction
   await act(async () => button('Close').click()); expect(close).toHaveBeenCalledOnce();
 });
 
+it('falls back from account discovery to the public cloud connection guide for guests', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'openmotion');
+  setCachedCloudDisklessMode(true);
+  const cloudInfo = buildCloudIntegrationInfo({
+    publicOrigin: 'https://studio.example.com', version: '1.2.3', authMode: 'oidc', tools: [],
+  });
+  const fetcher = vi.fn(async (url: string) => url === '/connect/integration'
+    ? Response.json(cloudInfo) : new Response('', { status: 401 }));
+  vi.stubGlobal('fetch', fetcher);
+  await mount();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    '/motion-api/account/integration', '/motion-api/integration', '/connect/integration',
+  ]);
+  expect(document.body.textContent).toContain('Workspace reachable');
+});
+
 it('keeps template browsing separate from connection setup', async () => {
   const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
   await mount('templates'); expect(document.body.textContent).toBe('Template library fixture'); expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('opens the external connection dialog with hosted OpenGame discovery', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  const integration = buildCloudIntegrationInfo({
+    product: 'opengame', publicOrigin: 'https://game.example.test', version: '1.2.3', authMode: 'oidc', tools: [],
+  });
+  const fetcher = vi.fn(async (_url: string) => Response.json(integration));
+  vi.stubGlobal('fetch', fetcher);
+  await mount();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Workspace reachable');
+  expect(fetcher.mock.calls[0][0]).toBe('/motion-api/account/integration');
 });
 
 it('recovers from an unavailable integration without showing stale configuration', async () => {
@@ -69,7 +100,7 @@ it('updates manual setup with the selected client and explains unsupported cloud
   expect(document.querySelector('a[download]')?.getAttribute('href')).toBe('/connect/config?host=claude');
   expect(document.querySelector('details pre')?.textContent).toContain('claude mcp add');
   await select('ChatGPT');
-  expect(document.body.textContent).toContain('Remote connection unavailable');
+  expect(document.body.textContent).toContain('HTTPS required for ChatGPT Cloud');
   expect(button('Copy connection instruction')).toBeUndefined();
   expect(document.querySelector('a[download]')).toBeNull();
 });

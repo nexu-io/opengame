@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, SIZE, MOTION } from './config.js';
 import { Game, adjacent, findMove, findRuns, validCell } from './game.js';
 import { Renderer } from './renderer.js';
@@ -352,3 +353,4 @@ function runSelfTests() {
 function finish(test) {
   for (let step = 0; test.anim && step < 1200; step++) test.step(MOTION.maxStep);
 }
+bootstrapGameSdk('candy-match3-engine');

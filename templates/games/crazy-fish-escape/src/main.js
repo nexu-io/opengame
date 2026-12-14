@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -241,3 +242,4 @@ renderer = new Renderer(canvas);
 syncUI();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('crazy-fish-escape');

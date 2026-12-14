@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD, FIELD, GEAR, GUESTS, LEVELS, STORAGE_SLOT } from './config.js';
 import { advance, canServe, createGame, dispatch, getOrders, runSelfTests } from './game.js';
 import { cellAt, createRenderer, drawOrderIcon } from './renderer.js';
@@ -16,7 +17,7 @@ const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 
 function loadProgress() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     const cleared = Array.isArray(stored?.cleared) ? stored.cleared.filter(level => Number.isInteger(level) && LEVELS[level - 1]) : [];
     return { cleared: [...new Set(cleared)], best: Number.isFinite(stored?.best) ? stored.best : 0, muted: stored?.muted === true };
   } catch {
@@ -40,7 +41,7 @@ let lastFrame;
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
   } catch {
     // The current run remains playable if persistence is unavailable.
   }
@@ -388,3 +389,4 @@ refresh();
 sizeCanvas();
 renderer.draw(0, game, null, -1);
 requestAnimationFrame(frame);
+bootstrapGameSdk('chubby-bird-gym');

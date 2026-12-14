@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { matchesPrismPublication, prismCatalogUrl } from './prism-publication.ts';
+import { runtimeEnv } from './runtime-env.ts';
 import { catalogLocale } from './template-locale.ts';
 
 export const GAME_ASSETS_RESOURCE_ID = '121f1b34-0a46-4841-8d43-b790c524d773';
@@ -63,9 +64,8 @@ let cachedPublication: { key: string; publication: PrismAssetsPublication; expir
 
 export function resolvePrismAssetsEnvironment(): 'dev' | 'prod' {
   const configured = (
-    process.env.OPENGAME_PRISM_ASSETS_ENV
-    ?? process.env.OPENGAME_PRISM_ENV
-    ?? process.env.OPENGAME_PRISM_ENVIRONMENT
+    runtimeEnv.raw('prismAssetsEnv')
+    ?? runtimeEnv.raw('prismEnv')
     ?? 'prod'
   ).trim().toLowerCase();
   if (configured === 'dev' || configured === 'prod') return configured;

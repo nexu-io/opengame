@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { COLORS, STAGES, WIDTH, HEIGHT } from './config.js';
 import { Game, pinPosition, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -38,11 +39,11 @@ for (const [index, stage] of STAGES.entries()) {
 }
 
 function saveMute() {
-  try { localStorage.setItem('screw-jam-muted', String(audio.muted)); }
+  try { sdkStorage.setItem('screw-jam-muted', String(audio.muted)); }
   catch { /* The board remains playable with storage disabled. */ }
 }
 
-try { audio.setMuted(localStorage.getItem('screw-jam-muted') === 'true'); }
+try { audio.setMuted(sdkStorage.getItem('screw-jam-muted') === 'true'); }
 catch { /* Storage is optional in embedded previews. */ }
 
 function setMuteLabel() {
@@ -256,3 +257,4 @@ setMuteLabel();
 sync();
 renderer.resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('screw-puzzle');

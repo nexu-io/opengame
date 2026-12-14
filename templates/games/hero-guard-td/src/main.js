@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -297,3 +298,4 @@ export function init(THREE) {
   requestAnimationFrame(frame);
   if (location.hash === '#start') sendAction('start');
 }
+bootstrapGameSdk('hero-guard-td');

@@ -376,6 +376,13 @@
   opacity: 0;
 }
 
+/* A comment's page shown live as a still thumbnail, in place of a snapshot, in the cloud. */
+.om-design-card-thumb.om-design-annotation-live {
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: var(--motion-radius-sm);
+}
+
 .om-design-annotation-snapshot-overlay {
   position: absolute;
   inset: 0;
@@ -1066,11 +1073,11 @@
 
 .om-design-dialog-popup {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(760px, 92vw);
-  max-height: 88vh;
+  max-height: min(88dvh, calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px));
   overflow-y: auto;
   border-radius: var(--motion-radius-xl);
   background: var(--motion-raised);
@@ -1115,7 +1122,8 @@
 /* --- Design Template Detail Modal (Motion-aligned) --- */
 .om-design-tpl-detail-popup {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0 0;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   z-index: 201;
   border-radius: 0;
   overflow: hidden;
@@ -1146,6 +1154,8 @@
   gap: var(--motion-space-14);
   background: var(--motion-inset);
 }
+
+
 
 .om-design-tpl-stage-bar {
   position: relative;

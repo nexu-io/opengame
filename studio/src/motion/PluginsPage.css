@@ -1,0 +1,138 @@
+/* Plugins page layout & MCP client cards. Tokens and colors come from the design-system package. */
+.om-plugins-page {
+  background: var(--motion-workspace);
+}
+
+.om-plugins-main {
+  padding-block-end: var(--motion-space-40);
+}
+
+.om-plugins-section {
+  display: grid;
+  gap: var(--motion-space-16);
+  margin-block-start: var(--motion-space-28);
+}
+
+.om-plugins-section:first-of-type {
+  margin-block-start: var(--motion-space-20);
+}
+
+.om-plugins-section-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--motion-space-12);
+}
+
+.om-plugins-section-header h2 {
+  margin: 0;
+  font-size: var(--motion-text-heading);
+  line-height: var(--motion-leading-tight);
+  color: var(--motion-strong);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.om-plugins-section-header p {
+  margin: var(--motion-space-4) 0 0;
+  color: var(--motion-muted);
+  font-size: var(--motion-text-sm);
+  line-height: var(--motion-leading-body);
+}
+
+.om-plugins-mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--motion-space-16);
+}
+
+@container (max-width: 1059px) {
+  .om-plugins-mcp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 679px) {
+  .om-plugins-mcp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+[data-motion-studio] .om-plugins-mcp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--motion-space-12);
+  width: 100%;
+  min-width: 0;
+  padding: var(--motion-space-20);
+  border-radius: calc(var(--motion-radius-lg) + var(--motion-space-8));
+  text-align: start;
+  cursor: pointer;
+}
+
+.om-plugins-mcp-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-12);
+  width: 100%;
+  min-width: 0;
+}
+
+.om-plugins-mcp-card-head .om-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+
+.om-plugins-mcp-card-head .om-mcp-generic-icon {
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  color: var(--motion-strong);
+}
+
+.om-plugins-mcp-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  flex: 1;
+  min-width: 0;
+}
+
+.om-plugins-mcp-card-title strong {
+  font-size: var(--motion-text-body);
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-plugins-mcp-card-desc {
+  margin: 0;
+  font-size: var(--motion-text-sm);
+  line-height: var(--motion-leading-body);
+  color: var(--motion-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.om-plugins-mcp-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  margin-top: auto;
+  padding-top: var(--motion-space-4);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-accent);
+}
+
+@container app-stage (max-width: 880px) {
+  .om-plugins-page:has(.om-skill-detail:not([hidden])) .om-plugins-main {
+    display: none;
+  }
+}

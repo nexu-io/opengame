@@ -12,9 +12,7 @@ export function IconGlyph({ id }: { id: string }) {
   if (id.startsWith('ri-')) {
     return renderGlyphNodes(REMIX_ICON_PATHS[id.slice(3)] ?? RI_QUESTION_LINE);
   }
-  if (id.startsWith('icon-')) {
-    const glyph = MOTION_ICON_GLYPHS[id.slice(5)];
-    if (glyph) return renderGlyphNodes(glyph);
-  }
+  const name = id.startsWith('icon-') ? id.slice(5) : id;
+  if (Object.hasOwn(MOTION_ICON_GLYPHS, name)) return renderGlyphNodes(MOTION_ICON_GLYPHS[name]);
   return <path d={RI_QUESTION_LINE} />;
 }

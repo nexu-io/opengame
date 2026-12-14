@@ -122,6 +122,10 @@ vi.mock('../motion/ModelAssetPreview', () => ({
   ModelAssetPreview: ({ src, animation }: { src: string; animation?: string }) => <div data-model-source={src} data-animation={animation} />,
 }));
 
+vi.mock('../design/DesignProjectEditor', () => ({
+  DesignProjectEditor: vi.fn(() => null),
+}));
+
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const EXTERNAL_TENNIS: SuperAgentArtifact = {
@@ -449,7 +453,7 @@ it('restores 2D topics across preview tabs and distinguishes source pages, previ
 });
 
 it('reads workspace model bytes from the authorized preview URL and changes the clip on the same stage', async () => {
-  const previewUrl = '/motion-api/super-agent/file-content?rootKey=game&path=assets%2Fhero.glb&raw=1';
+  const previewUrl = '/cloud-api/super-agent/file-content?rootKey=game&path=assets%2Fhero.glb&raw=1';
   const model: SuperAgentArtifact = {
     id: 'first', kind: 'workspace-file', title: 'Hero idle', filePath: 'assets/hero.glb', rootKey: 'game',
     url: 'https://example.org/ignored.glb', animation: 'Idle', createdAt: 1, updatedAt: 1,
@@ -469,7 +473,7 @@ it('reads workspace model bytes from the authorized preview URL and changes the 
 
 it.each(['atlas', 'tilemap', null])('uses the workspace metadata kind %s for a truncated JSON excerpt', async previewKind => {
   const path = 'assets/level.json';
-  const previewUrl = `/motion-api/super-agent/file-content?rootKey=game&path=${path}&raw=1`;
+  const previewUrl = `/cloud-api/super-agent/file-content?rootKey=game&path=${path}&raw=1`;
   const artifact: SuperAgentArtifact = { id: 'json', kind: 'workspace-file', title: path, filePath: path, rootKey: 'game', createdAt: 1, updatedAt: 1 };
   // For a rejected document, the excerpt alone looks like a complete map.
   const content = (previewKind ? '' : '{"type":"map","layers":[],"tilesets":[]}').padEnd(256 * 1024);
@@ -504,6 +508,31 @@ it('waits for the isolated trial origin before navigating the game iframe', asyn
   expect(iframe.getAttribute('src')).toContain(previewUrl + '?');
   expect(iframe.getAttribute('src')).toContain('gameStartup=1');
   expect(iframe.getAttribute('sandbox')?.split(' ')).toContain('allow-same-origin');
+});
+
+it('clears the console and disables Fix with Agent when a design preview reloads', async () => {
+  const { DesignProjectEditor } = await import('../design/DesignProjectEditor');
+  const design: SuperAgentArtifact = {
+    id: 'design:landing', projectId: 'landing', kind: 'design-project', title: 'Landing', createdAt: 1, updatedAt: 1,
+  };
+  await renderViewer([design]);
+  const editorProps = () => vi.mocked(DesignProjectEditor).mock.lastCall![0];
+  const reloadKey = editorProps().externalReloadKey!;
+  await act(async () => editorProps().onConsoleEntry!({
+    id: 'first-error', level: 'error', text: 'Design failed to render', timestamp: 1,
+  }));
+  const openConsole = container.querySelector<HTMLButtonElement>('button[aria-label="Open console"]')!;
+  await act(async () => openConsole.click());
+  const drawer = container.querySelector('.om-sa-console-drawer')!;
+  const fixButton = drawer.querySelector<HTMLButtonElement>('.om-sa-console-fix-btn')!;
+  expect(drawer.textContent).toContain('Design failed to render');
+  expect(fixButton.disabled).toBe(false);
+
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.click());
+  expect(editorProps().externalReloadKey).toBe(reloadKey + 1);
+  expect(drawer.querySelector('.om-sa-console-row')).toBeNull();
+  expect(openConsole.querySelector('.om-sa-console-toolbar-badge')).toBeNull();
+  expect(fixButton.disabled).toBe(true);
 });
 
 describe('ArtifactBrowserPane external game iframe reveal', () => {
@@ -628,18 +657,24 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
 
   it('keeps the branded loader until the local game scene is ready and allows retry after failure', async () => {
     await renderViewer([LOCAL_GAME]);
-    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
-    const signal = (state: string) => window.dispatchEvent(new MessageEvent('message', {
-      source: iframe.contentWindow, data: { type: 'opengame:startup', state },
-    }));
-    act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); });
+    const getIframe = () => container.querySelector<HTMLIFrameElement>('iframe[title="Ball Match"]')!;
+    const signal = (state: string, origin?: string) => {
+      const iframe = getIframe();
+      const frameOrigin = origin ?? new URL(iframe.src, window.location.href).origin;
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframe.contentWindow, origin: frameOrigin, data: { type: 'opengame:startup', state },
+      }));
+    };
+    act(() => { signal('loading', 'https://evil.example.test'); getIframe().dispatchEvent(new Event('load')); });
+    expect(container.querySelector('[data-game-loading]')).toBeNull();
+    act(() => { signal('loading'); getIframe().dispatchEvent(new Event('load')); });
     expect(container.querySelector('[data-game-loading]')).not.toBeNull();
     act(() => { signal('failed'); });
     const retry = container.querySelector<HTMLButtonElement>('[data-game-failed] button');
     expect(retry?.textContent).toBe('Retry');
-    act(() => { retry!.click(); });
+    await act(async () => { retry!.click(); });
     expect(container.querySelector('[data-game-failed]')).toBeNull();
-    act(() => { signal('loading'); iframe.dispatchEvent(new Event('load')); signal('ready'); });
+    act(() => { signal('loading'); getIframe().dispatchEvent(new Event('load')); signal('ready'); });
     expect(container.querySelector('[data-game-loading]')).toBeNull();
   });
 
@@ -733,7 +768,7 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
     expect(container.querySelectorAll('button[aria-label="Remix"], button[aria-label="Share"]')).toHaveLength(2);
     expect(rail.querySelector('button[aria-label="Share"]')).not.toBeNull();
     await act(async () => rail.querySelector<HTMLButtonElement>('button[aria-label="Remix"]')!.click());
-    expect(onUseGameInAgent).toHaveBeenCalledWith(artifact);
+    expect(onUseGameInAgent).toHaveBeenCalledWith(artifact, sample.templatePublicationId, undefined, undefined, sample);
     expect(container.querySelector('button[aria-label="Open external"]')).toBeNull();
 
     expect(container.querySelector('button[aria-label="Browser options"]')).toBeNull();
@@ -759,7 +794,7 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('threads signed-in account state through GameProjectArtifactView into GameFeedStage remix nudges', async () => {
+  it.each(['signed-in', 'signed-out'] as const)('threads %s account state through GameProjectArtifactView into GameFeedStage remix nudges', async state => {
     const sample = bundledGames[0];
     const bridge: GameFeedPaneBridge = {
       currentGame: sample,
@@ -782,14 +817,21 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
       presentedAt: 1000,
     };
 
+    // Iframe navigation uses the child window's fetch independently of Studio's API mock.
+    const { fetch: frameFetch } = (window as unknown as import('happy-dom').Window).happyDOM.settings;
+    const originalInterceptor = frameFetch.interceptor;
+    frameFetch.interceptor = {
+      beforeAsyncRequest: async ({ request, window: frame }) => {
+        if (new URL(request.url).pathname.endsWith(`/games/${sample.id}/play/index.html`)) {
+          return new frame.Response('<!doctype html><title>Game preview</title>', { headers: { 'Content-Type': 'text/html' } });
+        }
+      },
+    };
     try {
       vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes('/settings/account')) {
-          return new Response(JSON.stringify({ state: 'signed-in', email: 'player@example.com' }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
+          return Response.json({ state, email: state === 'signed-in' ? 'player@example.com' : undefined });
         }
         return new Response(JSON.stringify({ games: [sample] }), {
           status: 200,
@@ -818,9 +860,11 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
       });
       const dotLabels = [...container.querySelectorAll<HTMLButtonElement>('.om-gf-nudge-dot')]
         .map(dot => dot.getAttribute('aria-label'));
-      expect(dotLabels).toContain('1-Click Remix');
-      expect(dotLabels).not.toContain('1-Click Remix & Sign In');
+      const signedIn = state === 'signed-in';
+      expect(dotLabels).toContain(signedIn ? '1-Click Remix' : '1-Click Remix & Sign In');
+      expect(dotLabels).not.toContain(signedIn ? '1-Click Remix & Sign In' : '1-Click Remix');
     } finally {
+      frameFetch.interceptor = originalInterceptor;
       setMotionSignedIn(undefined);
     }
   });
@@ -910,7 +954,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       annotation: expect.objectContaining({
         consoleErrors: [expect.stringContaining('Game scene failed'), expect.stringContaining('Asset request failed')],
       }),
-    }), true);
+    }), true, 'chat-game-1');
 
     const clear = [...drawer().querySelectorAll('button')].find(button => button.textContent === 'Clear')!;
     await act(async () => clear.click());
@@ -929,6 +973,8 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(errorButton()?.getAttribute('aria-label')).toBe('1 runtime error');
     await viewer.selectTab(LOCAL_GAME.id);
     expect(errorButton()).toBeNull();
+    await viewer.selectTab(MY_GAME.id);
+    expect(errorButton()?.getAttribute('aria-label')).toBe('1 runtime error');
   });
 
   it('keeps a ready trailer accessible from the viewer menu', async () => {
@@ -1233,7 +1279,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
         uploadedTargets.push(url);
         return Response.json({
           id: 'shot-standalone-1',
-          screenshotUrl: '/motion-api/super-agent/preview-annotations/preview-session-1/shot-standalone-1.png',
+          screenshotUrl: '/cloud-api/super-agent/preview-annotations/preview-session-1/shot-standalone-1.png',
           screenshotPath: '/tmp/preview-session-1/shot-standalone-1.png',
         });
       }
@@ -1253,7 +1299,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     });
 
     const endpointBefore = container.querySelector('[data-testid="mock-web-browser"]')?.getAttribute('data-endpoint');
-    expect(endpointBefore).toBe('/motion-api/super-agent/browser/preview-session-1/web-ref-1');
+    expect(endpointBefore).toBe('/cloud-api/super-agent/browser/preview-session-1/web-ref-1');
 
     // Capture screenshot before a chat exists -> uses standalone /preview-annotations/:sessionId
     const captureBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Capture screenshot to chat"]')!;
@@ -1262,13 +1308,14 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       captureBtn.click();
       await Promise.resolve();
     });
-    expect(uploadedTargets).toEqual(['/motion-api/super-agent/preview-annotations/preview-session-1']);
+    expect(uploadedTargets).toEqual(['/cloud-api/super-agent/preview-annotations/preview-session-1']);
     expect(onAttachBrowserAnnotation).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'browser-annotation',
-        previewUrl: '/motion-api/super-agent/preview-annotations/preview-session-1/shot-standalone-1.png',
+        previewUrl: '/cloud-api/super-agent/preview-annotations/preview-session-1/shot-standalone-1.png',
       }),
       false,
+      null,
     );
 
     // Transition chatId from null -> real UUID while local preview web tab stays open
@@ -1279,7 +1326,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       onAttachBrowserAnnotation,
     });
     const endpointAfter = container.querySelector('[data-testid="mock-web-browser"]')?.getAttribute('data-endpoint');
-    expect(endpointAfter).toBe('/motion-api/super-agent/browser/preview-session-1/web-ref-1');
+    expect(endpointAfter).toBe('/cloud-api/super-agent/browser/preview-session-1/web-ref-1');
   });
 
   it('exposes Motion project toolbar actions cleanly and dismisses open topbar popovers on tab switch', async () => {
@@ -1411,10 +1458,12 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       playUrl: '/api/games/half-built/play/index.html',
       updatedAt: '2026-12-01T10:00:00.000Z',
     };
+    let resolveMetadata!: (response: Response) => void;
+    const metadata = new Promise<Response>(resolve => { resolveMetadata = resolve; });
     vi.mocked(fetch).mockImplementation(async input => {
       const url = String(input);
       if (url.includes('/handoff')) return Response.json({ agentInstruction: 'continue half-built' });
-      if (url.includes('/games/half-built')) return Response.json(halfBuilt);
+      if (url.includes('/games/half-built')) return metadata;
       return Response.json({ games: [halfBuilt] });
     });
     const building: SuperAgentArtifact = {
@@ -1451,6 +1500,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const playWhileWaiting = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play')!;
     await act(async () => playWhileWaiting.click());
     expect(onPlayWhileBuilding).toHaveBeenCalledWith(building, 'play');
+    await act(async () => resolveMetadata(Response.json(halfBuilt)));
 
     await rerenderOptions({ ...options, chatRunning: false }, [building]);
     await act(async () => {
@@ -1460,6 +1510,8 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
     expect(container.querySelector('iframe[title="Half Built"]')).toBeNull();
     expect(container.textContent).toContain('The Agent stopped before finishing this game.');
+    // OPEND-6782: an unfinished game offers neither Publish nor Share.
+    expect(container.querySelector('.om-sa-share-trigger')).toBeNull();
   });
 
   it('OPEND-5975: unlocks early playable preview during building, auto-updates while untouched, and defers reload to topbar pill + toast after user interaction', async () => {
@@ -1568,5 +1620,468 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const iframeV3 = container.querySelector<HTMLIFrameElement>('iframe[title="Duck Dash"]');
     expect(iframeV3?.getAttribute('src')).toContain('rev=fp-v3');
     expect(container.querySelector('.om-sa-game-update-pill')).toBeNull();
+  });
+
+  it('renders GameBuildWaitStage immediately while game metadata is loading or still draft during an active Cloud Pilot build, then transitions cleanly once playable', async () => {
+    let resolveLookup!: (res: Response) => void;
+    const pendingLookup = new Promise<Response>(resolve => {
+      resolveLookup = resolve;
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/games/cloud-draft-1')) {
+        return pendingLookup;
+      }
+      return new Response(JSON.stringify({ games: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const buildingGame: SuperAgentArtifact = {
+      id: 'game:cloud-draft-1',
+      kind: 'game-project',
+      title: 'Starfall Tactics',
+      projectId: 'cloud-draft-1',
+      scenario: 'landscape',
+      url: '/motion-api/games/cloud-draft-1/play/index.html',
+      revision: '100',
+      buildPhase: 'building',
+      createdAt: 100,
+      updatedAt: 100,
+    };
+
+    const { rerenderOptions } = await renderViewer([buildingGame], buildingGame.id, {
+      studioMode: 'game',
+      chatRunning: true,
+    });
+
+    // 1. Before game lookup resolves (gameMeta === null), GameBuildWaitStage shows immediately without flashing an iframe.
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeTruthy();
+    expect(container.querySelector('iframe[title="Starfall Tactics"]')).toBeNull();
+
+    // 2. When lookup returns a mine/draft game while the Pilot turn is still running, GameBuildWaitStage stays visible.
+    await act(async () => {
+      resolveLookup(new Response(JSON.stringify({
+        id: 'cloud-draft-1',
+        title: 'Starfall Tactics',
+        source: 'mine',
+        status: 'draft',
+        genre: 'strategy',
+        orientation: 'landscape',
+        playUrl: '/api/games/cloud-draft-1/play/index.html',
+        updatedAt: '2026-12-09T10:00:00.000Z',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeTruthy();
+    expect(container.querySelector('iframe[title="Starfall Tactics"]')).toBeNull();
+
+    // 3. When the turn stops without becoming playable, the build wait clears instead of spinning forever.
+    await rerenderOptions({ studioMode: 'game', chatRunning: false }, [buildingGame]);
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeNull();
+
+    // 4. Once playable_preview / ready arrives, the preview iframe unlocks smoothly.
+    const playableGame: SuperAgentArtifact = {
+      ...buildingGame,
+      buildPhase: 'playable_preview',
+      playableRevision: 'rev-ready-1',
+      updatedAt: 200,
+    };
+    await rerenderOptions({ studioMode: 'game', chatRunning: true }, [playableGame]);
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeNull();
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Starfall Tactics"]');
+    expect(iframe).toBeTruthy();
+    expect(iframe?.getAttribute('src')).toContain('rev=rev-ready-1');
+  });
+
+  it('keeps uploaded clipboard PNG images visibly rendered in the file viewer across observer updates and reload (OPEND-6618)', async () => {
+    const uploadId = 'd19c5eaf-d4b9-4f1c-bde7-999d0a807bbd';
+    const previewUrl = `/cloud-api/super-agent/uploads/${uploadId}`;
+    const clipboardPng: SuperAgentArtifact = {
+      id: `file:${uploadId}`,
+      kind: 'workspace-file',
+      title: 'clipboard.png',
+      subtitle: 'clipboard.png',
+      projectId: uploadId,
+      filePath: 'clipboard.png',
+      rootKey: 'upload',
+      sizeBytes: 310,
+      mimeType: 'image/png',
+      url: previewUrl,
+      downloadUrl: `${previewUrl}?download=1`,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const observerCallbacks: IntersectionObserverCallback[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: IntersectionObserverCallback) { observerCallbacks.push(cb); }
+      observe() {}
+      disconnect() {}
+    });
+
+    try {
+      vi.mocked(fetch).mockImplementation(async input => {
+        const url = String(input);
+        if (url.includes(`/uploads/${uploadId}?format=json`)) {
+          return Response.json({
+            path: 'clipboard.png',
+            binary: true,
+            sizeBytes: 310,
+            mimeType: 'image/png',
+            previewUrl,
+          });
+        }
+        return Response.json({ games: [] });
+      });
+
+      await renderViewer([clipboardPng]);
+
+      // Header metadata shows PNG, 310 B, and download link.
+      expect(container.querySelector('.om-sa-code-lang')?.textContent).toBe('PNG');
+      expect(container.textContent).toContain('310 B');
+      expect(container.querySelector(`a[href="${previewUrl}?download=1"], a[href="${previewUrl}"]`)).toBeTruthy();
+
+      // Uploaded chat image must render directly in ImageArtifactView (not SpritePreview / GameAssetPreview)
+      // so IntersectionObserver flips or blob revocation can never blank out the preview stage.
+      const img = container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img');
+      expect(img).toBeTruthy();
+      expect(img?.getAttribute('src')).toBe(previewUrl);
+      expect(container.querySelector('.om-game-asset-preview')).toBeNull();
+
+      // Even if any observer fires a non-intersecting transition or reload is clicked, the image stays rendered.
+      await act(async () => {
+        for (const cb of observerCallbacks) {
+          cb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+        }
+      });
+      expect(container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img')?.getAttribute('src')).toBe(previewUrl);
+
+      const reloadButton = container.querySelector<HTMLButtonElement>('button[aria-label="Reload"]');
+      expect(reloadButton).toBeTruthy();
+      await act(async () => {
+        reloadButton!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(container.querySelector<HTMLImageElement>('.om-sa-workspace-file-body img')?.getAttribute('src')).toBe(previewUrl);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('downloads a file opened from a chat path link under its own file name (OPEND-6755)', async () => {
+    const previewUrl = '/cloud-api/super-agent/file-content?chatId=chat-1&rootKey=workspace%3Achat-1&path=assets%2Fpixel_tree.jpg&raw=1';
+    const linked: SuperAgentArtifact = {
+      id: 'file:ref:/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      kind: 'workspace-file',
+      title: 'assets/pixel_tree.jpg',
+      filePath: '/workspace/projects/_outputs/assets/pixel_tree.jpg',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.mocked(fetch).mockImplementation(async input => {
+      if (String(input).includes('/file-content?')) {
+        return Response.json({ path: 'assets/pixel_tree.jpg', binary: true, sizeBytes: 115229, mimeType: 'image/jpeg', previewUrl });
+      }
+      return Response.json({ games: [] });
+    });
+
+    await renderViewer([linked]);
+
+    const download = container.querySelector<HTMLAnchorElement>('a[aria-label="Download"]');
+    expect(download?.getAttribute('href')).toBe(previewUrl);
+    expect(download?.getAttribute('download')).toBe('pixel_tree.jpg');
+  });
+});
+
+describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)', () => {
+  type TrackedPacket = { event_name: string; studio: string; work_type: string; trace_id?: string; properties: Record<string, unknown> };
+  const CREATOR_GAME: SuperAgentArtifact = {
+    id: 'game:creator-dungeon',
+    kind: 'game-project',
+    projectId: 'creator-dungeon',
+    title: 'Creator Dungeon',
+    url: '/motion-api/games/creator-dungeon/play/index.html',
+    createdAt: 1002,
+    updatedAt: 1002,
+    presentedAt: 1002,
+  };
+
+  async function enableV2Tracking() {
+    const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config.ts');
+    const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('../motion/trackingV2');
+    const packets: TrackedPacket[] = [];
+    Object.defineProperty(navigator, 'doNotTrack', { configurable: true, value: '0' });
+    vi.mocked(fetch).mockImplementation(async (input, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/motion-api/tracking')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { events?: TrackedPacket[] };
+        if (Array.isArray(body.events)) packets.push(...body.events);
+        return Response.json({ ok: true });
+      }
+      return Response.json({ games: [] });
+    });
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+      posthogEnabled: true, allowlistEnabled: true,
+    }));
+    return {
+      packets,
+      workLoads: () => packets.filter(packet => packet.event_name === 'work_load_finished'),
+      flush: flushTrackingV2,
+      cleanup: () => {
+        resetTrackingV2ForTests();
+        sessionStorage.clear();
+      },
+    };
+  }
+
+  it('emits studio_preview work_load_finished after macrotask confirmation and lets same-tick startup failure win over iframe load', async () => {
+    const tracker = await enableV2Tracking();
+    try {
+      await renderViewer([CREATOR_GAME]);
+      const getIframe = () => container.querySelector<HTMLIFrameElement>('iframe[title="Creator Dungeon"]')!;
+      const frame = getIframe();
+      const frameOrigin = new URL(frame.src, window.location.href).origin;
+
+      // Same-tick race: iframe onLoad fires alongside inline 503/404 opengame:startup='failed' postMessage.
+      act(() => {
+        frame.dispatchEvent(new Event('load'));
+        window.dispatchEvent(new MessageEvent('message', {
+          source: frame.contentWindow,
+          origin: frameOrigin,
+          data: { type: 'opengame:startup', state: 'failed' },
+        }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(10);
+      });
+      await tracker.flush();
+
+      expect(tracker.workLoads()).toHaveLength(1);
+      const failureEvent = tracker.workLoads()[0]!;
+      expect(failureEvent).toMatchObject({
+        studio: 'game',
+        work_type: 'game',
+        properties: {
+          work_id: 'creator-dungeon',
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'failure',
+          failure_code: 'runtime_error',
+          failure_category: 'product',
+        },
+      });
+      expect(failureEvent.trace_id).toBe(failureEvent.properties.load_id);
+
+      // Clicking Retry increments reloadKey, creating a new load_id that settles as success after one macrotask.
+      const retry = container.querySelector<HTMLButtonElement>('[data-game-failed] button')!;
+      await act(async () => { retry.click(); });
+      const retriedFrame = getIframe();
+      expect(retriedFrame).not.toBe(frame);
+      act(() => { retriedFrame.dispatchEvent(new Event('load')); });
+      await tracker.flush();
+      // Macrotask has not fired yet -> still only the prior failure event.
+      expect(tracker.workLoads()).toHaveLength(1);
+
+      await act(async () => { vi.advanceTimersByTime(0); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(2);
+      const successEvent = tracker.workLoads()[1]!;
+      expect(successEvent).toMatchObject({
+        studio: 'game',
+        work_type: 'game',
+        properties: {
+          work_id: 'creator-dungeon',
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'success',
+        },
+      });
+      expect(successEvent.properties.load_id).not.toBe(failureEvent.properties.load_id);
+      expect(successEvent.trace_id).toBe(successEvent.properties.load_id);
+    } finally {
+      tracker.cleanup();
+    }
+  });
+
+  it('settles 120s startup loading timeout as failure(timeout/infra) and mid-load Code switch or game switch as cancelled', async () => {
+    const tracker = await enableV2Tracking();
+    const secondGame: SuperAgentArtifact = {
+      ...CREATOR_GAME,
+      id: 'game:star-dash',
+      projectId: 'star-dash',
+      title: 'Star Dash',
+      url: '/motion-api/games/star-dash/play/index.html',
+    };
+    try {
+      const viewer = await renderViewer([CREATOR_GAME, secondGame], CREATOR_GAME.id, { studioMode: 'game' });
+      const frame1 = container.querySelector<HTMLIFrameElement>('iframe[title="Creator Dungeon"]')!;
+      const origin1 = new URL(frame1.src, window.location.href).origin;
+
+      // 120s startup timeout settles as timeout / infra.
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          source: frame1.contentWindow,
+          origin: origin1,
+          data: { type: 'opengame:startup', state: 'loading' },
+        }));
+      });
+      await act(async () => { vi.advanceTimersByTime(120_000); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(1);
+      expect(tracker.workLoads()[0]!.properties).toMatchObject({
+        work_id: 'creator-dungeon',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'failure',
+        failure_code: 'timeout',
+        failure_category: 'infra',
+      });
+
+      // Switch to secondGame, then switch to Code mid-load -> settles cancelled for star-dash.
+      await viewer.selectTab(secondGame.id);
+      const codeTab = container.querySelector<HTMLButtonElement>('button[data-tab-id="code"]')!;
+      await act(async () => { codeTab.click(); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(2);
+      expect(tracker.workLoads()[1]!.properties).toMatchObject({
+        work_id: 'star-dash',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'cancelled',
+      });
+
+      // Return to Preview -> starts a fresh attempt that settles as success on load.
+      const previewTab = container.querySelector<HTMLButtonElement>('button[data-tab-id="preview"]')!;
+      await act(async () => { previewTab.click(); });
+      const frame2 = container.querySelector<HTMLIFrameElement>('iframe[title="Star Dash"]')!;
+      act(() => { frame2.dispatchEvent(new Event('load')); });
+      await act(async () => { vi.advanceTimersByTime(0); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(3);
+      expect(tracker.workLoads()[2]!.properties).toMatchObject({
+        work_id: 'star-dash',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'success',
+      });
+      expect(tracker.workLoads()[2]!.properties.load_id).not.toBe(tracker.workLoads()[1]!.properties.load_id);
+
+      // Mid-load switch from Game A back to Game B must attribute cancelled to the departing game, never the incoming one.
+      await viewer.selectTab(CREATOR_GAME.id);
+      await viewer.selectTab(secondGame.id);
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(4);
+      expect(tracker.workLoads()[3]!.properties).toMatchObject({
+        work_id: 'creator-dungeon',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'cancelled',
+      });
+    } finally {
+      tracker.cleanup();
+    }
+  });
+
+  it('preserves an in-flight load across async gameMeta hydration and emits zero events in trailer mode or trialActionRail', async () => {
+    const { gameApi } = await import('../motion/game/gameCatalog');
+    const tracker = await enableV2Tracking();
+    let resolveLookup!: (value: any) => void;
+    const lookupSpy = vi.spyOn(gameApi, 'lookup').mockImplementation(
+      () => new Promise(resolve => { resolveLookup = resolve; }),
+    );
+    try {
+      // 1. Slow gameMeta hydration mid-load must not tear down the active attempt or emit cancelled.
+      await renderViewer([CREATOR_GAME], CREATOR_GAME.id, { studioMode: 'game' });
+      await act(async () => {
+        resolveLookup({
+          id: 'creator-dungeon',
+          source: 'mine',
+          title: 'Creator Dungeon',
+          genre: 'casual',
+          description: '',
+          style: null,
+          setting: null,
+          multiplayer: false,
+          maxPlayers: 1,
+          status: 'ready',
+          cover: null,
+          playUrl: CREATOR_GAME.url,
+          controls: '',
+          remixOf: null,
+          plays: 0,
+          likes: 0,
+          dislikes: 0,
+          reaction: 0,
+          favorite: false,
+          createdAt: '2026-12-01',
+          updatedAt: '2026-12-02',
+          trailer: { status: 'ready', videoUrl: '/motion-api/games/creator-dungeon/trailer.mp4' },
+        });
+      });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(0);
+
+      const frame = container.querySelector<HTMLIFrameElement>('iframe[title="Creator Dungeon"]')!;
+      act(() => { frame.dispatchEvent(new Event('load')); });
+      await act(async () => { vi.advanceTimersByTime(0); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(1);
+      expect(tracker.workLoads()[0]!.properties).toMatchObject({
+        work_id: 'creator-dungeon',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'success',
+      });
+
+      // 2. Switching to Trailer mode and unmounting must emit zero work_load_finished events.
+      const optionsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Browser options"]')!;
+      expect(optionsBtn).toBeTruthy();
+      await act(async () => { optionsBtn.click(); });
+      const trailerItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+        .find(btn => btn.textContent?.trim() === 'Trailer');
+      expect(trailerItem).toBeTruthy();
+      await act(async () => { trailerItem!.click(); });
+      expect(container.querySelector('video')).toBeTruthy();
+      act(() => { root.unmount(); });
+      await tracker.flush();
+      expect(tracker.workLoads()).toHaveLength(1);
+
+      // 3. Trial feed (trialActionRail) renders GameFeedStage and must not emit studio_preview from GameProjectArtifactView.
+      tracker.packets.length = 0;
+      root = createRoot(container);
+      const sample = bundledGames[0]!;
+      const trialArtifact: SuperAgentArtifact = {
+        id: `game:${sample.id}`,
+        kind: 'game-project',
+        projectId: sample.id,
+        title: sample.title,
+        url: sample.playUrl,
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      const feedBridge: GameFeedPaneBridge = {
+        currentGame: sample,
+        canGoPrevious: false,
+        totalPoolCount: 1,
+        transitionDirection: null,
+        cycledNotice: false,
+        onNextGame: vi.fn(),
+        onPreviousGame: vi.fn(),
+        onSurpriseMe: vi.fn(),
+      };
+      lookupSpy.mockResolvedValue(sample);
+      await renderViewer([trialArtifact], trialArtifact.id, { gameFeed: feedBridge });
+      act(() => { root.unmount(); });
+      await tracker.flush();
+      expect(tracker.workLoads().filter(e => e.properties.load_scene === 'studio_preview')).toHaveLength(0);
+    } finally {
+      lookupSpy.mockRestore();
+      tracker.cleanup();
+    }
   });
 });

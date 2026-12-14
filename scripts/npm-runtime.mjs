@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import { executable, extractArchive, nativeComponents, obtainAsset, readJSON, readJSONSafe, relativePath, removeWithRetry, renameWithRetry, runFile, withCacheLock, writeJSON, processAlive } from './runtime-assets.mjs';
 
 export function defaultInstallationHome(environment = 'prod') {
@@ -231,7 +232,7 @@ export async function probeSystemMediaBinaries(options = {}) {
 }
 
 function desktopManagedEnabled() {
-  return process.env.MOTION_DESKTOP_APP === '1' || process.env.OPENMOTION_MANAGED_RUNTIME === '1';
+  return runtimeEnv.raw('desktopApp') === '1' || process.env.OPENMOTION_MANAGED_RUNTIME === '1';
 }
 
 export async function nativeConfiguration(root) {
@@ -287,14 +288,14 @@ export async function configureNativeEnvironment(root) {
   };
   applyManagedEnv('HYPERFRAMES_FFMPEG_PATH', 'FFMPEG_PATH');
   applyManagedEnv('HYPERFRAMES_FFPROBE_PATH', 'FFPROBE_PATH');
-  applyManagedEnv('HYPERFRAMES_BROWSER_PATH', 'MOTION_BROWSER_PATH');
+  applyManagedEnv('HYPERFRAMES_BROWSER_PATH', RuntimeEnv.nameOf('browserPath'));
   return native;
 }
 
 async function configureCachedSourceEnvironment(root) {
-  const aliases = { HYPERFRAMES_FFMPEG_PATH: 'FFMPEG_PATH', HYPERFRAMES_FFPROBE_PATH: 'FFPROBE_PATH', HYPERFRAMES_BROWSER_PATH: 'MOTION_BROWSER_PATH' };
-  for (const [key, alias] of Object.entries(aliases)) {
-    if (!process.env[key] && process.env[alias]) process.env[key] = process.env[alias];
+  const aliases = { HYPERFRAMES_FFMPEG_PATH: process.env.FFMPEG_PATH, HYPERFRAMES_FFPROBE_PATH: process.env.FFPROBE_PATH, HYPERFRAMES_BROWSER_PATH: runtimeEnv.get('browserPath') };
+  for (const [key, value] of Object.entries(aliases)) {
+    if (!process.env[key] && value) process.env[key] = value;
   }
   if (Object.keys(aliases).every(key => process.env[key])) return;
   const runtime = await readJSON(path.join(root, 'scripts/runtime-lock.json'));
@@ -471,6 +472,7 @@ export async function markNativeComponentFailed(root, componentId, { errorCode =
   return true;
 }
 
+/** @param {string[] | null} onlyComponents */
 export async function nativeRuntimeStatus(root, onlyComponents = null, options = {}) {
   const native = await configureNativeEnvironment(root);
   if (!native) {
@@ -649,6 +651,7 @@ export async function ensureNativeRuntime(root, components) {
   if (failed) throw failed.reason;
 }
 
+/** @param {string[] | null} onlyComponents */
 export async function startNativePreparation(root, retry = false, onlyComponents = null) {
   const launchKey = Array.isArray(onlyComponents) ? `${root}\0${onlyComponents.join(',')}` : root;
   if (launching.has(launchKey)) return launching.get(launchKey);

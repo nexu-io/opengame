@@ -1,15 +1,17 @@
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { Button } from 'open-design-ui/button';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { reportCreativeClick } from './exploreTracking';
 import { BackToExploreButton } from './BackToExploreButton';
 import { motionStudioCover } from './skillCatalog';
+import { useSkillPreview } from './useSkillPreview';
 import { StudioPromptBox } from './HomePromptBox';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
+import { releaseMediaElement } from '../utils/releaseMediaElement';
 import './homeLanding.css';
 
 /** Common motion jobs; each prefills a ready brief into a new Motion chat. */
@@ -17,7 +19,7 @@ const MOTION_SCENES = [
   { id: 'launch', icon: 'slideshow-line', label: 'Product launch', prompt: 'A 15-second launch video for my product' },
   { id: 'explainer', icon: 'film-line', label: 'Explainer', prompt: 'Turn these 3 product features into a 20-second explainer' },
   { id: 'logo', icon: 'sparkling-line', label: 'Logo animation', prompt: 'Animate my logo with a liquid-glass reveal' },
-  { id: 'promo', icon: 'fire-line', label: 'Sale promo', prompt: 'A countdown video for our Black Friday sale' },
+  { id: 'promo', icon: 'fire-line', label: 'Sale promo', prompt: 'A countdown video for our seasonal sale' },
   { id: 'typography', icon: 'font-size', label: 'Kinetic type', prompt: 'Kinetic typography for my podcast quote' },
   { id: 'social', icon: 'smartphone-line', label: 'Vertical short', prompt: 'A 9:16 vertical short announcing our new feature' },
 ];
@@ -26,15 +28,82 @@ const MOTION_HINTS = [
   'A 15-second launch video for my product',
   'Animate my logo with a liquid-glass reveal',
   'Turn these 3 product features into a 20-second explainer',
-  'A countdown video for our Black Friday sale',
+  'A countdown video for our seasonal sale',
   'Kinetic typography for my podcast quote',
 ];
 
-export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackToExplore, onStartScenario, onOpenAgent }: {
-  active: boolean; editorDisabled: boolean; onOpenEditor: () => void; onBackToExplore?: () => void; onStartScenario?: () => void; onOpenAgent?: () => void;
+function MotionHeroVideo({ src, poster, active }: { src: string; poster: string; active: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [readySrc, setReadySrc] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const playableSrc = useSkillPreview(src, active && !failed, setFailed);
+
+  useEffect(() => {
+    setReadySrc(undefined);
+    setFailed(false);
+  }, [src]);
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !playableSrc || failed) return;
+    // Restore src when an <Activity> or StrictMode cycle re-attaches after releaseMediaElement().
+    if (video.getAttribute('src') !== playableSrc) {
+      setReadySrc(undefined);
+      video.setAttribute('src', playableSrc);
+    }
+    return () => releaseMediaElement(video);
+  }, [playableSrc, failed]);
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !playableSrc || failed) return;
+    if (active) {
+      void video.play().catch(() => { /* Static poster remains visible when autoplay is blocked. */ });
+    } else {
+      video.pause();
+    }
+  }, [active, playableSrc, failed]);
+
+  if (!playableSrc || failed) return null;
+  return (
+    <video
+      ref={ref}
+      className="om-motion-hero-video"
+      data-ready={readySrc === playableSrc || undefined}
+      src={playableSrc}
+      poster={poster}
+      muted
+      loop
+      playsInline
+      autoPlay={active}
+      preload="auto"
+      aria-hidden="true"
+      onCanPlay={() => setReadySrc(playableSrc)}
+      onPlaying={() => setReadySrc(playableSrc)}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackToExplore, onStartScenario, onOpenAgent, onOpenSkill }: {
+  active: boolean; editorDisabled: boolean; onOpenEditor: () => void; onBackToExplore?: () => void; onStartScenario?: () => void; onOpenAgent?: () => void; onOpenSkill?: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
   const root = useRef<HTMLElement>(null);
+  const [reducedMotion, setReducedMotion] = useState(() => (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const pref = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setReducedMotion(pref.matches);
+    pref.addEventListener('change', onChange);
+    return () => pref.removeEventListener('change', onChange);
+  }, []);
+
   return <main ref={root} className="om-explore" aria-label={t('Motion templates')}>
     <div className="om-discovery-page">
     {onBackToExplore && <div><BackToExploreButton onClick={() => {
@@ -42,7 +111,14 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
       onBackToExplore();
     }} /></div>}
     <header className="om-motion-hero">
-      {motionStudioCover?.poster && <img className="om-motion-hero-art" src={motionStudioCover.poster} alt="" />}
+      {motionStudioCover?.poster && <img className="om-motion-hero-art" src={motionStudioCover.poster} alt="" referrerPolicy="no-referrer" />}
+      {!reducedMotion && motionStudioCover?.video && (
+        <MotionHeroVideo
+          src={motionStudioCover.video}
+          poster={motionStudioCover.poster ?? ''}
+          active={active}
+        />
+      )}
       <div className="om-motion-hero-inner">
         <h1>{t('Everyone can make motion videos')}</h1>
         <p>{t('Animate type and shapes, then edit their timing on the timeline.')}</p>
@@ -68,6 +144,6 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
         </div>
       </div>
     </header>
-    <MotionTemplateShelf key={locale} root={root} active={active} />
+    <MotionTemplateShelf key={locale} root={root} active={active} onOpenSkill={onOpenSkill} />
   </div></main>;
 }

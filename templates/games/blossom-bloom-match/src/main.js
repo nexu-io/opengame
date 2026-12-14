@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, FLOWERS, SCORING, STAGES } from './config.js';
 import { Garden, runSelfTests } from './game.js';
 import { flowerPosition, boardLayout, GardenRenderer } from './renderer.js';
@@ -346,3 +347,4 @@ function frame(now) {
 
 begin(0, 'title');
 requestAnimationFrame(frame);
+bootstrapGameSdk('blossom-bloom-match');

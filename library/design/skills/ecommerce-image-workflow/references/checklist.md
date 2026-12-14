@@ -19,13 +19,13 @@ Run this before handoff. P0 items must pass for the output to be usable.
   workflow.
 - [ ] **Three-slot scope.** The set is limited to main, feature, and lifestyle
   unless the user explicitly requested fewer.
-- [ ] **Media dispatcher only.** Generation used
-  `"$OD_NODE_BIN" "$OD_BIN" media generate`; no provider API or custom model
-  command was called directly.
-- [ ] **Reference image is passed to generation.** Each media command includes
-  `--image <project-relative product reference image>` when the model supports
-  reference images. If not supported, the workflow stops instead of pretending
-  product fidelity is guaranteed.
+- [ ] **Host media capability only.** Generation used the active host's
+  multimodal image-generation capability; no raw provider REST API or custom
+  shell wrapper was called directly.
+- [ ] **Reference image is passed to generation.** Each generation call attaches
+  the product reference image when the active model supports reference images.
+  If not supported, the workflow stops instead of pretending product fidelity is
+  guaranteed.
 - [ ] **No fabricated claims.** The feature image does not invent
   certifications, measurements, materials, ingredients, performance numbers,
   awards, or compliance promises.

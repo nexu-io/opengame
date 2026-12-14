@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, SHOT, SKINS, STAGES, UPGRADES } from './config.js';
 import { PrismGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -14,7 +15,7 @@ const sheet = byId('sheet');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {}; }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {}; }
   catch { return {}; }
 }
 const saved = load();
@@ -37,7 +38,7 @@ let previous;
 let clock = 0;
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, muted: audio.muted })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, muted: audio.muted })); }
   catch { /* The in-memory profile still works when storage is unavailable. */ }
 }
 
@@ -417,3 +418,4 @@ function frameLoop(now) {
 
 syncPhase();
 requestAnimationFrame(frameLoop);
+bootstrapGameSdk('prism-ucd');

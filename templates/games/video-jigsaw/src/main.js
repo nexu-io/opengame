@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MAX_DT, MODES, REELS, STORAGE_SLOT } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { PuzzleAudio } from './audio.js';
@@ -32,7 +33,7 @@ LEVELS.forEach((level, index) => option(stage, index, number(index) + '  ' + lev
 Object.entries(MODES).forEach(([value, spec]) => option(mode, value, spec.label));
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   game.select(saved.stage ?? 0, saved.mode ?? 'guided');
   audio.muted = saved.muted === true;
 } catch {
@@ -41,7 +42,7 @@ try {
 
 function saveSettings() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ stage: game.levelIndex, mode: game.mode, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ stage: game.levelIndex, mode: game.mode, muted: audio.muted }));
   } catch {
     // The template remains playable without persistence.
   }
@@ -317,3 +318,4 @@ document.addEventListener('visibilitychange', () => {
 resize();
 syncView();
 requestAnimationFrame(frame);
+bootstrapGameSdk('video-jigsaw');

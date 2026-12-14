@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ITEMS, STAGES, TRAY_SIZE } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { FarmAudio } from './audio.js';
@@ -277,3 +278,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('catch-goose-3d');

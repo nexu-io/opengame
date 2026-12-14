@@ -1043,7 +1043,7 @@
         layer: 'Layer 2 · 网关与守护进程',
         title: '外部/浏览器网络请求 ↔ 本地/云端网关（`server.ts` + Sidecar）',
         subtitle: '将端口绑定、Origin 策略、作用域 Bearer Token 与 Sidecar 生命周期锁死在入口网关层。',
-        role: '无论部署在本机桌面（Sidecar 随机 loopback 端口）还是云端 HTTPS Docker 集群（`MOTION_DEPLOYMENT_MODE=cloud`），统一在此执行身份核验与前缀路由保护。',
+        role: '无论部署在本机桌面（Sidecar 随机 loopback 端口）还是云端 HTTPS Docker 集群（`APP_DEPLOYMENT_MODE=cloud`），统一在此执行身份核验与前缀路由保护。',
         allow: [
           '桌面 Sidecar 仅绑定 `127.0.0.1`，通过 `/api/health` 等待就绪并在退出或更新安装前优雅关闭。',
           '`/mcp` 接受 SHA-256 哈希比对的 `om_mcp_*` 作用域令牌（`read` / `write` / `admin`）。',
@@ -1341,7 +1341,7 @@
         title: '独立工作区存储与跨进程锁（`<dataDirectory>`）',
         subtitle: '将项目文件、版本历史、触发器审计、部署绑定预留与代码仓库严格分离。',
         role: '通过 `atomicJson` 原子写盘与 `withProcessLock` 文件锁保证 CLI、Sidecar、Web 请求并发操作时的文件一致性与历史回滚安全。',
-        allow: ['本地测试支持通过 `MOTION_DATA_DIR` 或临时目录完全隔离运行环境。'],
+        allow: ['本地测试支持通过 `APP_DATA_DIR` 或临时目录完全隔离运行环境。'],
         deny: ['严禁在源码 checkout 内写入个人工程数据、Token 明文、缓存资产或临时部署产物。'],
         proto: 'Filesystem + `atomicJson` + File Advisory Process Lock',
         files: ['workspace.ts', 'phase1-versions.ts', 'shared/process-lock.ts']

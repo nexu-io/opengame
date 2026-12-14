@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, RULES, VIEW } from './config.js';
 import { Game, clamp, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -333,3 +334,4 @@ function frame(now) {
 }
 paintPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ultimate-skill-brawl');

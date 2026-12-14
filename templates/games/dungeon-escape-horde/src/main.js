@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WIDTH, HEIGHT, UPGRADES, STAGES } from './config.js';
 import { Dungeon, runSelfTests, clamp } from './game.js';
 import { Renderer } from './renderer.js';
@@ -271,3 +272,4 @@ function frame(now) {
 }
 syncHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('dungeon-escape-horde');

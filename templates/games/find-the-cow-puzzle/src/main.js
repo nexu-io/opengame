@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, drawCow } from './renderer.js';
@@ -197,3 +198,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('find-the-cow-puzzle');

@@ -68,6 +68,21 @@ test('HTTP and MCP rename the explicit project with conflict protection and stab
   await assert.rejects(service.call('openmotion_manage_project', { ...input, title: 'Different' }), /REQUEST_ID_CONFLICT/);
   await assert.rejects(service.call('openmotion_manage_project', { ...input, requestId: 'stale' }), /PROJECT_NAME_CONFLICT/);
   await assert.rejects(service.call('openmotion_manage_project', { ...input, requestId: 'empty', title: ' ' }), /1.*100/);
+  const stalePatch = await http(`/motion-api/projects/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Stale header title', expectedTitle: 'Renamed film' }),
+  });
+  assert.equal(stalePatch.status, 409);
+  assert.equal((await stalePatch.json()).code, 'PROJECT_NAME_CONFLICT');
+  assert.equal(store.projectCatalog().projects.find(p => p.id === id)!.title, 'Later name');
+  const freshPatch = await http(`/motion-api/projects/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Fresh header title', expectedTitle: 'Later name' }),
+  });
+  assert.equal(freshPatch.status, 200, await freshPatch.clone().text());
+  assert.equal(store.projectCatalog().projects.find(p => p.id === id)!.title, 'Fresh header title');
   assert.equal(store.projectCatalog().projects.find(p => p.id === id)!.titleKey, null);
   assert.equal(store.projectCatalog().activeId, 'project');
 }, false));

@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   const { levels, shades, decals, tuning } = NailConfig;
   const $ = id => document.getElementById(id);
@@ -290,3 +291,4 @@
   renderer.draw(game.state, 0, 0);
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('nails-diy-manicure-master');

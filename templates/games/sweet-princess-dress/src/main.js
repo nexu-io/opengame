@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CATEGORIES, LEVELS, PAGE_SIZE, STORAGE_SLOT, WARDROBE } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, drawThumbnail } from './renderer.js';
@@ -23,7 +24,7 @@ const audio = createAudio();
 
 let best = {};
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && typeof saved === 'object') best = saved;
 } catch {
   // The game remains playable when the browser gives an embed no storage.
@@ -39,7 +40,7 @@ const game = createGame((type, data = {}) => {
     const { level, score } = game.getStats();
     if (score > (Number(best[level]) || 0)) {
       best[level] = score;
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(best)); } catch {}
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(best)); } catch {}
       updateStageLabel(level - 1);
     }
   }
@@ -232,3 +233,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('sweet-princess-dress');

@@ -1,12 +1,16 @@
+import type { SuperAgentDesignModuleId } from '../../../shared/super-agent';
 import gameRacingArt from '../motion/game/art/genre-home-racing.webp';
 import gameShooterArt from '../motion/game/art/genre-home-shooter.webp';
 import gameCasualArt from '../motion/game/art/genre-home-casual.webp';
-import gamePlatformerArt from '../motion/game/art/genre-home-platformer.webp';
+import apexDriftCover from './starter-thumbs/apex-drift-3d.webp';
+import archeroBowCover from './starter-thumbs/archero-bow-legend.webp';
+import watermelonMergeCover from './starter-thumbs/watermelon-merge-3d.webp';
+import ninjaParkourCover from './starter-thumbs/ninja-parkour-run.webp';
 import settingCyberpunkArt from '../motion/game/art/setting-cyberpunk.webp';
 import settingFantasyArt from '../motion/game/art/setting-fantasy.webp';
 import styleAnimeArt from '../motion/game/art/style-anime.webp';
-import seedanceHeroArt from '../motion/model-hubs/seedance-2-5/hero.webp';
-import gptImageHeroArt from '../motion/model-hubs/gpt-image-2-6/hero.webp';
+import seedanceHeroArt from './starter-thumbs/launch-film.webp';
+import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
 import saVideoArt from '../motion/scene-art/super-agent/video.webp';
@@ -32,11 +36,20 @@ export interface StudioPromptStarter {
   hint: string;
   prompt: string;
   coverUrl: string;
+  /** Optional built-in playable game template id attached for instant project remixing. */
+  gameTemplateId?: string;
+  /** Optional built-in Motion Studio template id attached for instant project scaffolding. */
+  motionTemplateId?: string;
+  /** Optional built-in Design Studio template attached for instant project scaffolding. */
+  designTemplate?: { id: string; scenario: SuperAgentDesignModuleId };
 }
 
 interface LocalizedFeaturedCard {
   id: string;
   coverUrl: string;
+  gameTemplateId?: string;
+  motionTemplateId?: string;
+  designTemplate?: { id: string; scenario: SuperAgentDesignModuleId };
   en: { label: string; hint: string; prompt: string };
   zh: { label: string; hint: string; prompt: string };
 }
@@ -54,116 +67,124 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   default: [
     {
       id: 'default-featured-drift',
-      coverUrl: gameRacingArt,
+      coverUrl: apexDriftCover,
+      gameTemplateId: 'apex-drift-3d',
       en: {
-        label: 'Neon street drift',
-        hint: 'Playable 3D racer · nitro boost',
-        prompt: 'Build a playable neon street drift racing game with one-hand steering, nitro boost pads, combo drift scoring, and instant mobile replay.',
+        label: 'Apex Drift 3D',
+        hint: '3D racer template · instant remix',
+        prompt: 'Remix this 3D drift racer template into a neon street track with one-hand steering, nitro boost pads, combo drift scoring, and instant mobile replay.',
       },
       zh: {
-        label: '霓虹街头漂移',
-        hint: '爆款赛车 · 单手氮气漂移',
-        prompt: '做一个霓虹街头漂移赛车小游戏，支持单手转向、氮气加速带、连漂加分和即时重开，手机竖屏直接就能玩。',
+        label: '极速漂移 3D',
+        hint: '3D 赛车模板 · 改赛道即玩',
+        prompt: '基于这个 3D 漂移赛车模板，改成霓虹街头赛道，加入单手转向、氮气加速带、连漂加分和即时重开，手机竖屏直接就能玩。',
       },
     },
     {
       id: 'default-featured-launch-film',
       coverUrl: seedanceHeroArt,
+      motionTemplateId: 'motion-e6ac921a-f56f-4170-a2be-938cec5d028b',
       en: {
-        label: 'Cinematic launch film',
-        hint: '15s motion · 3D reveal',
-        prompt: 'Create a 15-second cinematic product launch motion video with bold kinetic typography, glowing emerald lighting, and a sleek 3D product reveal.',
+        label: 'Launch film',
+        hint: 'Motion template · instant edit',
+        prompt: 'Customize this product launch motion template with bold kinetic typography, glowing emerald lighting, and a sleek 3D product reveal for my brand.',
       },
       zh: {
-        label: '新品发布大片',
-        hint: '15s 电影动效 · 3D 亮相',
-        prompt: '做一支 15 秒电影级新品发布动效短片，大字卡点转场、暗调霓虹光影与高质感 3D 产品亮相，结尾品牌定格。',
+        label: '新品大片',
+        hint: '动效工程模板 · 改文案即出片',
+        prompt: '基于这个新品发布动效模板，换成我的品牌标题与卖点，保留大字卡点转场、暗调霓虹光影和结尾品牌定格。',
       },
     },
     {
       id: 'default-featured-ai-site',
       coverUrl: gptImageHeroArt,
+      designTemplate: { id: 'saas-landing', scenario: 'prototype' },
       en: {
-        label: 'High-converting site',
-        hint: 'Editorial hero · interactive demo',
-        prompt: 'Design a sleek, high-converting AI creative studio landing page with a bold hero showcase, interactive feature tabs, pricing cards, and FAQ.',
+        label: 'Brand site',
+        hint: 'Web template · instant edit',
+        prompt: 'Customize this SaaS landing page template for an AI creative studio with a bold hero showcase, interactive feature tabs, pricing cards, and FAQ.',
       },
       zh: {
-        label: '高转化品牌官网',
-        hint: '首屏大片 · 交互卖点与定价',
-        prompt: '设计一个高级极简的 AI 创意产品官网，包含强视觉首屏、可切换核心卖点演示、清晰定价表和常见问题区。',
+        label: '品牌官网',
+        hint: '网页工程模板 · 改内容即上线',
+        prompt: '基于这个品牌官网工程模板，改成一个高级极简的 AI 创意产品首页，替换首屏卖点、可切换功能演示、定价表和常见问题区。',
       },
     },
     {
       id: 'default-featured-space-shooter',
-      coverUrl: gameShooterArt,
+      coverUrl: archeroBowCover,
+      gameTemplateId: 'archero-bow-legend',
       en: {
-        label: 'Cyber boss shooter',
-        hint: 'Arcade hit · 3 boss stages',
-        prompt: 'Build a cyber-neon arcade space shooter with rapid-fire upgrades, shield pickups, screen-shake hitstop, and 3 escalating boss fights.',
+        label: 'Archero Legend',
+        hint: 'Shooter template · instant remix',
+        prompt: 'Remix this roguelike shooter template into a cyber-neon arena with rapid-fire upgrades, shield pickups, crisp hitstop feedback, and 3 escalating boss fights.',
       },
       zh: {
-        label: '赛博星际射击',
-        hint: '高燃街机 · 3 关 Boss 战',
-        prompt: '做一个赛博霓虹星际射击小游戏，带火力升级、护盾掉落、爽快顿帧打击感和 3 关递增 Boss 战。',
+        label: '弓箭弹幕',
+        hint: '射击模板 · 改技能即玩',
+        prompt: '基于这个弓箭弹幕肉鸽模板，改成赛博霓虹竞技场，加入火力升级、护盾掉落、爽快顿帧打击感和 3 关递增 Boss 战。',
       },
     },
   ],
   game: [
     {
       id: 'game-featured-racing',
-      coverUrl: gameRacingArt,
+      coverUrl: apexDriftCover,
+      gameTemplateId: 'apex-drift-3d',
       en: {
-        label: 'Midnight drift racer',
-        hint: 'Top hit · nitro & traffic',
-        prompt: 'Build a midnight highway drift racing game with near-miss nitro multipliers, rival cars, glowing tail-light trails, and 9:16 touch controls.',
+        label: 'Apex Drift 3D',
+        hint: '3D racer template · instant remix',
+        prompt: 'Remix this 3D drift racer template into a midnight neon highway with near-miss nitro multipliers, rival cars, glowing tail-light trails, and 9:16 touch controls.',
       },
       zh: {
-        label: '午夜高速漂移',
-        hint: '热门飙车 · 贴车氮气连击',
-        prompt: '做一个午夜高速漂移赛车游戏，支持擦肩氮气倍率、对手超车、发光尾灯拖尾，适配 9:16 竖屏单指操控。',
+        label: '极速漂移 3D',
+        hint: '3D 赛车模板 · 改赛道即玩',
+        prompt: '基于这个 3D 漂移赛车模板，改成午夜霓虹高速赛道，加入贴车氮气倍率、对手超车、发光尾灯拖尾，适配 9:16 竖屏单指操控。',
       },
     },
     {
       id: 'game-featured-shooter',
-      coverUrl: gameShooterArt,
+      coverUrl: archeroBowCover,
+      gameTemplateId: 'archero-bow-legend',
       en: {
-        label: 'Galactic boss blitz',
-        hint: 'Bullet hell · weapon upgrades',
-        prompt: 'Build a fast-paced sci-fi starfighter shooter where defeated enemies drop twin-laser and shield power-ups leading into an epic mothership boss.',
+        label: 'Archero Legend',
+        hint: 'Roguelike template · instant remix',
+        prompt: 'Remix this roguelike shooter template into a fast-paced neon dungeon where defeated enemies drop split-shot and shield power-ups leading into a boss fight.',
       },
       zh: {
-        label: '星际战机突袭',
-        hint: '弹幕爽游 · 武器掉落升级',
-        prompt: '做一个快节奏科幻战机射击游戏，击落敌机掉落双联激光与护盾道具，最终迎战巨型母舰 Boss。',
+        label: '弓箭弹幕',
+        hint: '弹幕肉鸽模板 · 改技能即玩',
+        prompt: '基于这个弓箭射击肉鸽模板，改成快节奏霓虹地牢爽游，击倒敌人掉落分裂弹幕与护盾技能，最终迎战关底 Boss。',
       },
     },
     {
       id: 'game-featured-casual',
-      coverUrl: gameCasualArt,
+      coverUrl: watermelonMergeCover,
+      gameTemplateId: 'watermelon-merge-3d',
       en: {
-        label: 'One-tap fruit merge',
-        hint: 'Addictive physics · high score',
-        prompt: 'Create an ultra-satisfying one-tap physics merge game with bouncy juicy animations, chain-combo bursts, cheerful sound cues, and a daily best score.',
+        label: 'Mega Melon 3D',
+        hint: '3D merge template · instant remix',
+        prompt: 'Remix this 3D physics merge template with juicier bouncy collisions, chain-combo burst animations, cheerful sound cues, and a daily best score.',
       },
       zh: {
-        label: '解压物理合成',
-        hint: '魔性上头 · 连锁爆分特效',
-        prompt: '做一个超解压的一指物理合成小游戏，Q 弹碰撞动画、连锁合成爆分特效、清脆音效和最高分挑战。',
+        label: '合成大西瓜',
+        hint: '3D 合成模板 · 换主题即玩',
+        prompt: '基于这个 3D 物理合成模板，优化 Q 弹碰撞动画、连锁合成爆分特效、清脆音效和每日最高分挑战。',
       },
     },
     {
       id: 'game-featured-platformer',
-      coverUrl: gamePlatformerArt,
+      coverUrl: ninjaParkourCover,
+      gameTemplateId: 'ninja-parkour-run',
       en: {
-        label: 'Cyber rooftop runner',
-        hint: 'Double jump · dash & coins',
-        prompt: 'Build a stylish side-scrolling cyber rooftop platformer with crisp double-jump, air-dash rings, coin combos, and 3 hand-crafted neon stages.',
+        label: 'Ninja Dash',
+        hint: '3D runner template · instant remix',
+        prompt: 'Remix this 3D ninja runner template into a cyber rooftop nightscape with crisp double-jump, air-dash rings, coin combos, and 3 neon stages.',
       },
       zh: {
-        label: '霓虹屋顶跑酷',
-        hint: '二段跳冲刺 · 3 关挑战',
-        prompt: '做一个横版霓虹屋顶跑酷动作游戏，手感干脆的二段跳与空中冲刺、金币连击和 3 个递增难度关卡。',
+        label: '忍者跑酷',
+        hint: '3D 跑酷模板 · 改关卡即玩',
+        prompt: '基于这个 3D 忍者跑酷模板，改成赛博霓虹屋顶夜景，加入二段跳冲刺光环、连击金币和 3 个递进难度关卡。',
       },
     },
   ],
@@ -172,12 +193,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'motion-featured-launch',
       coverUrl: seedanceHeroArt,
       en: {
-        label: 'Flagship launch film',
+        label: 'Launch film',
         hint: '15s dark luxury · beat sync',
         prompt: 'Create a 15-second flagship product launch motion film with dramatic rim lighting, beat-synced headline reveals, and a signature logo outro.',
       },
       zh: {
-        label: '旗舰新品发布片',
+        label: '新品发布',
         hint: '15s 暗调大片 · 卡点揭晓',
         prompt: '做一支 15 秒旗舰新品发布动效大片，电影级轮廓光、节奏卡点大字揭晓与极具记忆点的品牌 Logo 定格。',
       },
@@ -186,12 +207,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'motion-featured-3d-planet',
       coverUrl: magi2PlanetArt,
       en: {
-        label: '3D sci-fi brand sting',
+        label: '3D intro',
         hint: '8s orbital reveal · 4K look',
         prompt: 'Create an 8-second 3D orbital brand intro with luminous planetary light sweeps, crisp glassmorphic typography, and smooth camera pull-back.',
       },
       zh: {
-        label: '3D 科幻品牌片头',
+        label: '3D 片头',
         hint: '8s 星球光效 · 电影运镜',
         prompt: '做一段 8 秒 3D 科幻星球光效品牌片头，流光扫过、毛玻璃立体标题浮现与丝滑拉远运镜。',
       },
@@ -200,12 +221,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'motion-featured-reel',
       coverUrl: saVideoArt,
       en: {
-        label: 'Viral social promo',
+        label: 'Social promo',
         hint: '12s vertical · fast cuts',
         prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
       },
       zh: {
-        label: '爆款社媒推广短片',
+        label: '社媒短片',
         hint: '12s 竖屏 · 弹性卡片快切',
         prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
       },
@@ -214,12 +235,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'motion-featured-metrics',
       coverUrl: bfHeroArt,
       en: {
-        label: 'Growth story charts',
+        label: 'Data story',
         hint: '12s animated KPIs · clean',
         prompt: 'Create a 12-second animated growth story where revenue bars and trend curves rise on beat with glowing milestone badges popping into view.',
       },
       zh: {
-        label: '数据增长故事动效',
+        label: '数据动效',
         hint: '12s 曲线生长 · 里程碑弹出',
         prompt: '做一段 12 秒业绩增长可视化动效，柱状图与曲线随节拍跃升并弹出关键里程碑数字徽章。',
       },
@@ -230,12 +251,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-landing',
       coverUrl: gptImageHeroArt,
       en: {
-        label: 'AI flagship landing',
+        label: 'AI landing',
         hint: 'Dark sleek · pricing & CTA',
         prompt: 'Design a flagship AI product landing page with a dramatic dark hero, 3 interactive capability cards, transparent pricing tiers, and FAQ.',
       },
       zh: {
-        label: '旗舰 AI 产品官网',
+        label: 'AI 官网',
         hint: '暗黑科技 · 卖点与定价表',
         prompt: '设计一个旗舰级暗黑科技 AI 产品官网，强视觉主 Hero、3 张交互能力卡片、清晰套餐定价与 FAQ。',
       },
@@ -244,12 +265,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-portfolio',
       coverUrl: saImageArt,
       en: {
-        label: 'Creative studio showcase',
+        label: 'Portfolio',
         hint: 'Editorial grid · hover preview',
         prompt: 'Design an editorial creative studio portfolio website with an asymmetric masonry showcase, smooth hover previews, and a clean project inquiry drawer.',
       },
       zh: {
-        label: '设计工作室作品集',
+        label: '作品集',
         hint: '杂志画廊 · 悬停预览',
         prompt: '设计一个杂志风创意工作室作品集官网，错落画廊网格、丝滑悬停预览与简洁合作预约入口。',
       },
@@ -258,12 +279,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-deck',
       coverUrl: bfHeroArt,
       en: {
-        label: 'Investor pitch deck',
+        label: 'Pitch deck',
         hint: '8 slides · story & metrics',
         prompt: 'Create an 8-slide investor pitch deck in a bold modern dark theme covering market gap, live product showcase, traction charts, and 12-month roadmap.',
       },
       zh: {
-        label: '融资路演 PPT',
+        label: '路演 PPT',
         hint: '8 页高质感 · 故事与数据',
         prompt: '做一套 8 页现代深色融资路演 PPT，完整覆盖市场机会、产品演示、核心增长数据与 12 个月路线图。',
       },
@@ -272,12 +293,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-app',
       coverUrl: sofaRelightArt,
       en: {
-        label: 'Interactive focus app',
+        label: 'Focus app',
         hint: 'Live timer · cozy stats',
         prompt: 'Build a warm minimalist Pomodoro focus web app with ambient mode toggles, task checklist, satisfying completion sounds, and a daily streak chart.',
       },
       zh: {
-        label: '极简互动专注应用',
+        label: '专注应用',
         hint: '实时计时 · 清单与打卡',
         prompt: '做一个温暖极简的互动番茄钟网页应用，支持氛围模式切换、待办清单、完成提示音与每日专注打卡统计。',
       },
@@ -814,6 +835,9 @@ export function getStudioPromptStarters(
   return FEATURED_CARDS[studio].map(item => ({
     id: item.id,
     coverUrl: item.coverUrl,
+    ...(item.gameTemplateId ? { gameTemplateId: item.gameTemplateId } : {}),
+    ...(item.motionTemplateId ? { motionTemplateId: item.motionTemplateId } : {}),
+    ...(item.designTemplate ? { designTemplate: item.designTemplate } : {}),
     label: isZh ? item.zh.label : item.en.label,
     hint: isZh ? item.zh.hint : item.en.hint,
     prompt: isZh ? item.zh.prompt : item.en.prompt,

@@ -1,9 +1,10 @@
+import { sdkStorage } from './sdk.js';
 // The tray sounds like struck maple. Each match adds a bright kitchen-bell chord.
 export class FarmAudio {
   constructor() {
     this.context = null;
     this.muted = false;
-    try { this.muted = localStorage.getItem('catch-goose.muted') === 'true'; } catch {}
+    try { this.muted = sdkStorage.getItem('catch-goose.muted') === 'true'; } catch {}
   }
 
   unlock() {
@@ -21,7 +22,7 @@ export class FarmAudio {
 
   toggle() {
     this.muted = !this.muted;
-    try { localStorage.setItem('catch-goose.muted', String(this.muted)); } catch {}
+    try { sdkStorage.setItem('catch-goose.muted', String(this.muted)); } catch {}
     if (this.context) this.mix.disconnect();
     if (!this.muted && this.context) this.mix.connect(this.context.destination);
     if (!this.muted) this.unlock();

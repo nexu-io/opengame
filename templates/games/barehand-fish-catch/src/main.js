@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COURSES, MODES, STAGES, TIMING } from './config.js';
 import { RiverGame, runSelfTests } from './game.js';
 import { RiverRenderer } from './renderer.js';
@@ -215,3 +216,4 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('barehand-fish-catch');

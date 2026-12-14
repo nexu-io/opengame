@@ -15,6 +15,18 @@ export function plainFilename(value: string) {
   return value.replace(/[^\x20-\x7e]|["\\]/g, '_');
 }
 
+/**
+ * Keep a response out of shared caches. Cloudflare reads `Cloudflare-CDN-Cache-Control` and `CDN-Cache-Control`
+ * before `Cache-Control`, so private responses state the edge rule explicitly instead of relying on the browser one.
+ */
+export const EDGE_NO_STORE_HEADERS = {
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+} as const;
+
+/** Keep a response out of browser and edge caches. */
+export const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', ...EDGE_NO_STORE_HEADERS } as const;
+
 export function attachmentDisposition(filename: string, plain: string = filename) {
   return `attachment; filename="${plainFilename(plain)}"; filename*=UTF-8''${encodedFilename(filename)}`;
 }

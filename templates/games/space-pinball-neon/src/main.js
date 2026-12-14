@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, STEP, BALLS, STAGES } from './config.js';
 import { clamp, Pinball, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -231,3 +232,4 @@ function frame(time) {
 
 updateDisplay();
 requestAnimationFrame(frame);
+bootstrapGameSdk('space-pinball-neon');

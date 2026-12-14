@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { createAudio } from './audio.js';
 import { FIELD, LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
@@ -241,3 +242,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('hanzi-brain-spot');

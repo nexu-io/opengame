@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
-import { GameProjects, gameHttp } from '../game-projects.ts';
+import { GameProjects } from '../game-projects.ts';
 import { buildPublishBundle, clearPublishBundleCache } from '../gateway/web-publish-bundle.ts';
 import {
   injectGameRemixStateHtml,
@@ -159,242 +158,6 @@ test('resolveRemixRuntimeOverrides skips AI theme hero when hero or agentHero is
   assert.equal(normalizePersistedRemixState({ skinId: 'original', params: {} }), null);
 });
 
-test('GameProjects persists remix selection on create & update, serves injected play HTML, and updates publish bundle fingerprint', async () => {
-  clearPublishBundleCache();
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'og-remix-persist-'));
-  const workspaceDir = path.join(tempRoot, 'workspace');
-  const templatesDir = path.join(tempRoot, 'templates');
-  const templateDir = path.join(templatesDir, 'gold-miner-mini');
-  await mkdir(path.join(templateDir, 'heroes'), { recursive: true });
-  await mkdir(path.join(templateDir, 'skins', 'candy', 'assets'), { recursive: true });
-  await writeFile(path.join(templateDir, 'heroes', 'h6.png'), Buffer.from('hero-h6'));
-  await writeFile(path.join(templateDir, 'skins', 'candy', 'assets', 'car.png'), Buffer.from('candy-car'));
-  await writeFile(
-    path.join(templateDir, 'index.html'),
-    '<!doctype html><html><head><title>Gold Miner Mini</title></head><body><script>console.log("game");</script></body></html>',
-  );
-  await writeFile(
-    path.join(templateDir, 'game.json'),
-    JSON.stringify({
-      id: 'gold-miner-mini',
-      title: 'Gold Miner Mini',
-      description: 'Mini test template',
-      genre: 'casual',
-      style: 'anime',
-      setting: 'retro',
-      multiplayer: false,
-      maxPlayers: 1,
-      status: 'published',
-      orientation: 'landscape',
-      cover: null,
-      entry: 'index.html',
-      controls: 'Click',
-      plays: 0,
-      likes: 0,
-      dislikes: 0,
-      createdAt: '2026-12-01T00:00:00.000Z',
-      updatedAt: '2026-12-01T00:00:00.000Z',
-      remix: {
-        heroAsset: 'car',
-        skins: [
-          { id: 'original', name: 'Classic', thumb: 'heroes/h6.png' },
-          { id: 'candy', name: 'Candy land', thumb: 'heroes/h6.png', heroes: [{ id: 'h6', name: 'Cupcake truck', src: 'heroes/h6.png' }] },
-        ],
-        params: [{ id: 'time', label: 'Time', min: 20, max: 180, step: 5, default: 60 }],
-      },
-    }),
-  );
-
-  try {
-    const games = new GameProjects(workspaceDir, templatesDir);
-
-    // 1. Create remix copy with built-in skin + preset hero + params
-    const created = await games.remix('gold-miner-mini', {
-      ready: true,
-      skinId: 'candy',
-      params: { time: 120 },
-      hero: 'heroes/h6.png',
-      heroAsset: 'car',
-    });
-    assert.equal(created.game.status, 'ready');
-    assert.deepEqual(created.game.remixState, {
-      skinId: 'candy',
-      params: { time: 120 },
-      hero: 'heroes/h6.png',
-      heroAsset: 'car',
-    });
-
-    const { dir: copyDir } = await games.locate(created.game.id, true);
-
-    // 2. Build publish bundle -> entry HTML includes injected remix defaults for candy + time=120 + heroes/h6.png
-    const bundle1 = await buildPublishBundle({
-      dataDirectory: workspaceDir,
-      kind: 'game',
-      targetId: created.game.id,
-      sourcePath: copyDir,
-      entryPath: 'index.html',
-    });
-    const entry1 = bundle1.files.find(f => f.file === 'index.html')!.data.toString('utf8');
-    assert.ok(entry1.includes('data-om-remix-defaults'));
-    assert.ok(entry1.includes('"skin":"candy"'));
-    assert.ok(entry1.includes('"time":"120"'));
-    assert.ok(entry1.includes('"src":"heroes/h6.png"'));
-
-    // 3. Update copy with uploaded data-URL hero + AI theme assets via HTTP PUT /api/games/:id/remix-state
-    const readJsonBody = async (req: import('node:http').IncomingMessage) => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    };
-    const server = createServer(async (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (await gameHttp(req, res, url, workspaceDir, readJsonBody)) return;
-      res.writeHead(404).end();
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as { port: number }).port;
-    try {
-      const putRes = await fetch(`http://127.0.0.1:${port}/api/games/${created.game.id}/remix-state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          skinId: 'ai-neon1',
-          params: { time: 95 },
-          hero: TINY_PNG_DATA_URL,
-          heroAsset: 'car',
-          assets: {
-            bg: { src: SECOND_PNG_DATA_URL, fit: 'cover' },
-          },
-        }),
-      });
-      assert.equal(putRes.status, 200);
-      const updated = (await putRes.json()) as { remixState?: { skinId: string; hero?: string; assets?: Record<string, { src: string; fit?: string }> } };
-      assert.equal(updated.remixState?.skinId, 'ai-neon1');
-      assert.match(updated.remixState?.hero ?? '', /^remix-assets\/hero-[a-f0-9]{12}\.png$/);
-      assert.match(updated.remixState?.assets?.bg?.src ?? '', /^remix-assets\/theme-bg-[a-f0-9]{12}\.png$/);
-      assert.equal(updated.remixState?.assets?.bg?.fit, 'cover');
-
-      // Direct /play/index.html serving includes the persisted remix defaults
-      const playRes = await fetch(`http://127.0.0.1:${port}/api/games/${created.game.id}/play/index.html`);
-      assert.equal(playRes.status, 200);
-      const playHtml = await playRes.text();
-      assert.ok(playHtml.includes('data-om-remix-defaults'));
-      assert.ok(playHtml.includes(updated.remixState!.hero!));
-      assert.ok(playHtml.includes(updated.remixState!.assets!.bg.src));
-
-      // Publish bundle now includes materialized remix-assets/* files and a different fingerprint
-      const bundle2 = await buildPublishBundle({
-        dataDirectory: workspaceDir,
-        kind: 'game',
-        targetId: created.game.id,
-        sourcePath: copyDir,
-        entryPath: 'index.html',
-      });
-      assert.notEqual(bundle2.contentFingerprint, bundle1.contentFingerprint);
-      assert.ok(bundle2.files.some(f => f.file === updated.remixState!.hero));
-      assert.ok(bundle2.files.some(f => f.file === updated.remixState!.assets!.bg.src));
-
-      // Unnormalized remix-assets path (e.g. double slash) is rejected cleanly by cleanGamePath without corrupting game.json.
-      const unnormHero = updated.remixState!.hero!.replace('remix-assets/', 'remix-assets//');
-      const unnormRes = await fetch(`http://127.0.0.1:${port}/api/games/${created.game.id}/remix-state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          skinId: 'candy',
-          params: { time: 95 },
-          hero: unnormHero,
-          heroAsset: 'car',
-        }),
-      });
-      assert.equal(unnormRes.status, 200);
-      const unnormCard = (await unnormRes.json()) as { remixState?: { hero?: string; skinId?: string } };
-      assert.equal(unnormCard.remixState?.skinId, 'candy');
-      assert.equal(unnormCard.remixState?.hero, undefined);
-
-      // write with replaceAll: true clears stale remixState so rewritten games do not inject old defaults.
-      await games.write(
-        created.game.id,
-        [{ path: 'index.html', content: '<!doctype html><html><head><title>Rewritten</title></head><body></body></html>' }],
-        { replaceAll: true },
-      );
-      const afterRewrite = await games.get(created.game.id);
-      assert.equal(afterRewrite.remixState, undefined);
-
-      // Re-apply and reset back to original removes remixState and prunes remix-assets/
-      await games.updateRemixState(created.game.id, { skinId: 'original', params: {}, hero: TINY_PNG_DATA_URL, heroAsset: 'car' });
-      const resetRes = await fetch(`http://127.0.0.1:${port}/api/games/${created.game.id}/remix-state`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skinId: 'original', params: {} }),
-      });
-      assert.equal(resetRes.status, 200);
-      const resetCard = (await resetRes.json()) as { remixState?: unknown };
-      assert.equal(resetCard.remixState, undefined);
-      const rootEntries = await readdir(copyDir);
-      assert.equal(rootEntries.includes('remix-assets'), false);
-
-      const storedRaw = JSON.parse(await readFile(path.join(copyDir, 'game.json'), 'utf8')) as Record<string, unknown>;
-      assert.equal('remixState' in storedRaw, false);
-    } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    }
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
-});
-
-test('VFS-packed game publish bundles place _om_packs/vfs.js before data-om-remix-defaults and pack remix-assets', async () => {
-  clearPublishBundleCache();
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'og-remix-vfs-'));
-  const gameDir = path.join(tempRoot, 'games', 'gold-copy');
-  await mkdir(path.join(gameDir, 'assets'), { recursive: true });
-  await mkdir(path.join(gameDir, 'remix-assets'), { recursive: true });
-  for (let i = 0; i < 45; i++) {
-    await writeFile(path.join(gameDir, 'assets', `item-${i}.png`), Buffer.from(`png-bytes-${i}`));
-  }
-  await writeFile(path.join(gameDir, 'remix-assets', 'hero-abc123def456.png'), Buffer.from('custom-hero-bytes'));
-  await writeFile(
-    path.join(gameDir, 'index.html'),
-    '<!doctype html><html><head><script>/* head-game-script */</script></head><body><script>/* body-game-script */</script></body></html>',
-  );
-  await writeFile(
-    path.join(gameDir, 'game.json'),
-    JSON.stringify({
-      id: 'gold-copy',
-      title: 'Gold Copy',
-      remixState: {
-        skinId: 'candy',
-        params: { time: 100 },
-        hero: 'remix-assets/hero-abc123def456.png',
-        heroAsset: 'car',
-      },
-    }),
-  );
-
-  try {
-    const bundle = await buildPublishBundle({
-      dataDirectory: tempRoot,
-      kind: 'game',
-      targetId: 'gold-copy',
-      sourcePath: gameDir,
-      entryPath: 'index.html',
-    });
-    const entry = bundle.files.find(f => f.file === 'index.html')!.data.toString('utf8');
-    const vfsIdx = entry.indexOf('_om_packs/vfs.js');
-    const remixIdx = entry.indexOf('data-om-remix-defaults');
-    const headGameIdx = entry.indexOf('/* head-game-script */');
-    assert.ok(vfsIdx >= 0, 'expected VFS script in packed bundle');
-    assert.ok(remixIdx > vfsIdx, 'expected VFS script to run before remix defaults');
-    assert.ok(headGameIdx > remixIdx, 'expected remix defaults to run before game scripts');
-
-    const vfsJs = bundle.files.find(f => f.file === '_om_packs/vfs.js')!.data.toString('utf8');
-    assert.ok(vfsJs.includes('remix-assets'), 'expected remix-assets dir to be indexed in VFS');
-    assert.ok(vfsJs.includes('hero-abc123def456.png'), 'expected materialized hero file to be packed in VFS');
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
-});
-
 test('zero-flash preload applies skin CSS vars synchronously, resolves skin.json immediately, and chains Image.src safely', async () => {
   const baseHtml = '<!doctype html><html><head><title>Gold Miner</title></head><body></body></html>';
   const skinJson = {
@@ -499,35 +262,75 @@ test('zero-flash preload applies skin CSS vars synchronously, resolves skin.json
   uiImg.src = 'ui/car.png';
   assert.equal(uiImg.src, 'vfs-blob:ui/car.png');
   assert.deepEqual(vfsReceivedSrcs, ['heroes/h6.png', 'assets/car.png', 'ui/car.png']);
+});
 
-  // 4. End-to-end buildPublishBundle loads skins/candy/skin.json into the published entry HTML
+test('an owned copy retains its selection on reopen, publishes its edited package, and resets its original artwork', async t => {
   clearPublishBundleCache();
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'og-remix-preload-'));
-  const gameDir = path.join(tempRoot, 'games', 'gm-preload');
-  await mkdir(path.join(gameDir, 'skins', 'candy'), { recursive: true });
-  await writeFile(path.join(gameDir, 'skins', 'candy', 'skin.json'), JSON.stringify(skinJson));
-  await writeFile(path.join(gameDir, 'index.html'), baseHtml);
-  await writeFile(
-    path.join(gameDir, 'game.json'),
-    JSON.stringify({
-      id: 'gm-preload',
-      title: 'Gold Miner Preload',
-      remixState: { skinId: 'candy', params: { time: 120 } },
-    }),
-  );
-  try {
-    const bundle = await buildPublishBundle({
-      dataDirectory: tempRoot,
-      kind: 'game',
-      targetId: 'gm-preload',
-      sourcePath: gameDir,
-      entryPath: 'index.html',
-    });
-    const entry = bundle.files.find(f => f.file === 'index.html')!.data.toString('utf8');
-    assert.ok(entry.includes('"skinJsonPath":"skins/candy/skin.json"'));
-    assert.ok(entry.includes('"page":"#2a0f24"'));
-    assert.ok(entry.includes('Candy Land'));
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+  const root = await mkdtemp(path.join(os.tmpdir(), 'og-remix-copy-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const template = path.join(root, 'templates', 'small');
+  const skinDir = path.join(template, 'skins', 'candy');
+  await mkdir(skinDir, { recursive: true });
+  await mkdir(path.join(template, 'assets'));
+  await writeFile(path.join(skinDir, 'skin.json'), JSON.stringify({ css: { page: '#fff' } }));
+  await writeFile(path.join(template, 'assets', 'car.png'), 'stock car');
+  await writeFile(path.join(template, 'hero.png'), 'preset car');
+  // Enough game files to exercise VFS packing and its interaction with the image preload.
+  for (let i = 0; i < 45; i++) await writeFile(path.join(template, 'assets', i + '.png'), Buffer.from('tile' + i));
+  await writeFile(path.join(template, 'index.html'), '<html><head><script>/* game-start */</script></head><body></body></html>');
+  await writeFile(path.join(template, 'game.json'), JSON.stringify({
+    id: 'small', title: 'Small', status: 'ready', multiplayer: false, description: 'Drive', genre: 'casual',
+    remix: {
+      skins: [{ id: 'original', name: 'Day', hero: 'assets/car.png', thumb: 'hero.png' },
+        { id: 'candy', name: 'Candy', thumb: 'hero.png', heroes: [{ id: 'h', name: 'Roadster', src: 'hero.png' }] }],
+      heroAsset: 'car', params: [{ id: 'time', min: 20, max: 200, default: 60, step: 1, label: 'Time' }],
+      themeAi: { enabled: true, parts: [{ asset: 'sky', role: 'sky', file: 'assets/sky.webp' }, { asset: 'car', role: 'hero', file: 'assets/car.png', fit: 'cover' }] },
+    },
+  }));
+  const workspace = path.join(root, 'workspace');
+  const games = new GameProjects(workspace, path.dirname(template));
+  const { game } = await games.remix('small', { customization: { skinId: 'candy', params: { time: 150 }, hero: 'hero.png' } });
+  const bundle = async () => buildPublishBundle({
+    dataDirectory: workspace, kind: 'game', targetId: game.id, sourcePath: path.join(workspace, 'games', game.id), entryPath: 'index.html',
+  });
+  const first = await bundle();
+  const firstEntry = first.files.find(file => file.file === 'index.html')!.data.toString();
+  const standalone = runInjectedScriptInSandbox(extractInjectedScript(firstEntry));
+  standalone.triggerDomReady();
+  assert.deepEqual(standalone.postedMessages, [{ type: 'og-asset', name: 'car', src: 'hero.png', fit: 'cover', __omDefault: 1 }]);
+  assert.match(firstEntry, /"skinJsonPath":"skins\/candy\/skin.json"/);
+  assert.match(firstEntry, /"page":"#fff"/);
+  const vfs = firstEntry.indexOf('_om_packs/vfs.js');
+  assert.ok(vfs >= 0 && firstEntry.indexOf('data-om-remix-defaults') > vfs && firstEntry.indexOf('/* game-start */') > firstEntry.indexOf('data-om-remix-defaults'));
+  const reopened = new GameProjects(workspace, path.dirname(template));
+  const reopenedState = (await reopened.getRemixState(game.id)).remixState!;
+  const { fileOverrides, ...selection } = reopenedState;
+  assert.ok(fileOverrides);
+  assert.deepEqual(selection, { skinId: 'candy', params: { time: 150 }, heroAsset: 'car', hero: 'hero.png' });
+  const input = { skinId: 'original', themeId: 'ai-night', params: { time: 100 }, images: { car: TINY_PNG_DATA_URL, sky: SECOND_PNG_DATA_URL } };
+  const saved = (await reopened.updateRemixState(game.id, input)).remixState!;
+  assert.equal(saved.assets!.car.fit, 'cover');
+  assert.equal(saved.assets!.sky.fit, 'cover');
+  const second = await bundle();
+  assert.notEqual(second.contentFingerprint, first.contentFingerprint);
+  assert.ok(second.files.find(file => file.file === '_om_packs/vfs.js')!.data.toString().includes(path.basename(saved.assets!.sky.src)));
+  const html = (await reopened.read(game.id, 'index.html')).content;
+  assert.equal(html.split('data-om-remix-defaults').length, 2);
+  assert.deepEqual(runInjectedScriptInSandbox(extractInjectedScript(html)).readSearch().get('time'), '100');
+  assert.deepEqual(await readFile(path.join(workspace, 'games', game.id, 'assets/car.png')), Buffer.from(TINY_PNG_DATA_URL.split(',')[1], 'base64'));
+  assert.equal(await readFile(path.join(workspace, 'games', game.id, saved.fileOverrides!['assets/car.png'].original!), 'utf8'), 'stock car');
+  await writeFile(path.join(workspace, 'games', game.id, 'assets/car.png'), 'agent car');
+  const redrawn = (await reopened.updateRemixState(game.id, { ...input, agentHero: true })).remixState!;
+  assert.equal(redrawn.assets!.car, undefined);
+  assert.doesNotMatch((await reopened.read(game.id, 'index.html')).content, new RegExp(path.basename(saved.assets!.car.src)));
+  await assert.rejects(reopened.updateRemixState(game.id, { hero: 'remix-assets//bad.png' }), /Unknown remix image/);
+  assert.deepEqual((await reopened.getRemixState(game.id)).remixState, redrawn);
+  const reset = await reopened.updateRemixState(game.id, { skinId: 'original' });
+  assert.equal(reset.remixState, undefined);
+  assert.doesNotMatch((await reopened.read(game.id, 'index.html')).content, /data-om-remix-defaults/);
+  assert.deepEqual(await readdir(path.join(workspace, 'games', game.id, 'remix-assets')), []);
+  assert.equal(await readFile(path.join(workspace, 'games', game.id, 'assets/car.png'), 'utf8'), 'agent car');
+  await reopened.updateRemixState(game.id, input);
+  await reopened.write(game.id, [{ path: 'index.html', content: '<html>New game</html>' }], { replaceAll: true });
+  assert.equal((await reopened.get(game.id)).remixState, undefined);
 });

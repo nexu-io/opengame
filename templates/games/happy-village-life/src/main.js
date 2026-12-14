@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ECONOMY, FRAME, ITEMS, LEVELS, NEIGHBORS, STATIONS } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, plotAction } from './renderer.js';
@@ -229,3 +230,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('happy-village-life');

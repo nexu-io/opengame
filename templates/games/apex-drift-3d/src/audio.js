@@ -1,3 +1,4 @@
+import { sdkStorage } from './sdk.js';
 const BASS = [43, 43, 46, 43, 39, 39, 41, 41];
 const LEAD = [67, null, 70, 74, null, 72, 67, null, 65, null, 70, 74, 72, null, 65, null];
 const pitch = note => 440 * 2 ** ((note - 69) / 12);
@@ -17,7 +18,7 @@ export function createAudio() {
   let muted = false;
 
   try {
-    muted = localStorage.getItem('apex-drift-muted') === 'true';
+    muted = sdkStorage.getItem('apex-drift-muted') === 'true';
   } catch {
     // Storage may be unavailable inside a host frame.
   }
@@ -150,7 +151,7 @@ export function createAudio() {
     toggle() {
       muted = !muted;
       if (context) master.gain.setTargetAtTime(muted ? 0 : 0.45, context.currentTime, 0.045);
-      try { localStorage.setItem('apex-drift-muted', String(muted)); } catch {}
+      try { sdkStorage.setItem('apex-drift-muted', String(muted)); } catch {}
       return muted;
     },
   };

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CHAPTERS, KINDS, LEVELS, STORAGE_SLOT, WIDTH } from './config.js';
 import { Game, isFree, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -26,7 +27,7 @@ let resultAt = 0;
 let lastTime;
 let saved = {};
 
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; } catch { /* Storage is optional. */ }
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; } catch { /* Storage is optional. */ }
 const cleared = new Set(Array.isArray(saved.cleared) ? saved.cleared.filter(validLevel) : []);
 let chosen = validLevel(saved.chosen) ? saved.chosen : 1;
 audio.muted = saved.muted === true;
@@ -36,7 +37,7 @@ function validLevel(level) {
 }
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ chosen, cleared: [...cleared], muted: audio.muted })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ chosen, cleared: [...cleared], muted: audio.muted })); }
   catch { /* The current session remains playable. */ }
 }
 
@@ -319,3 +320,4 @@ function frame(now) {
 updateOptions();
 load(chosen, 'ready');
 requestAnimationFrame(frame);
+bootstrapGameSdk('kitty-stack-40');

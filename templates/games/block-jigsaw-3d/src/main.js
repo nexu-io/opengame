@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS } from './config.js';
 import { Puzzle, bounds, cellId, clockwise, makeLevel } from './game.js';
 import { PuzzleRenderer } from './renderer.js';
@@ -481,3 +482,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('block-jigsaw-3d');

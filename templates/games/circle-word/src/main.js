@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, STAGES } from './config.js';
 import { WordGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -332,3 +333,4 @@ updateHUD();
 renderer.draw(game, 0);
 new ResizeObserver(resize).observe(ui.game);
 requestAnimationFrame(frame);
+bootstrapGameSdk('circle-word');

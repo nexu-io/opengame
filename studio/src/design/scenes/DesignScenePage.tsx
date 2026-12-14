@@ -14,8 +14,12 @@ import { useI18n } from '../../i18n/I18n';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { GallerySearchField } from '../../motion/GalleryFilters';
 import { reportCreativeClick } from '../../motion/exploreTracking';
+import { newTrackingId } from '../../motion/reporting';
+import { trackV2ElementClicked, trackV2SearchFinished } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import designArtwork from '../../motion/scene-art/studio-glass-sculpture.avif';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { isDeferredP2Error } from '../../motion/p2Deferred';
 import { BrandKitPicker, type SelectedBrandKit } from '../BrandKitPicker';
 import { designClient, peekCachedDesignSkills, peekCachedDesignTemplates } from '../designClient';
 import { DesignProjectList } from '../DesignProjectList';
@@ -71,6 +75,7 @@ export function DesignScenePage({
   const [templatesLoading, setTemplatesLoading] = useState(() => Boolean(scenario && !initialTemplates));
   const [templatesFailed, setTemplatesFailed] = useState(false);
   const [templateRetry, setTemplateRetry] = useState(0);
+  const [deferred, setDeferred] = useState(false);
   const [creating, setCreating] = useState(false);
   const [remixingId, setRemixingId] = useState<string | null>(null);
   const [manualPrompt, setManualPrompt] = useState<string | null>(null);
@@ -145,12 +150,31 @@ export function DesignScenePage({
       setTemplatesLoading(true);
     }
     setTemplatesFailed(false);
+    const startedAt = Date.now();
     designClient.listTemplates({ scenario: scenario.id, q: trimmedQuery, limit: 24 })
-      .then(res => { if (!cancelled) setTemplates(Array.isArray(res?.items) ? res.items : []); })
-      .catch(() => {
+      .then(res => {
+        if (cancelled) return;
+        const nextItems = Array.isArray(res?.items) ? res.items : [];
+        setTemplates(nextItems);
+        if (trimmedQuery) {
+          trackV2SearchFinished(
+            {
+              search_id: newTrackingId(),
+              search_scope: 'template',
+              query_text: trimmedQuery,
+              result_count: nextItems.length,
+              filter_category: 'design',
+              duration_ms: Math.max(0, Date.now() - startedAt),
+            },
+            { studio: 'design', workType: 'design' },
+          );
+        }
+      })
+      .catch(err => {
         if (cancelled || cached) return;
         setTemplates([]);
-        setTemplatesFailed(true);
+        if (isDeferredP2Error(err)) setDeferred(true);
+        else setTemplatesFailed(true);
       })
       .finally(() => { if (!cancelled) setTemplatesLoading(false); });
     return () => { cancelled = true; };
@@ -272,6 +296,16 @@ export function DesignScenePage({
   };
 
   const toggleSkill = (sk: DesignSkillSummary) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(sk.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setSelectedSkills(prev => {
       const exists = prev.some(x => x.id === sk.id);
       if (exists) return prev.filter(x => x.id !== sk.id);
@@ -304,6 +338,16 @@ export function DesignScenePage({
 
   const handleCopyBrief = () => {
     if (!scenario) return;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'copy_brief',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
     const prompt = designBriefPrompt({
       scenario: scenario.id,
@@ -319,6 +363,16 @@ export function DesignScenePage({
 
   const handleCreateBlank = async () => {
     if (!scenario) return;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'create',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setCreating(true);
     try {
       const { project } = await designClient.createProject({
@@ -328,7 +382,12 @@ export function DesignScenePage({
       });
       onOpenProject(project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      }
     } finally {
       setCreating(false);
     }
@@ -344,7 +403,12 @@ export function DesignScenePage({
       });
       onOpenProject(project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not remix template'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not remix template'), 'error', 'feedback');
+      }
     } finally {
       setRemixingId(null);
     }
@@ -446,6 +510,14 @@ export function DesignScenePage({
                 <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
                   {[0, 1, 2, 3].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
                 </div>
+              ) : deferred ? (
+                <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 24, alignItems: 'center', textAlign: 'center', gap: 8 }}>
+                  <RemixIcon name="time-line" size={22} />
+                  <strong>{t('Design Studio is coming in Phase 2')}</strong>
+                  <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
+                    {t('Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.')}
+                  </p>
+                </div>
               ) : templatesFailed ? (
                 <div className="om-discovery-empty">
                   <span>{t('Templates could not be loaded.')}</span>
@@ -455,7 +527,7 @@ export function DesignScenePage({
                 <div className="om-design-muted">{t('No matching templates.')}</div>
               ) : (
                 <div className="om-studio-template-grid">
-                  {templates.map(tpl => (
+                  {templates.map((tpl, idx) => (
                     <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
                       if (event.target instanceof Element && event.target.closest('button')) return;
                       event.currentTarget.querySelector<HTMLButtonElement>('.om-design-card-open')?.click();
@@ -473,7 +545,22 @@ export function DesignScenePage({
                           </Button>
                           <p className="om-design-card-desc">{tpl.description}</p>
                         </div>
-                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => void handleUseTemplateWithAgent(tpl).then(setManualPrompt)}>
+                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
+                          const templateId = sanitizeV2EntityId(tpl.id);
+                          trackV2ElementClicked(
+                            {
+                              page: 'studio',
+                              scene: 'design',
+                              area: 'design_studio',
+                              element: 'use_in_chat',
+                              ...(templateId ? { template_id: templateId } : {}),
+                              option_value: sanitizeSnakeEnum(tpl.scenario),
+                              position: idx + 1,
+                            },
+                            { studio: 'design', workType: 'design' },
+                          );
+                          void handleUseTemplateWithAgent(tpl).then(setManualPrompt);
+                        }}>
                           {t('Recreate this template')}
                           <RemixIcon name="file-copy-line" size={14} />
                         </Button>

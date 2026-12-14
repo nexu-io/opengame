@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GEMS, LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -219,3 +220,4 @@ function frame(now) {
 }
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('memory-cards-2pg');

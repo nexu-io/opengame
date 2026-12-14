@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MOTION, STAGES, VIEW } from './config.js'
 import { createGame, selfTests, startStage, step } from './game.js'
 import { createRenderer } from './renderer.js'
@@ -214,3 +215,4 @@ new ResizeObserver(renderer.resize).observe(canvas)
 renderer.resize()
 updateScreen()
 requestAnimationFrame(frame)
+bootstrapGameSdk('happy-chick-jump');

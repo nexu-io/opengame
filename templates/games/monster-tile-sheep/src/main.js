@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ANIMALS, STAGES, TRAY_SIZE } from './config.js';
 import { Battle, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -229,3 +230,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('monster-tile-sheep');

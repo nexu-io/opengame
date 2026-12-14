@@ -1,8 +1,19 @@
 // @vitest-environment jsdom
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
+import productPromo from "../../../template-library/product-promo/index.html?raw";
+import canvasScene from "../../../template-library/product-promo/compositions/scene2-4-canvas.html?raw";
+import { applyAtomicCutsToHtml } from "../../../packages/edit-core/split";
+import { parseAuthoredTimeline } from "../player/lib/authoredTimeline";
+import { syncHistoryTimelineFromFiles } from "../player/lib/timelineHistoryRestore";
+import { dispatchModifierKey, type HotkeyCallbacks } from "./appHotkeysDispatch";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ensureHfIds } from "@hyperframes/parsers/hf-ids";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ProjectEditCommand } from "../../../packages/edit-core/commands";
+import { applyContentCommand, isContentCommand, type ContentCommand } from "../../../packages/edit-core/content-commands";
+import { setCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import type { RecordEditInput } from "./timelineEditingHelpers";
 import { useClipboard } from "./useClipboard";
 import { usePlayerStore, type TimelineElement } from "../player";
 import type { DomEditSelection } from "../components/editor/domEditing";
@@ -44,6 +55,7 @@ const TITLE: TimelineElement = {
 
 let root: Root | null = null;
 afterEach(() => {
+  setCachedCloudDisklessMode(null);
   act(() => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
@@ -60,9 +72,8 @@ function mountPreview(
   const iframe = document.createElement("iframe");
   document.body.appendChild(iframe);
   const doc = iframe.contentDocument as Document;
-  doc.open();
-  doc.write(ensureHfIds(saved));
-  doc.close();
+  const parsedSaved = new DOMParser().parseFromString(ensureHfIds(saved), "text/html");
+  doc.replaceChild(doc.importNode(parsedSaved.documentElement, true), doc.documentElement);
   const parsed = new DOMParser().parseFromString(ensureHfIds(sub), "text/html");
   const subRoot = (parsed.querySelector("template") as HTMLTemplateElement).content
     .firstElementChild;
@@ -108,21 +119,28 @@ function mountClipboard(
   stubFiles(files, fail, delayMs);
   const iframe = mountPreview(sub, bundle, saved);
   const writes: string[] = [];
+  const commands: ContentCommand[] = [];
   const deleted: string[] = [];
   const domDeleted: DomEditSelection[] = [];
-  const writeProjectFile = async (_path: string, content: string) => {
+  const writeProjectFile = async (_path: string, content: string, before?:string, command?:ProjectEditCommand) => {
+    if (command && isContentCommand(command)) {
+      commands.push(command);
+      expect(applyContentCommand(before!, command)).toBe(content);
+    }
     writes.push(content);
   };
+  const recordEdit = vi.fn(async (_entry: RecordEditInput) => {});
   const showToast = vi.fn();
   let api: ReturnType<typeof useClipboard> | null = null;
   function Harness() {
     api = useClipboard({
       projectId: "p",
+      fileTree: ["compositions/sibling.png"],
       activeCompPath: view.path,
       domEditSelectionRef: domSelectionRef,
       showToast,
       writeProjectFile,
-      recordEdit: async () => {},
+      recordEdit,
       reloadPreview: () => {},
       handleTimelineElementsDelete: async (elements) => {
         deleted.push(...elements.map((el) => el.id));
@@ -140,8 +158,10 @@ function mountClipboard(
   const rerender = () => act(() => root?.render(React.createElement(Harness)));
   return {
     rerender,
+    recordEdit,
     showToast,
     clipboard,
+    commands,
     writes,
     deleted,
     domDeleted,
@@ -232,6 +252,18 @@ describe("copy takes a clip's saved markup, not the runtime's live styling", () 
   });
 });
 
+it("pastes through the ordered writer without requiring the preview to replay edits", async () => {
+  setCachedCloudDisklessMode(true);
+  selectTitle();
+  const { clipboard, commands, files } = mountClipboard();
+  const server = orderedEditFixture("p", files);
+  clipboard().handleCopy();
+  await clipboard().handlePaste();
+  expect(commands).toEqual([]);
+  expect(server.packets).toHaveLength(1);
+  expect(server.files["index.html"]!.match(/>Title<\/h1>/g)).toHaveLength(2);
+});
+
 describe("copy of a clip missing from its saved file", () => {
   it("takes the preview's markup without its lazy loading or look-ahead mark, keeping authored loading", async () => {
     selectTitle();
@@ -245,9 +277,10 @@ describe("copy of a clip missing from its saved file", () => {
     files["index.html"] = SAVED.replace(/<h1[\s\S]*<\/h1>/, "");
     clipboard().handleCopy();
     await clipboard().handlePaste();
-    expect(writes[0]).toMatch(
-      /<img src="plate.png" data-hf-id="[^"]+"><img src="own.png" loading="lazy"/,
-    );
+    const copies = new DOMParser().parseFromString(writes[0]!, "text/html").querySelectorAll("h1:last-of-type img");
+    expect(Array.from(copies, image => [image.getAttribute("src"), image.getAttribute("loading"), !!image.getAttribute("data-hf-id")])).toEqual([
+      ["plate.png", null, true], ["own.png", "lazy", true],
+    ]);
     expect(writes[0]).not.toContain("data-hf-preview-lazy");
     expect(writes[0]).not.toContain("data-hf-upcoming");
   });
@@ -308,6 +341,31 @@ describe("paste of an element styled by its id", () => {
 });
 
 describe("copy of a sub-composition clip", () => {
+  it.each(["same origin", "isolated"])("keeps the video poster when pasting into its parent (%s)", async (mode) => {
+    const poster = "sibling.png?v=2#cover";
+    const projectPoster = `compositions/${poster}`;
+    const sub = `<template id="sub-template"><div data-composition-id="sub" data-duration="4">
+      <video class="clip" poster="${poster}" src="../assets/movie.mp4" data-start="1" data-duration="2"></video>
+    </div></template>`;
+    const hfId = stampedHfId(sub, "video");
+    const clip = { ...TITLE, id: hfId, hfId, tag: "video", sourceFile: "compositions/sub.html" };
+    usePlayerStore.setState({
+      elements: [clip], selectedElementId: clip.id, selectedElementIds: new Set([clip.id]),
+    });
+    const { clipboard, writes, iframe } = mountClipboard(null, sub, (host) => {
+      host.querySelector("video")!.setAttribute("poster", projectPoster);
+    });
+    if (mode === "isolated") {
+      Object.defineProperty(iframe, "contentDocument", { get: () => null });
+    }
+
+    expect(clipboard().handleCopy()).toBe(true);
+    await clipboard().handlePaste();
+    const movie = new DOMParser().parseFromString(writes[0]!, "text/html").querySelector("video");
+    expect(movie?.getAttribute("src")).toBe("assets/movie.mp4");
+    expect(movie?.getAttribute("poster")).toBe(projectPoster);
+  });
+
   it("rebases its relative asset paths to the project root, as the preview does", async () => {
     clearSelection();
     const sub = SUB.replace(
@@ -612,4 +670,299 @@ describe("text insertion with locked visual layers", () => {
     expect(view.showToast.mock.calls.some(([, kind]) => kind === "error")).toBe(false);
     expect(JSON.stringify(view.showToast.mock.calls)).not.toContain("locked clip would have to move");
   });
+});
+
+describe("clipboard with an isolated preview", () => {
+  function isolate(iframe: HTMLIFrameElement) {
+    Object.defineProperty(iframe, "contentDocument", {
+      get() { throw new DOMException("Blocked a frame", "SecurityError"); },
+    });
+  }
+
+  it("copies all selected clips by scoped source identity", async () => {
+    const sub = SUB.replace(">Sub<", '><img src="sibling.png?x=1">Sub<');
+    const nested = { ...TITLE, id: "nested", hfId: stampedHfId(sub, "h2"), sourceFile: "compositions/sub.html" };
+    const selection = { elements: [TITLE, nested], selectedElementId: TITLE.id,
+      selectedElementIds: new Set([TITLE.id, nested.id]) };
+    usePlayerStore.setState(selection);
+    const { clipboard, writes, iframe } = mountClipboard(null, sub);
+    isolate(iframe);
+    expect(clipboard().handleCopy()).toBe(true);
+    await clipboard().handlePaste();
+    expect(writes[0]).toContain('src="compositions/sibling.png?x=1"');
+    expect(writes[0]?.match(/>Title<\/h1>/g)).toHaveLength(2);
+    // Paste selects the copies. Duplicate the original multi-file selection as a separate gesture.
+    usePlayerStore.setState(selection);
+    expect(await clipboard().handleDuplicate()).toBe(true);
+    expect(writes[1]).toContain(">Sub</h2>");
+  });
+
+  it("preserves the whole selection when any intended cut target is absent from source", async () => {
+    const absent = { ...TITLE, id: "absent", hfId: "gone" };
+    usePlayerStore.setState({ elements: [TITLE, absent], selectedElementId: TITLE.id,
+      selectedElementIds: new Set([TITLE.id, absent.id]) });
+    const { clipboard, iframe, deleted, writes } = mountClipboard();
+    isolate(iframe);
+    expect(await clipboard().handleCut()).toBe(false);
+    expect(deleted).toEqual([]);
+    expect(await clipboard().handleDuplicate()).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it("cuts the matching clip when its source identity also appears in the canvas selection", async () => {
+    selectTitle();
+    const selection = { hfId: TITLE_HF_ID, sourceFile: "index.html" } as DomEditSelection;
+    const { clipboard, iframe, deleted, domDeleted } = mountClipboard(selection);
+    isolate(iframe);
+    expect(await clipboard().handleCut()).toBe(true);
+    expect(deleted).toEqual([TITLE.id]);
+    expect(domDeleted).toEqual([]);
+  });
+});
+
+describe("OPEND-5667 split then duplicate", () => {
+  const path = "index.html";
+  const media = '<main data-composition-id="main" data-duration="20"><video id="film" src="film.mp4" data-start="1.5" data-duration="12.5" data-track-index="1"></video></main>';
+  const rows = (source: string) => parseAuthoredTimeline(source, path, "p")!.elements;
+
+  describe.each([
+    { kind: "scene", source: productPromo, id: "scene-2-4" },
+    { kind: "media", source: media, id: "film" },
+  ])("$kind", ({ source, id }) => {
+    it.each([
+      { half: "left", stalePreview: false }, { half: "right", stalePreview: false },
+      { half: "left", stalePreview: true }, { half: "right", stalePreview: true },
+    ])("duplicates the $half half at its end and restores both timeline states (stale preview: $stalePreview)", async ({ half, stalePreview }) => {
+      const cut = applyAtomicCutsToHtml(source, [{
+        target: { id }, splitTime: 10, elementStart: 1.5, elementDuration: 12.5, track: 1,
+      }]);
+      expect(cut.splitCount).toBe(1);
+      const elements = rows(cut.after);
+      const selected = elements.find(row => row.domId === (half === "left" ? id : cut.rightHalfIds[0]))!;
+      usePlayerStore.setState({ elements, duration: 20, selectedElementId: selected.key!,
+        selectedElementIds: new Set([selected.key!]), currentTime: 10 });
+      setCachedCloudDisklessMode(true);
+      const view = mountClipboard(null, SUB, () => {}, cut.after);
+      const server = orderedEditFixture("p", { ...view.files,
+        "compositions/scene2-4-canvas.html": canvasScene, "film.mp4": "media fixture",
+      });
+      if (stalePreview) {
+        // Simulate the old preview still carrying a conflicting identity after a source edit.
+        const other = elements.find(row => row.domId === (half === "left" ? cut.rightHalfIds[0] : id))!;
+        view.iframe.contentDocument!.getElementById(selected.domId!)!.setAttribute("data-hf-id", other.hfId!);
+      }
+      const duplicate = vi.fn(view.clipboard().handleDuplicate);
+      const event = new KeyboardEvent("keydown", { key: "d", metaKey: true, cancelable: true });
+      dispatchModifierKey(event, "d", { handleDuplicate: duplicate } as unknown as HotkeyCallbacks);
+      expect(event.defaultPrevented).toBe(true);
+      expect(await duplicate.mock.results[0]?.value).toBe(true);
+      expect(view.recordEdit).toHaveBeenCalledTimes(1);
+      const { before, after } = view.recordEdit.mock.calls[0]![0].files[path]!;
+      expect(before).toBe(cut.after);
+      expect(server.packets.flat()).toHaveLength(1);
+      expect(after).toBe(server.files[path]);
+      const copyId = selected.domId + "-2";
+      const additions = rows(after).filter(row => !elements.some(original => original.key === row.key));
+      expect(additions).toHaveLength(1);
+      expect(additions[0]).toMatchObject({ domId: copyId, start: selected.start + selected.duration,
+        duration: selected.duration, playbackStart: selected.playbackStart });
+      const attr = selected.kind === "composition" ? "data-composition-src" : "src";
+      const doc = new DOMParser().parseFromString(after, "text/html");
+      expect(doc.getElementById(copyId)!.getAttribute(attr)).toBe(doc.getElementById(selected.domId!)!.getAttribute(attr));
+      usePlayerStore.setState({ elements: rows(after) });
+      for (const [previous, restored] of [[after, before], [before, after]] as const) {
+        expect(syncHistoryTimelineFromFiles(path, { [path]: { previous, restored } })).toBe(true);
+        expect(usePlayerStore.getState().elements.map(row => row.key).sort()).toEqual(rows(restored).map(row => row.key).sort());
+      }
+    });
+  });
+});
+
+it("rejects a duplicate of a removed scene still mounted in the preview", async () => {
+  const view = mountClipboard(null, SUB, () => {}, productPromo);
+  const path = "index.html";
+  const selected = parseAuthoredTimeline(productPromo, path, "p")!.elements.find(row => row.domId === "scene-2-4")!;
+  const saved = new DOMParser().parseFromString(productPromo, "text/html");
+  saved.getElementById(selected.domId!)!.remove();
+  view.files[path] = saved.documentElement.outerHTML;
+  usePlayerStore.setState({ elements: [selected], selectedElementId: selected.key!,
+    selectedElementIds: new Set([selected.key!]) });
+  expect(await view.clipboard().handleDuplicate()).toBe(false);
+  expect(view.writes).toEqual([]);
+  expect(view.recordEdit).not.toHaveBeenCalled();
+  expect(view.showToast).toHaveBeenCalledWith(expect.any(String), "error");
+});
+
+it("reports a stale split selection without writing a partial duplicate, copy, or cut", async () => {
+  selectTitle();
+  usePlayerStore.setState({ selectedElementIds: new Set([TITLE.id, "index.html#missing-split"]) });
+  const view = mountClipboard();
+  expect(await view.clipboard().handleDuplicate()).toBe(false);
+  expect(view.clipboard().handleCopy()).toBe(false);
+  expect(await view.clipboard().handleCut()).toBe(false);
+  expect(view.writes).toEqual([]);
+  expect(view.deleted).toEqual([]);
+  expect(view.recordEdit).not.toHaveBeenCalled();
+  expect(view.showToast).toHaveBeenCalledWith(expect.any(String), "error");
+});
+
+it("prefers explicit domId over a conflicting stale data-hf-id on a split timeline row", async () => {
+  const media = '<main data-composition-id="main" data-duration="20"><video id="film" src="film.mp4" data-start="1.5" data-duration="12.5" data-track-index="1"></video></main>';
+  const cut = applyAtomicCutsToHtml(media, [{
+    target: { id: "film" }, splitTime: 10.033, elementStart: 1.5, elementDuration: 12.5, track: 1,
+  }]);
+  expect(cut.splitCount).toBe(1);
+  const path = "index.html";
+  const elements = parseAuthoredTimeline(cut.after, path, "p")!.elements;
+  const left = elements.find(row => row.domId === "film")!;
+  const right = elements.find(row => row.domId === cut.rightHalfIds[0])!;
+  // Corrupt the right-half row itself with the left half's data-hf-id (simulating a stale preview scan).
+  const corruptedRight = { ...right, hfId: left.hfId };
+  usePlayerStore.setState({
+    elements: [left, corruptedRight],
+    duration: 20,
+    selectedElementId: corruptedRight.key!,
+    selectedElementIds: new Set([corruptedRight.key!]),
+  });
+  const view = mountClipboard(null, SUB, () => {}, cut.after);
+  expect(await view.clipboard().handleDuplicate()).toBe(true);
+  const doc = new DOMParser().parseFromString(view.writes[0]!, "text/html");
+  const duplicate = doc.getElementById(`${right.domId}-2`);
+  expect(duplicate).not.toBeNull();
+  const parsedDuplicate = parseAuthoredTimeline(view.writes[0]!, path, "p")!.elements.find(row => row.domId === `${right.domId}-2`)!;
+  expect(parsedDuplicate.playbackStart).toBe(right.playbackStart);
+  // Preserves millisecond precision from the split without rounding to hundredths.
+  expect(duplicate?.getAttribute("data-duration")).toBe(String(right.duration));
+  expect(duplicate?.getAttribute("data-start")).toBe(String(Math.round((right.start + right.duration) * 1000) / 1000));
+});
+
+it("rejects duplicating a deleted split half instead of falling back to its sibling via stale hfId", async () => {
+  const media = '<main data-composition-id="main" data-duration="20"><video id="film" src="film.mp4" data-start="1.5" data-duration="12.5" data-track-index="1"></video></main>';
+  const cut = applyAtomicCutsToHtml(media, [{
+    target: { id: "film" }, splitTime: 10.037, elementStart: 1.5, elementDuration: 12.5, track: 1,
+  }]);
+  const path = "index.html";
+  const elements = parseAuthoredTimeline(cut.after, path, "p")!.elements;
+  const left = elements.find(row => row.domId === "film")!;
+  const right = elements.find(row => row.domId === cut.rightHalfIds[0])!;
+  const corruptedRight = { ...right, hfId: left.hfId };
+  const savedDoc = new DOMParser().parseFromString(cut.after, "text/html");
+  savedDoc.getElementById(right.domId!)!.remove();
+  const view = mountClipboard(null, SUB, () => {}, cut.after);
+  view.files[path] = savedDoc.documentElement.outerHTML;
+  usePlayerStore.setState({
+    elements: [left, corruptedRight],
+    duration: 20,
+    selectedElementId: corruptedRight.key!,
+    selectedElementIds: new Set([corruptedRight.key!]),
+  });
+  expect(await view.clipboard().handleDuplicate()).toBe(false);
+  expect(view.writes).toEqual([]);
+  expect(view.recordEdit).not.toHaveBeenCalled();
+  expect(view.showToast).toHaveBeenCalledWith(expect.any(String), "error");
+});
+
+it("rejects copying and cutting a deleted split half instead of falling back to its sibling via stale hfId", async () => {
+  const media = '<main data-composition-id="main" data-duration="20"><video id="film" src="film.mp4" data-start="1.5" data-duration="12.5" data-track-index="1"></video></main>';
+  const cut = applyAtomicCutsToHtml(media, [{
+    target: { id: "film" }, splitTime: 10.037, elementStart: 1.5, elementDuration: 12.5, track: 1,
+  }]);
+  const path = "index.html";
+  const elements = parseAuthoredTimeline(cut.after, path, "p")!.elements;
+  const left = elements.find(row => row.domId === "film")!;
+  const right = elements.find(row => row.domId === cut.rightHalfIds[0])!;
+  const corruptedRight = { ...right, hfId: left.hfId };
+  const savedDoc = new DOMParser().parseFromString(cut.after, "text/html");
+  savedDoc.getElementById(right.domId!)!.remove();
+  const view = mountClipboard(null, SUB, () => {}, cut.after);
+  view.files[path] = savedDoc.documentElement.outerHTML;
+  usePlayerStore.setState({
+    elements: [left, corruptedRight],
+    duration: 20,
+    selectedElementId: corruptedRight.key!,
+    selectedElementIds: new Set([corruptedRight.key!]),
+  });
+
+  view.clipboard().handleCopy();
+  await view.clipboard().handlePaste();
+  expect(view.writes).toEqual([]);
+  expect(view.showToast).toHaveBeenCalledWith("Cannot copy an element that is missing from its source file.", "error");
+
+  view.showToast.mockClear();
+  expect(await view.clipboard().handleCut()).toBe(false);
+  expect(view.writes).toEqual([]);
+  expect(view.recordEdit).not.toHaveBeenCalled();
+  expect(view.showToast).toHaveBeenCalledWith("Cannot copy an element that is missing from its source file.", "error");
+});
+
+it("extends root composition duration at millisecond precision so split duplicates are not clamped", async () => {
+  const media = '<main data-composition-id="main" data-duration="15"><video id="film" src="film.mp4" data-start="1.5" data-duration="12.5" data-track-index="1"></video></main>';
+  const cut = applyAtomicCutsToHtml(media, [{
+    target: { id: "film" }, splitTime: 10.037, elementStart: 1.5, elementDuration: 12.5, track: 1,
+  }]);
+  const path = "index.html";
+  const elements = parseAuthoredTimeline(cut.after, path, "p")!.elements;
+  const right = elements.find(row => row.domId === cut.rightHalfIds[0])!;
+  expect(right.duration).toBe(3.963);
+  usePlayerStore.setState({
+    elements,
+    duration: 15,
+    selectedElementId: right.key!,
+    selectedElementIds: new Set([right.key!]),
+  });
+  const view = mountClipboard(null, SUB, () => {}, cut.after);
+  expect(await view.clipboard().handleDuplicate()).toBe(true);
+  const doc = new DOMParser().parseFromString(view.writes[0]!, "text/html");
+  expect(doc.querySelector('[data-composition-id="main"]')?.getAttribute("data-duration")).toBe("17.963");
+  const parsedDuplicate = parseAuthoredTimeline(view.writes[0]!, path, "p")!.elements.find(row => row.domId === `${right.domId}-2`)!;
+  expect(parsedDuplicate.duration).toBe(3.963);
+});
+
+it("still duplicates a live-only timeline clip generated at runtime without an authored data-hf-id", async () => {
+  const view = mountClipboard();
+  const doc = view.iframe.contentDocument!;
+  const runtimeClip = doc.createElement("div");
+  runtimeClip.id = "runtime-card";
+  runtimeClip.className = "clip";
+  runtimeClip.setAttribute("data-start", "4");
+  runtimeClip.setAttribute("data-duration", "2.125");
+  runtimeClip.setAttribute("data-track-index", "1");
+  runtimeClip.textContent = "Generated at runtime";
+  doc.querySelector('[data-composition-id="main"]')!.append(runtimeClip);
+
+  const liveRow: TimelineElement = {
+    id: "runtime-card",
+    key: "index.html#runtime-card",
+    domId: "runtime-card",
+    tag: "div",
+    start: 4,
+    duration: 2.125,
+    track: 1,
+    authoredTrack: 1,
+    sourceFile: "index.html",
+  };
+  usePlayerStore.setState({
+    elements: [liveRow],
+    selectedElementId: liveRow.key!,
+    selectedElementIds: new Set([liveRow.key!]),
+  });
+  expect(await view.clipboard().handleDuplicate()).toBe(true);
+  expect(view.writes[0]).toContain("Generated at runtime");
+  expect(view.writes[0]).toContain('data-duration="2.125"');
+});
+
+it("selects the duplicate when the left split half has only an authored hf-id", async () => {
+  const cut = applyAtomicCutsToHtml(ensureHfIds(SAVED), [{
+    target: { hfId: TITLE_HF_ID }, splitTime: 4, elementStart: 2, elementDuration: 3, track: 0,
+  }]);
+  expect(cut.splitCount).toBe(1);
+  const path = "index.html";
+  const elements = parseAuthoredTimeline(cut.after, path, "p")!.elements;
+  const left = elements.find(row => row.hfId === TITLE_HF_ID)!;
+  usePlayerStore.setState({ elements, selectedElementId: left.key!, selectedElementIds: new Set([left.key!]) });
+  const view = mountClipboard(null, SUB, () => {}, cut.after);
+  expect(await view.clipboard().handleDuplicate()).toBe(true);
+  const copy = parseAuthoredTimeline(view.writes[0]!, path, "p")!.elements.find(row => row.start === 4 && row.duration === 2)!;
+  expect(copy.domId).toBeTruthy();
+  expect(usePlayerStore.getState().selectedElementId).toBe(copy.key);
 });

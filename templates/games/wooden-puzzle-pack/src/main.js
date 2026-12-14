@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MODES, VIEW } from './config.js';
 import { Game, neighbors, runSelfTests } from './game.js';
 import { Renderer, geometry } from './renderer.js';
@@ -27,7 +28,7 @@ restorePreferences();
 
 function restorePreferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) ?? '{}');
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) ?? '{}');
     if (Array.isArray(saved.cleared)) game.cleared = new Set(saved.cleared.filter(i => Number.isInteger(i) && LEVELS[i]));
     audio.setMuted(saved.muted === true);
   } catch {
@@ -37,7 +38,7 @@ function restorePreferences() {
 
 function savePreferences() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ cleared: [...game.cleared], muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ cleared: [...game.cleared], muted: audio.muted }));
   } catch {
     // The game remains playable without storage.
   }
@@ -350,3 +351,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('wooden-puzzle-pack');

@@ -271,6 +271,26 @@ h1 strong {
 .modal-kicker { color: var(--sand); font-size: 10px; font-weight: 900; letter-spacing: .14em; text-transform: uppercase; }
 .modal h2 { margin: 5px 0; font-size: clamp(24px, 8vw, 39px); line-height: 1.06; letter-spacing: -.04em; }
 .modal p { margin: 6px auto 14px; color: #eadcf0; font-size: 13px; }
+.reward-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: min(230px, 100%);
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding: 6px 14px;
+  border: 2px solid #b8a6ff88;
+  border-radius: 11px;
+  background: #4e396d;
+  color: #fff2c4;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.reward-cta:hover { background: #5e4682; }
+.reward-cta:disabled { opacity: .55; }
+.ad-hint { margin: 8px auto 0 !important; font-size: 12px !important; color: #d8c8eb !important; }
 .modal-actions { display: flex; justify-content: center; gap: 8px; margin-top: 13px; }
 
 .command {

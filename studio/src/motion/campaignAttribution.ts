@@ -1,45 +1,108 @@
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { isDesktopApp } from '../utils/platformHost';
-import { readActiveTemplateAttribution } from './entitlementAttribution';
+import { resolveTemplateAttribution } from './entitlementAttribution';
+import { appendV2CheckoutParams } from './trackingV2';
 import type { ExploreFilters } from './workspacePageRouting';
 
 /**
  * Campaign and monetization links from Studio to the OpenDesign Pricing page.
  *
  * Each link carries the unified 4D `od_*` attribution protocol (`od_origin`, `od_entry_source`, `od_entry_id`,
- * `od_entry_at`, `od_placement_id`, plus `od_campaign_id` during active campaigns) with zero `utm_*` params.
+ * `od_entry_at`, `od_placement_id`, plus the incoming campaign and marketing attribution, with the active campaign as a fallback).
  * Click events keep the raw UUID `entry_id`; OpenGame links add an `opengame-` prefix to `od_entry_id`, which
  * is removed when joining clicks to Pricing visits and payments. No account, installation or device data is
  * placed in the address.
  */
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
+/**
+ * Campaign id of the Year-End window below (`blackFridayActive`): the tracking `campaign_id` of touchpoints 02–12,
+ * the Explore Year-End arcade hero and the other entries gated by that window, and the `od_campaign_id` their Pricing
+ * links carry by default.
+ */
+export const YEAR_END_CAMPAIGN = 'year_end_2026';
 
 /**
- * When the campaign shows: the banner, the Pricing badge and the campaign fields on links and events. It runs from
- * 2026-11-21 18:00 to 2026-12-12 00:00 Beijing time, extended from 2026-12-05; the end is also the countdown's end.
+ * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
+ * and events. Scheduled to launch 2026-12-10 17:00 Beijing time and end right after 2027-01-01
+ * 23:59:59 Beijing time (2027-01-02 00:00:00+08:00); the end is also the countdown's end.
+ * Before launch, teammates/QA can preview all touchpoints via `?preview=yearend` or
+ * `localStorage.setItem('opengame.preview.yearend', '1')`.
  */
-export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-11-21T18:00:00+08:00');
-export const BLACK_FRIDAY_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
-export function blackFridayActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_STARTS_AT && now < BLACK_FRIDAY_ENDS_AT;
+export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
+export const BLACK_FRIDAY_ENDS_AT = Date.parse('2027-01-02T00:00:00+08:00');
+export const YEAR_END_CAMPAIGN_PREVIEW_PARAM = 'yearend';
+export const YEAR_END_CAMPAIGN_PREVIEW_KEY = 'opengame.preview.yearend';
+
+export function isYearEndCampaignPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_CAMPAIGN_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_CAMPAIGN_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function blackFridayActive(now?: number) {
+  if (now === undefined && isYearEndCampaignPreview()) return true;
+  const timestamp = now ?? Date.now();
+  return timestamp >= BLACK_FRIDAY_STARTS_AT && timestamp < BLACK_FRIDAY_ENDS_AT;
 }
 
 /**
- * Explore Black Friday hero takeover window: launches 2026-11-25 20:00 Beijing time and ends right after
- * 2026-12-11 23:59:59 Beijing time (2026-12-12 00:00:00+08:00), restoring the previous Explore layout afterwards.
+ * Legacy Explore Black Friday hero takeover window — retired now that the Black Friday promo has ended.
+ * Kept exported for compatibility; always returns false so only the Year-End hero can activate.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
-export const BLACK_FRIDAY_HERO_ENDS_AT = BLACK_FRIDAY_ENDS_AT;
-export function blackFridayHeroActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
+export const BLACK_FRIDAY_HERO_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
+export function blackFridayHeroActive(_now = Date.now()) {
+  return false;
 }
 
-export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-11-21 18:00 +08:00
+/**
+ * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 17:00 Beijing time and ends right at
+ * 2027-01-01 00:00 Beijing time. Before launch, teammates can preview it via `?preview=yearend-hero` or
+ * `localStorage.setItem('opengame.preview.yearend-hero', '1')`.
+ */
+export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
+export const YEAR_END_HERO_ENDS_AT = Date.parse('2027-01-01T00:00:00+08:00');
+export const YEAR_END_HERO_PREVIEW_PARAM = 'yearend-hero';
+export const YEAR_END_HERO_PREVIEW_KEY = 'opengame.preview.yearend-hero';
 
-export function readBlackFridayCountdown(now = Date.now()) {
-  const remainingMs = Math.max(0, BLACK_FRIDAY_ENDS_AT - now);
+export function isYearEndHeroPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_HERO_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_HERO_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function yearEndHeroActive(now = Date.now()): boolean {
+  if (isYearEndHeroPreview()) return true;
+  return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
+}
+
+export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
+
+function readRollingCountdown(endsAt: number, now = Date.now()) {
+  const remainingMs = Math.max(0, endsAt - now);
   if (remainingMs <= 0) {
     return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
   }
@@ -62,6 +125,17 @@ export function readBlackFridayCountdown(now = Date.now()) {
   };
 }
 
+export function readBlackFridayCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_ENDS_AT, now);
+}
+
+export function readBlackFridayHeroCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_HERO_ENDS_AT, now);
+}
+
+export function readYearEndCountdown(now = Date.now()) {
+  return readRollingCountdown(YEAR_END_HERO_ENDS_AT, now);
+}
 // A dismissed banner stays hidden for the rest of that local calendar day and returns the next day.
 const DISMISSED_ON_KEY = 'openmotion.black-friday-banner.dismissed-on';
 export function localDay(now: Date = new Date()) {
@@ -96,19 +170,32 @@ export function useMinuteCondition(read: () => boolean) {
 }
 const readBlackFridayActive = () => blackFridayActive();
 export const useBlackFridayActive = () => useMinuteCondition(readBlackFridayActive)[0];
-const readBlackFridayHeroActive = () => blackFridayHeroActive();
+const readYearEndHeroActive = () => yearEndHeroActive();
 export function useExploreCampaign(filters: ExploreFilters) {
-  const [active, setActive] = useMinuteCondition(readBlackFridayHeroActive);
-  const expire = useCallback(() => setActive(false), [setActive]);
-  return { showHero: active && !filters.community && !filters.medium, expire };
+  const [yearEndActive, setYearEndActive] = useMinuteCondition(readYearEndHeroActive);
+  const expire = useCallback(() => {
+    setYearEndActive(false);
+  }, [setYearEndActive]);
+  const unfiltered = !filters.community && !filters.medium;
+  return {
+    showHero: yearEndActive && unfiltered,
+    showYearEndHero: yearEndActive && unfiltered,
+    expire,
+  };
 }
 export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();
 
 /** Where the click happened: top banner, header Pricing, or a monetization gate/touchpoint. */
 export type CampaignEntrySource =
+  | 'openmotion_onetap'
   | 'openmotion_bf_banner'
+  | 'openmotion_yearend_modal'
   | 'openmotion_header_pricing'
+  | 'opengame_onetap'
+  | 'opengame_bf_banner'
+  | 'opengame_yearend_modal'
+  | 'opengame_header_pricing'
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
   | 'opengame_resolution_gate'
@@ -120,10 +207,22 @@ export type CampaignEntrySource =
   | 'opengame_model_hub_bf_pill'
   | 'opengame_explore_bf_hero'
   | 'opengame_explore_bf_grid';
+
+/** Product-scoped entry source for shared Studio chrome (One Tap, Black Friday banner, header Pricing). */
+export function productCampaignSource(kind: 'onetap' | 'bf_banner' | 'yearend_modal' | 'header_pricing'): CampaignEntrySource {
+  return `${currentProductId()}_${kind}`;
+}
+
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
 const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
+  openmotion_onetap: 'onetap',
   openmotion_bf_banner: 'bf_banner',
+  openmotion_yearend_modal: 'yearend_modal',
   openmotion_header_pricing: 'header_pricing',
+  opengame_onetap: 'onetap',
+  opengame_bf_banner: 'bf_banner',
+  opengame_yearend_modal: 'yearend_modal',
+  opengame_header_pricing: 'header_pricing',
   opengame_balance_gate: 'balance_gate_topup',
   opengame_concurrency_gate: 'concurrency_gate_upgrade',
   opengame_resolution_gate: 'studio_res_gate',
@@ -138,8 +237,14 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 };
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
+  openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
+  openmotion_yearend_modal: 'explore',
   openmotion_header_pricing: 'header',
+  opengame_onetap: 'header',
+  opengame_bf_banner: 'header',
+  opengame_yearend_modal: 'explore',
+  opengame_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
   opengame_resolution_gate: 'unknown',
@@ -153,17 +258,17 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_explore_bf_grid: 'explore',
 };
 
-const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
-const validGameId = (value?: string) => (value && gameIdPattern.test(value) ? value : undefined);
-const validTemplateId = (value?: string) => (value && gameIdPattern.test(value) ? value : undefined);
-
 export type CampaignPricingContext = {
+  hookId?: EntitlementHookId;
   studioId?: string;
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
+  recommendedPlan?: 'plus' | 'pro' | 'max';
   at?: Date;
   campaign?: boolean;
+  campaignId?: string;
+  persistAuthContext?: boolean;
 };
 
 export function newCampaignEntryId() {
@@ -181,12 +286,11 @@ export function campaignPricingUrl(
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
-  const campaign = campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime());
-  const active = readActiveTemplateAttribution();
-  const gameId = validGameId(context?.gameId) ?? (!context?.templateId ? active?.gameId : undefined);
-  const templateId = validTemplateId(context?.templateId) ?? (!gameId ? active?.templateId : undefined);
+  const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
+  const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
+  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   const url = new URL((locale ?? '').startsWith('zh') ? 'https://open-design.ai/zh/pricing/' : 'https://open-design.ai/pricing/');
-  url.search = new URLSearchParams({
+  const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
     od_entry_source: entrySourceHookId[source],
     od_entry_id: attributedEntryId(entryId),
@@ -197,11 +301,52 @@ export function campaignPricingUrl(
       context?.studioId ?? defaultStudioForSource[source],
       context?.modality ?? 'all',
     ),
-    ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(campaign ? { od_campaign_id: campaignId } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
-  }).toString();
+  });
+  appendLandingAttribution(searchParams);
+  appendV2CheckoutParams(searchParams, {
+    hookId: context?.hookId ?? entrySourceHookId[source],
+    entryId,
+    studio: context?.studioId ?? defaultStudioForSource[source],
+    workType: context?.modality === 'video' ? 'motion' : context?.studioId === 'game' ? 'game' : undefined,
+    persistAuthContext: context?.persistAuthContext,
+  });
+  url.search = searchParams.toString();
   return url.toString();
+}
+
+export function campaignPricingHref(
+  locale: string | undefined,
+  source: CampaignEntrySource,
+  entryId: string,
+  useUpgradeHandoff: boolean,
+  signedInBinding?: { requireAuth?: boolean; expectedAppUserId?: string | null; persistAuthContext?: boolean },
+): string {
+  const direct = campaignPricingUrl(
+    locale,
+    source,
+    entryId,
+    signedInBinding?.persistAuthContext ? { persistAuthContext: true } : undefined,
+  );
+  if (!useUpgradeHandoff) return direct;
+  const parsedDirect = new URL(direct);
+  const params = new URLSearchParams();
+  params.set('targetPath', (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing');
+  if (signedInBinding?.requireAuth) {
+    params.set('requireAuth', '1');
+    if (signedInBinding.expectedAppUserId) {
+      params.set('expectedAppUserId', signedInBinding.expectedAppUserId);
+    }
+  }
+  for (const [key, value] of parsedDirect.searchParams.entries()) {
+    params.set(key, value);
+  }
+  const relative = `/auth/upgrade-handoff?${params.toString()}`;
+  const baseOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  return baseOrigin ? new URL(relative, baseOrigin).href : relative;
 }
 
 /**
@@ -209,12 +354,10 @@ export function campaignPricingUrl(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>) {
-  const active = readActiveTemplateAttribution();
-  const gameId = validGameId(context?.gameId) ?? (!context?.templateId ? active?.gameId : undefined);
-  const templateId = validTemplateId(context?.templateId) ?? (!gameId ? active?.templateId : undefined);
+export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>) {
+  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
-    hookId: entrySourceHookId[source],
+    hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',

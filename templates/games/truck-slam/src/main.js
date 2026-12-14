@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STAGES, TRUCK } from './config.js';
 import { Game, clamp, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -192,3 +193,4 @@ new ResizeObserver(() => renderer.resize()).observe(ui.cabinet);
 renderer.resize();
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('truck-slam');

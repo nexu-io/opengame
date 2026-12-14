@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { usePlayerStore, liveTime, whenPreviewBooted, type TimelineElement } from "./playerStore";
+import {
+  usePlayerStore,
+  liveTime,
+  whenEditorInteractive,
+  whenPreviewBooted,
+  type TimelineElement,
+} from "./playerStore";
 import { thumbnailRevisionOf } from "./thumbnailSlice";
 
 /** The playback/selection state `reset()` restores (persistent prefs asserted separately). */
@@ -30,6 +36,28 @@ describe("usePlayerStore", () => {
       expect(state.manualZoomPercent).toBe(100);
       expect(state.expandedClipIds).toEqual(new Set());
     });
+  });
+
+  it("keeps the pending filename scoped to the current loading snapshot", () => {
+    const store = usePlayerStore.getState();
+    const pending = () => usePlayerStore.getState().assetReadinessPendingAsset;
+    const loading = { status: "loading" as const, completed: 0, total: 1, failed: [] };
+    const named = { ...loading, pendingAsset: "Lake.jpg" };
+    const first = store.beginAssetReadinessLoad();
+    store.updateAssetReadiness(named, first);
+    expect(pending()).toBe("Lake.jpg");
+    const second = store.beginAssetReadinessLoad();
+    store.updateAssetReadiness(named, first);
+    expect(pending()).toBeUndefined();
+    store.updateAssetReadiness(named, second);
+    store.updateAssetReadiness(loading, second);
+    expect(pending()).toBeUndefined();
+    store.updateAssetReadiness(named, second);
+    store.updateAssetReadiness({ ...named, status: "ready", completed: 1 }, second);
+    expect(pending()).toBeUndefined();
+    store.updateAssetReadiness(named, second);
+    store.reset();
+    expect(pending()).toBeUndefined();
   });
 
   describe("thumbnail content revision", () => {
@@ -780,5 +808,42 @@ describe("whenPreviewBooted", () => {
     usePlayerStore.getState().markPreviewBooted();
 
     await expect(waitB).resolves.toBe(true);
+  });
+});
+
+describe("whenEditorInteractive", () => {
+  it("waits until both previewBooted is true and editorInputLocked clears", async () => {
+    usePlayerStore.setState({
+      timelineProjectId: "project-a",
+      previewBooted: true,
+      editorInputLocked: true,
+    });
+    let resolved: boolean | null = null;
+    const waitA = whenEditorInteractive("project-a").then((value) => {
+      resolved = value;
+      return value;
+    });
+
+    await Promise.resolve();
+    expect(resolved).toBeNull();
+
+    usePlayerStore.getState().setEditorInputLocked(false);
+    await expect(waitA).resolves.toBe(true);
+  });
+
+  it("resolves false when another project replaces it while input is still locked", async () => {
+    usePlayerStore.setState({
+      timelineProjectId: "project-a",
+      previewBooted: true,
+      editorInputLocked: true,
+    });
+    const waitA = whenEditorInteractive("project-a");
+
+    usePlayerStore.getState().beginTimelineSession("project-b");
+    usePlayerStore.getState().markPreviewBooted();
+    usePlayerStore.getState().setEditorInputLocked(false);
+
+    await expect(waitA).resolves.toBe(false);
+    await expect(whenEditorInteractive("project-b")).resolves.toBe(true);
   });
 });

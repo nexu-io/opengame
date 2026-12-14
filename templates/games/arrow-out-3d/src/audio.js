@@ -13,7 +13,11 @@ export class GameAudio {
   constructor() {
     this.context = null;
     this.muted = false;
-    try { this.muted = localStorage.getItem('arrow-out-3d:muted') === 'true'; } catch {}
+    this.hostMuted = false;
+  }
+
+  get effectiveMuted() {
+    return this.muted || this.hostMuted;
   }
 
   unlock() {
@@ -22,7 +26,7 @@ export class GameAudio {
       if (!AudioContext) return;
       try { this.context = new AudioContext(); } catch { return; }
       this.master = this.context.createGain();
-      this.master.gain.value = this.muted ? 0 : VOLUME;
+      this.master.gain.value = this.effectiveMuted ? 0 : VOLUME;
       const limiter = this.context.createDynamicsCompressor();
       limiter.threshold.value = -14;
       limiter.ratio.value = 5;
@@ -36,10 +40,24 @@ export class GameAudio {
     }
   }
 
+  syncGain() {
+    if (this.context && this.master) {
+      this.master.gain.setTargetAtTime(this.effectiveMuted ? 0 : VOLUME, this.context.currentTime, 0.025);
+    }
+  }
+
+  setMuted(value) {
+    this.muted = Boolean(value);
+    this.syncGain();
+  }
+
+  setHostMuted(value) {
+    this.hostMuted = Boolean(value);
+    this.syncGain();
+  }
+
   toggle() {
-    this.muted = !this.muted;
-    try { localStorage.setItem('arrow-out-3d:muted', String(this.muted)); } catch {}
-    if (this.context) this.master.gain.setTargetAtTime(this.muted ? 0 : VOLUME, this.context.currentTime, 0.025);
+    this.setMuted(!this.muted);
   }
 
   envelope(source, at, peak, attack, decay) {
@@ -83,7 +101,7 @@ export class GameAudio {
   }
 
   play(type, combo = 1) {
-    if (this.context?.state !== 'running' || this.muted) return;
+    if (this.context?.state !== 'running' || this.effectiveMuted) return;
     const now = this.context.currentTime + 0.006;
     switch (type) {
       case 'launch': {

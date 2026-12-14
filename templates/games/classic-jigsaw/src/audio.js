@@ -1,9 +1,10 @@
+import { sdkStorage } from './sdk.js';
 const STORAGE_SLOT = 'classic-jigsaw.sound';
 
 export class TableAudio {
   constructor() {
     this.enabled = true;
-    try { this.enabled = localStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
+    try { this.enabled = sdkStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
   }
 
   unlock() {
@@ -29,7 +30,7 @@ export class TableAudio {
 
   toggle() {
     this.enabled = !this.enabled;
-    try { localStorage.setItem(STORAGE_SLOT, this.enabled ? 'on' : 'off'); } catch {}
+    try { sdkStorage.setItem(STORAGE_SLOT, this.enabled ? 'on' : 'off'); } catch {}
     if (this.enabled) this.unlock();
     if (this.output) this.output.gain.value = this.enabled ? .28 : 0;
     return this.enabled;

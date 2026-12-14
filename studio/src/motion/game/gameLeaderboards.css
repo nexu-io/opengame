@@ -131,8 +131,7 @@
   outline-offset: 2px;
 }
 
-/* Boards view: every ranked board as its own column, side by side; four fit on a wide stream and
-   the rest scroll horizontally. Chips above jump to a column. */
+/* Each ranked board has its own column. Chips jump to columns outside the viewport. */
 .om-game-boards-spread {
   display: grid;
   gap: var(--motion-space-12);
@@ -165,6 +164,10 @@
   align-content: start;
   padding: var(--motion-space-16) var(--motion-space-12);
   scroll-snap-align: start;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-game-boards-scroll { scroll-behavior: smooth; }
 }
 
 /* Spread rows read like a store chart: large cover, big rank numerals, no ribbon; the actions appear
@@ -207,12 +210,6 @@
 }
 
 .om-game-boards-scroll .om-game-board-action-wrap {
-  position: absolute;
-  inset-inline-end: var(--motion-space-10);
-  top: 50%;
-  transform: translateY(-50%);
-  padding-inline-start: var(--motion-space-16);
-  background: linear-gradient(to right, transparent, var(--motion-panel) var(--motion-space-16));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
@@ -221,16 +218,16 @@
 .om-game-boards-scroll .om-game-board-row:hover .om-game-board-action-wrap,
 .om-game-boards-scroll .om-game-board-row:focus-within .om-game-board-action-wrap,
 .om-game-boards-scroll .om-game-board-row[data-guided-row] .om-game-board-action-wrap {
+  position: relative;
+  inset-inline-end: auto;
+  top: auto;
+  transform: none;
   opacity: 1;
   pointer-events: auto;
 }
 
 @media (hover: none) {
   .om-game-boards-scroll .om-game-board-action-wrap {
-    position: static;
-    transform: none;
-    padding-inline-start: 0;
-    background: none;
     opacity: 1;
     pointer-events: auto;
   }

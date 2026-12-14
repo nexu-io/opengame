@@ -2,6 +2,7 @@ import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
+import { getSuperAgentMotionEmbedConfig } from "../../motion/superAgentMotionBridge";
 import { useI18n } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
@@ -29,7 +30,8 @@ export function PropertyPanelFlatFooter({
     ? t("Stop recording {value0}s", { value0: (recordingDuration ?? 0).toFixed(1) })
     : t("Record gesture ({recordKey})", { recordKey: recordKey });
 
-  if (mvp) return null;
+  const embeddedInSuperAgent = Boolean(getSuperAgentMotionEmbedConfig());
+  if (mvp && !embeddedInSuperAgent) return null;
 
   return (
     // No border-t here: every possible element immediately above this footer

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { clamp, COLORS, STAGES } from './config.js';
 import { PoolGame, runSelfTests } from './game.js';
 import { PoolRenderer } from './renderer.js';
@@ -386,3 +387,4 @@ window.__omGame = { getState: () => __omStateObj(game.state), getStats: () => ({
   }
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('billiards-3d-pro');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MOTION, REALMS, STORAGE_SLOT } from './config.js';
 import { DIRECTIONS, distanceFor, Game, readBoard } from './game.js';
 import { Renderer } from './renderer.js';
@@ -23,7 +24,7 @@ let best = {};
 let keyboard = false;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
   audio.muted = saved.muted === true;
   best = saved.best && typeof saved.best === 'object' ? saved.best : {};
 } catch {
@@ -31,7 +32,7 @@ try {
 }
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted: audio.muted, best })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted: audio.muted, best })); }
   catch { /* Play continues when storage is unavailable. */ }
 }
 
@@ -363,3 +364,4 @@ syncView();
 renderer.resize();
 renderer.draw(game, 0, null, null);
 requestAnimationFrame(frame);
+bootstrapGameSdk('paper-maze-klotski');

@@ -8,10 +8,12 @@ import { transport } from './http.ts';
 // Run only in a child process against an extracted package; never contact a collector.
 const [root, mode] = process.argv.slice(2);
 assert(root && ['test', 'stable', 'local'].includes(mode));
-for (const key of ['OPENMOTION_TELEMETRY', 'DO_NOT_TRACK', 'OPENMOTION_POSTHOG_HOST', 'OPENMOTION_POSTHOG_KEY', 'OPENMOTION_TRACERT_ENDPOINT', 'OPENMOTION_TRACERT_SPM_A']) delete process.env[key];
-process.env.OPENMOTION_TRACKING_ENV = 'test'; process.env.OPENMOTION_TRACKING_TEST_RUN_ID = crypto.randomUUID();
+for (const key of ['APP_TELEMETRY', 'DO_NOT_TRACK', 'APP_POSTHOG_HOST', 'APP_POSTHOG_KEY', 'APP_POSTHOG_TOKEN']) delete process.env[key];
+process.env.APP_POSTHOG_HOST = 'https://us.i.posthog.com';
+process.env.APP_POSTHOG_KEY = 'phc_test_fixture';
+process.env.APP_TRACKING_ENV = 'test'; process.env.APP_TRACKING_TEST_RUN_ID = crypto.randomUUID();
 const directory = await mkdtemp(path.join(tmpdir(), 'motion-tracking-package-'));
-process.env.MOTION_DATA_DIR = directory;
+process.env.APP_DATA_DIR = directory;
 const load = (file: string) => import(pathToFileURL(path.join(root, file)).href);
 const { createAppTracking, trackingLocked } = await load('shared/tracking.ts');
 const { handler } = await load('server.ts'), { WorkspaceStore } = await load('workspace.ts');

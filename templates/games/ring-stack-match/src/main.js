@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLORS, STAGES } from './config.js';
 import { createGame, fits, place, runSelfTests, stepGame } from './game.js';
 import { createRenderer, hitPeg, hitTray } from './renderer.js';
@@ -322,3 +323,4 @@ function frame(now) {
 }
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ring-stack-match');

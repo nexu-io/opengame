@@ -3,6 +3,7 @@ import { reportSaveFailure } from "../motion/editorTracking";
 
 type StudioTelemetryValue = string | number | boolean | null | undefined;
 const STUDIO_SAVE_ATTEMPT_PROPERTY = "__studioSaveAttempt";
+const STUDIO_CONFLICT_REPORTED_PROPERTY = "__studioConflictReported";
 
 export interface StudioSaveFailureInput {
   source: string;
@@ -41,20 +42,40 @@ export class StudioFileConflictError extends StudioSaveHttpError {
   readonly currentVersion: string | null;
   readonly currentContent: string | null;
   readonly attemptedContent: string;
+  readonly syncLatest: boolean;
 
   constructor(input: {
     filePath: string;
     currentVersion: string | null;
     currentContent: string | null;
     attemptedContent: string;
+    syncLatest?: boolean;
   }) {
-    super(`Save conflict: ${input.filePath} changed outside this Studio session`, 409);
+    super(input.syncLatest ? "The project changed elsewhere. Changes were not saved."
+      : `Save conflict: ${input.filePath} changed outside this Studio session`, 409);
     this.name = "StudioFileConflictError";
     this.filePath = input.filePath;
     this.currentVersion = input.currentVersion;
     this.currentContent = input.currentContent;
     this.attemptedContent = input.attemptedContent;
+    this.syncLatest = input.syncLatest === true;
   }
+}
+
+/** The preview rolls back this gesture. There are no edited bytes waiting to be saved. */
+export class RejectedCanvasGesture extends Error {
+  constructor(cause: unknown) {
+    super(getStudioSaveErrorMessage(cause), { cause });
+    this.name = "RejectedCanvasGesture";
+  }
+}
+
+export function wasDiscardedStudioEdit(error: unknown): boolean {
+  return (
+    error instanceof RejectedCanvasGesture ||
+    (error instanceof StudioFileConflictError && error.syncLatest) ||
+    isStudioConflictReported(error)
+  );
 }
 
 export type StudioSaveDrainResult<Failure = unknown> =
@@ -113,6 +134,29 @@ export function isStudioSaveErrorAlreadyToasted(error: unknown): boolean {
   if ((error as { alreadyToasted?: unknown }).alreadyToasted === true) return true;
   const cause = (error as { cause?: unknown }).cause;
   return cause !== error && isStudioSaveErrorAlreadyToasted(cause);
+}
+
+export function markStudioConflictReported<T>(error: T): T {
+  markStudioSaveErrorAlreadyToasted(error);
+  if (!error || typeof error !== "object") return error;
+  try {
+    Object.defineProperty(error, STUDIO_CONFLICT_REPORTED_PROPERTY, {
+      value: true,
+      configurable: true,
+    });
+  } catch {
+    // Best effort: reporting must not replace the original conflict error.
+  }
+  return error;
+}
+
+export function isStudioConflictReported(error: unknown): boolean {
+  return (
+    error instanceof StudioFileConflictError &&
+    (error as { [STUDIO_CONFLICT_REPORTED_PROPERTY]?: unknown })[
+      STUDIO_CONFLICT_REPORTED_PROPERTY
+    ] === true
+  );
 }
 
 export function getStudioSaveStatusCode(error: unknown): number | undefined {

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, VIEW } from './config.js';
 import { HexaGame, cellId, runSelfTests } from './game.js';
 import { boardCell, cellSize, Renderer, traySlot } from './renderer.js';
@@ -289,3 +290,4 @@ renderer.resize();
 refresh();
 renderer.draw(game, input, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('hexa-clear-puzzle');

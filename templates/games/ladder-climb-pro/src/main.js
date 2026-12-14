@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENDLESS, RULES, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -51,7 +52,7 @@ let previousTime;
 let lastMeter = -1;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved?.records && typeof saved.records === 'object') records = saved.records;
   muted = saved?.muted === true;
 } catch {
@@ -60,7 +61,7 @@ try {
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, muted }));
   } catch {
     // The session can still track scores in memory.
   }
@@ -224,3 +225,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ladder-climb-pro');

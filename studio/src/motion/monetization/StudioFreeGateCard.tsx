@@ -1,35 +1,51 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Button } from 'open-design-ui/button';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
   useBlackFridayActive,
 } from '../campaignAttribution';
-import { routeUpgradeClick } from '../upgradeRouting';
-import { setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
+import { markExternalCheckoutPending, type EntitlementAttributionContext } from '../entitlementModalBus';
+import { routeUpgradeClick, type UpgradeDestination } from '../upgradeRouting';
+import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 import * as tracking from '../pageTracking';
 import { send } from '../reporting';
+import {
+  isTrackingV2Active,
+  isTrackingV2Protocol,
+  onTrackingV2Activated,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from '../trackingV2';
+import { mapCreativePageToV2Page } from '../../router/routeRegistry';
+import { useV2RouteContext } from '../../router/V2RouteContext';
+import { yearEndFields } from '../yearEndTracking';
+import styles from './StudioFreeGateCard.module.css';
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface StudioFreeGateCardProps {
-  pageName: 'creative_studio' | 'assets';
+  pageName: 'creative_studio' | 'assets' | 'studio';
   studioId?: string;
   modality?: tracking.AttributionModality;
   gameId?: string;
   testId?: string;
   iconSize?: number;
-  onManageSubscription: () => void;
+  cloudCheckout?: Pick<EntitlementAttributionContext, 'modality' | 'userPlan'>;
+  /** Suppresses `element_viewed` when wrapped by an outer host that already tracks exposure. */
+  suppressViewTracking?: boolean;
+  entryId?: string;
+  /** Kept optional for caller compatibility; pre-work inline bar surfaces a single direct upgrade action. */
+  onManageSubscription?: () => void;
+  /** Optional callback fired before navigating to pricing (e.g., to pin the targeted account model across upgrade return). */
+  onUpgrade?: () => void;
 }
 
 /**
- * Shared inline upgrade gate rendered when a signed-in account's current plan does not include multimodal generation.
- * Owns the deduped `studio_free_gate` impression, direct Pricing upgrade link + checkout-return refresh,
- * and pending-attribution handoff for "Manage subscription".
+ * Proactive pre-generation inline upgrade bar rendered inside editors when a Free account enters a studio.
+ * Follows Layer B campaign violet-gradient styling during promotions and falls back to borderless dark + brand-green CTA outside campaigns.
  */
 export function StudioFreeGateCard({
   pageName,
@@ -37,20 +53,36 @@ export function StudioFreeGateCard({
   modality,
   gameId,
   testId = 'studio-free-gate',
-  iconSize = 20,
-  onManageSubscription,
+  cloudCheckout,
+  suppressViewTracking = false,
+  entryId: externalEntryId,
+  onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
-  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const [entryId, setEntryId] = useState(() => externalEntryId ?? newCampaignEntryId());
+  const entryIdRef = useRef(entryId);
+  entryIdRef.current = entryId;
+  useEffect(() => {
+    if (externalEntryId && externalEntryId !== entryIdRef.current) {
+      entryIdRef.current = externalEntryId;
+      setEntryId(externalEntryId);
+    }
+  }, [externalEntryId]);
   const effectiveStudioId = studioId ?? (pageName === 'assets' ? 'assets' : 'unknown');
   const validGameId = gameId && gameIdPattern.test(gameId) ? gameId : undefined;
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
+  const routeCtxRef = useRef(routeCtx);
+  routeCtxRef.current = routeCtx;
   const markCheckoutReturn = useCheckoutReturnRefresh(pageName, 'studio_free_gate', {
     studioId: effectiveStudioId,
     ...(modality ? { modality } : {}),
     ...(validGameId ? { gameId: validGameId } : {}),
-  });
+  }, { enabled: !cloudCheckout });
   const reportedRef = useRef(false);
+  const v2ReportedRef = useRef(false);
+  // Touchpoint 10: shown to Free accounts entering a Studio; the offer is Plus.
+  const yearEnd = yearEndFields('ye_10', { campaign, targetTier: 'plus' });
 
   useEffect(() => {
     if (reportedRef.current) return;
@@ -59,84 +91,132 @@ export function StudioFreeGateCard({
       studio_id: effectiveStudioId,
       ...(modality ? { modality } : {}),
       ...(validGameId ? { game_id: validGameId } : {}),
-      entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      entry_id: entryIdRef.current,
+      ...yearEnd,
     });
-  }, [pageName, effectiveStudioId, modality, validGameId, entryId, campaign]);
+  }, [pageName, effectiveStudioId, modality, validGameId, campaign]);
 
-  // Shared by click and middle click, so both arm the checkout-return refresh and report the click.
+  useEffect(() => {
+    if (suppressViewTracking || routeCtx.suppressed || v2ReportedRef.current) return;
+    const emitV2View = () => {
+      const currentRoute = routeCtxRef.current;
+      if (v2ReportedRef.current || currentRoute.suppressed) return;
+      const result = trackV2ElementViewedWithEntryId(
+        {
+          page: currentRoute.page,
+          ...(currentRoute.scene ? { scene: currentRoute.scene } : {}),
+          area: 'entitlement_gate',
+          element: 'gate',
+          hook_id: 'free_limit_gate',
+          entry_id: entryIdRef.current,
+          ...(validGameId ? { work_id: validGameId } : {}),
+        },
+        {
+          studio: effectiveStudioId,
+          viewKey: `studio_free_gate_inline:${effectiveStudioId}`,
+        },
+      );
+      if (result.status === 'queued' || result.status === 'duplicate') {
+        v2ReportedRef.current = true;
+        if (result.status === 'duplicate' && result.entryId && result.entryId !== entryIdRef.current) {
+          entryIdRef.current = result.entryId;
+          setEntryId(result.entryId);
+        }
+      }
+    };
+    if (isTrackingV2Active()) {
+      emitV2View();
+      return;
+    }
+    return onTrackingV2Activated(emitV2View);
+  }, [suppressViewTracking, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveStudioId, validGameId]);
+
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
-    const clickedId = entryId;
-    markCheckoutReturn(clickedId);
-    routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
-      context: {
+    const clickedId = entryIdRef.current;
+    onUpgrade?.();
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: 'free_limit_gate',
+        entry_id: clickedId,
+        ...(validGameId ? { work_id: validGameId } : {}),
+      },
+      { studio: effectiveStudioId },
+    );
+    const report = (destination: UpgradeDestination) => send('ui_click', {
+      page_name: pageName,
+      area: 'asset_create',
+      element: 'open_pricing',
+      hook_id: 'studio_free_gate',
+      entry_id: clickedId,
+      destination,
+      ...yearEnd,
+      studio_id: effectiveStudioId,
+      ...(modality ? { modality } : {}),
+      ...(validGameId ? { game_id: validGameId } : {}),
+    });
+    if (cloudCheckout) {
+      event.currentTarget.href = campaignPricingUrl(locale, 'opengame_studio_free_gate', clickedId, {
         studioId: effectiveStudioId,
         modality: modality ?? 'all',
+        recommendedPlan: 'plus',
         ...(validGameId ? { gameId: validGameId } : {}),
-      },
-      report: destination => send('ui_click', {
-        page_name: pageName,
-        area: 'asset_create',
-        element: 'open_pricing',
-        hook_id: 'studio_free_gate',
-        entry_id: clickedId,
-        destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-        studio_id: effectiveStudioId,
-        ...(modality ? { modality } : {}),
-        ...(validGameId ? { game_id: validGameId } : {}),
-      }),
-    });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+        persistAuthContext: true,
+      });
+      markExternalCheckoutPending('studio_free_gate', clickedId, { ...cloudCheckout, studioId: effectiveStudioId });
+      report('landing_pricing');
+    } else {
+      markCheckoutReturn(clickedId);
+      routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
+        context: { studioId: effectiveStudioId, modality: modality ?? 'all', ...(validGameId ? { gameId: validGameId } : {}) },
+        report,
+      });
+    }
+    if (!isTrackingV2Protocol()) {
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    }
   };
 
   return (
-    <div className="om-creation-setup" role="status" data-testid={testId}>
-      <RemixIcon name="bank-card-line" size={iconSize} />
-      <p className="om-muted">{t('Signed in; multimodal generation requires OpenDesign Plus or above')}</p>
-      <div className="om-control-row">
+    <div
+      className={styles.bar}
+      data-campaign={campaign ? 'year-end' : 'standard'}
+      role="status"
+      data-testid={testId}
+    >
+      <div className={styles.lead}>
+        <span className={styles.icon} aria-hidden="true">
+          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+        </span>
+        <p className={styles.copy}>
+          {campaign
+            ? t('Unlock AI creation with Plus · 10 flagships unlimited up to 365 days')
+            : t('Unlock AI image, audio & 3D generation with Plus')}
+        </p>
+        {campaign && (
+          <span className={styles.discount} aria-hidden="true" lang="en">
+            -60%
+          </span>
+        )}
+      </div>
+      <div className={styles.actions}>
         <a
-          className="om-button"
-          data-primary
+          className={styles.cta}
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',
+            recommendedPlan: 'plus',
             ...(validGameId ? { gameId: validGameId } : {}),
           })}
-          {...pricingLinkTargetProps()}
+          {...(cloudCheckout ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           onAuxClick={event => { if (event.button === 1) upgrade(event); }}
           onClick={upgrade}
         >
-          <RemixIcon name="sparkling-line" size={15} />
-          {campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus')}
-          <RemixIcon name="external-link-line" size={14} />
+          {campaign ? t('Upgrade now') : t('Upgrade to Plus')}
         </a>
-        <Button
-          type="button"
-          variant="ghost"
-          className="om-button h-auto"
-          onClick={() => {
-            const manageEntryId = tracking.newTrackingId();
-            setPendingAttribution('subscription', 'studio_free_gate', manageEntryId, {
-              studioId: effectiveStudioId,
-              ...(modality ? { modality } : {}),
-              ...(validGameId ? { gameId: validGameId } : {}),
-            });
-            send('ui_click', {
-              page_name: pageName,
-              area: 'asset_create',
-              element: 'manage_subscription',
-              hook_id: 'studio_free_gate',
-              entry_id: manageEntryId,
-              studio_id: effectiveStudioId,
-              ...(modality ? { modality } : {}),
-              ...(validGameId ? { game_id: validGameId } : {}),
-            });
-            onManageSubscription();
-          }}
-        >
-          {t('Manage subscription')}
-        </Button>
       </div>
     </div>
   );

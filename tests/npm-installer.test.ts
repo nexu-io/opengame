@@ -26,7 +26,7 @@ async function archive(directory: string, source: string, name: string) {
   return { url: pathToFileURL(output).href, sha256: await sha256(output) };
 }
 function clearNativeEnvironment(t: any) {
-  const keys = ['HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'HYPERFRAMES_BROWSER_PATH', 'MOTION_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
+  const keys = ['HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'HYPERFRAMES_BROWSER_PATH', 'APP_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
   const previous = keys.map(key => process.env[key]);
   for (const key of keys) delete process.env[key];
   t.after(() => keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; }));
@@ -35,14 +35,14 @@ async function setupFixture(t: any) {
   const directory = await fixture(t), application = path.join(directory, 'source'), home = path.join(directory, 'install'), skillsDirectory = path.join(directory, 'skills');
   for (const name of ['scripts', 'shared', 'studio/build', 'skills/opendesign', 'skills/openmotion-video', 'docs', 'mcp-ui/template-recommendations']) await mkdir(path.join(application, name), { recursive: true });
   for (const name of ['mcp.ts', 'scripts/npm-runtime.mjs', 'studio/build/index.html', 'README.md', 'AGENTS.md', 'CLAUDE.md']) await writeFile(path.join(application, name), 'fixture');
-  for (const file of ['docs/install.md', 'scripts/install-onboarding.mjs', 'scripts/inline-onboarding.mjs', 'scripts/codex-host-handoff.mjs', 'scripts/check-installed-mcp.mjs', 'shared/onboarding-templates.ts', 'shared/kernel-mode.ts', 'scripts/runtime-assets.mjs', 'scripts/open-template-library.ts', 'shared/workspace-url.ts', 'shared/studio-catalog.ts', 'shared/audio-kind.ts', 'shared/capability-registry.ts', 'shared/model-capabilities.ts', 'shared/gateway.ts', 'shared/generation-options.ts', 'shared/opendesign-models.ts', 'shared/provider-registry.ts', 'shared/provider-presets.json', 'mcp-ui/template-recommendations/i18n.ts']) await cp(new URL('../' + file, import.meta.url), path.join(application, file));
-  for (const file of ['shared/install-attribution.ts', 'shared/product-identity.ts', 'shared/spa-routes.ts', 'packages/multimodal-models/src/schema.ts', 'packages/multimodal-models/src/normalize.ts', 'tracking/node.ts', 'tracking/core.ts', 'tracking/host.ts', 'tracking/device.ts', 'tracking/events.ts', 'tracking/tool-field-enums.ts', 'tracking/tool-fields.ts', 'tracking/studio-events.ts']) {
+  for (const file of ['docs/install.md', 'scripts/install-onboarding.mjs', 'scripts/inline-onboarding.mjs', 'scripts/codex-host-handoff.mjs', 'scripts/check-installed-mcp.mjs', 'shared/onboarding-templates.ts', 'shared/kernel-mode.ts', 'shared/inline-onboarding-renderer.ts', 'scripts/runtime-assets.mjs', 'scripts/open-template-library.ts', 'shared/workspace-url.ts', 'shared/workspace-page-name.ts', 'shared/studio-catalog.ts', 'shared/audio-kind.ts', 'shared/capability-registry.ts', 'shared/model-capabilities.ts', 'shared/gateway.ts', 'shared/generation-options.ts', 'shared/opendesign-models.ts', 'shared/provider-registry.ts', 'shared/provider-presets.json', 'mcp-ui/template-recommendations/i18n.ts']) await cp(new URL('../' + file, import.meta.url), path.join(application, file));
+  for (const file of ['shared/runtime-env.ts', 'shared/install-attribution.ts', 'shared/visual-verification.ts', 'shared/product-identity.ts', 'shared/spa-routes.ts', 'shared/template-attribution.ts', 'shared/entitlement-hooks.ts', 'packages/multimodal-models/src/schema.ts', 'packages/multimodal-models/src/normalize.ts', 'tracking/node.ts', 'tracking/core.ts', 'tracking/host.ts', 'tracking/device.ts', 'tracking/events.ts', 'tracking/tool-field-enums.ts', 'tracking/tool-fields.ts', 'tracking/studio-events.ts']) {
     await mkdir(path.join(application, path.dirname(file)), { recursive: true });
     await cp(new URL('../' + file, import.meta.url), path.join(application, file));
   }
   await writeFile(path.join(application, 'shared/tracking.ts'), 'export function trackingLocked(){return false} export function trackingPreference(){return true} export async function createAppTracking(){return {track(){}}} export async function closeTracking(){}');
-  await writeFile(path.join(application, 'workspace.ts'), 'export class WorkspaceStore { constructor(directory = process.env.MOTION_DATA_DIR) { this.directory = directory; } }');
-  await writeFile(path.join(application, 'preview.ts'), `export async function ensureService(store) { if (store.directory !== process.env.MOTION_DATA_DIR) throw new Error('Wrong workspace'); return { previewUrl: 'http://127.0.0.1:4173' }; }`);
+  await writeFile(path.join(application, 'workspace.ts'), 'export class WorkspaceStore { constructor(directory = process.env.APP_DATA_DIR) { this.directory = directory; } }');
+  await writeFile(path.join(application, 'preview.ts'), `export async function ensureService(store) { if (store.directory !== process.env.APP_DATA_DIR) throw new Error('Wrong workspace'); return { previewUrl: 'http://127.0.0.1:4173' }; }`);
   await writeFile(path.join(application, 'skills/opendesign/SKILL.md'), '---\nname: opendesign\ndescription: fixture\n---\nFixture opendesign');
   await writeFile(path.join(application, 'skills/openmotion-video/SKILL.md'), '---\nname: openmotion-video\ndescription: fixture\n---\nFixture');
   await writeJSON(path.join(application, 'shared/template-config.json'), { environment: 'prod' });
@@ -180,6 +180,9 @@ test('bundled CLI installs without a sidecar manifest, isolates DEV defaults and
   for (const file of ['npm-installer.mjs', 'npm-hosts.mjs', 'workbuddy-config.mjs', 'install-public-skill.ts', 'npm-runtime.mjs', 'runtime-assets.mjs', 'check-installed-mcp.mjs', 'mcp-client.mjs', 'diagnostics.mjs', 'diagnostic-redaction.mjs', 'zip.mjs']) {
     await cp(new URL('../scripts/' + file, import.meta.url), path.join(bundle, 'scripts', file));
   }
+  // The installer scripts read environment variables through the shared registry.
+  await mkdir(path.join(bundle, 'shared'));
+  await cp(new URL('../shared/runtime-env.ts', import.meta.url), path.join(bundle, 'shared/runtime-env.ts'));
   await writeJSON(path.join(bundle, 'package.json'), { version: '1.2.3', type: 'module' });
   const metadata = JSON.parse(await readFile(options.manifest, 'utf8'));
   metadata.templateEnvironment = 'dev';
@@ -858,7 +861,7 @@ test('setup records an explicit attribution source and preserves it on untagged 
   assert.equal(updated.installation_id, first.installation_id);
 });
 
-test('callInstalled resolves a sole non-Codex registered host when --host is omitted and forwards OPENMOTION_HOST_AGENT', { skip: process.platform === 'win32' }, async t => {
+test('callInstalled resolves a sole non-Codex registered host when --host is omitted and forwards APP_HOST_AGENT', { skip: process.platform === 'win32' }, async t => {
   const options = await setupFixture(t);
   const installed: any = await setup({ ...options, host: 'opencode', codex: undefined });
   const tools = JSON.parse(await readFile(path.join(installed.appRoot, 'shared/mcp-profiles.json'), 'utf8')).opendesign.tools;
@@ -869,7 +872,7 @@ test('callInstalled resolves a sole non-Codex registered host when --host is omi
         ? { serverInfo: { name: 'opendesign', version: '1.2.3' } }
         : q.method === 'tools/list'
           ? { tools: ${JSON.stringify(tools.map((name: string) => ({ name, inputSchema: { type: 'object' } })))} }
-          : { structuredContent: { dataDirectory: ${JSON.stringify(installed.dataDirectory)}, hostEnv: process.env.OPENMOTION_HOST_AGENT || '' } };
+          : { structuredContent: { dataDirectory: ${JSON.stringify(installed.dataDirectory)}, hostEnv: process.env.APP_HOST_AGENT || '' } };
       console.log(JSON.stringify({ jsonrpc: '2.0', id: q.id, result }));
     }`);
   const cli = fileURLToPath(new URL('../scripts/npm-installer.mjs', import.meta.url));
@@ -1084,7 +1087,7 @@ test('npm setup resolves public Skill ref via manifest.publicSkillRef (defaultin
         npm_execpath: fakeNpm,
       };
       delete env.CLAUDE_CONFIG_DIR;
-      delete env.OPENMOTION_SKIP_PUBLIC_SKILL;
+      delete env.APP_SKIP_PUBLIC_SKILL;
       delete env.XDG_STATE_HOME;
 
       const output = JSON.parse(await runFile(process.execPath, [

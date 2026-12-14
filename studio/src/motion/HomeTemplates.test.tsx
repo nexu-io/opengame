@@ -9,7 +9,7 @@ import type { IntegrationInfo } from '../../../shared/integration';
 
 const integration: IntegrationInfo = {
   name: 'OpenMotion', version: 'test', previewUrl: 'http://localhost:4173', dataDirectory: '/test',
-  transport: { type: 'stdio', command: 'node', args: [], cwd: '/test', env: { MOTION_TEMPLATE_ENV: 'dev' } }, tools: [],
+  transport: { type: 'stdio', command: 'node', args: [], cwd: '/test', env: { APP_TEMPLATE_ENV: 'dev' } }, tools: [],
 };
 
 const state = vi.hoisted(() => ({ open: vi.fn(), disabled: false }));

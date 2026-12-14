@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { HEIGHT, INGREDIENTS, LEVELS, MAX_DT, MAX_MISSES, RECIPES, STATIONS, WIDTH } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer, stationAt } from './renderer.js';
@@ -23,7 +24,7 @@ const audio = createAudio();
 
 function loadProgress() {
   try {
-    const value = Number(localStorage.getItem(STORAGE_SLOT));
+    const value = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isInteger(value) ? Math.max(0, Math.min(value, LEVELS.length - 1)) : 0;
   } catch {
     return 0;
@@ -36,7 +37,7 @@ const game = createGame(loadProgress(), (type, data) => {
   if (data?.label) byId('announcement').textContent = data.label;
   if (type === 'win') {
     try {
-      localStorage.setItem(STORAGE_SLOT, String(game.state.unlocked));
+      sdkStorage.setItem(STORAGE_SLOT, String(game.state.unlocked));
     } catch {
       // Keep session progress if storage is unavailable.
     }
@@ -310,3 +311,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('boba-tea-adventure');

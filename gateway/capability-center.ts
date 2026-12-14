@@ -2,6 +2,21 @@ import { readFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { ToolInputError, parseDryRunFlag } from '../shared/tool-input-error.ts';
+import { isGameRuntimeKitCatalogId } from '../shared/game-runtime-kit.ts';
+import {
+  get3dSpendBudgetStore,
+  set3dSpendBudgetStore,
+  type Reserve3dSpendSlotInput,
+  type Reserve3dSpendSlotResult,
+  type Spend3dBudgetStore,
+} from '../shared/spend-3d-budget.ts';
+export {
+  get3dSpendBudgetStore,
+  set3dSpendBudgetStore,
+  type Reserve3dSpendSlotInput,
+  type Reserve3dSpendSlotResult,
+  type Spend3dBudgetStore,
+};
 import type { OmTracking } from '../shared/tracking.ts';
 import type { HostContext } from '../tracking/host.ts';
 import type {
@@ -15,6 +30,7 @@ import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Mo
 import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
 import {
   assertOpenDesignMediaRequestParameters,
+  compactModelParameterSummary,
   generationOptions,
   resolveGenerationParameters,
   validateGenerationOptions,
@@ -25,10 +41,12 @@ import {
   buildCapabilityPrompt,
   capabilityControlSchema,
   capabilitySupportsModel,
+  checkCapabilityGenerateInput,
   findCapability,
   listCapabilitiesForChannel,
   resolveCapabilityCatalog,
   resolveCapabilityOptions,
+  validateCapabilityOptions,
   type CapabilityCostTier,
   type CapabilityDefinition,
   type CapabilityOverride,
@@ -77,6 +95,7 @@ import {
 import { gatewayFor } from './service.ts';
 import { transcriptOperation } from './transcript-operations.ts';
 import { transcriptsFor } from './transcription.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { DEFAULT_MEDIA_RUNTIME_WAIT_MS, requireLibraryMediaRuntime } from './asset-probe.ts';
 
 export type { CapabilityScriptContext, CapabilityScriptHandler, CapabilityScriptOutput };
@@ -145,7 +164,7 @@ let remoteConfigFetcher: CapabilityRemoteConfigFetcher | undefined;
 
 /**
  * Extension hook for OpenDesign Cloud / AMR remote capability directory.
- * Registering a fetcher (or setting `OPENMOTION_CAPABILITY_CONFIG_URL`) enables
+ * Registering a fetcher (or setting `APP_CAPABILITY_CONFIG_URL`) enables
  * zero-release capability hot-swapping and soft-deprecation cached per workspace.
  */
 export function setCapabilityRemoteConfigFetcher(fetcher: CapabilityRemoteConfigFetcher | undefined) {
@@ -216,7 +235,7 @@ async function readOverrideFile(file: string): Promise<CapabilityOverride[]> {
 
 export async function syncCapabilityRemoteConfig(store: WorkspaceStore): Promise<CapabilityDefinition[]> {
   const root = (store.workspaceStore ?? store).directory;
-  const remoteUrl = process.env.OPENMOTION_CAPABILITY_CONFIG_URL;
+  const remoteUrl = runtimeEnv.raw('capabilityConfigUrl');
   let fetched: readonly CapabilityOverride[] | undefined;
   if (remoteConfigFetcher) {
     fetched = await remoteConfigFetcher();
@@ -412,42 +431,6 @@ export type Spend3dWeightInfo = {
   capabilityId: string;
 };
 
-export type Reserve3dSpendSlotInput = {
-  workspaceDir: string;
-  scopeId: string;
-  requestId: string;
-  units: number;
-  capUnits: number;
-  operation: string;
-  capabilityId: string;
-  allowOverCap?: boolean;
-};
-
-export type Reserve3dSpendSlotResult =
-  | {
-      allowed: true;
-      deduplicated: boolean;
-      owned: boolean;
-      usedUnits: number;
-      requestedUnits: number;
-      projectedUnits: number;
-      capUnits: number;
-      remainingUnits: number;
-      scopeId: string;
-    }
-  | {
-      allowed: false;
-      overCap: true;
-      deduplicated: false;
-      owned: false;
-      usedUnits: number;
-      requestedUnits: number;
-      projectedUnits: number;
-      capUnits: number;
-      remainingUnits: number;
-      scopeId: string;
-    };
-
 export type Spend3dBudgetCapResponse = {
   ok: false;
   applied: false;
@@ -504,9 +487,9 @@ function spend3dScopeKey(workspaceDir: string, scopeId: string): string {
 }
 
 export function hasExplicitEnv3dBudgetCap(env: Record<string, string | undefined> = process.env): boolean {
-  const raw = env.OPENMOTION_3D_BUDGET_CAP_UNITS ?? env.OPENGAME_3D_BUDGET_CAP_UNITS;
-  if (typeof raw !== 'string' || !raw.trim()) return false;
-  const parsed = Number(raw.trim());
+  const raw = runtimeEnv.with(env).get('budgetCap3dUnits');
+  if (!raw) return false;
+  const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed >= 0;
 }
 
@@ -517,9 +500,9 @@ export function resolve3dBudgetCapUnits(
   if (typeof explicitCap === 'number' && Number.isFinite(explicitCap) && explicitCap >= 0) {
     return Math.floor(explicitCap);
   }
-  const raw = env.OPENMOTION_3D_BUDGET_CAP_UNITS ?? env.OPENGAME_3D_BUDGET_CAP_UNITS;
-  if (typeof raw === 'string' && raw.trim()) {
-    const parsed = Number(raw.trim());
+  const raw = runtimeEnv.with(env).get('budgetCap3dUnits');
+  if (raw) {
+    const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed >= 0) {
       return Math.floor(parsed);
     }
@@ -734,6 +717,46 @@ export function reset3dSpendLedger(workspaceDir?: string, scopeId?: string): voi
   }
 }
 
+/**
+ * Reserve weighted 3D spend units using the shared Redis store when configured (cloud multi-replica mode),
+ * or synchronously against the in-memory Map in single-process desktop mode.
+ */
+export function reserve3dSpendSlotAsync(input: Reserve3dSpendSlotInput): Promise<Reserve3dSpendSlotResult> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.reserve(input);
+  return Promise.resolve(reserve3dSpendSlot(input));
+}
+
+export function commit3dSpendSlotAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.commit(workspaceDir, scopeId, requestId);
+  return Promise.resolve(commit3dSpendSlot(workspaceDir, scopeId, requestId));
+}
+
+export function is3dSpendSlotCommittedAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.isCommitted(workspaceDir, scopeId, requestId);
+  return Promise.resolve(is3dSpendSlotCommitted(workspaceDir, scopeId, requestId));
+}
+
+export function rollback3dSpendSlotAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.rollback(workspaceDir, scopeId, requestId);
+  return Promise.resolve(rollback3dSpendSlot(workspaceDir, scopeId, requestId));
+}
+
+export function get3dSpendUsageAsync(workspaceDir: string, scopeId: string): Promise<{ usedUnits: number; requestIds: string[] }> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.getUsage(workspaceDir, scopeId);
+  return Promise.resolve(get3dSpendUsage(workspaceDir, scopeId));
+}
+
+export async function reset3dSpendLedgerAsync(workspaceDir?: string, scopeId?: string): Promise<void> {
+  reset3dSpendLedger(workspaceDir, scopeId);
+  const shared = get3dSpendBudgetStore();
+  if (shared) await shared.reset(workspaceDir, scopeId);
+}
+
 export function build3dBudgetCapResponse(input: {
   capabilityId: string;
   operation: string;
@@ -789,29 +812,10 @@ async function readScriptReceipt(receiptPath: string): Promise<ScriptReceipt | u
   );
 }
 
-function validateCapabilityOptions(capability: CapabilityDefinition, options: unknown): Record<string, unknown> {
-  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
-    throw new ToolInputError('options must be an object', 'options', 'invalid_type');
-  }
-  const controls = capability.input.controls ?? [];
-  const record = (options ?? {}) as Record<string, unknown>;
-  if (controls.length > 0) {
-    for (const [key, value] of Object.entries(record)) {
-      const control = controls.find(item => item.key === key);
-      if (!control) throw new ToolInputError(`unknown options.${key} for capability ${capability.id}`, 'unknown_field', 'unknown_field');
-      if (typeof value !== 'string' || !control.choices.some(choice => choice.value === value)) {
-        throw new ToolInputError(`invalid choice for options.${key}`, 'options', 'invalid_enum');
-      }
-    }
-  }
-  return resolveCapabilityOptions(capability, record);
-}
-
 export type CapabilityDiscoverOptions = {
   /** Override capability catalog visibility filtering (`gui` vs `mcp`) while keeping `channel` for Studio vs external-MCP handoff and response semantics. */
   catalogChannel?: 'gui' | 'mcp';
 };
-
 export async function capabilityDiscover(
   store: WorkspaceStore,
   args: any,
@@ -993,12 +997,12 @@ export async function capabilityDiscover(
     spatialPromise,
   ]);
   const autoCodexAllowed = canAutoRouteCodex(gatewayConfig, host);
-
+  const MCP_MAX_DISCOVERY_BYTES = 11_500;
   const compactCapSummary = (text: string) => {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     return channel === 'mcp' && cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
   };
-  const summarize = (cap: CapabilityDefinition) => {
+  const summarize = (cap: CapabilityDefinition, referenceCountOverride?: number) => {
     const baseCommon = {
       id: cap.id,
       title: cap.title,
@@ -1043,13 +1047,18 @@ export async function capabilityDiscover(
         compatibleModelCount: count,
       };
     }
-    const compatible = selectCompatibleModels(cap, models, status.providers, cap.input.minReferences, { allowCodex: autoCodexAllowed });
+    const effectiveRefs = referenceCountOverride ?? cap.input.minReferences;
+    const compatible = selectCompatibleModels(cap, models, status.providers, effectiveRefs, { allowCodex: autoCodexAllowed });
     const defaultRoute = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
     const preferred = (cap.executor.kind === 'model' ? compatible.find(m => m.id === defaultRoute) : undefined) ?? compatible[0];
+    const recommendedModelParameters = channel === 'mcp'
+      ? compactModelParameterSummary(preferred, { hasInputImage: effectiveRefs > 0, maxChoices: 6, maxGroups: 3, maxRatiosPerGroup: 6 })
+      : undefined;
     return {
       ...baseCommon,
       available: cap.status === 'live' && compatible.length > 0,
-      recommendedModel: preferred?.id ?? recommendedModelFor(cap) ?? null,
+      recommendedModel: preferred?.id ?? null,
+      ...(recommendedModelParameters ? { recommendedModelParameters } : {}),
       compatibleModelCount: compatible.length,
     };
   };
@@ -1086,7 +1095,7 @@ export async function capabilityDiscover(
           .toLowerCase();
         return queryTokens.every(token => haystack.includes(token));
       })
-      .map(summarize);
+      .map(cap => summarize(cap));
     const offset = args.offset ?? 0;
     const sliced = args.limit === undefined ? entries.slice(offset) : entries.slice(offset, offset + args.limit);
     const spatialAvailable = inspectModality === '3d' ? (live3d.available || liveWorld.available) : undefined;
@@ -1110,7 +1119,7 @@ export async function capabilityDiscover(
       upgrade?: unknown;
       _upgradeLinkResult?: unknown;
     };
-    return {
+    const listResponse = {
       capabilities: sliced,
       total: entries.length,
       offset,
@@ -1127,12 +1136,65 @@ export async function capabilityDiscover(
       ...(channel === 'mcp' && inspected.upgrade ? { upgrade: inspected.upgrade } : {}),
       ...(channel === 'mcp' && inspected._upgradeLinkResult ? { _upgradeLinkResult: inspected._upgradeLinkResult } : {}),
     };
+    if (channel === 'mcp' && Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+      // Preserve every capability entry while shedding optional parameter hints from tail items first.
+      for (let i = listResponse.capabilities.length - 1; i >= 0; i--) {
+        const capEntry = listResponse.capabilities[i] as Record<string, unknown>;
+        if ('recommendedModelParameters' in capEntry) {
+          delete capEntry.recommendedModelParameters;
+          if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+        }
+      }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        for (let i = listResponse.capabilities.length - 1; i >= 0; i--) {
+          const capEntry = listResponse.capabilities[i] as Record<string, unknown>;
+          if ('summary' in capEntry) {
+            delete capEntry.summary;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
+      while (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES && listResponse.capabilities.length > 1) {
+        listResponse.capabilities.pop();
+        listResponse.hasMore = true;
+      }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        const mutableList = listResponse as Record<string, unknown>;
+        for (const optionalKey of ['paidGenerationNote', 'defaults', 'providers'] as const) {
+          if (optionalKey in mutableList) {
+            delete mutableList[optionalKey];
+            mutableList.truncated = true;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
+    }
+    return listResponse;
   }
+
+  const resolveDiscoverReferenceCount = (cap: CapabilityDefinition, rawReferenceCount: unknown): number => {
+    if (rawReferenceCount === undefined) return cap.input.minReferences;
+    if (
+      typeof rawReferenceCount !== 'number'
+      || !Number.isInteger(rawReferenceCount)
+      || rawReferenceCount < cap.input.minReferences
+      || rawReferenceCount > cap.input.maxReferences
+    ) {
+      throw new ToolInputError(
+        `referenceCount must be an integer between ${cap.input.minReferences} and ${cap.input.maxReferences} for ${cap.id}`,
+        'referenceCount',
+        'out_of_range',
+      );
+    }
+    return rawReferenceCount;
+  };
 
   if (args.action === 'describe') {
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
-    const base = summarize(cap);
+    const effectiveReferenceCount = resolveDiscoverReferenceCount(cap, args.referenceCount);
+    const hasInputImage = effectiveReferenceCount > 0;
+    const base = summarize(cap, effectiveReferenceCount);
     const isModelBacked =
       cap.executor.kind === 'model' || cap.executor.kind === 'prompt-preset' || cap.executor.kind === 'dedicated-model';
     const scriptId = cap.executor.kind === 'script' ? cap.executor.scriptId : undefined;
@@ -1142,16 +1204,22 @@ export async function capabilityDiscover(
       return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
     };
     const allCompatible = isModelBacked
-      ? selectCompatibleModels(cap, models, status.providers, cap.input.minReferences, { allowCodex: autoCodexAllowed }).map(m => ({
-          id: m.id,
-          provider: m.provider,
-          modelId: m.modelId,
-          label: m.label,
-          mode: m.mode,
-          ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
-          ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
-          ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
-        }))
+      ? selectCompatibleModels(cap, models, status.providers, effectiveReferenceCount, { allowCodex: autoCodexAllowed }).map(m => {
+          const supportedParameters = channel === 'mcp'
+            ? compactModelParameterSummary(m, { hasInputImage, maxChoices: 8, maxGroups: 4, maxRatiosPerGroup: 6 })
+            : undefined;
+          return {
+            id: m.id,
+            provider: m.provider,
+            modelId: m.modelId,
+            label: m.label,
+            mode: m.mode,
+            ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
+            ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
+            ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
+            ...(supportedParameters ? { supportedParameters } : {}),
+          };
+        })
       : scriptId === 'opendesign-3d' || scriptId === 'opendesign-world'
         ? (() => {
             const discovery = scriptId === 'opendesign-world' ? liveWorld : live3d;
@@ -1177,7 +1245,6 @@ export async function capabilityDiscover(
         : [];
     const describeModelCap = channel === 'mcp' ? 12 : allCompatible.length;
     const compatible = allCompatible.slice(0, describeModelCap);
-    const hasMoreModels = allCompatible.length > compatible.length;
     const describeModality = cap.modality === 'image' || cap.modality === 'video' || cap.modality === 'audio' || cap.modality === '3d'
       ? cap.modality
       : undefined;
@@ -1200,7 +1267,7 @@ export async function capabilityDiscover(
           _upgradeLinkResult?: unknown;
         }
       : undefined;
-    return {
+    const describeResponse = {
       capability: {
         ...base,
         ...(cap.replacementCapabilityId ? { replacementCapabilityId: cap.replacementCapabilityId } : {}),
@@ -1212,7 +1279,7 @@ export async function capabilityDiscover(
           optionsSchema: capabilityControlSchema(cap),
         },
         compatibleModels: compatible,
-        ...(hasMoreModels ? { compatibleModelTotal: allCompatible.length, hasMoreModels: true } : {}),
+        ...(allCompatible.length > compatible.length ? { compatibleModelTotal: allCompatible.length, hasMoreModels: true } : {}),
       },
       paidGenerationPolicy,
       ...(inspected?.settingsHandoff ? { settingsHandoff: inspected.settingsHandoff } : {}),
@@ -1221,15 +1288,50 @@ export async function capabilityDiscover(
       ...(channel === 'mcp' && inspected?.upgrade ? { upgrade: inspected.upgrade } : {}),
       ...(channel === 'mcp' && inspected?._upgradeLinkResult ? { _upgradeLinkResult: inspected._upgradeLinkResult } : {}),
     };
+    if (channel === 'mcp') {
+      while (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES && describeResponse.capability.compatibleModels.length > 1) {
+        describeResponse.capability.compatibleModels.pop();
+        (describeResponse.capability as Record<string, unknown>).compatibleModelTotal = allCompatible.length;
+        (describeResponse.capability as Record<string, unknown>).hasMoreModels = true;
+      }
+      if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        // Pathological single oversized entry: shed optional detail progressively so the MCP byte cap always holds.
+        delete (describeResponse.capability as Record<string, unknown>).recommendedModelParameters;
+        shedDescribe: for (const m of describeResponse.capability.compatibleModels as Record<string, unknown>[]) {
+          for (const optionalKey of ['supportedParameters', 'limits', 'recommendedCapabilities', 'description', 'operations', 'parameterKeys'] as const) {
+            if (m[optionalKey] !== undefined) {
+              delete m[optionalKey];
+              if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedDescribe;
+            }
+          }
+        }
+        if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+          (describeResponse.capability as Record<string, unknown>).compatibleModels = (describeResponse.capability.compatibleModels as Record<string, unknown>[])
+            .slice(0, 1)
+            .map(m => ({
+              id: String(m.id ?? '').slice(0, 160),
+              provider: String(m.provider ?? '').slice(0, 64),
+              modelId: String(m.modelId ?? '').slice(0, 160),
+              label: String(m.label ?? '').slice(0, 160),
+              mode: String(m.mode ?? '').slice(0, 64),
+              truncated: true,
+            }));
+          (describeResponse.capability as Record<string, unknown>).truncated = true;
+          if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+            delete (describeResponse.capability as Record<string, unknown>).summary;
+            delete (describeResponse.capability.input as Record<string, unknown>).optionsSchema;
+          }
+        }
+      }
+    }
+    return describeResponse;
   }
 
   if (args.action === 'quote') {
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
     const options = validateCapabilityOptions(cap, args.options);
-    const refCount = typeof args.referenceCount === 'number' && Number.isInteger(args.referenceCount) && args.referenceCount >= 0
-      ? args.referenceCount
-      : cap.input.minReferences;
+    const refCount = resolveDiscoverReferenceCount(cap, args.referenceCount);
     const compatible = selectCompatibleModels(cap, models, status.providers, refCount, {
       allowCodex: Boolean(args.model) || autoCodexAllowed,
     });
@@ -1395,39 +1497,9 @@ export async function preflightAssetCapabilityGenerate(
   const catalog = await loadCapabilityCatalog(store);
   const cap = findCapability(args.capabilityId, catalog);
   if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${args.capabilityId}`);
-  if (cap.status === 'coming_soon') {
-    throw new Error(`CAPABILITY_COMING_SOON: ${cap.title} (${cap.id}) is coming soon and cannot be executed yet`);
-  }
-  if (cap.status === 'deprecated' || cap.status === 'hidden') {
-    throw new Error(
-      `CAPABILITY_DEPRECATED: ${cap.id} is no longer active${cap.replacementCapabilityId ? `; use ${cap.replacementCapabilityId} instead` : ''}`,
-    );
-  }
-  if (!cap.channels[channel]) {
-    throw new Error(`CAPABILITY_CHANNEL_DISABLED: ${cap.id} is not enabled on channel ${channel}`);
-  }
-  if (cap.modality === '3d' || (args.modality && args.modality !== cap.modality)) {
-    throw new Error(`CAPABILITY_UNAVAILABLE: Capability ${cap.id} (${cap.modality}) cannot execute for modality ${args.modality ?? 'unknown'}`);
-  }
-  if (cap.executor.kind === 'script' || cap.executor.kind === 'service') {
-    throw new Error(
-      `CAPABILITY_EXECUTOR_UNSUPPORTED: ${cap.id} uses the ${cap.executor.kind} executor; run it through openmotion_capability_run or /motion-api/capabilities/run`,
-    );
-  }
-
-  const options = validateCapabilityOptions(cap, args.capabilityOptions);
+  const options = checkCapabilityGenerateInput(cap, args, channel);
   const rawPrompt = typeof args.prompt === 'string' ? args.prompt : '';
-  if (cap.input.promptRequired && !rawPrompt.trim()) {
-    throw new ToolInputError(`prompt is required for capability ${cap.id}`, 'prompt', 'missing');
-  }
   const references: AssetReference[] = Array.isArray(args.references) ? args.references : [];
-  if (references.length < cap.input.minReferences || references.length > cap.input.maxReferences) {
-    throw new ToolInputError(
-      `capability ${cap.id} requires ${cap.input.minReferences}..${cap.input.maxReferences} reference assets`,
-      'references',
-      'out_of_range',
-    );
-  }
 
   const gateway = gatewayFor(store, tracking);
   if (typeof args.model === 'string' && args.model.startsWith('opendesign:')) {
@@ -1529,6 +1601,8 @@ export async function capabilityRun(
   let resolvedCap: CapabilityDefinition | undefined;
   let telemetryOwned = false;
   let reserved3dSlot: { scopeId: string; requestId: string; owned: boolean } | undefined;
+  let spendSlotCommitted = false;
+  let pending3dCommit: Promise<boolean> | undefined;
   try {
     const action = args.action ?? 'run';
     if (action !== 'run') throw new ToolInputError('unsupported capability run action', 'action', 'invalid_enum');
@@ -1536,7 +1610,8 @@ export async function capabilityRun(
       throw new ToolInputError('requestId is required', 'requestId', 'missing');
     }
 
-    // Synchronous atomic 3D spend slot reservation BEFORE any async suspension (`await`)
+    // Atomic 3D spend slot reservation BEFORE any async suspension (`await`)
+    // (synchronous Map in local mode, atomic Redis Lua across replicas in cloud mode)
     // so parallel 3D capability runs in the same conversation/session cannot race past the cap.
     if (!isDryRun) {
       const weightInfo = compute3dSpendWeight(args);
@@ -1545,7 +1620,7 @@ export async function capabilityRun(
           ?? (runOptions?.enforce3dBudget || hasExplicitEnv3dBudgetCap() ? 'session:default' : undefined);
         if (scopeId) {
           const capUnits = resolve3dBudgetCapUnits(runOptions?.budget3dCapUnits);
-          const slotResult = reserve3dSpendSlot({
+          const slotResult = await reserve3dSpendSlotAsync({
             workspaceDir,
             scopeId,
             requestId: args.requestId,
@@ -1733,11 +1808,10 @@ export async function capabilityRun(
           };
         };
         let activeInFlight: InFlightScriptRun | undefined;
-        let spendSlotCommitted = false;
         const commitReserved3dSlot = () => {
           if (spendSlotCommitted || !reserved3dSlot) return;
           spendSlotCommitted = true;
-          commit3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+          pending3dCommit = commit3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(() => false);
         };
         const isPostUploadStage = (stage: CapabilityScriptStage): boolean =>
           stage === 'submitting'
@@ -1913,8 +1987,12 @@ export async function capabilityRun(
             };
           });
         } catch (error) {
-          if (reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+          if (pending3dCommit) await pending3dCommit;
+          if (!spendSlotCommitted && reserved3dSlot?.owned) {
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           const { reason, category } = classifyRejectionError(error);
           recordMediaGenerationRejected(effectiveTracking, {
@@ -1929,7 +2007,10 @@ export async function capabilityRun(
 
         if (reservation.kind === 'replayed') {
           if (reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (reservation.telemetry) sanitizedReplayAttribution = reservation.telemetry;
           recordMediaGenerationReplayed(effectiveTracking, {
@@ -2077,7 +2158,10 @@ export async function capabilityRun(
               : prepared?.bytes;
             if (committed.replayed && !submittedEmitted) {
               if (!spendSlotCommitted && reserved3dSlot?.owned) {
-                rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+                await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
               }
               if (committed.telemetry) sanitizedReplayAttribution = committed.telemetry;
               terminalRecorded = true;
@@ -2130,10 +2214,15 @@ export async function capabilityRun(
               // Ignore cleanup failures after commit or error handling.
             }
           }
+          if (pending3dCommit) await pending3dCommit;
           return finalResult;
         } catch (error) {
+          if (pending3dCommit) await pending3dCommit;
           if (!spendSlotCommitted && reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (!terminalRecorded) {
             terminalRecorded = true;
@@ -2607,8 +2696,12 @@ export async function capabilityRun(
       next: { tool: 'openmotion_job_manage', action: 'status', jobId: job.id },
     };
   } catch (error) {
-    if (reserved3dSlot?.owned) {
-      rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+    if (pending3dCommit) await pending3dCommit;
+    if (!spendSlotCommitted && reserved3dSlot?.owned) {
+      await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
     }
     if (!isDryRun && !telemetryOwned) {
       const cap = resolvedCap ?? (typeof args.capabilityId === 'string' ? findCapability(args.capabilityId) : undefined);
@@ -2723,6 +2816,18 @@ export async function assetManage(
   if (args.action === 'search_models') {
     const { searchModels } = await import('./model-catalog.ts');
     return searchModels(args.query, args.dimension, args.cursor);
+  }
+  if (args.action === 'acquire_model' && isGameRuntimeKitCatalogId(args.id)) {
+    const projectId = typeof args.projectId === 'string' && args.projectId.trim() ? args.projectId.trim() : undefined;
+    if (!projectId) {
+      throw new ToolInputError(
+        'projectId is required when installing a built-in game-kit:* runtime kit.',
+        'projectId',
+        'missing',
+      );
+    }
+    const { gameProjectsFor } = await import('../game-projects.ts');
+    return gameProjectsFor((store.workspaceStore ?? store).directory).installRuntimeKits(projectId, [args.id]);
   }
   if (['present_asset', 'browse_models', 'acquire_model'].includes(args.action)) {
     const { superAgentConversations } = await import('./super-agent.ts');

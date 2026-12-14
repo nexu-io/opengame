@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { MODES, WORLD, clamp } from './config.js';
 import { StackGame } from './game.js';
 import { Renderer } from './renderer.js';
@@ -24,7 +25,7 @@ const modeButtons = [...document.querySelectorAll('[data-mode]')];
 
 function readPreference(key, fallback) {
   try {
-    return localStorage.getItem(`animal-tower-stack.${key}`) ?? fallback;
+    return sdkStorage.getItem(`animal-tower-stack.${key}`) ?? fallback;
   } catch {
     return fallback;
   }
@@ -32,7 +33,7 @@ function readPreference(key, fallback) {
 
 function writePreference(key, value) {
   try {
-    localStorage.setItem(`animal-tower-stack.${key}`, String(value));
+    sdkStorage.setItem(`animal-tower-stack.${key}`, String(value));
   } catch {
     // The game still works in hosts that disable storage.
   }
@@ -320,3 +321,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('animal-tower-stack');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   const { config: C, Game, Renderer, Audio } = window.DrawToSmash;
   const id = name => document.getElementById(name);
@@ -334,3 +335,4 @@
   view.draw(game, 0, 0, null);
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('draw-to-smash-logic-puzzle');

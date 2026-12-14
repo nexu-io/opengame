@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BLOCKS, FIELD, LEVELS, TRAY } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -282,3 +283,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('cubic-sheep-match');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, SHOWCASE, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -62,14 +63,14 @@ function updateAudio() {
   ui.sound.setAttribute('aria-label', label);
   ui.sound.title = label;
 }
-try { audio.setMuted(localStorage.getItem(MUTE_SLOT) === 'off'); } catch {}
+try { audio.setMuted(sdkStorage.getItem(MUTE_SLOT) === 'off'); } catch {}
 updateAudio();
 
 function switchSound() {
   audio.setMuted(!audio.muted);
   audio.unlock();
   if (!audio.muted) audio.play({ type: 'tap' });
-  try { localStorage.setItem(MUTE_SLOT, audio.muted ? 'off' : 'on'); } catch {}
+  try { sdkStorage.setItem(MUTE_SLOT, audio.muted ? 'off' : 'on'); } catch {}
   updateAudio();
   return true;
 }
@@ -325,3 +326,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('idiom-tile-link');

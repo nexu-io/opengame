@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, FACES, LEVELS } from './config.js';
 import { MahjongGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -231,3 +232,4 @@ window.__omGame = {
   }
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('3d-mahjong');

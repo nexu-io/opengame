@@ -1,3 +1,4 @@
+import { implicitTextLane } from "../store/timelineElement";
 import { isImplicitRootText } from "./timelineText";
 /**
  * Higher-level timeline DOM operations: element factories, DOM-to-element
@@ -31,6 +32,7 @@ import {
   buildTimelineElementIdentity,
   getTimelineElementIdentity,
   isTimelineIgnoredElement,
+  isVideoAudible,
   readTimelineElementZIndex,
 } from "./timelineElementHelpers";
 
@@ -69,8 +71,28 @@ export {
 // TimelineElement factories
 // ---------------------------------------------------------------------------
 
+function hasOwnDocumentBase(doc: Document | null | undefined): boolean {
+  return Boolean(doc?.defaultView || doc?.querySelector("base[href]"));
+}
+
+function resolveLiveDocumentSrc(rawSrc: string | null | undefined, baseURI: string | undefined): string | undefined {
+  if (!rawSrc || !baseURI) return undefined;
+  try {
+    return new URL(rawSrc, baseURI).href;
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveClipTag(clip: ClipManifestClip): string {
   return clip.tagName || clip.kind || "div";
+}
+
+function elementContainsCanvas(el: Element): boolean {
+  if (el.hasAttribute("data-composition-src") || el.hasAttribute("data-composition-file")) {
+    return false;
+  }
+  return el.tagName.toLowerCase() === "canvas" || Boolean(el.querySelector("canvas"));
 }
 
 // fallow-ignore-next-line complexity
@@ -104,6 +126,10 @@ export function createTimelineElementFromManifestClip(params: {
     selectorIndex =
       doc && selector ? getTimelineElementSelectorIndex(doc, hostEl, selector) : undefined;
     sourceFile = getTimelineElementSourceFile(hostEl);
+  } else if (!doc && clip.authored) {
+    ({ domId, hfId, sourceFile } = clip.authored);
+    if (domId) selector = `#${CSS.escape(domId)}`;
+    else if (hfId) selector = `[data-hf-id="${CSS.escape(hfId)}"]`;
   }
 
   const identity = buildTimelineElementIdentity({
@@ -148,9 +174,11 @@ export function createTimelineElementFromManifestClip(params: {
 
   if (hostEl) {
     applyMediaMetadataFromElement(entry, hostEl);
-    if (!entry.src) {
-      const rawSrc = hostEl.getAttribute("src");
-      if (rawSrc) entry.src = new URL(rawSrc, hostEl.baseURI).href;
+    if (hasOwnDocumentBase(doc ?? hostEl.ownerDocument)) {
+      const mediaEl = resolveMediaElement(hostEl);
+      const rawSrc = mediaEl?.getAttribute("src") ?? hostEl.getAttribute("src");
+      const resolvedSrc = resolveLiveDocumentSrc(rawSrc, mediaEl?.baseURI ?? hostEl.baseURI);
+      if (resolvedSrc) entry.src = resolvedSrc;
     }
     if (hostEl.hasAttribute("data-hidden")) entry.hidden = true;
     if (hostEl.hasAttribute("data-timeline-locked")) entry.timelineLocked = true;
@@ -181,9 +209,20 @@ export function createTimelineElementFromManifestClip(params: {
     entry.zIndex = readTimelineElementZIndex(hostEl);
     if (isImplicitRootText(hostEl)) {
       entry.implicitTextTiming = true;
-      entry.track = -100000 + fallbackIndex;
+      entry.track = implicitTextLane(fallbackIndex);
       entry.authoredTrack = 0;
     }
+    if (elementContainsCanvas(hostEl)) {
+      entry.containsCanvas = true;
+    }
+  }
+  if (!doc && clip.authored) {
+    entry.hidden = clip.authored.hidden || undefined;
+    entry.timelineLocked = clip.authored.timelineLocked || undefined;
+    entry.muted = clip.authored.muted || undefined;
+    entry.hasAudio = isVideoAudible({ tag: entry.tag, hasAudioAttr: clip.authored.hasAudioAttr, muted: clip.authored.muted }) || undefined;
+    if (Number.isFinite(clip.authored.volume)) entry.volume = clip.authored.volume;
+    if (clip.authored.containsCanvas) entry.containsCanvas = true;
   }
   if (clip.assetUrl) entry.src = clip.assetUrl;
   if (clip.kind === "composition" && clip.compositionId) {
@@ -338,7 +377,7 @@ function scanTimelineFromDOM(
 
     if (isImplicitRootText(el)) {
       entry.implicitTextTiming = true;
-      entry.track = -100000 + els.length;
+      entry.track = implicitTextLane(els.length);
       entry.authoredTrack = 0;
     }
 
@@ -348,11 +387,14 @@ function scanTimelineFromDOM(
       if (mediaEl.tagName === "IMG") {
         entry.tag = "img";
       }
-      // Override AFTER the helper (which sets the raw relative attribute) so the
-      // resolved absolute URL wins — the Studio can then fetch the asset
-      // regardless of whether the attribute value was relative or absolute.
-      const resolvedSrc = (mediaEl as HTMLMediaElement | HTMLImageElement).src || undefined;
-      if (resolvedSrc) entry.src = resolvedSrc;
+      // Override AFTER the helper (which sets the raw relative attribute) when the
+      // document owns its own browsing context or <base>, so a live preview iframe
+      // resolves against its preview base while a detached DOMParser document never
+      // inherits the Studio parent route (e.g. /editor/<id>).
+      if (hasOwnDocumentBase(doc)) {
+        const resolvedSrc = (mediaEl as HTMLMediaElement | HTMLImageElement).src || undefined;
+        if (resolvedSrc) entry.src = resolvedSrc;
+      }
     }
 
     // Read from the element, like the manifest path does: without these an audio
@@ -408,6 +450,9 @@ function scanTimelineFromDOM(
     if (entry.kind === "composition") {
       entry.playbackStart ??= 0;
       entry.playbackRate ??= 1;
+    }
+    if (elementContainsCanvas(el)) {
+      entry.containsCanvas = true;
     }
 
     els.push(entry);

@@ -26,37 +26,10 @@ export {
   sourceMessage,
 } from './messages';
 export type { Locale, I18nNamespace, MessageValues, Translate } from './messages';
-export const LOCALE_STORAGE_KEY = 'motion.studio.locale';
-
-function browserLocale(): Locale | undefined {
-  if (typeof navigator === 'undefined') return undefined;
-  const preferred = navigator.languages?.length ? navigator.languages : [navigator.language];
-  for (const value of preferred) {
-    if (!value) continue;
-    const normalized = value.replaceAll('_', '-').toLowerCase();
-    const exact = languages.find(language => language.locale.toLowerCase() === normalized);
-    if (exact) return exact.locale;
-    const primary = normalized.split('-')[0];
-    const match = languages.find(language => language.locale.toLowerCase().split('-')[0] === primary);
-    if (match) return match.locale;
-  }
-  return undefined;
-}
-
-export function readLocaleChoice(): { locale: Locale; explicit: boolean } {
-  try {
-    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (isLocale(saved)) return { locale: saved, explicit: true };
-  } catch { /* Private browsing can deny storage. */ }
-  const detected = browserLocale();
-  if (detected) return { locale: detected, explicit: true };
-  return { locale: 'zh-CN', explicit: false };
-}
-
-export function readLocale(): Locale {
-  return readLocaleChoice().locale;
-}
-
+import { browserLocale, LOCALE_STORAGE_KEY, readLocaleChoice } from './localePreference';
+export { LOCALE_STORAGE_KEY, readLocale, readLocaleChoice } from './localePreference';
+import { syncDesktopLocale } from '../utils/platformHost';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 function languageTools(locale: Locale) {
   return {
     locale,
@@ -66,19 +39,35 @@ function languageTools(locale: Locale) {
   };
 }
 
+type RouteLocaleChange = (next: Locale) => void;
+
 // Standalone upstream components keep English unless a product host provides a locale.
-const I18nContext = createContext({ ...languageTools('en'), localeExplicit: true, setLocale: (_locale: Locale) => {} });
+const I18nContext = createContext({
+  ...languageTools('en'),
+  localeExplicit: true,
+  setLocale: (_locale: Locale) => {},
+  setRouteLocale: (_locale: Locale, _onChange: RouteLocaleChange) => {},
+  clearRouteLocale: () => {},
+});
 export const useI18n = () => useContext(I18nContext);
 
-export function I18nProvider({ children, initialLocale }: { children: ReactNode; initialLocale?: Locale }) {
+export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
+  children: ReactNode;
+  initialLocale?: Locale;
+  initialRouteLocale?: Locale;
+}) {
   const initialChoice = useMemo(
     () => (initialLocale ? { locale: initialLocale, explicit: true } : readLocaleChoice()),
     // Initial mount reads persisted/browser locale once unless initialLocale is supplied.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const [locale, updateLocale] = useState<Locale>(initialChoice.locale);
-  const [localeExplicit, setLocaleExplicit] = useState<boolean>(initialChoice.explicit);
+  const [locale, updateLocale] = useState<Locale>(initialRouteLocale ?? initialChoice.locale);
+  const [localeExplicit, setLocaleExplicit] = useState<boolean>(initialRouteLocale !== undefined || initialChoice.explicit);
+  // The opt-in editorial route override must not replace the user's preference.
+  const preferredChoice = useRef(initialChoice);
+  const routeOverride = useRef<{ onChange?: RouteLocaleChange } | null>(initialRouteLocale ? {} : null);
+  const cloudDiskless = useCloudDisklessMode();
   const [loadedVersion, setLoadedVersion] = useState(0);
   const requestSeq = useRef(0);
 
@@ -110,11 +99,28 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
       .catch(() => { /* Keep the active locale intact if chunk loading fails. */ });
   }, []);
 
+  const setRouteLocale = useCallback((next: Locale, onChange: RouteLocaleChange) => {
+    routeOverride.current = { onChange };
+    setLocaleExplicit(true);
+    applyLocale(next);
+  }, [applyLocale]);
+
+  const clearRouteLocale = useCallback(() => {
+    if (!routeOverride.current) return;
+    routeOverride.current = null;
+    const preferred = preferredChoice.current;
+    setLocaleExplicit(preferred.explicit);
+    applyLocale(preferred.locale);
+  }, [applyLocale]);
+
   const setLocale = useCallback((next: Locale) => {
     if (!isLocale(next)) return;
     try { localStorage.setItem(LOCALE_STORAGE_KEY, next); } catch { /* Switching still works without persistence. */ }
+    preferredChoice.current = { locale: next, explicit: true };
     setLocaleExplicit(true);
-    applyLocale(next);
+    const onRouteChange = routeOverride.current?.onChange;
+    if (onRouteChange) onRouteChange(next);
+    else applyLocale(next);
   }, [applyLocale]);
 
   useEffect(() => {
@@ -131,7 +137,8 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    const metadata = pageMetadata(locale);
+    syncDesktopLocale(locale);
+    const metadata = pageMetadata(locale, cloudDiskless);
     document.title = metadata.title;
     for (const attribute of ['name', 'property'] as const) {
       for (const [key, value] of Object.entries(metadata[attribute])) {
@@ -147,20 +154,19 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
     const onStorage = (event: StorageEvent) => {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === LOCALE_STORAGE_KEY || event.key === null) {
-        if (isLocale(event.newValue)) {
-          setLocaleExplicit(true);
-          applyLocale(event.newValue);
-        } else {
-          const detected = browserLocale();
-          setLocaleExplicit(Boolean(detected));
-          applyLocale(detected ?? 'zh-CN');
-        }
+        const detected = isLocale(event.newValue) ? event.newValue : browserLocale();
+        const preferred = { locale: detected ?? 'zh-CN', explicit: Boolean(detected) };
+        preferredChoice.current = preferred;
+        if (routeOverride.current) return;
+        setLocaleExplicit(preferred.explicit);
+        applyLocale(preferred.locale);
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [locale, applyLocale]);
+  }, [locale, applyLocale, cloudDiskless]);
 
-  const value = useMemo(() => ({ ...languageTools(locale), localeExplicit, setLocale }), [locale, localeExplicit, setLocale, loadedVersion]);
+  const value = useMemo(() => ({ ...languageTools(locale), localeExplicit, setLocale, setRouteLocale, clearRouteLocale }),
+    [locale, localeExplicit, setLocale, setRouteLocale, clearRouteLocale, loadedVersion]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

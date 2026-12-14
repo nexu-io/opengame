@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ACTION_POINTS, DECOR, ECONOMY, GOODS, PALETTE, PLOTS, RECIPES, STAGES, VILLAGERS } from './config.js';
 import { BayGame, runSelfTests } from './game.js';
 import { BayRenderer, drawGlyph, drawPortrait } from './renderer.js';
@@ -10,7 +11,7 @@ const game = new BayGame();
 const SLOT = 'grandma-bay-v2';
 let profile = { cleared: [], muted: false };
 try {
-  const saved = JSON.parse(localStorage.getItem(SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(SLOT));
   if (Array.isArray(saved?.cleared)) profile.cleared = saved.cleared.filter(index => Number.isInteger(index) && STAGES[index]);
   profile.muted = saved?.muted === true;
 } catch {
@@ -44,7 +45,7 @@ window.__omGame = Object.freeze({
 
 function save() {
   try {
-    localStorage.setItem(SLOT, JSON.stringify(profile));
+    sdkStorage.setItem(SLOT, JSON.stringify(profile));
   } catch {
     // Storage is optional for an embedded play session.
   }
@@ -428,3 +429,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('grandma-bay-tycoon');

@@ -1,5 +1,9 @@
 import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  createReactRootErrorHandlers,
+  initBrowserObservability,
+} from "@openmotion/observability/browser";
 import { MotionApp } from "./motion/MotionApp";
 import { ShowThemeToggle } from "./components/ThemeToggle";
 import { trackStudioEvent } from "./utils/studioTelemetry";
@@ -10,33 +14,40 @@ import {
 } from "./utils/rejectionTelemetry";
 import { prefetchPreviewForHash } from "./utils/previewPrefetch";
 // Core Studio shell styles; route-specific surface sheets load lazily with their chunks.
+import "../../packages/design-system/fonts.css";
 import "./styles/studio.css";
 import "./motion/theme.css";
 import "./motion/workspace.css";
 import "../../packages/design-system/studio/shell.css";
 import "./motion/application.css";
-import { StudioShellHost } from "./motion/StudioShellHost";
+import { MotionAppShell } from "./motion/MotionAppShell";
 import { StudioRouterProvider } from "./router/createAppRouter";
 import { preloadInitialRouteForLocation, resolveInitialI18nNamespaces } from "./router/lazyPages";
 import { initializeDiagnostics, recordBrowserDiagnostic } from './motion/diagnostics';
 import { bindEmbeddedStudioTheme } from './utils/studioTheme';
 import { bindDesktopHost, notifyDesktopRendererReady } from './utils/platformHost';
-import { bindVitePreloadErrorReload, lazyWithChunkReload } from './utils/chunkReload';
-import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
+import { bootstrapStudioPairingFromHash } from './utils/localConnectBridge';
+import { warmCloudDisklessMode } from './utils/cloudRuntime';
+import { lazyWithChunkReload } from './utils/chunkReload';
 import { setActiveLocale } from './i18n/messages';
+import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
+import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
+
+warmCloudDisklessMode();
+
+initBrowserObservability();
 
 const ComponentInspector = new URLSearchParams(location.search).get('debug') === 'ui'
   ? lazyWithChunkReload(() => import('./components/ComponentInspector'))
   : null;
-
-const unbindPreloadErrorReload = bindVitePreloadErrorReload();
-import.meta.hot?.dispose(unbindPreloadErrorReload);
 
 const unbindHostTheme = bindEmbeddedStudioTheme();
 import.meta.hot?.dispose(unbindHostTheme);
 
 const unbindDesktopHost = bindDesktopHost({ deferReady: true });
 import.meta.hot?.dispose(unbindDesktopHost);
+
+void bootstrapStudioPairingFromHash();
 
 const stopDiagnostics = initializeDiagnostics();
 import.meta.hot?.dispose(stopDiagnostics);
@@ -136,19 +147,19 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 function mountStudio() {
-  createRoot(document.getElementById("root")!).render(
+  preloadInitialRouteForLocation(location.pathname, location.search, location.hash);
+  createRoot(document.getElementById("root")!, createReactRootErrorHandlers()).render(
     <StrictMode>
       <ShowThemeToggle.Provider value>
-        <StudioShellHost>
+        <MotionAppShell initialRouteLocale={initialModelHubLocale}>
           <StudioRouterProvider>
             <MotionApp />
           </StudioRouterProvider>
           {ComponentInspector && <Suspense fallback={null}><ComponentInspector /></Suspense>}
-        </StudioShellHost>
+        </MotionAppShell>
       </ShowThemeToggle.Provider>
     </StrictMode>,
   );
-
   // Reveal the native desktop window only after the initial React commit has painted
   // (with a wall-clock fallback if requestAnimationFrame is throttled while hidden).
   const revealFallback = window.setTimeout(notifyDesktopRendererReady, 1200);
@@ -160,7 +171,8 @@ function mountStudio() {
   });
 }
 
-const initialLocale = readLocale();
+const initialModelHubLocale = parseLocalizedModelHubPath(location.pathname)?.locale;
+const initialLocale = initialModelHubLocale ?? readLocale();
 setActiveLocale(initialLocale);
 const initialNamespaces = resolveInitialI18nNamespaces(location.pathname, location.search, location.hash);
 // Start downloading the active route chunk in parallel with initial locale namespaces

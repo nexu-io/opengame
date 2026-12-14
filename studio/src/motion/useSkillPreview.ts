@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { skillPreviewSnapshot } from './skillCatalog';
+
+// Older projects may refer to this immutable archive, served as application/octet-stream.
+export const skillPreviewSnapshot = 'https://raw.githubusercontent.com/nexu-io/openmotion/242dbd99d41e349ea43c3d8d48a1e06f6cece81a/studio/src/motion/skill-covers/';
 
 export const MAX_SKILL_PREVIEW_CACHE = 24;
 
@@ -54,7 +56,7 @@ export function useSkillPreview(url: string | undefined, active: boolean, onFail
   const [source, setSource] = useState<{ original: string; playable: string }>();
   const onFailureRef = useRef(onFailure);
   onFailureRef.current = onFailure;
-  const snapshot = Boolean(url?.startsWith(skillPreviewSnapshot));
+  const snapshot = url?.startsWith(skillPreviewSnapshot);
 
   useEffect(() => {
     if (!active || !url || !snapshot) return;

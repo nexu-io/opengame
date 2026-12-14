@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -19,7 +20,7 @@ const storageKey = 'ball-laser-bounce:mute';
 
 function readMute() {
   try {
-    return localStorage.getItem(storageKey) === 'true';
+    return sdkStorage.getItem(storageKey) === 'true';
   } catch {
     return false;
   }
@@ -63,7 +64,7 @@ function setMute(muted) {
   ui.mute.setAttribute('aria-label', muted ? 'Unmute audio' : 'Mute audio');
   label(ui.mute.querySelector('span'), muted ? 'Muted' : 'Sound');
   try {
-    localStorage.setItem(storageKey, String(muted));
+    sdkStorage.setItem(storageKey, String(muted));
   } catch {
     // Storage can be unavailable in a sandboxed game preview.
   }
@@ -350,3 +351,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('ball-laser-bounce');

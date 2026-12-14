@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES } from "./config.js";
 import { BOARDS, createGame, rankFor } from "./game.js";
 import { createRenderer } from "./renderer.js";
@@ -25,7 +26,7 @@ let best = {};
 let muted = false;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(storageSlot) || "{}");
+  const saved = JSON.parse(sdkStorage.getItem(storageSlot) || "{}");
   if (saved?.best && typeof saved.best === "object") {
     for (const [index, score] of Object.entries(saved.best)) {
       if (BOARDS[Number(index)] && Number.isFinite(score) && score > 0) best[index] = score;
@@ -37,7 +38,7 @@ try {
 }
 
 function persist() {
-  try { localStorage.setItem(storageSlot, JSON.stringify({ best, muted })); } catch {}
+  try { sdkStorage.setItem(storageSlot, JSON.stringify({ best, muted })); } catch {}
 }
 
 function phaseName(phase) {
@@ -331,3 +332,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('idiom-hero-202');

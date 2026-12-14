@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ICONS, RULES, STAGES, VIEW } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -46,7 +47,7 @@ window.__omGame = {
 
 function readProgress() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       muted: saved?.muted === true,
       best: STAGES.map((_, i) => {
@@ -60,7 +61,7 @@ function readProgress() {
 }
 
 function saveProgress() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(book)); } catch {
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(book)); } catch {
     // The current session remains playable when storage is unavailable.
   }
 }
@@ -341,3 +342,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('puzzle-tap-sheep');

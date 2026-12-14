@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DEFAULTS, LIMITS, STAGES } from './config.js';
 import { Game, restoreProfile, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -22,12 +23,12 @@ let secondaryAction;
 let hintOverride = '';
 
 function readProfile() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { return undefined; }
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(game.profile)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(game.profile)); }
   catch { /* The current session still holds the handwriting. */ }
 }
 
@@ -312,3 +313,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mnwk6gotvpepp9mkvab5t2-sv');

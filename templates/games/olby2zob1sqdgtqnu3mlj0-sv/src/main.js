@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { modes, settings, clamp } from './config.js';
 import { SpiralGame, runSelfTests } from './game.js';
 import { SpiralAudio } from './audio.js';
@@ -219,3 +220,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('olby2zob1sqdgtqnu3mlj0-sv');

@@ -18,6 +18,7 @@ import {
   type ExternalPlayableEntry,
   type ExternalPlayableProbe,
 } from '../../../../shared/external-playable-feed';
+import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard } from '../../../../shared/game-contract';
 import { genreCovers } from './gameCatalog';
 
@@ -29,10 +30,10 @@ export {
   type ExternalPlayableProbe,
 };
 
-export const EXTERNAL_PLAYABLE_FEED_ENDPOINT = '/motion-api/games/external-feed';
+export const EXTERNAL_PLAYABLE_FEED_ENDPOINT = apiUrl('games/external-feed');
 
 export function externalCoverProxyUrl(gameId: string): string {
-  return `/motion-api/games/external-cover/${encodeURIComponent(gameId)}`;
+  return apiUrl(`games/external-cover/${encodeURIComponent(gameId)}`);
 }
 
 const COVER_ORIGIN_FAILURE_THRESHOLD = 3;
@@ -194,12 +195,9 @@ function applyCatalog(catalog: ExternalPlayableCatalog) {
   const nextGames: GameCard[] = [];
   for (const item of catalog.games) {
     const card = toExternalPlayableGameCard(item, catalog.generatedAt, genreCovers[item.genre] ?? null);
-    // Keep card.cover on the same-origin proxy URL so non-leaderboard surfaces (posters,
-    // assets, tiles) never break when a third-party cover CDN is blocked; LeaderboardRow
-    // reads externalMeta.coverUrl directly first and falls back to this proxy and local art.
-    card.cover = isAllowedExternalCoverUrl(item.coverUrl, item.provider)
-      ? externalCoverProxyUrl(item.id)
-      : (genreCovers[item.genre] ?? null);
+    if (isAllowedExternalCoverUrl(item.coverUrl, item.provider)) {
+      card.cover = externalCoverProxyUrl(item.id);
+    }
     nextMeta.set(item.id, item);
     nextGameById.set(item.id, card);
     nextGames.push(card);

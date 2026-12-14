@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PALETTE, RULES } from './config.js';
 import { BalloonGame } from './game.js';
 import { Renderer } from './renderer.js';
@@ -336,3 +337,4 @@ function runSelfTests() {
 
 syncHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('balloon-pop-frenzy');

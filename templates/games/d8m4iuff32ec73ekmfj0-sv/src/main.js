@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DIFFICULTIES, PIECE_NAMES, STAGES, TIMING } from './config.js';
 import {
   ChessGame, applyMove, colorOf, forcedMate, inCheck, legalMoves, opponentMove, parseSquare, readFen, squareName
@@ -400,3 +401,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8m4iuff32ec73ekmfj0-sv');

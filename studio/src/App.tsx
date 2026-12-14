@@ -11,6 +11,10 @@ import { useDismissingTabSetter, useRightPanelIntent } from "./hooks/useRightPan
 import { useRenderQueue } from "./components/renders/useRenderQueue";
 import { usePlayerStore } from "./player";
 import { StudioOverlays } from "./components/StudioOverlays";
+import {
+  EditorAssetLoadingOverlay,
+  useEditorAssetReadiness,
+} from "./components/EditorAssetLoadingOverlay";
 import { ExternalFileConflictBanner } from "./components/ExternalFileConflictBanner";
 import { ProjectUnreachableBanner } from "./components/ProjectUnreachableBanner";
 import { CompositionMissingBanner } from "./components/CompositionMissingBanner";
@@ -65,9 +69,15 @@ import { useStudioSessionStart } from "./hooks/useStudioSessionStart";
 import { useTimelineAddAtPlayhead } from "./hooks/useTimelineAddAtPlayhead";
 import { readStudioUrlStateFromWindow, resolveMasterCompositionPath } from "./utils/studioUrlState";
 import { useActiveComposition } from "./hooks/useActiveComposition";
+import { forgetPreviewHtmlSources } from "./player/lib/previewHtmlSources";
+import { whenTimelineIdle } from "./player/components/timelineMotion";
 import { requestPreviewReload } from "./player/previewReloading";
 import { useStudioHost } from "./motion/StudioHost";
+import { useOptionalWorkspaceChrome } from "./motion/WorkspaceChromeContext";
+import { useI18n } from "./i18n/I18n";
 import { preloadFontLists } from "./components/editor/propertyPanelFont";
+import { saveFailureFeedback } from "./utils/saveFailureFeedback";
+import { getStudioSaveErrorMessage, getStudioSaveStatusCode } from "./utils/studioSaveDiagnostics";
 const getTimelineSelectionSet = () => usePlayerStore.getState().selectedElementIds;
 
 export interface StudioAppProps {
@@ -81,10 +91,20 @@ export interface StudioAppProps {
 
 // fallow-ignore-next-line complexity
 export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, resolvedProjectId }: StudioAppProps = {}) {
+  const { t } = useI18n();
   const mvpEditor = useStudioHost()?.mvpEditor ?? false;
   const AppFrame = useStudioHost()?.AppFrame ?? Fragment;
   const EditorFrame = useStudioHost()?.EditorFrame ?? Fragment;
+  const workspaceChrome = useOptionalWorkspaceChrome();
   const { projectId, resolving, waitingForServer } = useServerConnection(resolvedProjectId);
+  const activeAgentTurn = projectId && workspaceChrome?.workspace.status?.projectId === projectId
+    ? workspaceChrome.workspace.status.activeAgentTurn ?? null
+    : null;
+  const agentBlockedReason = activeAgentTurn
+    ? t('Super Agent is updating this project. Editing is locked until the run finishes.')
+    : null;
+  const effectiveReadOnlyPreview = readOnlyPreview || Boolean(activeAgentTurn);
+  const effectiveReadOnlyPreviewReason = readOnlyPreviewReason ?? agentBlockedReason ?? undefined;
   useEffect(() => {
     if (!resolving && !waitingForServer && projectId) preloadFontLists();
   }, [projectId, resolving, waitingForServer]);
@@ -118,11 +138,19 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
   const handleDomZIndexReorderCommitRef = useRef<TimelineZIndexReorderCommit | null>(null);
   const pendingTimelineEditPathRef = useRef(new Set<string>());
   const isGestureRecordingRef = useRef(false);
-  const setRefreshKey = useCallback((next: SetStateAction<number>) => {
+  const invalidateGsapCacheRef = useRef<(path?: string | readonly string[]) => void>(() => {});
+  const refreshPreviewFrame = useCallback((next: SetStateAction<number>) => {
+    forgetPreviewHtmlSources(previewIframeRef.current);
     requestPreviewReload();
     setRefreshKeyState(next);
   }, []);
-  const reloadPreview = useCallback(() => setRefreshKey((k) => k + 1), [setRefreshKey]);
+  const setRefreshKey = useCallback((next: SetStateAction<number>, path?: string | readonly string[]) => {
+    invalidateGsapCacheRef.current(path);
+    refreshPreviewFrame(next);
+  }, [refreshPreviewFrame]);
+  const reloadHistoryPreview = useCallback(() => refreshPreviewFrame(k => k + 1), [refreshPreviewFrame]);
+  const invalidateHistoryCompositions = useCallback((paths: readonly string[]) => invalidateGsapCacheRef.current(paths), []);
+  const reloadPreview = useCallback((path?: string | readonly string[]) => setRefreshKey((k) => k + 1, path), [setRefreshKey]);
   const fileManagerResult = useFileManager({
     projectId,
     showToast,
@@ -162,11 +190,13 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     recordEdit: editHistory.recordEdit,
     previewIframeRef,
     activeCompPathRef,
-    reloadPreview,
+    reloadPreview: reloadHistoryPreview,
+    invalidateHistoryCompositions,
   });
   const previewPersistence = useStableHandlers(previewPersistenceResult, projectId);
   const externalFileChanges = useStudioExternalFileChanges({
     projectId,
+    previewIframeRef,
     activeCompPath,
     masterCompPath,
     fileManager,
@@ -174,9 +204,9 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     pendingTimelineEditPathRef,
     reloadPreview,
     onOutsideChange: editHistory.noteOutsideChange,
+    onHistoryChanged: editHistory.refreshAfterEvent,
   });
-  const invalidateGsapCacheRef = useRef<() => void>(() => {});
-  const invalidateGsapCache = useCallback(() => invalidateGsapCacheRef.current(), []);
+  const invalidateGsapCache = useCallback((path?: string) => invalidateGsapCacheRef.current(path), []);
   const timelineEditing = useTimelineEditing({
     projectId,
     activeCompPath,
@@ -196,13 +226,23 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     invalidateGsapCache,
     handleDomZIndexReorderCommitRef,
   });
+  const timelineReady = activeCompPathHydrated && !compositionLoading && !effectiveReadOnlyPreview
+    && !previewPersistence.domEditSaveQueuePaused && !externalFileChanges.blocked && !renderQueue.isRendering;
+  useEffect(() => {
+    if (!mvpEditor || !projectId || !timelineReady) return;
+    let active = true;
+    // Load the same chunk used by the first edit after the project is visible and the timeline is idle.
+    void whenTimelineIdle().then(() => {
+      if (active) return import("../../packages/edit-core/timeline-commands");
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [mvpEditor, projectId, timelineReady]);
   useTimelineSessionLocks({
     projectId,
     activeCompPath,
     elements: timelineElements,
     iframe: previewIframe,
-    ready: activeCompPathHydrated && !compositionLoading && !readOnlyPreview
-      && !previewPersistence.domEditSaveQueuePaused && !externalFileChanges.blocked && !renderQueue.isRendering,
+    ready: timelineReady,
     save: timelineEditing.setElementFxAttribute.setMany,
   });
   const handleTimelineElementsMove = useTimelineMoveEditsHandler(
@@ -259,6 +299,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     projectId,
     activeCompPath,
     domEditSelectionRef: domEditSelectionBridgeRef,
+    fileTree: fileManager.fileTree,
     showToast,
     writeProjectFile: fileManager.writeProjectFile,
     recordEdit: editHistory.recordEdit,
@@ -270,6 +311,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
   });
   const appHotkeys = useAppHotkeys({
     disableRazorTool: mvpEditor,
+    disableKeyframeReset: mvpEditor,
     projectId,
     handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
     handleLinkEdit: timelineEditing.handleLinkEdit,
@@ -293,16 +335,13 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     handleDuplicate,
     onResetKeyframes: () => resetKeyframesRef.current(),
     onDeleteSelectedKeyframes: () => deleteSelectedKeyframesRef.current(),
-    onAfterUndoRedo: (restore) => {
-      invalidateGsapCacheRef.current();
-      timelineEditing.restoreLiveLanes(restore);
-    },
+    onAfterUndoRedo: timelineEditing.restoreLiveLanes,
     onGroupSelection: () => domEditSessionRef.current.handleGroupSelection(),
     onUngroupSelection: () => domEditSessionRef.current.handleUngroupSelection(),
     activeCompPath,
     forceReloadSdkSession: sdkHandle.forceReload,
     onToggleRecording: () => handleToggleRecordingRef.current("keyboard"),
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
   });
   const domEditSessionResult = useDomEditSession({
     projectId,
@@ -338,12 +377,13 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     syncPreviewHotkeys: appHotkeys.syncPreviewHotkeys,
     reloadPreview,
     setRefreshKey,
-    openSourceForSelection: fileManager.openSourceForSelection,
+    openSourceForSelection: mvpEditor ? undefined : fileManager.openSourceForSelection,
     sdkSession: editFlowSdkSession,
     publishSdkSession: sdkHandle.publish,
     forceReloadSdkSession: sdkHandle.forceReload,
     handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
+    onFileConflict: externalFileChanges.reportConflict,
   });
   const domEditSession = useStableHandlers(domEditSessionResult, projectId);
   domEditSelectionBridgeRef.current = domEditSession.domEditSelection;
@@ -396,6 +436,8 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     setRightCollapsed: panelLayout.setRightCollapsed,
   });
   const renderClipContent = useRenderClipContent({
+    fileTreeLoaded: fileManager.fileTreeLoaded,
+    fileTree: fileManager.fileTree,
     projectIdRef: fileManager.projectIdRef,
     compIdToSrc,
     activePreviewUrl:
@@ -424,7 +466,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     previewIframeRef,
     showToast,
     isGestureRecordingRef,
-    readOnlyPreview,
+    readOnlyPreview: effectiveReadOnlyPreview,
   });
   handleToggleRecordingRef.current = handleToggleRecording;
   const gestureOverlay = useGestureTrailOverlay(
@@ -472,7 +514,11 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     setRightPanelTab,
     initialState: initialUrlStateRef.current,
   });
-  const historyFlags = useHistoryFlags(editHistory);
+  const historyFlags = useHistoryFlags({
+    ...editHistory,
+    canUndo: editHistory.canUndo || appHotkeys.historyPending,
+    canRedo: editHistory.canRedo || appHotkeys.historyPending,
+  });
   const toolbarSession = useToolbarSession(domEditSession);
   const studioCtxValue = buildStudioContextValue({
     projectId: projectId!,
@@ -487,12 +533,25 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     timelineElements,
     isPlaying,
     editHistory: historyFlags,
+    writeProjectFile: fileManager.writeProjectFile,
+    recordEdit: editHistory.recordEdit,
+    reloadPreview,
     handleUndo: appHotkeys.handleUndo,
     handleRedo: appHotkeys.handleRedo,
     renderQueue,
     compositionDimensions,
     domEditSaveQueuePaused: previewPersistence.domEditSaveQueuePaused,
-    externalFileConflict: externalFileChanges.blocked !== null,
+    externalFileConflict: externalFileChanges.blocked?.status === "conflict",
+    externalFileBlockedReason:
+      agentBlockedReason ??
+      (externalFileChanges.blocked?.status === "conflict"
+        ? "an external change to this file is waiting to be resolved"
+        : externalFileChanges.blocked?.status === "failed"
+          ? saveFailureFeedback(
+              getStudioSaveStatusCode(externalFileChanges.blocked.error) ?? null,
+              getStudioSaveErrorMessage(externalFileChanges.blocked.error),
+            )
+          : null),
     waitForPendingDomEditSaves: previewPersistence.waitForPendingDomEditSaves,
     handlePreviewIframeRef,
     refreshPreviewDocumentVersion,
@@ -539,6 +598,7 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
       recordingState: gestureState,
       recordingDuration: gestureRecording.recordingDuration,
       onToggleRecording: handleToggleRecording,
+      sdkSourcePath: activeCompPath ?? masterCompPath,
       sdkSession: sdkHandle.session,
       publishSdkSession: sdkHandle.publish,
       forceReloadSdkSession: sdkHandle.forceReload,
@@ -550,6 +610,15 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     },
     projectId,
   );
+  const editorReadiness = useEditorAssetReadiness({
+    projectId,
+    fileTreeLoaded: fileManager.fileTreeLoaded,
+    unreachableProject: Boolean(sdkHandle.unreachableProject),
+    compositionMissing: Boolean(sdkHandle.compositionMissing && activeCompPath),
+    showToast,
+    dismissToast,
+    onReloadPreview: reloadPreview,
+  });
   if (resolving || waitingForServer || !projectId)
     return <StudioSplash waiting={waitingForServer} />;
   return (
@@ -564,65 +633,77 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
                 onDragOver={fileDrop.onDragOver}
                 onDrop={fileDrop.onDrop}
               >
-                <StudioHeader
-                  captureFrameHref={frameCapture.captureFrameHref}
-                  captureFrameFilename={frameCapture.captureFrameFilename}
-                  handleCaptureFrameClick={frameCapture.handleCaptureFrameClick}
-                  refreshCaptureFrameTime={frameCapture.refreshCaptureFrameTime}
-                  capturing={frameCapture.capturing}
-                  inspectorButtonActive={inspectorButtonActive}
-                  inspectorPanelActive={inspectorPanelActive}
-                  onExport={handleExport}
+                <div
+                  className="flex flex-col flex-1 min-h-0"
+                  inert={editorReadiness.blocking || undefined}
+                  aria-hidden={editorReadiness.blocking || undefined}
+                >
+                  <StudioHeader
+                    captureFrameHref={frameCapture.captureFrameHref}
+                    captureFrameFilename={frameCapture.captureFrameFilename}
+                    handleCaptureFrameClick={frameCapture.handleCaptureFrameClick}
+                    refreshCaptureFrameTime={frameCapture.refreshCaptureFrameTime}
+                    capturing={frameCapture.capturing}
+                    inspectorButtonActive={inspectorButtonActive}
+                    inspectorPanelActive={inspectorPanelActive}
+                    onExport={handleExport}
+                  />
+                  <ExternalFileConflictBanner coordinator={externalFileChanges} />
+                  {sdkHandle.unreachableProject && (
+                    <ProjectUnreachableBanner projectId={sdkHandle.unreachableProject} />
+                  )}
+                  {sdkHandle.compositionMissing && activeCompPath && (
+                    <CompositionMissingBanner path={activeCompPath} />
+                  )}
+                  <div className="relative flex-1 min-h-0 flex flex-col">
+                    <EditorFrame><EditorShell
+                    readOnlyPreview={effectiveReadOnlyPreview}
+                    readOnlyPreviewReason={effectiveReadOnlyPreviewReason}
+                    panels={panels}
+                    timelineToolbar={timelineToolbar}
+                    renderClipContent={renderClipContent}
+                    handleTimelineElementDelete={timelineEditing.handleTimelineElementDelete}
+                    handleTimelineAssetDrop={timelineEditing.handleTimelineAssetDrop}
+                    handleTimelineBlockDrop={handleTimelineBlockDrop}
+                    handleTimelineCompositionDrop={timelineEditing.handleTimelineCompositionDrop}
+                    handlePreviewBlockDrop={handlePreviewBlockDrop}
+                    handleTimelineFileDrop={timelineEditing.handleTimelineFileDrop}
+                    handleTimelineElementMove={timelineEditing.handleTimelineElementMove}
+                    handleTimelineElementsMove={handleTimelineElementsMove}
+                    handleTimelineElementResize={timelineEditing.handleTimelineElementResize}
+                    handleTimelineGroupResize={timelineEditing.handleTimelineGroupResize}
+                    handleToggleTrackHidden={timelineEditing.handleToggleTrackHidden}
+                    setAudioGroupAttribute={timelineEditing.setAudioGroupAttribute}
+                    handleGroupClips={timelineEditing.handleAutoGroupCarveSources}
+                    setElementFxAttribute={timelineEditing.setElementFxAttribute}
+                    handleBlockedTimelineEdit={timelineEditing.handleBlockedTimelineEdit}
+                    handleTimelineElementSplit={timelineEditing.handleTimelineElementSplit}
+                    handleRazorSplit={timelineEditing.handleRazorSplit}
+                    handleRazorSplitAll={timelineEditing.handleRazorSplitAll}
+                    handleFreezeFrame={timelineEditing.handleFreezeFrame}
+                    handleLinkEdit={timelineEditing.handleLinkEdit}
+                    handleTimelineTrackDelete={timelineEditing.handleTimelineTrackDelete}
+                    handleTimelineElementDeleteOnly={timelineEditing.handleTimelineElementDeleteOnly}
+                    onCopyClip={handleCopy}
+                    onPasteClip={handlePaste}
+                    onDuplicateClip={handleDuplicate}
+                    canPasteClip={canPaste}
+                    setCompIdToSrc={setCompIdToSrc}
+                    setCompositionLoading={setCompositionLoading}
+                    shouldShowMotionPath={shouldShowMotionPath}
+                    shouldShowSelectedDomBounds={shouldShowSelectedDomBounds}
+                    isGestureRecording={gestureState === "recording"}
+                    recordingState={gestureState}
+                    onToggleRecording={handleToggleRecording}
+                    blockPreview={blockPreview}
+                    gestureOverlay={gestureOverlay}
+                  /></EditorFrame>
+                  </div>
+                </div>
+                <EditorAssetLoadingOverlay
+                  visible={editorReadiness.blocking}
+                  onSkip={editorReadiness.skip}
                 />
-                <ExternalFileConflictBanner coordinator={externalFileChanges} />
-                {sdkHandle.unreachableProject && (
-                  <ProjectUnreachableBanner projectId={sdkHandle.unreachableProject} />
-                )}
-                {sdkHandle.compositionMissing && activeCompPath && (
-                  <CompositionMissingBanner path={activeCompPath} />
-                )}
-                <EditorFrame><EditorShell
-                  readOnlyPreview={readOnlyPreview}
-                  readOnlyPreviewReason={readOnlyPreviewReason}
-                  panels={panels}
-                  timelineToolbar={timelineToolbar}
-                  renderClipContent={renderClipContent}
-                  handleTimelineElementDelete={timelineEditing.handleTimelineElementDelete}
-                  handleTimelineAssetDrop={timelineEditing.handleTimelineAssetDrop}
-                  handleTimelineBlockDrop={handleTimelineBlockDrop}
-                  handleTimelineCompositionDrop={timelineEditing.handleTimelineCompositionDrop}
-                  handlePreviewBlockDrop={handlePreviewBlockDrop}
-                  handleTimelineFileDrop={timelineEditing.handleTimelineFileDrop}
-                  handleTimelineElementMove={timelineEditing.handleTimelineElementMove}
-                  handleTimelineElementsMove={handleTimelineElementsMove}
-                  handleTimelineElementResize={timelineEditing.handleTimelineElementResize}
-                  handleTimelineGroupResize={timelineEditing.handleTimelineGroupResize}
-                  handleToggleTrackHidden={timelineEditing.handleToggleTrackHidden}
-                  setAudioGroupAttribute={timelineEditing.setAudioGroupAttribute}
-                  handleGroupClips={timelineEditing.handleAutoGroupCarveSources}
-                  setElementFxAttribute={timelineEditing.setElementFxAttribute}
-                  handleBlockedTimelineEdit={timelineEditing.handleBlockedTimelineEdit}
-                  handleTimelineElementSplit={timelineEditing.handleTimelineElementSplit}
-                  handleRazorSplit={timelineEditing.handleRazorSplit}
-                  handleRazorSplitAll={timelineEditing.handleRazorSplitAll}
-                  handleFreezeFrame={timelineEditing.handleFreezeFrame}
-                  handleLinkEdit={timelineEditing.handleLinkEdit}
-                  handleTimelineTrackDelete={timelineEditing.handleTimelineTrackDelete}
-                  handleTimelineElementDeleteOnly={timelineEditing.handleTimelineElementDeleteOnly}
-                  onCopyClip={handleCopy}
-                  onPasteClip={handlePaste}
-                  onDuplicateClip={handleDuplicate}
-                  canPasteClip={canPaste}
-                  setCompIdToSrc={setCompIdToSrc}
-                  setCompositionLoading={setCompositionLoading}
-                  shouldShowMotionPath={shouldShowMotionPath}
-                  shouldShowSelectedDomBounds={shouldShowSelectedDomBounds}
-                  isGestureRecording={gestureState === "recording"}
-                  recordingState={gestureState}
-                  onToggleRecording={handleToggleRecording}
-                  blockPreview={blockPreview}
-                  gestureOverlay={gestureOverlay}
-                /></EditorFrame>
                 <StudioOverlays
                   projectId={projectId}
                   projectDir={fileManager.projectDir}

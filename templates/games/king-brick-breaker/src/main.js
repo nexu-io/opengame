@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, GRID, STAGES } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -264,3 +265,4 @@ function frame(now) {
 showUI();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('king-brick-breaker');

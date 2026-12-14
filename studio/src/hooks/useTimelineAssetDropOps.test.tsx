@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
 import React, { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setCachedCloudDisklessMode } from "../utils/cloudRuntime";
 import { useTimelineAssetDropOps } from "./useTimelineAssetDropOps";
 import { mountReactHarness } from "./domSelectionTestHarness";
 import { usePlayerStore } from "../player/store/playerStore";
@@ -13,6 +15,7 @@ import { translate } from "../i18n/messages";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
+  setCachedCloudDisklessMode(null);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -130,6 +133,7 @@ describe("useTimelineAssetDropOps handleTimelineAssetDrop", () => {
   });
 
   it("measures the insert row against every manifest timeline row", async () => {
+    setCachedCloudDisklessMode(true);
     const clip = (id: string, track: number): TimelineElement => ({
       id,
       key: id,
@@ -156,11 +160,14 @@ describe("useTimelineAssetDropOps handleTimelineAssetDrop", () => {
       clip("b", 2),
     ]);
 
+    const server = orderedEditFixture("project", { "index.html": source, "clip.mp4": "media" });
     await act(async () => {
       await getDrop()("clip.mp4", { start: 1, track: 1, insertRow: 1, trackOrder: [0, 2] }, 2);
     });
 
-    const [, written] = writeProjectFile.mock.calls[0] as [string, string];
+    expect(writeProjectFile).not.toHaveBeenCalled();
+    expect(server.packets[0]).toMatchObject([{dependencies: {"clip.mp4": expect.any(String)}}]);
+    const written = server.files["index.html"]!;
     expect(written).toContain('id="b" data-start="0" data-track-index="3"');
     expect(written).toContain('id="hidden" data-start="0" data-track-index="2"');
     expect(written).toMatch(/<video id="clip"[^>]*data-track-index="1"/);

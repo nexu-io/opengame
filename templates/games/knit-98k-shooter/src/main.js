@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GRID, HEIGHT, LEVELS, PARTS, WIDTH } from './config.js';
 import { createGame, targetPosition, tilePosition } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -247,3 +248,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('knit-98k-shooter');

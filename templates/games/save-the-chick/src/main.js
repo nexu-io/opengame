@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { createAudio } from './audio.js';
 import { RULES, STAGES, VIEW } from './config.js';
 import { changePhase, controlsAt, createGame, interact, isSlider, nearestSlot, runSelfTests, stepGame } from './game.js';
@@ -24,7 +25,7 @@ const soundButtons = root.querySelectorAll('[data-action="sound"]');
 
 let saved = { records: {}, muted: false };
 try {
-  const data = JSON.parse(localStorage.getItem(storageSlot));
+  const data = JSON.parse(sdkStorage.getItem(storageSlot));
   if (data?.records && typeof data.records === 'object') {
     saved = { records: data.records, muted: data.muted === true };
   }
@@ -38,7 +39,7 @@ let lastFrame;
 let renderer;
 
 function persist() {
-  try { localStorage.setItem(storageSlot, JSON.stringify(saved)); } catch { /* Storage is optional. */ }
+  try { sdkStorage.setItem(storageSlot, JSON.stringify(saved)); } catch { /* Storage is optional. */ }
 }
 
 function syncSound() {
@@ -312,3 +313,4 @@ function frame(now) {
 
 document.addEventListener('visibilitychange', () => { lastFrame = undefined; accumulator = 0; });
 requestAnimationFrame(frame);
+bootstrapGameSdk('save-the-chick');

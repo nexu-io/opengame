@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PHYSICS, clamp } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -9,7 +10,7 @@ const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 
 const STORAGE_SLOT = 'slipstream-circuit-v2';
 let saved = {};
 try {
-  const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (data && typeof data === 'object' && !Array.isArray(data)) saved = data;
 } catch {
   // Private browsing and embedded previews may disable storage.
@@ -18,7 +19,7 @@ let muted = saved.muted === true;
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(saved));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(saved));
   } catch {
     // The current race remains playable without storage.
   }
@@ -306,3 +307,4 @@ function frame(now) {
 refreshSound();
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('blumgi-rocket');

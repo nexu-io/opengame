@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { INGREDIENTS, LEVELS, MODES, RECIPES, SIZE, SLOTS, STATIONS } from './config.js';
 import { createGame, PHASE, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -22,7 +23,7 @@ let lastFrame;
 let feedback;
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) ?? '{}');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) ?? '{}');
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
     scores = Object.fromEntries(Object.entries(saved).filter(([, score]) => Number.isFinite(score) && score > 0));
   }
@@ -198,7 +199,7 @@ function flushEvents() {
     if (event.kind === 'win') {
       const id = recordId(game.level + 1, game.mode);
       scores[id] = Math.max(scores[id] || 0, game.score);
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(scores)); } catch { /* Session scores remain available. */ }
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(scores)); } catch { /* Session scores remain available. */ }
     }
   }
   game.events.length = 0;
@@ -265,3 +266,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('master-chef-bistro');

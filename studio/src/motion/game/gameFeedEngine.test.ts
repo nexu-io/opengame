@@ -2,6 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
+import { gameApi } from './gameCatalog';
+import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { CURATED_TOP_EARNING_ORDER, type GameCard, type GameGenre } from '../../../../shared/game-contract';
 import {
   buildRoundFeedSeed,
@@ -292,6 +294,42 @@ describe('gameFeedEngine', () => {
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it('coalesces intent and click into one server pick, then buffers upcoming games without the full catalog', async () => {
+    setCachedCloudDisklessMode(true);
+    const catalog = vi.spyOn(gameApi, 'catalog');
+    const first = makeGame('first-pick');
+    const second = makeGame('second-pick');
+    const picks = vi.spyOn(gameApi, 'randomTrial').mockImplementation(async request => ({
+      items: request.limit === 1 ? [first] : [second], totalAvailable: 500, cycled: false,
+    }));
+    const root = createRoot(document.createElement('div'));
+    let controller: GameFeedController;
+    function Probe() {
+      controller = useGameFeedController({ enabled: true, currentGameId: null });
+      return null;
+    }
+    try {
+      await act(async () => { root.render(createElement(Probe)); });
+      expect(picks).not.toHaveBeenCalled();
+      await act(async () => {
+        const intent = controller.preparePool();
+        expect((await controller.pickSurpriseGame())?.id).toBe(first.id);
+        await intent;
+      });
+      expect(picks.mock.calls.map(([request]) => request.limit)).toEqual([1, 6]);
+      expect(picks.mock.calls[1][0].excludeIds).toContain(first.id);
+      expect(controller!.totalPoolCount).toBe(500);
+      await act(async () => { expect(controller.goNext()?.id).toBe(second.id); });
+      await act(async () => { expect(controller.goPrevious()?.id).toBe(first.id); });
+      expect(catalog).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      picks.mockRestore();
+      catalog.mockRestore();
+      setCachedCloudDisklessMode(null);
     }
   });
 

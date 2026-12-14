@@ -1,8 +1,9 @@
+import { sdkStorage } from './sdk.js';
 const STORAGE_SLOT = 'shanghai-vice.sound';
 
 export function createAudio() {
   let muted = false;
-  try { muted = localStorage.getItem(STORAGE_SLOT) === 'off'; } catch {}
+  try { muted = sdkStorage.getItem(STORAGE_SLOT) === 'off'; } catch {}
   let ctx, master, engine, siren, engineGain, sirenGain, filter, tires, tireGain, noise;
   let nextBeat = 0, beat = 0;
 
@@ -136,7 +137,7 @@ export function createAudio() {
 
   function toggle() {
     muted = !muted;
-    try { localStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch {}
+    try { sdkStorage.setItem(STORAGE_SLOT, muted ? 'off' : 'on'); } catch {}
     if (!muted) unlock();
     if (ctx) master.gain.setTargetAtTime(muted ? 0 : .45, ctx.currentTime, .045);
     return muted;

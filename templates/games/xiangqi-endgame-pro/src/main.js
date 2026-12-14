@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PALETTE, SETTINGS } from './config.js';
 import { Game, applyMove, createSolver, fileAt, inCheck, indexAt, legalMoves, makeBoard, rankAt } from './game.js';
 import { Renderer } from './renderer.js';
@@ -29,7 +30,7 @@ let dirty = true;
 
 function loadProgress() {
   try {
-    const values = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const values = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return new Set(Array.isArray(values) ? values.filter(i => Number.isInteger(i) && LEVELS[i]) : []);
   } catch {
     return new Set();
@@ -39,7 +40,7 @@ function loadProgress() {
 function saveProgress() {
   solved.add(game.index);
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify([...solved]));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify([...solved]));
   } catch {
     // Progress remains available for the current session.
   }
@@ -327,3 +328,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('xiangqi-endgame-pro');

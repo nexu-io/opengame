@@ -1,28 +1,35 @@
-import { buildProjectApiPath } from "../utils/projectRouting";
-import { useCallback } from "react";
+import { useCallback, type RefObject } from "react";
 import {
-  saveServerRewriteWithHistory,
-  type DomEditCommitBaseParams,
+  readProjectFileContent,
+  saveProjectFilesWithHistory,
+  type DomEditCommitBaseParams, type RecordEditInput,
 } from "../utils/studioFileHistory";
 import {
   buildDomEditPatchTarget,
   readHfId,
   type DomEditSelection,
 } from "../components/editor/domEditing";
-import { studioWriteHeaders } from "../utils/studioFileVersion";
+import { scheduleCommittedPreview } from "../player/committedPreview";
+import { stageStructurePreview } from "../player/peerTimingPreview";
+import { projectLocalTimelineEdit } from "../player/lib/peerTimeline";
+import type { GroupSelectionResult, followGroupSelection } from "./groupResultSelection";
+import { getCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import { saveOrderedTimeline } from "../utils/orderedTimelineEdits";
+import { isolatedSourceVersion, mountedCanvasVersion } from "../components/editor/isolatedSourceTarget";
+import { confirmedSource, type ConfirmedSource } from "../utils/confirmedTextSources";
 import {
   findMatchingTimelineElementId,
   resolveElementTrack,
   type ElementMatchSelection,
 } from "../utils/studioHelpers";
 import type { TimelineElement } from "../player";
-import { studioApiFetch } from "../utils/studioApiFetch";
 
 interface UseGroupCommitsParams extends DomEditCommitBaseParams {
-  /** Resync the SDK session after a server-side write (the wrapper/unwrap changes
-   * structure the in-memory doc doesn't know about). */
+  /** Refresh the SDK after the document hierarchy changes. */
   forceReloadSdkSession?: () => void;
   timelineElements: TimelineElement[];
+  previewIframeRef?: RefObject<HTMLIFrameElement | null>;
+  followSelection?: (frame: HTMLIFrameElement, path: string, group: GroupSelectionResult) => ReturnType<typeof followGroupSelection> | undefined;
 }
 
 interface PatchTarget {
@@ -61,14 +68,17 @@ export function computeGroupGeometry(
   members: DomEditSelection[],
   timelineElements: TimelineElement[],
 ): GroupGeometry {
-  const boxes = members.map((m) => ({
-    target: buildDomEditPatchTarget(m),
-    left: m.element.offsetLeft,
-    top: m.element.offsetTop,
-    right: m.element.offsetLeft + m.element.offsetWidth,
-    bottom: m.element.offsetTop + m.element.offsetHeight,
-    track: resolveAuthoredTrack(m, timelineElements),
-  }));
+  const boxes = members.map((m) => {
+    const el = m.element;
+    const box = m.isolatedTarget ? m.isolatedLayoutBox : {
+      x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight,
+    };
+    if (!box) throw new Error("Cannot measure the selected elements in the preview.");
+    return {
+      target: buildDomEditPatchTarget(m), track: resolveAuthoredTrack(m, timelineElements),
+      left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height,
+    };
+  });
   const left = Math.min(...boxes.map((b) => b.left));
   const top = Math.min(...boxes.map((b) => b.top));
   const width = Math.max(...boxes.map((b) => b.right)) - left;
@@ -107,54 +117,59 @@ export function resolveGroupChildTracks(
   return result;
 }
 
-// Shared read → mutate-route → save-with-history → reload pipeline for both
-// wrap (group) and unwrap (ungroup). Mirrors the structural-mutation pattern in
-// useElementLifecycleOps (delete). Returns the route's JSON, or throws.
-async function commitStructuralMutation(
-  pid: string,
-  targetPath: string,
-  route: "wrap-elements" | "unwrap-elements",
-  body: unknown,
+async function saveGroupEdit(
+  projectId: string,
+  path: string,
   label: string,
-  deps: Pick<
-    UseGroupCommitsParams,
-    | "writeProjectFile"
-    | "editHistory"
-    | "clearDomSelection"
-    | "forceReloadSdkSession"
-    | "reloadPreview"
-  >,
-): Promise<{ content?: string; groupId?: string }> {
-  let result: { content?: string; groupId?: string } = {};
-  await saveServerRewriteWithHistory({
-    projectId: pid,
-    path: targetPath,
-    label,
-    writeFile: deps.writeProjectFile,
-    recordEdit: deps.editHistory.recordEdit,
-    rewrite: async (originalContent) => {
-      const mutateResponse = await studioApiFetch(
-        buildProjectApiPath(pid, `/file-mutations/${route}/${encodeURIComponent(targetPath)}`),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...studioWriteHeaders() },
-          body: JSON.stringify(body),
-        },
-      );
-      if (!mutateResponse.ok) {
-        const errBody = (await mutateResponse.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(errBody?.error ?? `Failed to ${label.toLowerCase()} in ${targetPath}`);
-      }
-      result = (await mutateResponse.json()) as { content?: string; groupId?: string };
-      return { disk: typeof result.content === "string" ? result.content : originalContent };
+  transform: Promise<(source: string) => {html: string; selection: GroupSelectionResult}>,
+  deps: UseGroupCommitsParams,
+  shown: DomEditSelection,
+): Promise<void> {
+  let result: GroupSelectionResult;
+  let selection: ReturnType<typeof followGroupSelection> | undefined;
+  const apply = (source: string, fn: Awaited<typeof transform>) => {
+    const edit = fn(source);
+    result = edit.selection;
+    return edit.html;
+  };
+  const projection = {
+    projectPending(files: RecordEditInput["files"]) {
+      const frame = deps.previewIframeRef?.current;
+      const base = confirmedSource(projectId, path);
+      const file = files[path];
+      if (!frame || !file) return;
+      selection = deps.followSelection?.(frame, path, result);
+      if (base?.content !== file.before) return selection?.rollback;
+      const undoTimeline = projectLocalTimelineEdit(projectId, path, file, frame);
+      const undoPreview = stageStructurePreview(frame, path, base, file.after, group => {
+        result.members = group.members;
+        selection?.ready();
+      });
+      return () => { undoPreview?.(); undoTimeline?.(); selection?.rollback(); };
     },
-  });
-  deps.clearDomSelection();
+    onSaved: async (_files: RecordEditInput["files"], previous?: ConfirmedSource) => {
+      selection?.saved();
+      const frame = deps.previewIframeRef?.current;
+      if (!frame || deps.projectIdRef.current !== projectId) return;
+      scheduleCommittedPreview(frame, projectId, [{path, previous, current: confirmedSource(projectId, path)}], deps.reloadPreview);
+    },
+    recordEdit: deps.editHistory.recordEdit,
+  };
+  if (getCachedCloudDisklessMode()) {
+    const shownVersion = shown.isolatedTarget ? isolatedSourceVersion(shown.isolatedTarget)
+      : mountedCanvasVersion(shown.element.ownerDocument, projectId, path);
+    await saveOrderedTimeline(projectId, [{path, shownVersion, apply: async source => apply(source, await transform)}], label, projection);
+  } else {
+    const fn = await transform;
+    await saveProjectFilesWithHistory({projectId, label, ...projection, files: { [path]: source => apply(source, fn) },
+      readFile: file => Promise.resolve(confirmedSource(projectId, file)?.content ?? readProjectFileContent(projectId, file)),
+      writeFile: deps.writeProjectFile});
+  }
+  if (!deps.previewIframeRef?.current) {
+    deps.clearDomSelection();
+    deps.reloadPreview();
+  }
   deps.forceReloadSdkSession?.();
-  deps.reloadPreview();
-  return result;
 }
 
 export function useGroupCommits(params: UseGroupCommitsParams) {
@@ -176,18 +191,23 @@ export function useGroupCommits(params: UseGroupCommitsParams) {
       // Auto-name "Group N" by the count of existing groups in the document.
       const doc = members[0].element.ownerDocument;
       const groupId = `Group ${doc.querySelectorAll("[data-hf-group]").length + 1}`;
-      const { bbox, targets, rebases } = computeGroupGeometry(members, timelineElements);
-
       try {
-        const data = await commitStructuralMutation(
-          pid,
-          targetPath,
-          "wrap-elements",
-          { targets, groupId, bbox, rebases },
-          "Group elements",
-          params,
-        );
-        return data.groupId ?? groupId;
+        const { bbox, targets, rebases } = computeGroupGeometry(members, timelineElements);
+        let label = groupId;
+        const group = Promise.all([import("../../../packages/edit-core/canvas-source"), import("@hyperframes/studio-server/source-mutation")])
+          .then(([{ groupCanvasElements }, { findTargetElement, parseSourceDocument }]) => (source: string) => {
+          const result = groupCanvasElements(source, targets, groupId, bbox, rebases);
+          if (!result.matched) throw new Error(result.error || "Cannot group the selected elements.");
+          label = result.groupId ?? groupId;
+          // The upstream groupId is a display label. The emitted DOM id accounts
+          // for collisions in the file, so get it from an actual wrapped member.
+          const first = targets[0];
+          const parent = first && findTargetElement(parseSourceDocument(result.html).document, first)?.parentElement;
+          const id = parent?.getAttribute("data-hf-group") === label ? parent.id : undefined;
+          return { html: result.html, selection: { wrap: true, wrapper: { id }, members: targets } };
+        });
+        await saveGroupEdit(pid, targetPath, "Group elements", group, params, members[0]!);
+        return label;
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Failed to group elements", "error");
         return null;
@@ -204,14 +224,13 @@ export function useGroupCommits(params: UseGroupCommitsParams) {
       const childTracks = resolveGroupChildTracks(group, timelineElements);
 
       try {
-        await commitStructuralMutation(
-          pid,
-          targetPath,
-          "unwrap-elements",
-          { target: buildDomEditPatchTarget(group), childTracks },
-          "Ungroup elements",
-          params,
-        );
+        const target = buildDomEditPatchTarget(group);
+        const ungroup = import("../../../packages/edit-core/canvas-source").then(({ unwrapGroupWithGsapCleanup }) => (source: string) => {
+          const result = unwrapGroupWithGsapCleanup(source, target, childTracks);
+          if (!result.unwrapped) throw new Error("Group was not found.");
+          return {html: result.html, selection: {wrap:false, wrapper:target, members:result.memberIds?.map(id => ({id})) ?? []}};
+        });
+        await saveGroupEdit(pid, targetPath, "Ungroup elements", ungroup, params, group);
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Failed to ungroup elements", "error");
       }

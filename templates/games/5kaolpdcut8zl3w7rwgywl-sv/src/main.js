@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { STAGES, TOOLS } from './config.js';
 import { Galaxy, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -30,10 +31,10 @@ const format = new Intl.NumberFormat('en');
 const stageNumber = index => String(index + 1).padStart(2, '0');
 
 function load(name, fallback) {
-  try { return localStorage.getItem(storagePrefix + name) ?? fallback; } catch { return fallback; }
+  try { return sdkStorage.getItem(storagePrefix + name) ?? fallback; } catch { return fallback; }
 }
 function store(name, value) {
-  try { localStorage.setItem(storagePrefix + name, value); } catch { /* Embedded storage can be blocked. */ }
+  try { sdkStorage.setItem(storagePrefix + name, value); } catch { /* Embedded storage can be blocked. */ }
 }
 
 const game = new Galaxy();
@@ -402,3 +403,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('5kaolpdcut8zl3w7rwgywl-sv');

@@ -1,6 +1,7 @@
+import { selectedGameRevision } from '../../../../shared/taptap-publish';
 import type { GameCard } from '../../../../shared/game-contract';
 import type { SuperAgentArtifact } from '../../../../shared/super-agent';
-import { bundledGames, communityGames, coverUrl } from '../../motion/game/gameCatalog';
+import { bundledGames, communityGames, coverUrl, gameTrialPublication } from '../../motion/game/gameCatalog';
 import type { GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishOpenInput } from './gamePublishStore';
 
@@ -16,6 +17,7 @@ export function isTrialGameArtifact(
   if (artifact?.kind !== 'game-project') return false;
   const projectId = artifact.projectId;
   if (!projectId) return true;
+  if (gameTrialPublication(artifact.url)) return true;
   if (catalogSource === 'template' || catalogSource === 'community') return true;
   return bundledGames.some(game => game.id === projectId)
     || communityGames.some(game => game.id === projectId);
@@ -41,15 +43,24 @@ export function resolvePublishCoverUrl(
   return game ? coverUrl(game) ?? undefined : undefined;
 }
 
+function pinnedArtifactIdRevision(targetId: string, artifactId: string): string | undefined {
+  const prefix = `game:${targetId}@`;
+  if (!artifactId.startsWith(prefix)) return undefined;
+  const raw = artifactId.slice(prefix.length).trim();
+  return raw || undefined;
+}
+
 /** Shared OpenDesign Cloud target derivation for `game-project` artifacts (Share popover + Publish wizard). */
 export function resolveGameCloudTarget(
   artifact: SuperAgentArtifact | null | undefined,
-): { targetId: string; filePath?: string; embedUrl?: string } | null {
+): GamePublishLinkTarget | null {
   if (artifact?.kind !== 'game-project') return null;
-  const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
+  const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
   if (!targetId) return null;
   if (artifact.projectId) {
-    return { targetId, filePath: artifact.entry };
+    // The artifact revision is a delivery timestamp. Only a versioned play URL or `@<rev>` artifact ID selects file bytes.
+    const revision = selectedGameRevision(targetId, artifact.url) || pinnedArtifactIdRevision(targetId, artifact.id);
+    return { targetId, filePath: artifact.entry, ...(revision ? { revision } : {}) };
   }
   if (artifact.url && /^https:\/\//i.test(artifact.url)) {
     return { targetId, embedUrl: artifact.url };
@@ -73,10 +84,12 @@ export function buildGamePublishOpenInput(
     catalogSource?: GameCard['source'] | null;
     orientation?: 'portrait' | 'landscape';
     includeLink?: boolean;
+    coverPath?: string | null;
   },
 ): GamePublishOpenInput | null {
   const gameId = resolvePublishableGameId(artifact, options.catalogSource);
   if (!gameId) return null;
+  const link = resolveGamePublishLink(artifact);
   const orientation = options.orientation
     ?? (artifact.scenario === 'portrait'
       ? 'portrait'
@@ -85,11 +98,13 @@ export function buildGamePublishOpenInput(
         : undefined);
   return {
     artifactId: artifact.id,
+    artifact,
+    ...(options.coverPath ? { coverPath: options.coverPath } : {}),
     chatId: options.chatId,
     gameId,
     gameTitle: artifact.title,
+    ...(link?.revision ? { revision: link.revision } : {}),
     ...(orientation ? { orientation } : {}),
-    link: options.includeLink === false ? undefined : resolveGamePublishLink(artifact),
-    artifact,
+    link: options.includeLink === false ? undefined : link,
   };
 }

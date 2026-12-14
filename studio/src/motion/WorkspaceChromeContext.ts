@@ -7,6 +7,13 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { McpEntry } from './pageTracking';
 
+export type GuestSignInIntent = {
+  action: 'use_template' | 'create_project' | 'create_brief' | 'create_game' | 'open_editor';
+  templateId?: string;
+  instruction?: string;
+  idempotencyKey?: string;
+};
+
 export type WorkspaceSurfaceKey =
   | 'explore'
   | 'agent'
@@ -25,8 +32,10 @@ export type WorkspaceSurfaceKey =
 export type WorkspaceChrome = {
   workspace: ReturnType<typeof useWorkspace>;
   switchingDisabled: boolean;
+  guestMode?: boolean;
+  startGuestSignIn?: (intent: GuestSignInIntent) => void;
   saveState: string;
-  openLibrary: (trigger?: HTMLElement, template?: GalleryTemplate, collection?: TemplateCollection) => void;
+  openLibrary: (trigger?: HTMLElement, template?: GalleryTemplate, collection?: TemplateCollection, industry?: string) => void;
   /** Opens the MCP connection page; `entry` records which control opened it. */
   openConnections: (entry: McpEntry) => void;
   openModelSettings: () => void;
@@ -35,6 +44,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openHome: () => void;
   openAssets: () => void;
+  /** Opens one asset (and optionally one version) in Assets. */
+  openAsset?: (assetId: string, assetVersion: string | null) => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
   /** Opens one existing Super Agent conversation. */
   openSuperAgentChat?: (chatId: string) => void;

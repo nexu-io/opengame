@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES, clamp } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -307,3 +308,4 @@ function frame(now) {
 byId('pitch').tabIndex = -1;
 syncView();
 requestAnimationFrame(frame);
+bootstrapGameSdk('stick-soccer-duel');

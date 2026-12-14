@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES, deckX } from './config.js';
 import { TreasureGame, clamp, runSelfTests } from './game.js';
 import { TreasureRenderer } from './renderer.js';
@@ -18,7 +19,7 @@ const keys = new Set();
 const number = new Intl.NumberFormat('en');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let savedMute = false;
-try { savedMute = localStorage.getItem(STORAGE_SLOT) === 'yes'; } catch {}
+try { savedMute = sdkStorage.getItem(STORAGE_SLOT) === 'yes'; } catch {}
 const audio = new VaultAudio(savedMute);
 
 let renderer;
@@ -159,7 +160,7 @@ sound.addEventListener('click', () => {
   audio.setMuted(!audio.muted);
   audio.unlock();
   updateMute();
-  try { localStorage.setItem(STORAGE_SLOT, audio.muted ? 'yes' : 'no'); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, audio.muted ? 'yes' : 'no'); } catch {}
 });
 canvas.addEventListener('pointerdown', event => {
   if (game.phase !== 'playing' || pointer || event.button !== 0) return;
@@ -226,3 +227,4 @@ function animate(now) {
 updateMute();
 updateUI();
 requestAnimationFrame(animate);
+bootstrapGameSdk('treasure-dash-3d');

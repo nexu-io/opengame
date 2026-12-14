@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLORS, LEVELS } from './config.js';
 import { PoolGame, runSelfTests } from './game.js';
 import { PoolRenderer } from './renderer.js';
@@ -320,3 +321,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('billiards-trick-shot');

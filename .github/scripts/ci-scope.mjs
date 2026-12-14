@@ -11,16 +11,34 @@ const presentationDocs = new Set([
   'docs/README.md', 'docs/README.zh-CN.md', 'docs/README.ja.md',
 ]);
 
+const dockerSmokePath = file => (
+  file.startsWith('deploy/')
+  || file === 'package.json'
+  || file === 'package-lock.json'
+  || file === 'server.ts'
+  || file === 'preview.ts'
+  || file === 'game-projects.ts'
+  || file === 'scripts/warp-npm-ci.mjs'
+  || file === 'scripts/cloud-npm-ci.sh'
+  || file === 'scripts/runtime-lock.json'
+  || file === '.github/workflows/ci.yml'
+  || file === '.github/scripts/ci-scope.mjs'
+  || file.startsWith('tests/compose-chromium-sandbox.')
+  || /(?:^|\/)(?:[^/]*(?:chromium|sandbox|browser|playtest)[^/]*)\.[cm]?[jt]sx?$/i.test(file)
+);
+
 export function classifyChanges(files) {
-  const productFiles = files.filter(file => !file.startsWith('templates/games/'));
+  const productFiles = files.filter(file => !file.startsWith('templates/games/') && file !== 'templates/game-sdk-baseline.json');
+  const full = files.length === 0 || productFiles.some(file => !presentationDocs.has(file));
   return {
-    full: files.length === 0 || productFiles.some(file => !presentationDocs.has(file)),
+    full,
     maintainability: files.length === 0 || productFiles.some(file =>
       /\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)
       || ['package.json', 'package-lock.json'].includes(file) || file.startsWith('.github/maintainability/')
       || file === '.github/workflows/ci.yml'),
     documents: files.filter(file => presentationDocs.has(file)),
     gameRules: files.some(file => /^templates\/games\/.*\.(?:html?|[cm]?js|ts)$/.test(file)),
+    dockerSmoke: full && (files.length === 0 || files.some(dockerSmokePath)),
   };
 }
 
@@ -76,6 +94,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       if (!scope.full && scope.documents.length) execFileSync('git', ['diff', '--check', base, 'HEAD', '--', ...scope.documents], { stdio: 'inherit' });
     }
+    if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && scope.full) scope.dockerSmoke = true;
     for (const [key, value] of Object.entries(scope)) {
       appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${JSON.stringify(value)}\n`);
     }

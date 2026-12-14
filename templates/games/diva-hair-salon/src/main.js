@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BAD_TOOL_COST, CLIENTS, LEVELS, MAX_DT, PALETTE, SERVICES } from './config.js';
 import { SalonAudio } from './audio.js';
 import { SalonGame, runSelfTests } from './game.js';
@@ -255,3 +256,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('diva-hair-salon');

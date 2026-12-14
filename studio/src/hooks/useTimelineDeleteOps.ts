@@ -1,3 +1,9 @@
+import { supportsOrderedTextEdits } from "../utils/confirmedTextSources";
+import { getCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import { saveCloudTimeline } from "../utils/cloudTimelineEdit";
+import { projectPendingStructure } from "../player/lib/peerTimeline";
+import { scheduleCommittedTimelinePreview } from "../player/committedTimelinePreview";
+import { mainVisualTrack } from "../player/components/timelineLinkage";
 import { buildProjectApiPath } from "../utils/projectRouting";
 // Timeline clip deletion: the marquee/multi path and the single-clip wrapper
 // the context menu uses. Extracted verbatim from useTimelineEditing.ts to keep
@@ -47,7 +53,7 @@ interface UseTimelineDeleteOpsOptions {
   showToast: (message: string, tone?: "error" | "info") => void;
   writeProjectFile: (path: string, content: string, expectedContent?: string) => Promise<void>;
   recordEdit: (input: RecordEditInput) => Promise<void>;
-  reloadPreview: () => void;
+  reloadPreview: (paths?: string | readonly string[]) => void;
   isRecordingRef?: MutableRefObject<boolean>;
   forceReloadSdkSession?: () => void;
   previewIframeRef: RefObject<HTMLIFrameElement | null>;
@@ -108,16 +114,53 @@ export function useTimelineDeleteOps({
         // Shared with the ripple move below so a folded ripple is one undo step with the delete.
         const step = timingGestureStep("main-track-ripple-delete");
         const deleteHistoryLabel = "Delete timeline clip";
+        const cloudDelete = getCachedCloudDisklessMode();
+        const removing = cloudDelete ? selection : sameFile;
         let rollbackDuration = () => {};
+        let previewScheduled = false;
+        let projected = false;
         try {
-          await saveServerRewriteWithHistory({
+          if (cloudDelete) {
+            const groups = new Map<string, typeof selection>();
+            for (const clip of removing) {
+              const path = clip.sourceFile || activeCompPath || "index.html";
+              const group = groups.get(path) ?? [];
+              group.push(clip);
+              groups.set(path, group);
+            }
+            await saveCloudTimeline(pid, [...groups].map(([path, clips]) => {
+              const peers = timelineElements.filter(el => (el.sourceFile || activeCompPath || "index.html") === path);
+              const main = mainVisualTrack(peers);
+              const anchor = usePlayerStore.getState().rippleEditEnabled && clips.find(el => el.track === main);
+              const rippleTrack = anchor ? anchor.authoredTrack ?? anchor.track : undefined;
+              // Legacy files can share an authored track across audio/visual zones or overlap into spill rows.
+              const splitLane = rippleTrack !== undefined && peers.some(el =>
+                el.track !== main && (el.authoredTrack ?? el.track) === rippleTrack,
+              );
+              return { path, command: resolve => ({
+                kind: "deleteClips", hfIds: clips.map(resolve), rippleTrack,
+                ...(splitLane && { rippleMembers: peers.filter(el => el.track === main).map(resolve) }),
+              }) };
+            }), writeProjectFile, recordEdit, deleteHistoryLabel, async (files, previous, bases) => {
+              const frame = previewIframeRef.current;
+              if (!frame) return;
+              scheduleCommittedTimelinePreview(frame, pid, targetPath, files, previous, reloadPreview, bases);
+              previewScheduled = true;
+            }, { projectPending: files => {
+              const deleted = new Set(removing.map(clip => clip.key ?? clip.id));
+              const selected = [...usePlayerStore.getState().selectedElementIds].filter(key => !deleted.has(key));
+              const undo = projectPendingStructure(pid, activeCompPath ?? "index.html", previewIframeRef.current, files, selected);
+              projected = Boolean(undo) && supportsOrderedTextEdits(pid);
+              return undo;
+            } });
+          } else await saveServerRewriteWithHistory({
             projectId: pid,
             path: targetPath,
             label: deleteHistoryLabel,
             ...step,
             writeFile: writeProjectFile,
             recordEdit,
-            rewrite: async (originalContent) => {
+            rewrite: async (originalContent, history) => {
               // One request removes every selected element and rewrites the file once, so a
               // large selection is a single round trip and a single history entry.
               const patchTargets = sameFile.map((target) => {
@@ -135,7 +178,7 @@ export function useTimelineDeleteOps({
                 ),
                 {
                   method: "POST",
-                  headers: { "Content-Type": "application/json", ...studioWriteHeaders() },
+                  headers: { "Content-Type": "application/json", ...studioWriteHeaders(history) },
                   body: JSON.stringify({ targets: patchTargets }),
                 },
               );
@@ -163,8 +206,10 @@ export function useTimelineDeleteOps({
           throw error;
         }
 
-        removeIframeTimelineElements(previewIframeRef.current, sameFile, activeCompPath);
-        const deletedKeys = new Set(sameFile.map((te) => te.key ?? te.id));
+        // edit-core already projected the deletion and its ripple into the current timeline.
+        // A delayed receipt must never reinstall the pre-gesture array or clear a new selection.
+        if (!projected) removeIframeTimelineElements(previewIframeRef.current, removing, activeCompPath);
+        const deletedKeys = new Set(removing.map((te) => te.key ?? te.id));
         const survivors = timelineElements.filter((te) => !deletedKeys.has(te.key ?? te.id));
 
         // Ripple: close the gap the delete left on the main track. Pure decision
@@ -173,14 +218,14 @@ export function useTimelineDeleteOps({
         // then the one write, folded into the delete's undo entry above.
         const rippleShifts = resolveMainTrackDeleteRippleShifts(
           survivors,
-          sameFile,
+          removing,
           usePlayerStore.getState().rippleEditEnabled,
         );
         const rippleChanges = rippleShifts ? resolveShiftedElements(survivors, rippleShifts) : null;
         // The timeline follows the delete's write at once, as the owner of the ripple's optimistic update.
-        usePlayerStore.getState().setElements(applyRippleShifts(survivors, rippleChanges));
+        if (!projected) usePlayerStore.getState().setElements(applyRippleShifts(survivors, rippleChanges));
         let rippleFailed = false;
-        if (rippleChanges) {
+        if (rippleChanges && !cloudDelete) {
           try {
             await handleTimelineGroupMove(rippleChanges, {
               coalesceKey: step.coalesceKey,
@@ -203,10 +248,12 @@ export function useTimelineDeleteOps({
           }
         }
 
-        usePlayerStore.getState().setSelectedElementId(null);
-        usePlayerStore.getState().setSelectedElementIds(new Set());
-        forceReloadSdkSession?.();
-        reloadPreview();
+        if (!projected) {
+          usePlayerStore.getState().setSelectedElementId(null);
+          usePlayerStore.getState().setSelectedElementIds(new Set());
+          forceReloadSdkSession?.();
+          if (!previewScheduled) reloadPreview(targetPath);
+        }
         // A failed ripple already showed its own toast above; the user did one
         // thing (delete), so they get one message, not this generic follow-up too.
         if (!rippleFailed) {

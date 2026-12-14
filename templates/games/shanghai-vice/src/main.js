@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DRIVERS, MODES, ROAD, STAGES, TUNING } from './config.js';
 import { advance, command, createGame, stateOf, statsOf } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -348,3 +349,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('shanghai-vice');

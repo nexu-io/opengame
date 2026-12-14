@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 (() => {
   const get = id => document.getElementById(id);
   const canvas = get('field');
@@ -32,7 +33,7 @@
   const held = new Map();
 
   try {
-    const stored = Number(localStorage.getItem(STORAGE_SLOT));
+    const stored = Number(sdkStorage.getItem(STORAGE_SLOT));
     if (Number.isFinite(stored)) record = Math.max(0, Math.trunc(stored));
   } catch {}
   savedRecord = record;
@@ -61,7 +62,7 @@
     const phase = state.phase;
     record = Math.max(record, state.score);
     if (phase !== 'playing' && record > savedRecord) {
-      try { localStorage.setItem(STORAGE_SLOT, String(record)); } catch {}
+      try { sdkStorage.setItem(STORAGE_SLOT, String(record)); } catch {}
       savedRecord = record;
     }
     hud.hidden = phase === 'title';
@@ -218,7 +219,7 @@
   window.addEventListener('blur', interrupt);
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt(); });
   window.addEventListener('pagehide', () => {
-    try { localStorage.setItem(STORAGE_SLOT, String(record)); } catch {}
+    try { sdkStorage.setItem(STORAGE_SLOT, String(record)); } catch {}
   });
 
   function frame(timestamp) {
@@ -242,3 +243,4 @@
   refresh();
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('d8i0gq4ce6kc739mbsv0-sv');

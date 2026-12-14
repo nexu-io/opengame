@@ -11,7 +11,7 @@ test('actual MCP stdio defaults to Kernel v2 and preserves legacy phase-one tool
     { id: 3, method: 'tools/call', params: { name: 'openmotion_write_files', arguments: { expectedRevision: before.revision, files: [{ path: 'notes.md', content: 'hidden' }] } } },
     { id: 4, method: 'tools/call', params: { name: 'opendesign_file_write', arguments: {} } },
   ];
-  const cleanEnv = { ...process.env, MOTION_DATA_DIR: store.directory };
+  const cleanEnv = { ...process.env, APP_DATA_DIR: store.directory };
   delete cleanEnv.OPENDESIGN_MCP_KERNEL;
   const v2Child = spawnSync(process.execPath, ['--experimental-strip-types', 'mcp.ts'], { input: v2Messages.map(m => JSON.stringify({ jsonrpc: '2.0', ...m })).join('\n') + '\n', encoding: 'utf8', env: cleanEnv, timeout: 10_000 });
   assert.equal(v2Child.status, 0, v2Child.stderr);

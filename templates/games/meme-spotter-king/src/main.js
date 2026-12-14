@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CASES, ICON_NAMES, LEVELS, RULES, SCENE, VIEW } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -237,3 +238,4 @@ function frame(now) {
 
 updateUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('meme-spotter-king');

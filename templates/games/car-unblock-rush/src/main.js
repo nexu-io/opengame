@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DIRECTIONS, RULES, VEHICLES, VIEW } from './config.js';
 import { LEVELS } from './levels.js';
 import { Game, inspectLane, solveLevel } from './game.js';
@@ -16,14 +17,14 @@ const storageKey = 'car-unblock-rush-progress-v2';
 function readProgress() {
   let data;
   try {
-    data = JSON.parse(localStorage.getItem(storageKey));
+    data = JSON.parse(sdkStorage.getItem(storageKey));
   } catch {
     data = null;
   }
   let previousMute = false;
   if (!data) {
     try {
-      previousMute = JSON.parse(localStorage.getItem('car-unblock-rush-progress-v1'))?.muted === true;
+      previousMute = JSON.parse(sdkStorage.getItem('car-unblock-rush-progress-v1'))?.muted === true;
     } catch {
       // Older preferences may be missing or disabled by the host.
     }
@@ -50,7 +51,7 @@ let selected = null;
 
 function save() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(progress));
+    sdkStorage.setItem(storageKey, JSON.stringify(progress));
   } catch {
     // Progress stays available in memory in storage-restricted embeds.
   }
@@ -512,3 +513,4 @@ new ResizeObserver(() => {
   renderer.render(game, 0);
 }).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('car-unblock-rush');

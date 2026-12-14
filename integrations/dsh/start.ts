@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPlugin } from "./build.ts";
 import { integrationConfig, integrationPatch } from "./config.ts";
+import { RuntimeEnv } from "../../shared/runtime-env.ts";
 import { profileModules } from "./install.ts";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +30,7 @@ try {
   });
   const env = {
     ...process.env,
-    MOTION_DATA_DIR: config.data,
+    ...RuntimeEnv.childEnv({ dataDir: config.data }),
     DSH_HOME: config.dshHome,
   };
   await buildPlugin(config.plugin);

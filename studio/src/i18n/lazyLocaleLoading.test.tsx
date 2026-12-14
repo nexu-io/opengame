@@ -5,7 +5,12 @@ import ts from 'typescript';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST } from '../router/lazyPages';
+import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST, resolveInitialI18nNamespaces } from '../router/lazyPages';
+import { ConversationRowContent, TASK_STATUS_LABELS } from '../super-agent/ConversationSidebar';
+import { repositorySupportLinks } from '../motion/githubRepository';
+import { gameGenreLabels } from '../../../shared/game-contract';
+import { HOME_COMMUNITY_I18N_NAMESPACES } from '../motion/homeRoutes';
+import navigationCopy from './studio-navigation-ui.json';
 import {
   I18nProvider,
   LOCALE_STORAGE_KEY,
@@ -117,12 +122,14 @@ describe('per-locale lazy i18n loading', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="to-ja"]')!.click());
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ja');
     expect(readLocale()).toBe('ja');
+    await vi.waitFor(() => {
+      expect(isLocaleLoaded('ja')).toBe(true);
+      expect(host.querySelector('[data-testid="locale"]')?.textContent).toBe('ja');
+    });
     await flushAsync();
 
-    expect(isLocaleLoaded('ja')).toBe(true);
     expect(isLocaleLoaded('de')).toBe(false);
     expect(isLocaleLoaded('fr')).toBe(false);
-    expect(host.querySelector('[data-testid="locale"]')?.textContent).toBe('ja');
     expect(host.querySelector('[data-testid="heading"]')?.textContent).toBe('プレビュー');
     expect(host.querySelector('input')).toBe(input);
     expect(input.value).toBe('keep-me');
@@ -146,9 +153,10 @@ describe('per-locale lazy i18n loading', () => {
       return <p>{t('Undo')}</p>;
     }
     act(() => root.render(<I18nProvider initialLocale="de"><View /></I18nProvider>));
-    await flushAsync();
-    expect(isLocaleLoaded('de')).toBe(true);
-    expect(host.querySelector('p')?.textContent).toBe('Rückgängig');
+    await vi.waitFor(() => {
+      expect(isLocaleLoaded('de')).toBe(true);
+      expect(host.querySelector('p')?.textContent).toBe('Rückgängig');
+    });
   });
 
   it('loads only the requested namespaces on startup and merges feature namespaces incrementally', async () => {
@@ -178,6 +186,108 @@ describe('per-locale lazy i18n loading', () => {
     );
   });
 
+  it('localizes global sidebar task status badges, account menu labels, Explore footer Documentation, and PAT copy with only core loaded', async () => {
+    await ensureLocaleNamespaces('zh-CN', ['core']);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'super-agent')).toBe(false);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'settings')).toBe(false);
+    expect(isLocaleNamespaceLoaded('zh-CN', 'mcp')).toBe(false);
+
+    // Every sidebar task status label must translate in zh-CN on routes that never load `super-agent` (e.g. /studios/motion, /explore).
+    expect(translate('zh-CN', TASK_STATUS_LABELS.failed)).toBe('已停止');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.cancelled)).toBe('已取消');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.waiting)).toBe('等待确认');
+    expect(translate('zh-CN', TASK_STATUS_LABELS.running)).not.toBe(TASK_STATUS_LABELS.running);
+    expect(translate('zh-CN', TASK_STATUS_LABELS.completed)).not.toBe(TASK_STATUS_LABELS.completed);
+
+    // Account menu lookup tables and Explore footer links also stay localized without loading `settings` or `mcp`.
+    for (const label of ['Light', 'Dark', 'System', ...repositorySupportLinks.map(link => link.label)]) {
+      expect(translate('zh-CN', label), label).not.toBe(label);
+    }
+    expect(translate('zh-CN', 'Dark')).toBe('深色');
+    expect(translate('zh-CN', "What's new")).toBe('更新内容');
+    expect(translate('zh-CN', 'Documentation')).toBe('文档');
+    for (const label of ['About', 'Documentation', 'Privacy Policy', 'Terms of Service', 'Refund Policy', 'Report an issue']) {
+      expect(translate('zh-CN', label), label).not.toBe(label);
+    }
+
+    // PAT description sentence translates in zh-CN and every other non-English locale from core.
+    const patDescription = 'Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.';
+    expect(translate('zh-CN', patDescription)).not.toBe(patDescription);
+    expect(translate('zh-CN', patDescription)).toMatch(/Bearer|令牌/);
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core']);
+      expect(translate(locale, patDescription), locale).not.toBe(patDescription);
+      if (locale !== 'fr') {
+        expect(translate(locale, 'Documentation'), locale).not.toBe('Documentation');
+      }
+    }
+
+    const makeChat = (id: string, state: 'failed' | 'cancelled' | 'waiting') => ({
+      id,
+      title: `Task ${id}`,
+      state,
+      messageCount: 1,
+      updatedAt: 1,
+      createdAt: 1,
+      pinned: false,
+    }) as never;
+
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <div>
+          <ConversationRowContent item={makeChat('1', 'failed')} resultRead />
+          <ConversationRowContent item={makeChat('2', 'cancelled')} resultRead />
+          <ConversationRowContent item={makeChat('3', 'waiting')} resultRead />
+        </div>
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="failed"]')?.textContent).toBe('已停止');
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="cancelled"]')?.textContent).toBe('已取消');
+    expect(host.querySelector('.om-sa-chat-status-badge[data-state="waiting"]')?.textContent).toBe('等待确认');
+  });
+
+  it('loads the featured model descriptions and Design shelf labels with Explore in every language', async () => {
+    const keys = ['Generate with a model', 'Native 1080p video with references', 'Up to 1080p video, 4–30s',
+      'High-fidelity images, up to 16 references', 'Fast, budget-friendly 720p video',
+      'Latest Seedream, low-cost 1K/2K images', 'High-detail 1K/2K images and edits, up to 5 references', 'Design scenarios'] as const;
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, LAZY_PAGE_I18N_MANIFEST['motion/ExploreStudios.tsx']);
+      for (const key of keys) expect(translate(locale, key)).toBe(navigationCopy[locale][key]);
+    }
+  });
+
+  it('renders localized game genre badges on a cold Explore visit', async () => {
+    const { ExploreFableGames } = await import('../motion/ExploreStories');
+    await ensureLocaleNamespaces('zh-CN', ['core', ...LAZY_PAGE_I18N_MANIFEST['motion/ExploreStudios.tsx']]);
+    act(() => root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExploreFableGames onOpenGame={() => {}} onOpenCollection={() => {}} />
+      </I18nProvider>,
+    ));
+
+    const genres = Object.values(gameGenreLabels);
+    const translated = genres.map(label => translate('zh-CN', label, undefined, 'game genre'));
+    const badges = [...host.querySelectorAll('.om-fable-marquee-chip')];
+    expect(badges.length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(translated).toContain(badge.textContent);
+      expect(genres).not.toContain(badge.textContent);
+    }
+  });
+
+  it('localizes Nano Banana 3 controls and feedback on a cold model hub route', async () => {
+    const routeNamespaces = resolveInitialI18nNamespaces('/model-hub/nano-banana-3', '');
+    const copyError = 'Could not copy. Select and copy the text manually.';
+
+    await ensureLocaleNamespaces('de', ['core', ...routeNamespaces]);
+    expect(translate('de', 'Architecture', {}, 'visual template category')).toBe('Architektur');
+    expect(translate('de', 'Compare')).toBe('Vergleichen');
+    expect(translate('de', copyError)).toBe('Kopieren fehlgeschlagen. Markieren und kopieren Sie den Text manuell.');
+
+    await ensureLocaleNamespaces('ja', ['core', ...routeNamespaces]);
+    expect(translate('ja', 'Zoom')).toBe('ズーム');
+  });
+
   it('localizes the game asset description and copyable instructions using only the MCP route namespaces', async () => {
     const { mcpScenarios } = await import('../motion/mcpCapabilities');
     const scenario = mcpScenarios.find(item => item.id === 'browse-game-models')!;
@@ -191,6 +301,76 @@ describe('per-locale lazy i18n loading', () => {
       expect(prompt, locale).not.toBe(scenario.prompt);
       for (const identifier of ['opendesign_catalog', 'action=acquire_catalog', 'catalogId', 'params.conversationId', 'sourceUrl']) {
         expect(prompt, locale).toContain(identifier);
+      }
+    }
+  });
+
+  it('localizes creation breadcrumbs with only Agent route namespaces loaded', async () => {
+    const agentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core', ...agentNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'scenario')).toBe(false);
+      expect(isLocaleNamespaceLoaded(locale, 'design')).toBe(false);
+      expect(translate(locale, 'Create audio'), locale).not.toBe('Create audio');
+    }
+    expect(translate('zh-CN', 'New task')).toBe('新任务');
+    expect(translate('zh-CN', 'Image design')).toBe('图像设计');
+    expect(translate('zh-CN', 'Prototype')).toBe('交互原型');
+    expect(translate('zh-CN', 'Mobile App')).toBe('移动应用');
+    expect(translate('zh-CN', 'Website clone')).toBe('网页复刻');
+    expect(translate('zh-CN', 'Live artifact')).toBe('动态数据看板');
+    expect(translate('zh-CN', 'WebGL')).toBe('WebGL 交互');
+  });
+
+  it('localizes poster scenario copy in Design and Super Agent routes across all non-English locales', async () => {
+    const designRouteNamespaces = LAZY_PAGE_I18N_MANIFEST['design/scenes/DesignScenePage.tsx'];
+    const superAgentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
+    const designKeys = [
+      'Poster',
+      'Promotional posters, key visuals and social visual cards.',
+    ] as const;
+    const superAgentKeys = [
+      'Poster',
+      'Slide deck',
+      'Document',
+      'Export PNG',
+      'Describe the promotional poster, key visual, or social card layout you want to design…',
+      'Product launch vertical poster',
+      'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.',
+      'Social editorial cover card',
+      'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.',
+      'Exhibition & event key visual',
+      'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.',
+    ] as const;
+    // True target-language cognates where "Poster" or "Document" matches the English source word.
+    const cognates: Record<string, Set<string>> = {
+      de: new Set(['Poster']),
+      fr: new Set(['Document']),
+      it: new Set(['Poster']),
+      tr: new Set(['Poster']),
+    };
+
+    for (const locale of NON_ENGLISH_LOCALES) {
+      resetLoadedLocalesForTest();
+      await ensureLocaleNamespaces(locale, ['core', ...designRouteNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'super-agent')).toBe(false);
+      for (const key of designKeys) {
+        const translated = translate(locale, key);
+        expect(translated.trim(), `${locale} design: ${key}`).toBeTruthy();
+        if (!cognates[locale]?.has(key)) {
+          expect(translated, `${locale} design: ${key}`).not.toBe(key);
+        }
+      }
+
+      resetLoadedLocalesForTest();
+      await ensureLocaleNamespaces(locale, ['core', ...superAgentNamespaces]);
+      expect(isLocaleNamespaceLoaded(locale, 'design')).toBe(false);
+      for (const key of superAgentKeys) {
+        const translated = translate(locale, key);
+        expect(translated.trim(), `${locale} super-agent: ${key}`).toBeTruthy();
+        if (!cognates[locale]?.has(key)) {
+          expect(translated, `${locale} super-agent: ${key}`).not.toBe(key);
+        }
       }
     }
   });
@@ -401,6 +581,8 @@ describe('per-locale lazy i18n loading', () => {
 
     const lazyTargets: readonly (readonly [string, readonly I18nNamespace[]])[] = [
       ...(Object.entries(LAZY_PAGE_I18N_MANIFEST) as [string, readonly I18nNamespace[]][]),
+      ['motion/HomeLanding.tsx', LAZY_PAGE_I18N_MANIFEST['motion/ExploreStudios.tsx']],
+      ['motion/HomeCommunity.tsx', [...LAZY_PAGE_I18N_MANIFEST['motion/ExploreStudios.tsx'], ...HOME_COMMUNITY_I18N_NAMESPACES]],
       ['motion/ImageMegaMenu.tsx', []],
       ['motion/VideoMegaMenu.tsx', []],
       ['motion/AudioNavMenu.tsx', ['assets']],

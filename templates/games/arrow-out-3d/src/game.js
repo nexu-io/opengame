@@ -124,6 +124,13 @@ export class Game {
     return { type: 'undo', block };
   }
 
+  revive(extraLives = 3) {
+    if (this.phase !== 'gameover' || !(extraLives > 0)) return false;
+    this.lives = extraLives;
+    this.phase = 'playing';
+    return true;
+  }
+
   action(name) {
     if (typeof name !== 'string') return null;
     if (name.startsWith('level:') && this.phase === 'title') {

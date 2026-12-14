@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CANDIES, COLUMNS, LEVELS, ROWS, SIZE, goalsFor } from './config.js';
 import { Game, blast, column, craftBoosters, findMatches, legalMove, row } from './game.js';
 import { Renderer, drawGoal, drawMedal } from './renderer.js';
@@ -18,7 +19,7 @@ const fmt = value => number.format(value);
 
 function readPreference(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(`candy-island:${key}`)) ?? fallback;
+    return JSON.parse(sdkStorage.getItem(`candy-island:${key}`)) ?? fallback;
   } catch {
     return fallback;
   }
@@ -26,7 +27,7 @@ function readPreference(key, fallback) {
 
 function writePreference(key, value) {
   try {
-    localStorage.setItem(`candy-island:${key}`, JSON.stringify(value));
+    sdkStorage.setItem(`candy-island:${key}`, JSON.stringify(value));
   } catch {
     // Embedded previews may disable storage.
   }
@@ -503,3 +504,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('candy-match');

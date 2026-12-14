@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COINS, LEVELS, MAX_FRAME_SECONDS } from './config.js';
 import { CoinGame, runSelfTests } from './game.js';
 import { MintRenderer } from './renderer.js';
@@ -239,3 +240,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('coin-sort-chill');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENDLESS, RUN, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -23,7 +24,7 @@ let visiblePhase;
 let refreshedState;
 
 try {
-  const stored = Number(localStorage.getItem(STORAGE_SLOT));
+  const stored = Number(sdkStorage.getItem(STORAGE_SLOT));
   if (Number.isFinite(stored) && stored >= 0) best = persistedBest = Math.floor(stored);
 } catch {
   // The game also runs in sandboxed embeds without storage access.
@@ -32,7 +33,7 @@ try {
 function saveRecord() {
   if (persistedBest === best) return;
   try {
-    localStorage.setItem(STORAGE_SLOT, String(best));
+    sdkStorage.setItem(STORAGE_SLOT, String(best));
     persistedBest = best;
   } catch {
     // Keep the record in memory when storage is unavailable.
@@ -218,3 +219,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('lazy-cat-runner');

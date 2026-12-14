@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkspaceStore } from '../workspace.ts';
+import { phase1Tools } from '../shared/phase1-tools.ts';
 import { Phase1Service } from '../phase1.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { MCP_HTTP_PATH } from '../shared/mcp-http.ts';
@@ -24,8 +25,8 @@ async function spawnStdioMcp(dataDir: string, envExtra: Record<string, string>) 
     cwd: repoRoot,
     env: {
       ...process.env,
-      MOTION_DATA_DIR: dataDir,
-      OPENMOTION_TELEMETRY: '0',
+      APP_DATA_DIR: dataDir,
+      APP_TELEMETRY: '0',
       ...envExtra,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -144,13 +145,14 @@ test('E2E stdio MCP: Kernel v2 handshake, 15-tool budget, 3-scheme resources/rea
   const defaultList = await defaultV2.request('tools/list');
   assert.equal(defaultList.result.tools.length, 15);
 
-  // 4. Explicit OPENDESIGN_MCP_KERNEL=legacy -> 100% backward-compatible rollback (openmotion, 43 tools)
+  // 4. Explicit legacy mode exposes the full phase-1 tool set.
   const legacy = await spawnStdioMcp(dir, { OPENDESIGN_MCP_KERNEL: 'legacy' });
   t.after(() => legacy.close());
   const legacyInit = await legacy.request('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
   assert.equal(legacyInit.result.serverInfo.name, 'openmotion');
   const legacyList = await legacy.request('tools/list');
-  assert.equal(legacyList.result.tools.length, 43);
+  assert.deepEqual(legacyList.result.tools.map((tool: { name: string }) => tool.name).sort(),
+    phase1Tools.map(tool => tool.name).sort());
 });
 
 test('E2E Streamable HTTP MCP: Full Game + Design + Motion lifecycles, workflow catalog fallback, and parallel Legacy coexistence', async t => {

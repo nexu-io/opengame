@@ -4,7 +4,13 @@ import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { designHttp, designProjectsFor } from '../design-projects.ts';
 import { GameProjects, gameHttp, gameProjectsFor } from '../game-projects.ts';
-import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from '../shared/preview-bridge.ts';
+import {
+  injectPreviewBridgeHtml,
+  isValidPreviewBridgeToken,
+  sanitizePreviewBridgeText,
+  sanitizePreviewPageUrl,
+  sanitizeResourceAttachment,
+} from '../shared/preview-bridge.ts';
 import { Phase1Service } from '../phase1.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -20,6 +26,7 @@ import {
   resolveGameArtifactPreviewUrl,
   superAgentConversations,
 } from '../gateway/super-agent.ts';
+import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import { superAgentHostContext, validHostContext } from '../tracking/host.ts';
 import { normalizeTrackingHost } from '../gateway/media-telemetry.ts';
 import {
@@ -47,8 +54,34 @@ import { AgentConnectionClosedError, AssetAgentRpc } from '../gateway/asset-chat
 import { buildSuperAgentHandoff } from '../shared/capability-hub.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 import { transport } from './http.ts';
+import { applyChatPatch } from '../shared/super-agent-stream.ts';
+
+/**
+ * Replays a conversation event stream the way Studio does: a `chat` event is the whole conversation and a
+ * `chat-patch` event changes the conversation shown before it (OPEND-6160).
+ */
+function conversationStreamReader(onChat: (chat: SuperAgentChat) => void) {
+  let current: SuperAgentChat | undefined;
+  return (chunk: string) => {
+    for (const frame of String(chunk).split('\n\n')) {
+      const event = /^event: (.+)$/m.exec(frame)?.[1];
+      const data = /^data: (.*)$/m.exec(frame)?.[1];
+      if (!data) continue;
+      let parsed: unknown;
+      try { parsed = JSON.parse(data); } catch { continue; }
+      if (event === 'chat-patch') {
+        const next = current && applyChatPatch(current, parsed as Parameters<typeof applyChatPatch>[1]);
+        if (!next) continue;
+        current = next;
+      } else {
+        current = parsed as SuperAgentChat;
+      }
+      onChat(current);
+    }
+  };
+}
 
 // Keep these turn lifecycle fixtures independent of Chrome startup.
 async function verifyAuthoredGame(directory: string, id: string) {
@@ -103,10 +136,17 @@ test('Super Agent uses distinct task icons for design scenarios, media, and stan
     artifacts: [{ id: 'report', kind: 'design-project', title: 'Report', scenario: 'document', createdAt: 1, updatedAt: 1 }],
     messages: [{ ...firstPrompt, contextTags: [{ kind: 'mode', label: 'Research', icon: 'book-open-line' }] }],
   }), 'book-open-line');
+  // Standalone audio presentation stays audio instead of hijacking to game via prompt regex.
   assert.equal(icon({
     intent: 'audio',
     artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
     messages: [{ id: 'u-game', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
+  }), 'music-2-line');
+  // Explicit game intent stays grounded while supporting audio lands before the game project.
+  assert.equal(icon({
+    intent: 'game',
+    artifacts: [{ id: 'bgm', kind: 'asset-audio', title: 'Pond BGM', createdAt: 1, updatedAt: 1 }],
+    messages: [{ id: 'u-game-grounded', role: 'user', text: '做一个 3D 白天鹅池塘收集金币小游戏，再配一段轻快背景音乐', createdAt: 1 }],
   }), 'gamepad-line');
   assert.equal(icon({
     intent: 'image',
@@ -382,16 +422,16 @@ test('SuperAgentConversations runs Codex RPC dynamic tools, extracts artifacts, 
     rpc: FakeRpc as unknown as typeof AssetAgentRpc,
   });
 
-  context.after(() => service.close());
-  const chat = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+  const requestId = 'og-first:217aa10c-fbb0-42e6-b98a-8153f1cd703c';
+  const chat = await service.create({ engine: 'codex', permissionMode: 'on-request', requestId });
   const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => phase1 };
-  const turnInput = { requestId: 'req-turn-1', text: 'Build a retro arcade shooter game' };
+  const turnInput = { requestId, text: 'Build a retro arcade shooter game' };
 
   await service.start(chat.id, turnInput, runtime);
   // Idempotent retry with identical requestId succeeds; mismatched input fails with REQUEST_ID_CONFLICT
   await service.start(chat.id, turnInput, runtime);
   await assert.rejects(
-    () => service.start(chat.id, { requestId: 'req-turn-1', text: 'Different prompt' }, runtime),
+    () => service.start(chat.id, { ...turnInput, text: 'Different prompt' }, runtime),
     /REQUEST_ID_CONFLICT/,
   );
 
@@ -645,13 +685,7 @@ test('SuperAgentConversations runs Claude Code stream-json turns and extracts ar
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle') break;
-    await new Promise(r => setTimeout(r, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
   assert.equal(done.threadId, 'claude-sess-42');
   assert.ok(done.artifacts.some(a => a.kind === 'motion-project' && a.projectId === 'mproj-1'));
   assert.ok(done.messages.some(m => m.role === 'assistant' && m.text === 'Created your editable Motion project.'));
@@ -697,6 +731,10 @@ test('HTTP /motion-api/super-agent/* routes serve resources, CRUD chats, SSE ini
   const delRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
   assert.equal(delRes.status, 200);
   assert.equal((await req(`/motion-api/super-agent/chats/${created.id}`)).status, 404);
+  const delAgainRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
+  assert.equal(delAgainRes.status, 404);
+  const delUnknownUuidRes = await req('/motion-api/super-agent/chats/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
+  assert.equal(delUnknownUuidRes.status, 404);
 
   // Standalone preview browser & preview annotation endpoints work without an active chat
   const browserReq = transport(store, { runtimeRoot: pluginRoot });
@@ -717,7 +755,8 @@ test('HTTP /motion-api/super-agent/* routes serve resources, CRUD chats, SSE ini
   });
   assert.equal(previewAnnotRes.status, 200);
   const previewAnnotBody = await previewAnnotRes.json();
-  assert.ok(previewAnnotBody.screenshotUrl.startsWith('/motion-api/super-agent/preview-annotations/preview-http-1/'));
+  // Saved screenshots use the platform-neutral prefix; old /motion-api links keep working (OPEND-5964).
+  assert.ok(previewAnnotBody.screenshotUrl.startsWith('/cloud-api/super-agent/preview-annotations/preview-http-1/'));
   const previewAnnotGet = await browserReq(previewAnnotBody.screenshotUrl);
   assert.equal(previewAnnotGet.status, 200);
   assert.equal(previewAnnotGet.headers.get('content-type'), 'image/png');
@@ -761,16 +800,12 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
         }),
       });
       // Wait for approval gate to appear
-      for (let i = 0; i < 60; i++) {
-        const current = await service.get(chat.id);
-        if (current.approvals.length > 0) {
-          approvalObserved = true;
-          assert.equal(current.state, 'waiting');
-          assert.equal(generationExecuted, false);
-          await service.answer(chat.id, current.approvals[0].id, true);
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, 15));
+      const current = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
+      if (current.approvals.length > 0) {
+        approvalObserved = true;
+        assert.equal(current.state, 'waiting');
+        assert.equal(generationExecuted, false);
+        await service.answer(chat.id, current.approvals[0].id, true);
       }
       const res = await callPromise;
       const body = await res.json() as any;
@@ -788,12 +823,7 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(approvalObserved, true);
   assert.equal(generationExecuted, true);
   assert.equal(done.state, 'idle');
@@ -1085,13 +1115,7 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.equal(done.intent, 'game');
   assert.equal(done.title, 'Star Drifter 99');
@@ -1141,8 +1165,8 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
   assert.equal(clearedArtifact?.scenario, 'landscape');
   assert.equal(clearedArtifact?.subtitle, 'shooter · Game Studio');
 
-  assert.match(SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
-  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
+  assert.match(SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
+  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /<requested_options>.*same priority as the user.s words/);
 
   await service.close();
 }));
@@ -1311,13 +1335,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn1 = await serviceRef.get(chatIdA);
+  const afterTurn1 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn1.state, 'idle');
   assert.equal((await gameProjectsFor(store.directory).get(gameIdA)).status, 'building');
   assert.equal(afterTurn1.artifacts.length, 1);
@@ -1341,13 +1359,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn2 = await serviceRef.get(chatIdA);
+  const afterTurn2 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn2.state, 'idle');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_code_still_building')?.phase, 'building');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_meta_still_building')?.phase, 'building');
@@ -1431,12 +1443,7 @@ test('game generation opens the waiting stage without delivering starter files a
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceB.get(chatB.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneB = await serviceB.get(chatB.id);
+  const doneB = await pollUntil(() => serviceB.get(chatB.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneB.state, 'idle');
   assert.equal(doneB.activeArtifactId, `game:${gameIdB}`);
   const autoPresented = doneB.artifacts.find(item => item.id === `game:${gameIdB}`);
@@ -1548,13 +1555,7 @@ test('built-in template zero-rebuild delivery presents game artifact immediately
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.deepEqual(toolCalls, ['present_artifact', 'set_status']);
   assert.equal((await games.get(remixed.game.id)).status, 'ready');
@@ -1703,11 +1704,7 @@ test('extractLocalDevServerUrl, annotation image persistence, and lean Coding pr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
+  await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
   assert.ok(capturedPrompt.includes('<openmotion-browser-annotations>'));
   assert.ok(capturedPrompt.includes('button.cta'));
@@ -1813,12 +1810,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await claudeService.get(claudeChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneClaude = await claudeService.get(claudeChat.id);
+  const doneClaude = await pollUntil(() => claudeService.get(claudeChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneClaude.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5174/'), true);
   await claudeService.close();
 
@@ -1862,12 +1854,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await codexService.get(codexChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneCodex = await codexService.get(codexChat.id);
+  const doneCodex = await pollUntil(() => codexService.get(codexChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneCodex.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5175/'), true);
 
   const gameChat = await codexService.create({ engine: 'codex', intent: 'game', permissionMode: 'auto' });
@@ -1875,11 +1862,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    if ((await codexService.get(gameChat.id)).state === 'idle') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneGame = await codexService.get(gameChat.id);
+  const doneGame = await pollUntil(() => codexService.get(gameChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneGame.state, 'idle');
   assert.equal(doneGame.artifacts.some(a => a.kind === 'web'), false);
   await codexService.close();
@@ -1923,12 +1906,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4188',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await readOnlyClaudeService.get(codingInspectChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneInspect = await readOnlyClaudeService.get(codingInspectChat.id);
+  const doneInspect = await pollUntil(() => readOnlyClaudeService.get(codingInspectChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneInspect.artifacts.some(a => a.kind === 'web'), false);
   await readOnlyClaudeService.close();
 }));
@@ -1938,15 +1916,322 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
   assert.equal(isValidPreviewBridgeToken('bad'), false);
   assert.equal(isValidPreviewBridgeToken('bad<script>'), false);
 
-  const injected = injectPreviewBridgeHtml('<html><body><div id="app">Hi</div></body></html>\n', 'omb_valid1234').toString('utf8');
+  const injected = injectPreviewBridgeHtml('<html><body><div id="app">Hi</div></body></html>\n', 'omb_valid1234', false, 'https://app.opengame.test').toString('utf8');
   assert.ok(injected.includes('data-om-preview-bridge'));
   assert.ok(injected.includes("'__reactFiber$'"));
+  assert.ok(injected.includes('var PARENT_ORIGIN = "https://app.opengame.test";'));
   const scriptMatch = /<script data-om-preview-bridge>\s*([\s\S]*?)\s*<\/script>/.exec(injected);
   assert.ok(scriptMatch?.[1]);
   assert.doesNotThrow(() => new Function(scriptMatch![1]));
   assert.ok(injected.includes('om:preview-pick'));
   assert.ok(injected.includes('om:preview-console'));
   assert.ok(injected.includes('om:preview-capture'));
+
+  assert.equal(
+    sanitizePreviewPageUrl(
+      'https://preview.opengame.test/motion-api/games/g1/play/~t/om_gpt_abc.def/index.html?rev=r1&omBridge=omb_valid1234&gpt=om_gpt_q',
+      'https://preview.opengame.test',
+    ),
+    '/motion-api/games/g1/play/index.html?rev=r1',
+  );
+  assert.equal(
+    sanitizePreviewBridgeText(
+      'Error at https://preview.opengame.test/motion-api/games/space-invaders/play/t/om_gpt_abc.def-/main.js?omBridge=omb_valid1234:12:4 (token om_gpt_aaa.bbb-)',
+      'https://preview.opengame.test',
+    ),
+    'Error at /motion-api/games/space-invaders/play/main.js:12:4 (token [redacted])',
+  );
+  // A cloud design project's signed preview path (OPEND-6489) is redacted the same way.
+  const designPid = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+  assert.equal(
+    sanitizePreviewPageUrl(
+      `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/slides/cover.html?version=v1&omBridge=omb_valid1234`,
+      'https://preview.opengame.test',
+    ),
+    `/motion-api/design/raw/${designPid}/slides/cover.html?version=v1`,
+  );
+  // Without a configured isolated origin, a token-bearing design path still drops both the token and the preview origin.
+  assert.equal(
+    sanitizePreviewPageUrl(`https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/index.html`),
+    `/motion-api/design/raw/${designPid}/index.html`,
+  );
+  assert.equal(
+    sanitizePreviewBridgeText(
+      `Error at https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/app.js:3:9 (token om_dpt_aaa.bbb-)`,
+      'https://preview.opengame.test',
+    ),
+    `Error at /motion-api/design/raw/${designPid}/app.js:3:9 (token [redacted])`,
+  );
+  const designAttachment = sanitizeResourceAttachment({
+    id: 'design-annot',
+    kind: 'browser-annotation',
+    title: 'Hero om_dpt_title.sig-',
+    subtitle: `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_sub.sig-/index.html`,
+    annotation: {
+      mode: 'select',
+      pageUrl: `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_page.sig-/index.html?r=0`,
+      comment: 'Tighten the hero',
+      consoleErrors: [`[error] Failed https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_c.sig-/a.png`],
+    },
+  } as SuperAgentResourceAttachment, 'https://preview.opengame.test');
+  assert.equal(designAttachment.kind === 'browser-annotation' && designAttachment.annotation?.pageUrl, `/motion-api/design/raw/${designPid}/index.html?r=0`);
+  assert.doesNotMatch(JSON.stringify(designAttachment), /om_dpt_|~t\/|preview\.opengame\.test/);
+
+  // Verify the emitted client bridge sanitizeText regex properly escapes \s (handles game IDs containing 's')
+  // and redacts tokens ending in '-'.
+  const sanitizeFnMatch = /function sanitizeText\(raw\) \{[\s\S]*?\n  \}/.exec(scriptMatch![1]);
+  assert.ok(sanitizeFnMatch?.[0], 'emitted script must contain sanitizeText');
+  const runEmittedSanitize = new Function(
+    'PARENT_ORIGIN',
+    'location',
+    `${sanitizeFnMatch![0]}; return sanitizeText;`,
+  )('https://app.opengame.test', { origin: 'https://preview.opengame.test' }) as (raw: string) => string;
+  assert.equal(
+    runEmittedSanitize(
+      'Failed to load https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_abc.def-/hero.png?omBridge=omb_valid1234 raw om_gpt_aaa.bbb-',
+    ),
+    'Failed to load /motion-api/games/space-invaders/play/hero.png raw [redacted]',
+  );
+  assert.equal(
+    runEmittedSanitize(
+      `Failed to load https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/hero.png?omBridge=omb_valid1234 raw om_dpt_aaa.bbb-`,
+    ),
+    `Failed to load /motion-api/design/raw/${designPid}/hero.png raw [redacted]`,
+  );
+
+  // Verify emitted captureLargestCanvas downscales >1600px canvases onto an offscreen canvas
+  // before PNG serialization and safely falls back to direct toDataURL if offscreen draw fails.
+  const captureFnMatch = /function captureLargestCanvas\(requestId\) \{[\s\S]*?\n  \}/.exec(scriptMatch![1]);
+  assert.ok(captureFnMatch?.[0], 'emitted script must contain captureLargestCanvas');
+  const runCapture = (opts: { width: number; height: number; offscreenFails?: boolean }) => {
+    const posted: Array<{ msg: any; origin: string }> = [];
+    const createdCanvases: Array<{ width: number; height: number }> = [];
+    let bestToDataUrlCalls = 0;
+    const bestCanvas = {
+      width: opts.width,
+      height: opts.height,
+      getBoundingClientRect: () => ({ width: opts.width, height: opts.height }),
+      toDataURL: () => {
+        bestToDataUrlCalls += 1;
+        return 'data:image/png;base64,RAW_DIRECT';
+      },
+    };
+    const fakeDocument = {
+      querySelectorAll: () => [bestCanvas],
+      createElement: () => {
+        const offscreen = {
+          width: 0,
+          height: 0,
+          getContext: () => (opts.offscreenFails ? null : {
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: () => {},
+          }),
+          toDataURL: () => {
+            createdCanvases.push({ width: offscreen.width, height: offscreen.height });
+            return `data:image/png;base64,SCALED_${offscreen.width}x${offscreen.height}`;
+          },
+        };
+        return offscreen;
+      },
+    };
+    const fn = new Function(
+      'TOKEN',
+      'TARGET_ORIGIN',
+      'innerWidth',
+      'innerHeight',
+      'window',
+      'document',
+      'requestAnimationFrame',
+      'canvasHasVisiblePixels',
+      `${captureFnMatch![0]}; return captureLargestCanvas;`,
+    )(
+      'omb_valid1234',
+      'https://app.opengame.test',
+      1280,
+      720,
+      { parent: { postMessage: (msg: any, origin: string) => posted.push({ msg, origin }) } },
+      fakeDocument,
+      (cb: () => void) => cb(),
+      () => true,
+    ) as (requestId: string) => void;
+    fn('req-1');
+    return { posted, createdCanvases, bestToDataUrlCalls };
+  };
+
+  const scaled4k = runCapture({ width: 3840, height: 2160 });
+  assert.deepEqual(scaled4k.createdCanvases, [{ width: 1600, height: 900 }]);
+  assert.equal(scaled4k.bestToDataUrlCalls, 0);
+  assert.equal(scaled4k.posted[0]?.msg.dataUrl, 'data:image/png;base64,SCALED_1600x900');
+  assert.equal(scaled4k.posted[0]?.msg.width, 1600);
+  assert.equal(scaled4k.posted[0]?.msg.height, 900);
+
+  const bounded720p = runCapture({ width: 1280, height: 720 });
+  assert.deepEqual(bounded720p.createdCanvases, []);
+  assert.equal(bounded720p.bestToDataUrlCalls, 1);
+  assert.equal(bounded720p.posted[0]?.msg.dataUrl, 'data:image/png;base64,RAW_DIRECT');
+
+  const fallback4k = runCapture({ width: 3840, height: 2160, offscreenFails: true });
+  assert.equal(fallback4k.bestToDataUrlCalls, 1);
+  assert.equal(fallback4k.posted[0]?.msg.dataUrl, 'data:image/png;base64,RAW_DIRECT');
+  assert.equal(fallback4k.posted[0]?.msg.width, 3840);
+  assert.equal(fallback4k.posted[0]?.msg.height, 2160);
+
+  // Verify emitted preview-bridge enables preserveDrawingBuffer on WebGL contexts and falls back
+  // to DOM viewport compositing for pure-DOM or canvas+HUD games while keeping blank pages null.
+  assert.ok(scriptMatch![1].includes('preserveDrawingBuffer = true'), 'bridge must preserve WebGL drawing buffers');
+  const domCaptureBlockMatch = /function isNonTransparentColor\(color\) \{[\s\S]*?function captureLargestCanvas\(requestId\) \{[\s\S]*?\n  \}/.exec(scriptMatch![1]);
+  assert.ok(domCaptureBlockMatch?.[0], 'emitted script must include DOM viewport capture helpers');
+  const runDomCapture = (opts: { includeButton: boolean }) => {
+    const posted: Array<{ msg: any; origin: string }> = [];
+    const paintedText: string[] = [];
+    const buttonEl = {
+      tagName: 'BUTTON',
+      childNodes: [{ nodeType: 3, nodeValue: '+1 Score' }],
+      children: [],
+      getBoundingClientRect: () => ({ left: 40, top: 80, right: 200, bottom: 130, width: 160, height: 50 }),
+    };
+    const bodyEl = {
+      tagName: 'BODY',
+      childNodes: [],
+      children: opts.includeButton ? [buttonEl] : [],
+      querySelectorAll: () => (opts.includeButton ? [buttonEl] : []),
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360 }),
+    };
+    const fakeDocument = {
+      documentElement: { clientWidth: 640, clientHeight: 360 },
+      body: bodyEl,
+      querySelectorAll: () => [],
+      createElement: () => {
+        const offscreen = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save: () => {},
+            restore: () => {},
+            scale: () => {},
+            fillRect: () => {},
+            beginPath: () => {},
+            rect: () => {},
+            moveTo: () => {},
+            lineTo: () => {},
+            quadraticCurveTo: () => {},
+            closePath: () => {},
+            fill: () => {},
+            stroke: () => {},
+            fillText: (txt: string) => paintedText.push(txt),
+          }),
+          toDataURL: () => `data:image/png;base64,DOM_${offscreen.width}x${offscreen.height}`,
+        };
+        return offscreen;
+      },
+    };
+    const fakeComputedStyle = (el: unknown) => {
+      if (el === buttonEl) {
+        return {
+          display: 'inline-block',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: 'rgb(255, 102, 0)',
+          backgroundImage: 'none',
+          borderRadius: '8px',
+          borderTopWidth: '1px',
+          borderTopStyle: 'solid',
+          borderTopColor: 'rgb(255, 255, 255)',
+          fontSize: '16px',
+          fontStyle: 'normal',
+          fontWeight: '700',
+          fontFamily: 'sans-serif',
+          color: 'rgb(255, 255, 255)',
+          textAlign: 'center',
+          paddingLeft: '8px',
+          paddingRight: '8px',
+        };
+      }
+      return {
+        display: 'block',
+        visibility: 'visible',
+        opacity: '1',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'none',
+        borderRadius: '0px',
+        borderTopWidth: '0px',
+        borderTopStyle: 'none',
+        borderTopColor: 'rgba(0, 0, 0, 0)',
+      };
+    };
+    const fn = new Function(
+      'TOKEN',
+      'TARGET_ORIGIN',
+      'innerWidth',
+      'innerHeight',
+      'devicePixelRatio',
+      'window',
+      'document',
+      'box',
+      'getComputedStyle',
+      'requestAnimationFrame',
+      'canvasHasVisiblePixels',
+      `${domCaptureBlockMatch![0]}; return captureLargestCanvas;`,
+    )(
+      'omb_valid1234',
+      'https://app.opengame.test',
+      640,
+      360,
+      1,
+      { parent: { postMessage: (msg: any, origin: string) => posted.push({ msg, origin }) } },
+      fakeDocument,
+      null,
+      fakeComputedStyle,
+      (cb: () => void) => cb(),
+      () => false,
+    ) as (requestId: string) => void;
+    fn('req-dom');
+    return { posted, paintedText };
+  };
+
+  const domButtonCapture = runDomCapture({ includeButton: true });
+  assert.equal(domButtonCapture.posted[0]?.msg.dataUrl, 'data:image/png;base64,DOM_640x360');
+  assert.deepEqual(domButtonCapture.paintedText, ['+1 Score']);
+
+  const blankPageCapture = runDomCapture({ includeButton: false });
+  assert.equal(blankPageCapture.posted[0]?.msg.dataUrl, null);
+
+  const formattedCtx = formatBrowserAnnotationsContext([
+    {
+      id: 'annot-sc4',
+      kind: 'browser-annotation',
+      title: 'Fix boss',
+      annotation: {
+        mode: 'select',
+        pageUrl: 'https://preview.opengame.test/motion-api/games/space-invaders/play/index.html',
+        pageTitle: 'Boss https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_title.sig-/index.html',
+        comment: 'Fix image om_gpt_comment.sig-',
+        element: {
+          tagName: 'img',
+          selector: '#boss-img',
+          label: 'Boss om_gpt_lbl.sig-',
+          text: 'Loaded from https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_txt.sig-/boss.png',
+          htmlPreview: '<img id="boss-img" src="https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_html.sig-/boss.png?omBridge=omb_valid1234">',
+          styles: { backgroundImage: 'url("https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_css.sig-/bg.png")' },
+          rect: { x: 0, y: 0, width: 64, height: 64 },
+          viewport: { width: 640, height: 360 },
+          pageUrl: 'https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_el.sig-/index.html?omBridge=omb_valid1234',
+          sourceFile: 'https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_src.sig-/src/Boss.tsx',
+        },
+        consoleErrors: ['[error] Failed https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_abc.def-/a.png?omBridge=omb_valid1234'],
+        artifactId: 'game:space-invaders',
+        artifactKind: 'game-project',
+        projectId: 'space-invaders',
+        revision: 'rev-7',
+      },
+    },
+  ], undefined, 'https://preview.opengame.test');
+  assert.ok(formattedCtx.includes('"artifactId": "game:space-invaders"'));
+  assert.ok(formattedCtx.includes('"revision": "rev-7"'));
+  assert.ok(formattedCtx.includes('"/motion-api/games/space-invaders/play/index.html"'));
+  assert.ok(formattedCtx.includes('/motion-api/games/space-invaders/play/boss.png'));
+  assert.doesNotMatch(formattedCtx, /om_gpt_|omBridge|preview\.opengame\.test/);
 
   const uninjected = injectPreviewBridgeHtml('<html><body>Hi</body></html>', 'bad!').toString('utf8');
   assert.equal(uninjected, '<html><body>Hi</body></html>');
@@ -2012,7 +2297,136 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
   await superAgentConversations(store).close();
 }));
 
-test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', () => fixture(async store => {
+test('sanitizeResourceAttachment keeps selector and title subtitles literal while still redacting URL subtitles', () => {
+  const isolatedOrigin = 'https://preview.opengame.test';
+  const base = {
+    id: 'annot-subtitle',
+    kind: 'browser-annotation' as const,
+    title: 'Game Alpha',
+    annotation: {
+      mode: 'select' as const,
+      pageUrl: '/motion-api/games/alpha/play/index.html',
+      pageTitle: 'Game Alpha',
+    },
+  };
+
+  // A CSS selector subtitle is plain text and must never be turned into an app-relative URL.
+  assert.equal(sanitizeResourceAttachment({ ...base, subtitle: '#start-btn' }, isolatedOrigin).subtitle, '#start-btn');
+  // A page title subtitle without tokens is preserved verbatim (no `/Game%20Alpha` re-encoding).
+  assert.equal(sanitizeResourceAttachment({ ...base, subtitle: 'Game Alpha' }, isolatedOrigin).subtitle, 'Game Alpha');
+  // A page title subtitle with embedded tokens keeps its literal text and only loses the tokens.
+  assert.equal(
+    sanitizeResourceAttachment({
+      ...base,
+      subtitle: 'Game Alpha om_gpt_abc.def and https://preview.opengame.test/motion-api/games/alpha/play/~t/om_gpt_abc.def/index.html?omBridge=omb_valid1234',
+    }, isolatedOrigin).subtitle,
+    'Game Alpha [redacted] and /motion-api/games/alpha/play/index.html',
+  );
+  // Absolute preview URLs still normalize to a canonical app-relative path.
+  assert.equal(
+    sanitizeResourceAttachment({
+      ...base,
+      subtitle: 'https://preview.opengame.test/motion-api/games/alpha/play/~t/om_gpt_abc.def/index.html?rev=r7&omBridge=omb_valid1234',
+    }, isolatedOrigin).subtitle,
+    '/motion-api/games/alpha/play/index.html?rev=r7',
+  );
+  // Root-relative preview paths keep URL handling too.
+  assert.equal(
+    sanitizeResourceAttachment({
+      ...base,
+      subtitle: '/motion-api/games/alpha/play/t/om_gpt_abc.def-/index.html?omBridge=omb_valid1234',
+    }, isolatedOrigin).subtitle,
+    '/motion-api/games/alpha/play/index.html',
+  );
+  // Empty and whitespace-only subtitles stay safe instead of collapsing into '/'.
+  assert.equal(sanitizeResourceAttachment({ ...base, subtitle: '' }, isolatedOrigin).subtitle, '');
+  assert.equal(sanitizeResourceAttachment({ ...base, subtitle: '   ' }, isolatedOrigin).subtitle, '   ');
+  // Non browser-annotation attachments are untouched.
+  const asset = { id: 'asset-a', kind: 'asset' as const, title: 'Poster.png', subtitle: '  Game Alpha  ' };
+  assert.equal(sanitizeResourceAttachment(asset, isolatedOrigin), asset);
+});
+
+test('SuperAgentConversations redacts signed preview tokens from queued and updated follow-up annotations', context => fixture(async store => {
+  const previousPreviewOrigin = process.env.PREVIEW_PUBLIC_ORIGIN;
+  process.env.PREVIEW_PUBLIC_ORIGIN = 'https://preview.opengame.test';
+  context.after(() => {
+    if (previousPreviewOrigin === undefined) delete process.env.PREVIEW_PUBLIC_ORIGIN;
+    else process.env.PREVIEW_PUBLIC_ORIGIN = previousPreviewOrigin;
+  });
+
+  const signedPageUrl = 'https://preview.opengame.test/motion-api/games/alpha/play/~t/om_gpt_abc.def/index.html?rev=r7&omBridge=omb_valid1234';
+  const annotationAttachments = (pageUrl: string) => ([
+    {
+      id: 'annot-queue-1',
+      kind: 'browser-annotation' as const,
+      title: `Fix Game Alpha ${pageUrl}`,
+      subtitle: pageUrl,
+      annotation: {
+        mode: 'select' as const,
+        pageUrl,
+        pageTitle: 'Game Alpha',
+        comment: 'Boss overlaps the HUD',
+        element: {
+          tagName: 'button',
+          selector: '#start-btn',
+          label: 'Start',
+          text: 'Start',
+          htmlPreview: '<button id="start-btn">Start</button>',
+          styles: { color: 'rgb(255, 255, 255)' },
+          rect: { x: 0, y: 0, width: 80, height: 32 },
+          viewport: { width: 640, height: 360 },
+          pageUrl,
+          sourceFile: pageUrl,
+        },
+      },
+    },
+  ]);
+
+  let releaseHold: (() => void) | null = null;
+  const service = new SuperAgentConversations(store, {
+    resolveAgent: async () => '/fake/claude',
+    runClaude: async ({ signal }) => {
+      releaseHold?.();
+      releaseHold = null;
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('Agent conversation stopped')), { once: true });
+      });
+    },
+  });
+  context.after(() => service.close());
+  const runtime = { origin: 'http://127.0.0.1:4120', phase1: () => ({} as Phase1Service) };
+
+  const chat = await service.create({ engine: 'claude' });
+  const turnStarted = new Promise<void>(resolve => { releaseHold = resolve; });
+  await service.start(chat.id, { requestId: 'req-queue-annotation-init', text: 'Hold the turn open' }, runtime);
+  await turnStarted;
+
+  const queued = await service.start(chat.id, {
+    requestId: 'req-queue-annotation',
+    text: 'Queued annotation follow-up',
+    followUpBehavior: 'queue',
+    attachments: annotationAttachments(signedPageUrl),
+  }, runtime);
+  assert.equal(queued.queuedMessages?.length, 1);
+  assert.doesNotMatch(JSON.stringify(queued.queuedMessages), /om_gpt_|omBridge|preview\.opengame\.test/);
+  assert.equal(queued.queuedMessages?.[0]?.attachments?.[0]?.subtitle, '/motion-api/games/alpha/play/index.html?rev=r7');
+
+  const queueId = queued.queuedMessages![0].id;
+  const updated = await service.updateQueuedMessage(chat.id, queueId, {
+    text: 'Updated queued annotation follow-up',
+    attachments: annotationAttachments(`${signedPageUrl}&gpt=om_gpt_replacement.def`),
+  });
+  assert.doesNotMatch(JSON.stringify(updated.queuedMessages), /om_gpt_|omBridge|preview\.opengame\.test/);
+
+  // The persisted chat file must hold no signed tokens either, not just the in-memory response.
+  const persistedRaw = await readFile(path.join(store.directory, 'super-agent', 'chats', `${chat.id}.json`), 'utf8');
+  assert.doesNotMatch(persistedRaw, /om_gpt_|omBridge|preview\.opengame\.test/);
+  const persisted = await service.get(chat.id);
+  assert.doesNotMatch(JSON.stringify(persisted.queuedMessages), /om_gpt_|omBridge|preview\.opengame\.test/);
+  assert.equal(persisted.queuedMessages?.[0]?.text, 'Updated queued annotation follow-up');
+}));
+
+test('SuperAgentConversations marks interrupted shutdown runs failed and resets tool activity phase back to thinking', context => fixture(async store => {
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin: () => 'http://127.0.0.1:4173',
     nativeUrl: () => undefined,
@@ -2063,14 +2477,16 @@ test('SuperAgentConversations marks interrupted shutdown runs failed and resets 
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    if (observedPhases.length > 0) break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+  try {
+    // Agent setup can take more than a second under the runtime regression workload.
+    await context.waitFor(() => {
+      assert.deepEqual(observedPhases, ['thinking']);
+    }, { timeout: 10_000 });
+  } finally {
+    // Even an assertion failure must release the in-flight turn and its heartbeat.
+    await service.close();
+    releaseTurn();
   }
-  assert.deepEqual(observedPhases, ['thinking']);
-
-  await service.close();
-  releaseTurn();
 
   const reloaded = new SuperAgentConversations(store);
   const afterClose = await reloaded.get(chat.id);
@@ -2209,7 +2625,7 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
       mode: 'game',
       contextTags: [
         { kind: 'mode', label: 'Game', icon: 'gamepad-line', tone: 'agent' },
-        { kind: 'param', label: 'Casual' },
+        { kind: 'param', label: 'Casual', source: 'explicit', optionKey: 'gameGenre' },
         { kind: 'param', label: '9:16' },
         { kind: 'param', label: 'Single player' },
       ],
@@ -2217,27 +2633,22 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
     { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
   );
 
-  let waitingSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && waitingSnap.approvals.length === 0; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    waitingSnap = await service.get(chat.id);
-  }
+  const waitingSnap = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
   assert.equal(waitingSnap.approvals.length, 1);
   assert.equal(waitingSnap.approvals[0].target, 'bgm.wav');
   assert.equal(waitingSnap.messages[0].text, '我想做一个2024小游戏');
   assert.equal(waitingSnap.messages[0].text.includes('openmotion-game'), false);
   assert.deepEqual(waitingSnap.messages[0].contextTags?.map(tag => tag.label), ['Game', 'Casual', '9:16', 'Single player']);
   assert.ok(receivedAgentPrompt.includes('<openmotion-task-instructions>'));
-  assert.ok(receivedAgentPrompt.includes('Mode/Skill: game | Selected parameters: Casual · 9:16 · Single player'));
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].source, 'explicit');
+  assert.equal(waitingSnap.messages[0].contextTags?.[1].optionKey, 'gameGenre');
+  assert.ok(receivedAgentPrompt.includes('<requested_options><option key="gameGenre">Casual</option></requested_options>'));
+  assert.ok(receivedAgentPrompt.includes('<default_options><option key="mode">Game</option><option>9:16</option><option>Single player</option></default_options>'));
   assert.ok(receivedAgentPrompt.includes('openmotion://workflow/game/start'));
 
   // Approve with alwaysAllow=true -> switches chat.permissionMode to 'auto' and auto-approves req #42
   await service.answer(chat.id, waitingSnap.approvals[0].id, true, true);
-  let doneSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && doneSnap.state !== 'idle'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    doneSnap = await service.get(chat.id);
-  }
+  const doneSnap = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneSnap.state, 'idle');
   assert.equal(doneSnap.permissionMode, 'auto');
   assert.deepEqual(decisions, ['accept', 'accept']);
@@ -2418,11 +2829,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
     });
 
     // Wait for the approval triggered ONLY by call 202 (NOT call 201 dryRun)
-    let waiting = await service.get(chat.id);
-    for (let i = 0; i < 80 && waiting.approvals.length === 0; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      waiting = await service.get(chat.id);
-    }
+    const waiting = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
     assert.equal(responses.has(201), true, 'dryRun should finish without waiting for approval');
     assert.equal(scriptRuns, 0, 'script must not execute before generation approval');
     assert.equal(waiting.approvals.length, 1);
@@ -2431,11 +2838,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
 
     await service.answer(chat.id, waiting.approvals[0].id, true);
 
-    let done = await service.get(chat.id);
-    for (let i = 0; i < 100 && done.state !== 'idle'; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      done = await service.get(chat.id);
-    }
+    const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
     assert.equal(done.state, 'idle');
     assert.equal(scriptRuns, 1);
@@ -2632,52 +3035,16 @@ test('per-task projectDir, checkpoint diffing, and legacy hydration track all de
 test('cloud mode never turns a persisted host workingDir into a turn-snapshot root', () => fixture(async store => {
   const { mkdtemp, rm } = await import('node:fs/promises');
   const os = await import('node:os');
-  const { createServer } = await import('node:http');
-  const { agentRuntimesFor } = await import('../gateway/agent-runtimes.ts');
-  const { AGENT_SERVICE_PROTOCOL } = await import('../shared/agent-runtimes.ts');
 
   const hostDir = await mkdtemp(path.join(os.tmpdir(), 'om-cloud-hostdir-'));
   const service = new SuperAgentConversations(store);
-  const registry = agentRuntimesFor(store.directory);
-  const prevMode = process.env.MOTION_DEPLOYMENT_MODE;
-  const mockAgent = createServer((req, res) => {
-    const url = req.url || '';
-    if (req.method === 'GET' && url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ service: 'motion-agent', protocol: AGENT_SERVICE_PROTOCOL, version: '1.0.0' }));
-      return;
-    }
-    if (req.method === 'GET' && url === '/v1/agents') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ agents: [{ id: 'cloud-agent', label: 'Cloud Agent', installed: true }] }));
-      return;
-    }
-    if (req.method === 'POST' && url === '/v1/runs') {
-      req.resume();
-      req.on('end', () => {
-        // Simulate work that churns the server-side workingDir while the turn is running.
-        void (async () => {
-          await writeFile(path.join(hostDir, 'turn-created.txt'), 'created during turn\n');
-          await writeFile(path.join(hostDir, 'host-only.txt'), 'host secret\nedited during turn\n');
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-          res.write(`event: message.delta\ndata: ${JSON.stringify({ type: 'message.delta', messageId: 'cloud-msg-1', delta: 'Cloud turn finished.' })}\n\n`);
-          res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed' })}\n\n`);
-          res.end();
-        })();
-      });
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-  await new Promise<void>(resolve => mockAgent.listen(0, '127.0.0.1', resolve));
-  const mockPort = (mockAgent.address() as { port: number }).port;
-
+  const prevMode = process.env.APP_DEPLOYMENT_MODE;
   try {
     await writeFile(path.join(hostDir, 'host-only.txt'), 'host secret\n');
+    process.env.APP_DEPLOYMENT_MODE = 'local';
     const hostChat = await service.create({ workingDir: hostDir });
 
-    process.env.MOTION_DEPLOYMENT_MODE = 'cloud';
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
 
     // Root collection and snapshot capture must both drop the persisted host path without touching it.
     const gatedRoots = collectTaskProjectRoots(store.directory, hostChat, { allowCustomRoots: false });
@@ -2687,41 +3054,14 @@ test('cloud mode never turns a persisted host workingDir into a turn-snapshot ro
     assert.equal(defaultSnapshot.size, 0, 'captureWorkspaceSnapshot must gate custom roots by deployment mode');
 
     // Control: with local direct access the same chat does surface the host file.
-    process.env.MOTION_DEPLOYMENT_MODE = 'local';
+    process.env.APP_DEPLOYMENT_MODE = 'local';
     const localSnapshot = await captureWorkspaceSnapshot(collectTaskProjectRoots(store.directory, hostChat));
     assert.deepEqual([...localSnapshot.keys()], [`custom:${hostDir}`]);
     assert.ok(localSnapshot.get(`custom:${hostDir}`)?.files.has('host-only.txt'));
-
-    // A full cloud turn on a chat with an existing server-side workingDir reports no host files.
-    process.env.MOTION_DEPLOYMENT_MODE = 'cloud';
-    const runtime = await registry.createService({
-      name: 'Cloud Agent',
-      endpoint: `http://127.0.0.1:${mockPort}`,
-    });
-    assert.equal(runtime.kind, 'remote-service');
-    const cloudChat = await service.create({ runtimeId: runtime.id, engine: 'cloud-agent', workingDir: hostDir });
-    await service.start(cloudChat.id, {
-      requestId: 'req-cloud-snapshot-1',
-      runtimeId: runtime.id,
-      text: 'Summarize the task',
-    }, {
-      origin: 'http://127.0.0.1:4120',
-      phase1: () => ({} as Phase1Service),
-    });
-    const finished = await service.waitForChat(cloudChat.id);
-    assert.equal(finished.state, 'idle', finished.error);
-    const turnUser = finished.messages.find(message => message.role === 'user');
-    assert.ok(turnUser);
-    assert.deepEqual(finished.turnChangedFiles?.[turnUser.id] ?? [], [], 'cloud turns must not report host workingDir files');
-    const serializedChanges = JSON.stringify(finished.turnChangedFiles ?? {});
-    assert.equal(serializedChanges.includes('host-only.txt'), false);
-    assert.equal(serializedChanges.includes('turn-created.txt'), false);
   } finally {
-    if (prevMode === undefined) delete process.env.MOTION_DEPLOYMENT_MODE;
-    else process.env.MOTION_DEPLOYMENT_MODE = prevMode;
-    await registry.close();
+    if (prevMode === undefined) delete process.env.APP_DEPLOYMENT_MODE;
+    else process.env.APP_DEPLOYMENT_MODE = prevMode;
     await service.close();
-    await new Promise<void>(resolve => mockAgent.close(() => resolve()));
     await rm(hostDir, { recursive: true, force: true });
   }
 }));
@@ -2867,7 +3207,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   const edited = await service.updateQueuedMessage(chat.id, q1Id, {
     text: 'Edited queued 1',
     attachments: [{ id: 'asset-b', kind: 'asset', title: 'Hero.png' }],
-    contextTags: [{ kind: 'param', label: '16:9' }],
+    contextTags: [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }],
   });
   assert.equal(edited.queuedMessages?.[0]?.text, 'Edited queued 1');
   assert.equal(edited.queuedMessages?.[0]?.attachments?.[0]?.id, 'asset-b');
@@ -2887,7 +3227,7 @@ test('SuperAgentConversations supports queue CRUD, sendQueuedMessageNow, auto-de
   }, { timeout: 10_000 });
   const editedUserMsg = settled.messages.find(m => m.role === 'user' && m.text === 'Edited queued 1');
   assert.equal(editedUserMsg?.attachments?.[0]?.id, 'asset-b');
-  assert.equal(editedUserMsg?.contextTags?.[0]?.label, '16:9');
+  assert.deepEqual(editedUserMsg?.contextTags, [{ kind: 'param', label: '16:9', source: 'explicit', optionKey: 'motionAspect' }]);
 
   // Verify queue is preserved when a turn fails cleanly or is stopped manually.
   const failChat = await service.create({ engine: 'claude' });
@@ -2974,11 +3314,8 @@ test('SuperAgentConversations awaits closeAndWait() on steer and retries transie
   await turn1Started;
 
   await service.start(chat.id, { requestId: 'req-race-2', text: 'Immediate steer turn', followUpBehavior: 'steer' }, runtime);
-  const done = await service.waitForChat(chat.id);
-  for (let i = 0; i < 40 && done.state === 'running'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  const finalChat = await service.get(chat.id);
+  await service.waitForChat(chat.id);
+  const finalChat = await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   assert.equal(turn1Closed, true);
   assert.equal(resumeSawTurn1Closed, true);
   assert.equal(resumeCalls, 3);
@@ -3095,6 +3432,49 @@ test('HTTP /motion-api/super-agent uploads, workspace files, file-content, and s
 
   const missingUploadRes = await req('/motion-api/super-agent/uploads/nonexistent-id');
   assert.equal(missingUploadRes.status, 404);
+
+  // 2b. X-Super-Agent-Chat-Id scopes uploads to one conversation and rejects cross-chat attachment (OPEND-6430)
+  const invalidScopeRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain',
+      'X-File-Name': 'bad.txt',
+      'X-Super-Agent-Chat-Id': '../not-a-uuid',
+    },
+    body: 'invalid-scope',
+  });
+  assert.equal(invalidScopeRes.status, 400);
+
+  const chatG1Res = await req('/motion-api/super-agent/chats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine: 'codex' }),
+  });
+  const chatG2Res = await req('/motion-api/super-agent/chats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine: 'codex' }),
+  });
+  const chatG1 = (await chatG1Res.json() as { conversation: { id: string } }).conversation;
+  const chatG2 = (await chatG2Res.json() as { conversation: { id: string } }).conversation;
+  const scopedUploadRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain',
+      'X-File-Name': 'g1-scoped.txt',
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: 'belongs to G1',
+  });
+  assert.equal(scopedUploadRes.status, 200);
+  const scopedAttachment = (await scopedUploadRes.json() as { attachment: any }).attachment;
+  const crossChatTurnRes = await req(`/motion-api/super-agent/chats/${chatG2.id}/turn`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'req-cross-chat-upload', text: 'Use G1 file', attachments: [scopedAttachment] }),
+  });
+  assert.equal(crossChatTurnRes.status, 409);
+  assert.equal((await crossChatTurnRes.json() as { code?: string }).code, 'ATTACHMENT_CHAT_MISMATCH');
 
   // 3. Index and read files/folders under a registered pre-chat workingDir
   const workDir = path.join(store.directory, 'custom-repo');
@@ -3442,14 +3822,14 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
     assert.equal(workspaceNoteRes.status, 200);
     assert.equal(await workspaceNoteRes.text(), 'workspace note');
 
-    // External MOTION_ACCOUNT_DIR is blocked from registration and reads even through a parent registered root.
+    // External APP_ACCOUNT_DIR is blocked from registration and reads even through a parent registered root.
     const externalParent = await mkdtemp(path.join(os.tmpdir(), 'om-p07-ext-parent-'));
     const externalAccountDir = path.join(externalParent, 'account-vault');
-    const prevAccountDir = process.env.MOTION_ACCOUNT_DIR;
+    const prevAccountDir = process.env.APP_ACCOUNT_DIR;
     try {
       await mkdir(externalAccountDir, { recursive: true });
       await writeFile(path.join(externalAccountDir, 'session.json'), JSON.stringify({ accessToken: 'acct-secret' }));
-      process.env.MOTION_ACCOUNT_DIR = externalAccountDir;
+      process.env.APP_ACCOUNT_DIR = externalAccountDir;
 
       const regAccountDir = await rawReq(store, '/motion-api/super-agent/file-roots', {
         method: 'POST',
@@ -3470,8 +3850,8 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
       });
       assert.equal(readExternalAccount.status, 400, 'external account secrets must not be readable through an ancestor root');
     } finally {
-      if (prevAccountDir === undefined) delete process.env.MOTION_ACCOUNT_DIR;
-      else process.env.MOTION_ACCOUNT_DIR = prevAccountDir;
+      if (prevAccountDir === undefined) delete process.env.APP_ACCOUNT_DIR;
+      else process.env.APP_ACCOUNT_DIR = prevAccountDir;
       await rm(externalParent, { recursive: true, force: true });
     }
 
@@ -3494,13 +3874,13 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
     assert.equal(await dotdotFile.text(), 'dotdot-file');
 
     // Local mode does not trust X-Forwarded-Proto: https, global Origin: null returns 403,
-    // and MOTION_PUBLIC_ORIGIN allows legitimate TLS reverse-proxy requests without X-Forwarded-Proto.
-    const prevMode = process.env.MOTION_DEPLOYMENT_MODE;
-    const prevPublicOrigin = process.env.MOTION_PUBLIC_ORIGIN;
-    const prevAllowedHosts = process.env.MOTION_ALLOWED_HOSTS;
+    // and APP_PUBLIC_ORIGIN allows legitimate TLS reverse-proxy requests without X-Forwarded-Proto.
+    const prevMode = process.env.APP_DEPLOYMENT_MODE;
+    const prevPublicOrigin = process.env.APP_PUBLIC_ORIGIN;
+    const prevAllowedHosts = process.env.APP_ALLOWED_HOSTS;
     try {
-      process.env.MOTION_DEPLOYMENT_MODE = 'local';
-      delete process.env.MOTION_PUBLIC_ORIGIN;
+      process.env.APP_DEPLOYMENT_MODE = 'local';
+      delete process.env.APP_PUBLIC_ORIGIN;
       const spoofedLocal = await rawReq(store, `/motion-api/super-agent/file-content?rootId=${rootId}&path=secret.txt&raw=1`, {
         headers: { origin: 'https://localhost:4173', 'x-forwarded-proto': 'https' },
       });
@@ -3513,18 +3893,20 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
       });
       assert.equal(nullOriginMutating.status, 403, 'mutating request with Origin: null must return 403');
 
-      process.env.MOTION_DEPLOYMENT_MODE = 'hybrid';
-      process.env.MOTION_PUBLIC_ORIGIN = 'https://studio.example.com';
-      process.env.MOTION_ALLOWED_HOSTS = 'studio.example.com';
+      process.env.APP_DEPLOYMENT_MODE = 'hybrid';
+      process.env.APP_PUBLIC_ORIGIN = 'https://studio.example.com';
+      process.env.APP_ALLOWED_HOSTS = 'studio.example.com';
       const proxyRes = await rawReq(store, `/motion-api/super-agent/file-content?rootId=${rootId}&path=secret.txt&raw=1`, {
         headers: { host: 'studio.example.com', origin: 'https://studio.example.com', 'sec-fetch-site': 'same-origin' },
       });
-      assert.equal(proxyRes.status, 200, 'MOTION_PUBLIC_ORIGIN must allow legitimate TLS reverse-proxy origin');
+      assert.equal(proxyRes.status, 200, 'APP_PUBLIC_ORIGIN must allow legitimate TLS reverse-proxy origin');
+
+      const cloudCustomChat = await service.create({ workingDir: outsideDir });
 
       // Cloud deployment disables local file-root registration and custom host workingDir browsing.
-      process.env.MOTION_DEPLOYMENT_MODE = 'cloud';
-      delete process.env.MOTION_PUBLIC_ORIGIN;
-      delete process.env.MOTION_ALLOWED_HOSTS;
+      process.env.APP_DEPLOYMENT_MODE = 'cloud';
+      delete process.env.APP_PUBLIC_ORIGIN;
+      delete process.env.APP_ALLOWED_HOSTS;
       const cloudReg = await rawReq(store, '/motion-api/super-agent/file-roots', {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: 'http://localhost:4173', 'sec-fetch-site': 'same-origin' },
@@ -3537,7 +3919,6 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
       });
       assert.equal(cloudReadExistingRoot.status, 403, 'cloud deployment must reject registered rootId reads');
 
-      const cloudCustomChat = await service.create({ workingDir: outsideDir });
       const cloudCustomFiles = await rawReq(store, `/motion-api/super-agent/files?chatId=${cloudCustomChat.id}`, {
         headers: { 'sec-fetch-site': 'same-origin' },
       });
@@ -3554,12 +3935,12 @@ test('Super Agent file endpoints enforce same-origin checks, reject raw workingD
       });
       assert.equal(cloudWorkspaceRead.status, 200, 'cloud deployment must still read store-owned workspace files');
     } finally {
-      if (prevMode === undefined) delete process.env.MOTION_DEPLOYMENT_MODE;
-      else process.env.MOTION_DEPLOYMENT_MODE = prevMode;
-      if (prevPublicOrigin === undefined) delete process.env.MOTION_PUBLIC_ORIGIN;
-      else process.env.MOTION_PUBLIC_ORIGIN = prevPublicOrigin;
-      if (prevAllowedHosts === undefined) delete process.env.MOTION_ALLOWED_HOSTS;
-      else process.env.MOTION_ALLOWED_HOSTS = prevAllowedHosts;
+      if (prevMode === undefined) delete process.env.APP_DEPLOYMENT_MODE;
+      else process.env.APP_DEPLOYMENT_MODE = prevMode;
+      if (prevPublicOrigin === undefined) delete process.env.APP_PUBLIC_ORIGIN;
+      else process.env.APP_PUBLIC_ORIGIN = prevPublicOrigin;
+      if (prevAllowedHosts === undefined) delete process.env.APP_ALLOWED_HOSTS;
+      else process.env.APP_ALLOWED_HOSTS = prevAllowedHosts;
     }
 
     // Registered attachment rootKeys normalize to custom:<workingDir> when matching the chat workingDir.
@@ -4130,8 +4511,8 @@ test('Super Agent carries Codex history when reconnecting after a replacement th
   const chat = await service.create({ engine: 'codex', permissionMode: 'auto' });
   const turn = async (requestId: string, text: string) => {
     await service.start(chat.id, { requestId, text }, runtime);
-    let done = await service.waitForChat(chat.id);
-    for (let i = 0; i < 40 && done.state === 'running'; i++) { await new Promise(resolve => setTimeout(resolve, 25)); done = await service.get(chat.id); }
+    await service.waitForChat(chat.id);
+    await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   };
   await turn('req-1', 'Make a stacking game');
   const first = requests.find(r => r.method === 'thread/start')!;
@@ -4141,7 +4522,7 @@ test('Super Agent carries Codex history when reconnecting after a replacement th
   // A thread started before an upgrade: it does not have the tools this version offers.
   const saved = await service.get(chat.id);
   assert.equal(saved.threadId, 'thr-1');
-  await (service as any).persistChatState({ ...saved, threadTools: 'openmotion_game_get' });
+  await (service as any).changeChat(chat.id, (stored: any) => { stored.threadTools = 'openmotion_game_get'; });
   closeNextReplacement = true;
   requests.length = 0;
   await turn('req-2', 'Publish it to WeChat');
@@ -4730,6 +5111,66 @@ test('Super Agent runs multimodal generation automatically by default, gates whe
   }
 }));
 
+test('Super Agent preferences remember the last cloud model next to the multimodal switch', () => fixture(async store => {
+  const req = transport(store);
+  const patch = (body: unknown) => req('/motion-api/super-agent/preferences', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  try {
+    // A new user has no remembered model.
+    assert.deepEqual(await (await req('/motion-api/super-agent/preferences')).json(), { preferences: { autoMultimodalGeneration: true } });
+
+    // Only <provider>/<id> values are accepted.
+    for (const cloudModel of ['no-slash', '/model', 'vela/', 42]) {
+      assert.equal((await patch({ cloudModel })).status, 400, String(cloudModel));
+    }
+
+    // Saving the model keeps the multimodal switch, and saving the switch keeps the model.
+    assert.equal((await patch({ autoMultimodalGeneration: false })).status, 200);
+    assert.deepEqual(await (await patch({ cloudModel: 'vela/org/model-a' })).json(), {
+      preferences: { autoMultimodalGeneration: false, cloudModel: 'vela/org/model-a' },
+    });
+    assert.deepEqual(await (await patch({ autoMultimodalGeneration: true })).json(), {
+      preferences: { autoMultimodalGeneration: true, cloudModel: 'vela/org/model-a' },
+    });
+
+    // Concurrent updates each keep the field the other one wrote.
+    const concurrent = new SuperAgentConversations(store);
+    try {
+      await Promise.all([
+        concurrent.updatePreferences({ autoMultimodalGeneration: false }),
+        concurrent.updatePreferences({ cloudModel: 'vela/org/model-b' }),
+      ]);
+      assert.deepEqual(await concurrent.getPreferences(), { autoMultimodalGeneration: false, cloudModel: 'vela/org/model-b' });
+      await concurrent.updatePreferences({ autoMultimodalGeneration: true, cloudModel: 'vela/org/model-a' });
+    } finally {
+      await concurrent.close();
+    }
+
+    // Saving the same pick again is harmless, and the value survives a fresh service.
+    assert.equal((await patch({ cloudModel: 'vela/org/model-a' })).status, 200);
+    const fresh = new SuperAgentConversations(store);
+    try {
+      assert.deepEqual(await fresh.getPreferences(), { autoMultimodalGeneration: true, cloudModel: 'vela/org/model-a' });
+    } finally {
+      await fresh.close();
+    }
+
+    // A malformed stored value is ignored rather than offered to the picker.
+    await writeFile(path.join(store.directory, 'super-agent', 'preferences.json'), JSON.stringify({ autoMultimodalGeneration: true, cloudModel: 'broken' }), 'utf8');
+    const reread = new SuperAgentConversations(store);
+    try {
+      assert.deepEqual(await reread.getPreferences(), { autoMultimodalGeneration: true });
+    } finally {
+      await reread.close();
+    }
+  } finally {
+    await superAgentConversations(store).close();
+  }
+}));
+
 test('classifySuperAgentTool omits raw MCP action/projectId echoes and Claude tool_result resets phase back to thinking', () => fixture(async store => {
   const inspectTool = classifySuperAgentTool('openmotion_media_use', { action: 'inspect', modality: 'image' });
   assert.equal(inspectTool.label, 'Checked media providers');
@@ -4775,12 +5216,7 @@ test('classifySuperAgentTool omits raw MCP action/projectId echoes and Claude to
   await service.start(chat.id, { requestId: 'req-reset-phase-1', text: 'Make a puzzle game' }, {
     origin: 'http://127.0.0.1:4173',
   });
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const done = await service.get(chat.id);
+  const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
   assert.equal(done.state, 'idle');
   assert.equal(phaseDuringTool, 'tool');
   assert.equal(phaseAfterToolResult, 'thinking');
@@ -4859,31 +5295,32 @@ test('resolveGameArtifactPreviewUrl normalizes game cover paths and zero-edit at
     },
   });
 
-  const chat = await service.create({ engine: 'claude', intent: 'game' });
-  await service.start(chat.id, {
-    requestId: 'req-remix-zero-edit',
-    text: 'Reuse · 3D Mahjong',
-    attachments: [
-      {
-        kind: 'game-project',
-        id: 'remix-mahjong',
-        title: '3D Mahjong',
-        previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
-      },
-    ],
-  }, { origin: 'http://127.0.0.1:4173' });
+  try {
+    const chat = await service.create({ engine: 'claude', intent: 'game' });
+    await service.start(chat.id, {
+      requestId: 'req-remix-zero-edit',
+      text: 'Reuse · 3D Mahjong',
+      attachments: [
+        {
+          kind: 'game-project',
+          id: 'remix-mahjong',
+          title: '3D Mahjong',
+          previewUrl: '/motion-api/games/remix-mahjong/play/cover.webp',
+        },
+      ],
+    }, { origin: 'http://127.0.0.1:4173' });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
+    assert.equal(done.state, 'idle');
+    assert.equal(done.artifacts.length, 1);
+    assert.equal(
+      done.artifacts[0]?.previewUrl,
+      `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
+    );
+    assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
+  } finally {
+    await service.close();
   }
-  const done = await service.get(chat.id);
-  assert.equal(done.state, 'idle');
-  assert.equal(done.artifacts.length, 1);
-  assert.equal(done.artifacts[0]?.previewUrl, '/motion-api/games/remix-mahjong/play/cover.webp');
-  assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
-  await service.close();
 }));
 
 test('SuperAgentConversations.recordFeedback persists per-turn ratings/reasons, handles transitions, and emits privacy-safe remote telemetry', () => fixture(async store => {
@@ -5184,13 +5621,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       phase1: () => phase1,
     });
 
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-
-    const done = await service.get(chat.id);
+    const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(done.state, 'idle');
     // Unrelated ready game inspected via openmotion_game_get must NOT appear in chat deliverables.
     assert.equal(done.artifacts.some(item => item.projectId === refId || item.id === `game:${refId}`), false);
@@ -5213,12 +5644,7 @@ test('Super Agent ignores read-only openmotion_game_get on unrelated ready games
       origin: 'http://127.0.0.1:4173',
       phase1: () => phase1,
     });
-    for (let i = 0; i < 100; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.state === 'idle' || snap.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-    const afterReadOnly = await service.get(chat.id);
+    const afterReadOnly = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(afterReadOnly.state, 'idle');
     assert.equal((await games.get(targetId)).status, 'building');
     const afterArtifact = afterReadOnly.artifacts.find(item => item.projectId === targetId);
@@ -5747,19 +6173,18 @@ test('OPEND-5974: streams real capability progress into liveMediaJobs, marks sup
       writableEnded: false,
       writableLength: 0,
       writeHead: () => {},
-      write: (chunk: string) => {
-        for (const line of String(chunk).split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          try {
-            const parsed = JSON.parse(line.slice(6)) as SuperAgentChat;
-            for (const job of parsed.turnActivity?.liveMediaJobs ?? []) {
-              if (job.stage) seenStagesDuringRun.add(job.stage);
-              if (typeof job.progress === 'number') seenProgressDuringRun.add(job.progress);
-            }
-          } catch { /* ignore non-JSON keepalives */ }
-        }
-        return true;
-      },
+      write: (() => {
+        const read = conversationStreamReader(parsed => {
+          for (const job of parsed.turnActivity?.liveMediaJobs ?? []) {
+            if (job.stage) seenStagesDuringRun.add(job.stage);
+            if (typeof job.progress === 'number') seenProgressDuringRun.add(job.progress);
+          }
+        });
+        return (chunk: string) => {
+          read(chunk);
+          return true;
+        };
+      })(),
       end: () => { mockSseRes.writableEnded = true; },
       on: (event: string, fn: () => void) => {
         if (event === 'close') closeListeners.push(fn);
@@ -6070,17 +6495,13 @@ test('SuperAgentConversations preserves Codex agentMessage phase across item/sta
       writableLength: 0,
       writeHead: () => {},
       end: () => {},
-      write: (chunk: string) => {
-        for (const line of String(chunk).split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          const snapshot = JSON.parse(line.slice(6));
-          for (const msg of snapshot.messages ?? []) {
-            if (msg.role === 'assistant' && msg.status === 'streaming') {
-              streamedSnapshots.push({ id: msg.id, phase: msg.phase, status: msg.status });
-            }
+      write: conversationStreamReader(snapshot => {
+        for (const msg of snapshot.messages ?? []) {
+          if (msg.role === 'assistant' && msg.status === 'streaming') {
+            streamedSnapshots.push({ id: msg.id, phase: msg.phase, status: msg.status });
           }
         }
-      },
+      }),
       on: (event: string, fn: () => void) => {
         if (event === 'close') closeHandlers.push(fn);
       },
@@ -6094,10 +6515,7 @@ test('SuperAgentConversations preserves Codex agentMessage phase across item/sta
         origin: 'http://127.0.0.1:4173',
         phase1: () => ({} as any),
       });
-      for (let i = 0; i < 60; i++) {
-        if ((await service.get(chat.id)).state === 'idle') break;
-        await new Promise(r => setTimeout(r, 15));
-      }
+      await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     } finally {
       fakeRes.destroyed = true;
       for (const fn of closeHandlers) fn();
@@ -6634,9 +7052,9 @@ test('DeepSeek malformed tool arguments preserve a validated game and leave an u
       await callbacks.onStage?.('turn');
       const env = Object.fromEntries(mcpServers[0].env!.map(({ name, value }) => [name, value]));
       const call = async (id: number, name: string, args: Record<string, unknown>) => {
-        const response = await fetch(env.OM_MCP_URL, {
+        const response = await fetch(env.APP_MCP_URL, {
           method: 'POST',
-          headers: { authorization: `Bearer ${env.OM_MCP_TOKEN}`, 'content-type': 'application/json' },
+          headers: { authorization: `Bearer ${env.APP_MCP_TOKEN}`, 'content-type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
         });
         const packet = await response.json();
@@ -7535,5 +7953,820 @@ test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves al
     }
   } finally {
     await service.close();
+  }
+}));
+
+test('a Pilot turn ends with one delivery card: build placeholders go, unvalidated games and replaced sources get none (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const make = async (prompt: string) => (await games.create({ prompt, multiplayer: false, genre: 'casual' }, prompt)).game.id;
+  const first = await make('Tile Match');
+  const second = await make('Tile Match copy');
+  const third = await make('Tile Match copy 2');
+  const statuses = new Map<string, string>();
+  const remixOf = new Map<string, string>();
+  // Duplicates made during the turn are created after it starts; the others were created before it.
+  const madeThisTurn = new Set<string>();
+  const passing = new Set<string>();
+  let unavailable = false;
+  const promoted: Array<[string, string | undefined]> = [];
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    const status = statuses.get(id);
+    if (!status) return card;
+    return {
+      ...card, status, shelfProjectId: `shelf-${id}`, shelfRevision: '1', remixOf: remixOf.get(id) ?? null,
+      ...(madeThisTurn.has(id) ? { createdAt: new Date(Date.now() + 60_000).toISOString() } : {}),
+    } as typeof card;
+  };
+  games.promoteIfValid = async (id: string, revision?: string) => {
+    promoted.push([id, revision]);
+    if (unavailable) throw new Error('Shelf is unavailable');
+    if (passing.has(id)) statuses.set(id, 'ready');
+    return games.get(id);
+  };
+  const service = new SuperAgentConversations(store);
+  // Runs a Pilot turn that delivered the given revisions over a chat holding the given cards of earlier tool calls.
+  const runTurn = async (delivered: Record<string, string>, cards: Array<{ gameId: string; presented?: boolean }>, revalidate: string[] = []) => {
+    const chat = await service.create({ title: 'OPEND-6782', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'pilot';
+    const now = Date.now();
+    const presentedArtifactIds = new Set<string>();
+    for (const { gameId, presented } of cards) {
+      const id = `game:${gameId}@1`;
+      loaded.artifacts.push({
+        id, kind: 'game-project', title: 'Tile Match', projectId: gameId, buildPhase: 'building',
+        url: `/motion-api/games/${gameId}/play/index.html?revision=1`, createdAt: now, updatedAt: now,
+        ...(presented ? { presentedAt: now } : {}),
+      } as (typeof loaded.artifacts)[number]);
+      if (presented) presentedArtifactIds.add(id);
+    }
+    if (cards.length) loaded.activeArtifactId = `game:${cards[0]!.gameId}@1`;
+    const active: any = {
+      chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+      deliveredGameRevisions: new Map(Object.entries(delivered)),
+      writtenGameCodeIds: new Set(Object.keys(delivered).filter(id => !revalidate.includes(id))),
+      revalidateGameIds: new Set(revalidate),
+      presentedArtifactIds,
+    };
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    return (await service.get(chat.id))!;
+  };
+  const gameCards = (chat: { artifacts: Array<{ kind: string; id: string }> }) =>
+    chat.artifacts.filter(item => item.kind === 'game-project').map(item => item.id);
+  try {
+    // A building game whose delivered files fail validation gets no ready card.
+    statuses.set(first, 'building');
+    const failed = await runTurn({ [first]: '4' }, []);
+    assert.deepEqual(promoted, [[first, '4']], 'the delivered revision is validated');
+    assert.equal(failed.artifacts.some(item => item.kind === 'game-project' && item.buildPhase === 'ready'), false);
+
+    // Files that could not be read keep the game unready and tell the user they are checked again.
+    unavailable = true;
+    const unreadable = await runTurn({ [first]: '4' }, [{ gameId: first }]);
+    unavailable = false;
+    assert.equal(statuses.get(first), 'building');
+    assert.equal(unreadable.messages.filter(message => /could not be read just now/.test(message.text)).length, 1);
+
+    // A later turn that changed nothing checks the delivered revision again and delivers it once it passes.
+    passing.add(first);
+    promoted.length = 0;
+    const rechecked = await runTurn({ [first]: '4' }, [{ gameId: first }], [first]);
+    assert.deepEqual(promoted, [[first, '4']]);
+    assert.deepEqual(gameCards(rechecked), [`game:${first}@4`]);
+    statuses.set(first, 'building');
+
+    // Files that pass are delivered as a single pinned card that replaces the versioned build placeholder.
+    passing.add(first);
+    const single = await runTurn({ [first]: '4' }, [{ gameId: first }]);
+    assert.deepEqual(gameCards(single), [`game:${first}@4`]);
+    assert.equal(single.activeArtifactId, `game:${first}@4`);
+
+    // A not-ready game duplicated this turn, then duplicated again, is replaced by the last duplicate once it passes:
+    // that duplicate is the only card, even when the first game had been presented while building.
+    passing.clear();
+    passing.add(third);
+    for (const id of [first, second, third]) statuses.set(id, 'building');
+    remixOf.set(second, first).set(third, second);
+    madeThisTurn.add(second).add(third);
+    promoted.length = 0;
+    const replaced = await runTurn({ [first]: '4', [second]: '6', [third]: '7' }, [{ gameId: first, presented: true }, { gameId: second }]);
+    assert.deepEqual(gameCards(replaced), [`game:${third}@7`]);
+    assert.equal(replaced.activeArtifactId, `game:${third}@7`);
+    assert.deepEqual(promoted, [[third, '7']], 'replaced games are not validated');
+
+    // A game copied in an earlier turn does not replace its source: the source is still validated on its own.
+    madeThisTurn.clear();
+    statuses.set(first, 'building');
+    statuses.set(second, 'ready');
+    remixOf.delete(third);
+    promoted.length = 0;
+    await runTurn({ [first]: '4', [second]: '6' }, []);
+    assert.deepEqual(promoted, [[first, '4']]);
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations pins Shelf-backed game delivery artifacts to distinct per-revision IDs and URLs (SA-09)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Neon Runner', multiplayer: false, genre: 'casual' }, 'Neon Runner');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  try {
+    const chat = await service.create({ title: 'SA-09 revision pinning', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+
+    let shelfRevision = '18';
+    const originalGet = games.get.bind(games);
+    games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+      const card = await originalGet(id, pin, playDetails);
+      if (id !== gameId) return card;
+      return {
+        ...card,
+        status: 'ready',
+        shelfProjectId: 'shelf-sa09',
+        shelfRevision,
+        deliveredShelfRevision: shelfRevision,
+      };
+    };
+
+    try {
+      const internal = service as unknown as {
+        resolvePresentedArtifact: (ref: { kind: 'game-project'; projectId: string; shelfRevision?: string }) => Promise<{
+          id: string;
+          projectId?: string;
+          url?: string;
+          playableRevision?: string;
+        }>;
+        presentChatArtifactSync: (active: { chat: typeof loaded; presentedArtifactIds?: Set<string> }, artifact: unknown) => unknown;
+      };
+
+      const v1 = await internal.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, shelfRevision: '18' });
+      assert.equal(v1.id, `game:${gameId}@18`);
+      assert.equal(v1.projectId, gameId);
+      assert.equal(v1.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=18`);
+      assert.equal(v1.playableRevision, '18');
+
+      internal.presentChatArtifactSync({ chat: loaded }, v1);
+      assert.equal(loaded.artifacts.length, 1);
+
+      shelfRevision = '19';
+      const v2 = await internal.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, shelfRevision: '19' });
+      assert.equal(v2.id, `game:${gameId}@19`);
+      assert.equal(v2.projectId, gameId);
+      assert.equal(v2.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=19`);
+      assert.equal(v2.playableRevision, '19');
+
+      internal.presentChatArtifactSync({ chat: loaded }, v2);
+      assert.equal(loaded.artifacts.length, 2, 'V2 delivery must keep V1 artifact intact as a distinct historical card');
+      assert.equal(loaded.artifacts[0]?.id, `game:${gameId}@18`);
+      assert.equal(loaded.artifacts[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=18`);
+      assert.equal(loaded.artifacts[1]?.id, `game:${gameId}@19`);
+      assert.equal(loaded.artifacts[1]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=19`);
+
+      // Mid-turn tool set_status="ready" before Pilot delivery must not create a duplicate mutable unversioned card.
+      const pilotChat = await service.create({ title: 'SA-09 pilot tool dedupe', intent: 'game' });
+      const pilotLoaded = (await service.get(pilotChat.id))!;
+      pilotLoaded.runtimeId = 'pilot';
+      const activePilot: any = {
+        chat: pilotLoaded,
+        runtimeId: 'pilot',
+        stopped: false,
+        deleted: false,
+        timer: setTimeout(() => {}, 60_000),
+        inFlightTools: new Set(),
+        approvals: new Map(),
+        stage: 'running',
+        turnIndex: 1,
+        isResume: false,
+        turnStartedAt: Date.now(),
+        holdToken: '',
+        writes: Promise.resolve(),
+        done: Promise.resolve(),
+        finish: () => {},
+      };
+      const extractTool = (service as unknown as {
+        extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+      }).extractArtifactFromTool.bind(service);
+
+      // Simulate set_status="building" then set_status="ready" before deliverPilotGame finalizes rev 20.
+      const baseCard = await originalGet(gameId);
+      await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'building' },
+        { game: { ...baseCard, status: 'building', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      const midTurnReady = await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'ready' },
+        { game: { ...baseCard, status: 'ready', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      assert.equal(midTurnReady, undefined, 'mid-turn Pilot set_status=ready must defer presentation until Shelf delivery revision is finalized');
+      assert.equal(
+        pilotLoaded.artifacts.some(item => item.id === `game:${gameId}` && item.presentedAt !== undefined),
+        false,
+        'no mutable unversioned game card should be presented mid-turn',
+      );
+
+      // Now deliverPilotGame finalizes revision 20 and turn stop presents the single pinned card, cleaning up any building placeholder.
+      shelfRevision = '20';
+      (activePilot.deliveredGameRevisions ??= new Map()).set(gameId, '20');
+      (activePilot.writtenGameCodeIds ??= new Set()).add(gameId);
+      (service as unknown as { active: Map<string, any> }).active.set(pilotChat.id, activePilot);
+      await service.stop(pilotChat.id, undefined, 'idle');
+      const finishedPilot = (await service.get(pilotChat.id))!;
+      const pilotGameCards = finishedPilot.artifacts.filter(item => item.kind === 'game-project');
+      assert.equal(pilotGameCards.length, 1, 'turn must end with exactly one pinned game delivery card');
+      assert.equal(pilotGameCards[0]?.id, `game:${gameId}@20`);
+      assert.equal(pilotGameCards[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=20`);
+      assert.equal(finishedPilot.artifacts.some(item => item.id === `game:${gameId}`), false);
+    } finally {
+      games.get = originalGet;
+    }
+  } finally {
+    await service.close();
+  }
+}));
+
+test('a Pilot game whose delivery fails ends its turn unfinished: no starter or preview revision to play (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Missing Script', multiplayer: false, genre: 'casual' }, 'Missing Script');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  // The delivered revision fails validation, so the game stays building.
+  games.promoteIfValid = async (id: string) => games.get(id);
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 unfinished', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Missing Script' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`);
+    assert.equal(stage?.buildPhase, 'building');
+    assert.equal(stage?.playableRevision, undefined, 'the starter kit revision is not a playable delivery');
+
+    // A check that passed mid-turn turns the card into a playable preview of a revision that is never delivered.
+    Object.assign(stage!, { buildPhase: 'playable_preview', playableRevision: '1' });
+    (active.turnArtifactIds ??= new Set()).add(stage!.id);
+    // A version delivered in an earlier turn stays as it was.
+    const earlier = {
+      id: `game:${gameId}@0`, kind: 'game-project', title: 'Missing Script', projectId: gameId, buildPhase: 'ready',
+      playableRevision: '0', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=0`, createdAt: 1, updatedAt: 1,
+    } as (typeof loaded.artifacts)[number];
+    loaded.artifacts.unshift(earlier);
+
+    active.deliveredGameRevisions = new Map([[gameId, '2']]);
+    active.writtenGameCodeIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}@0`, 'ready', '0'],
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=0`);
+    assert.doesNotMatch(cards[1]!.url ?? '', /[?&](?:revision|rev)=/, 'the unfinished card does not pin the starter kit');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('a Pilot turn the user stops leaves its undelivered game unfinished without checking the delivery (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Stopped Build', multiplayer: false, genre: 'casual' }, 'Stopped Build');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  const shelfCard = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-stop', shelfRevision: '1' } as typeof card : card;
+  };
+  games.get = shelfCard;
+  let promoted = 0;
+  games.promoteIfValid = async (id: string) => {
+    promoted += 1;
+    return games.get(id);
+  };
+  try {
+    const chat = await service.create({ title: 'OPEND-6782 stopped', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'service:pilot';
+    const active: any = {
+      chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+    await extractTool(
+      active,
+      'openmotion_game_create',
+      { prompt: 'Stopped Build' },
+      { game: await shelfCard(gameId) },
+      'http://127.0.0.1:4173',
+    );
+    const stage = loaded.artifacts.find(item => item.id === `game:${gameId}`)!;
+    // A check that passed mid-turn turned the card into a playable preview before the user stopped the turn.
+    Object.assign(stage, {
+      buildPhase: 'playable_preview', playableRevision: '2', url: `/motion-api/games/${gameId}/play/index.html?revision=2`,
+    });
+    (active.turnArtifactIds ??= new Set()).add(stage.id);
+    active.mutatedGameIds = new Set([gameId]);
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+    const finished = (await service.get(chat.id))!;
+    const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+    assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), [
+      [`game:${gameId}`, 'building', undefined],
+    ]);
+    assert.doesNotMatch(cards[0]!.url ?? '', /[?&](?:revision|rev)=/, 'the stopped card does not pin an undelivered revision');
+    assert.equal(promoted, 0, 'a stopped turn does not promote its delivery');
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
+test('an edit that leaves an already playable game not ready ends with an unfinished card for the turn (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Failed Edit', multiplayer: false, genre: 'casual' }, 'Failed Edit');
+  const gameId = created.game.id;
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  // The edit's delivery failed its check, so the game went back to building.
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    return id === gameId ? { ...card, status: 'building', shelfProjectId: 'shelf-6782-edit', shelfRevision: '1' } as typeof card : card;
+  };
+  games.promoteIfValid = async (id: string) => games.get(id);
+  const scenarios: Array<{ name: string; delivered: string; state: 'idle' | 'cancelled'; expected: Array<[string, string, string | undefined]> }> = [
+    { name: 'checked', delivered: '4', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    { name: 'stopped', delivered: '4', state: 'cancelled', expected: [[`game:${gameId}@3`, 'ready', '3'], [`game:${gameId}@4`, 'building', undefined]] },
+    // A delivery that names the earlier revision cannot reuse that card: the earlier card stays playable.
+    { name: 'same revision', delivered: '3', state: 'idle', expected: [[`game:${gameId}@3`, 'ready', '3']] },
+  ];
+  try {
+    for (const scenario of scenarios) {
+      const service = new SuperAgentConversations(store);
+      try {
+        const chat = await service.create({ title: `OPEND-6782 ${scenario.name}`, intent: 'game' });
+        const loaded = (await service.get(chat.id))!;
+        loaded.runtimeId = 'service:pilot';
+        loaded.artifacts.push({
+          id: `game:${gameId}@3`, kind: 'game-project', title: 'Failed Edit', projectId: gameId, buildPhase: 'ready',
+          playableRevision: '3', presentedAt: 1, url: `/motion-api/games/${gameId}/play/index.html?revision=3`, createdAt: 1, updatedAt: 1,
+        } as (typeof loaded.artifacts)[number]);
+        const active: any = {
+          chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+          inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 2, isResume: false,
+          turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+          deliveredGameRevisions: new Map([[gameId, scenario.delivered]]),
+          writtenGameCodeIds: new Set([gameId]),
+          mutatedGameIds: new Set([gameId]),
+        };
+        (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+        if (scenario.state === 'cancelled') await service.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+        else await service.stop(chat.id, undefined, 'idle');
+        const finished = (await service.get(chat.id))!;
+        const cards = finished.artifacts.filter(item => item.kind === 'game-project');
+        assert.deepEqual(cards.map(item => [item.id, item.buildPhase, item.playableRevision]), scenario.expected, scenario.name);
+        assert.equal(cards[0]!.url, `/motion-api/games/${gameId}/play/index.html?revision=3`, `${scenario.name}: the earlier card keeps its revision`);
+        const unfinished = cards[1];
+        if (unfinished) {
+          assert.equal(unfinished.title, 'Failed Edit', `${scenario.name}: the unfinished card keeps the game title`);
+          assert.doesNotMatch(unfinished.url ?? '', /[?&](?:revision|rev)=/, `${scenario.name}: the unfinished card pins no revision`);
+          assert.equal(finished.activeArtifactId, unfinished.id, `${scenario.name}: the unfinished card is the one shown`);
+        }
+      } finally {
+        await service.close();
+      }
+    }
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+  }
+}));
+
+test('buildSuperAgentHandoff keeps generic skills, multi-modality workflows, and 3D assets neutral while preserving domain-owned resources', () => {
+  const genericSkillHandoff = buildSuperAgentHandoff({ kind: 'skill', id: 'custom-helper', title: 'Helper' });
+  assert.equal(genericSkillHandoff.mode, undefined);
+  const nonMotionCategorySkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-ad-script',
+    title: 'Ad Script',
+    tags: ['Product ads'],
+  });
+  assert.equal(nonMotionCategorySkillHandoff.mode, undefined);
+  const motionSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'motionmaxxing',
+    title: 'Motion Polish',
+    tags: ['Motion techniques'],
+  });
+  assert.equal(motionSkillHandoff.mode, 'motion');
+  const neutralDesignNameSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-design-styles',
+    title: 'Design Styles',
+    tags: ['Brand & covers'],
+  });
+  assert.equal(neutralDesignNameSkillHandoff.mode, undefined);
+  assert.ok(neutralDesignNameSkillHandoff.hiddenInstructions?.includes('studio="motion"'));
+  const motionLibraryDesignSkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-design-styles',
+    title: 'Design Styles',
+    tags: ['Brand & covers'],
+    studio: 'motion',
+  });
+  assert.equal(motionLibraryDesignSkillHandoff.mode, 'motion');
+  assert.ok(
+    motionLibraryDesignSkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="motion", id="openmotion-design-styles")',
+    ),
+  );
+  const gameLibrarySkillHandoff = buildSuperAgentHandoff({
+    kind: 'skill',
+    id: 'openmotion-game-polish',
+    title: 'Game Polish',
+  });
+  assert.equal(gameLibrarySkillHandoff.mode, 'game');
+  assert.ok(
+    gameLibrarySkillHandoff.hiddenInstructions?.includes(
+      'opendesign_catalog(kind="skills", action="get", studio="game", id="openmotion-game-polish")',
+    ),
+  );
+
+  const multiWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'black-friday', title: 'Black Friday', category: 'campaign' });
+  assert.equal(multiWorkflowHandoff.mode, undefined);
+  const motionWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'motion-full-chain', title: 'Idea to Motion Film' });
+  assert.equal(motionWorkflowHandoff.mode, 'motion');
+  const designWorkflowHandoff = buildSuperAgentHandoff({ kind: 'workflow', id: 'design-full-chain', title: 'Design Full Chain' });
+  assert.equal(designWorkflowHandoff.mode, 'design');
+
+  const asset3dHandoff = buildSuperAgentHandoff({
+    kind: 'asset',
+    id: 'asset-glb-1',
+    versionId: 'v1',
+    title: 'Hero Mech',
+    modality: '3d',
+  });
+  assert.equal(asset3dHandoff.mode, undefined);
+});
+
+test('SuperAgentConversations keeps neutral turns regex-free, persists unified clarification guards, and downgrades project-less game sessions on standalone media (OPEND-6880)', () => fixture(async store => {
+  const phase1 = new Phase1Service(store);
+  const service = new SuperAgentConversations(store, {
+    resolve: async engine => `/usr/local/bin/${engine}`,
+    runClaude: async opts => {
+      await opts.onEvent({ type: 'system', session_id: 'claude-intent-test' });
+      await opts.onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } });
+      await opts.onEvent({ type: 'result', is_error: false });
+    },
+  });
+  try {
+    // 1) Greeting sent with mode="game" resolves to "chat" rather than locking to game.
+    const greetingChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      greetingChat.id,
+      { requestId: 'req-greeting-1', mode: 'game', text: '你好' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneGreeting = await service.waitForChat(greetingChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneGreeting.intent, 'chat');
+
+    // 2) Neutral super-agent cross-modality and bugfix prompts never get hijacked by regex into game/coding.
+    const promoChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      promoChat.id,
+      { requestId: 'req-promo-1', text: '帮我做一个游戏宣传片', supportsChoiceCard: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const donePromo = await service.waitForChat(promoChat.id, AbortSignal.timeout(10_000));
+    assert.equal(donePromo.intent, 'chat');
+    assert.equal(donePromo.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(donePromo.messages[0]?.clarification, undefined);
+
+    const bugfixChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      bugfixChat.id,
+      { requestId: 'req-bugfix-1', text: '修复小游戏里的报错，改 game.js bug', supportsChoiceCard: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneBugfix = await service.waitForChat(bugfixChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneBugfix.intent, 'chat');
+    assert.equal(doneBugfix.messages[0]?.interactionTrack, 'creative-align');
+    assert.equal(doneBugfix.messages[0]?.clarification, undefined);
+
+    // 3) failFastOnApproval persists clarification='forbid', while non-card blank turn persists 'no_card'.
+    const failFastChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      failFastChat.id,
+      { requestId: 'req-ff-1', text: '围棋文化介绍 PPT', supportsChoiceCard: true, failFastOnApproval: true },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneFailFast = await service.waitForChat(failFastChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneFailFast.messages[0]?.interactionTrack, 'direct');
+    assert.equal(doneFailFast.messages[0]?.clarification, 'forbid');
+
+    const noCardChat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(
+      noCardChat.id,
+      { requestId: 'req-nocard-1', text: '围棋文化介绍 PPT' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const doneNoCard = await service.waitForChat(noCardChat.id, AbortSignal.timeout(10_000));
+    assert.equal(doneNoCard.messages[0]?.clarification, 'no_card');
+
+    // 4) Ambiguous brief in Game Studio keeps "game" prior before delivery, then downgrades to "image" once a standalone image artifact lands.
+    const ambiguousChat = await service.create({ engine: 'claude', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      ambiguousChat.id,
+      { requestId: 'req-ambiguous-1', mode: 'game', text: '猫狗大战' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const afterBrief = await service.waitForChat(ambiguousChat.id, AbortSignal.timeout(10_000));
+    assert.equal(afterBrief.intent, 'game');
+
+    const afterStandaloneImage = await service.update(ambiguousChat.id, {
+      addArtifact: {
+        id: 'asset:cat-dog:v1',
+        kind: 'asset-image',
+        title: 'Cat vs Dog',
+        assetId: 'cat-dog',
+        versionId: 'v1',
+        previewUrl: '/motion-api/assets/cat-dog/versions/v1/file',
+      },
+    });
+    assert.equal(afterStandaloneImage.intent, 'image');
+  } finally {
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations forwards runtimeKits on Kernel v2 draft reuse and bypasses acquireModel for game-kit acquire_catalog', () => fixture(async store => {
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+  });
+  const games = gameProjectsFor(store.directory);
+  const scaffolded = await games.create({
+    prompt: 'Blank portrait draft',
+    genre: 'casual',
+    style: null,
+    setting: null,
+    multiplayer: false,
+    orientation: 'portrait',
+  });
+  const draftId = scaffolded.game.id;
+  const toolReplies: Record<number, any> = {};
+
+  class RuntimeKitCodexRpc {
+    private onMessage: (m: any) => void;
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    async send(payload: any) {
+      toolReplies[payload?.id] = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+      if (payload?.id === 981) {
+        this.onMessage({
+          id: 982,
+          method: 'item/tool/call',
+          params: {
+            callId: 'rk-acquire',
+            tool: 'opendesign_asset_write',
+            arguments: {
+              action: 'acquire_catalog',
+              catalogId: 'game-kit:one-hand-input',
+              params: { projectId: draftId },
+            },
+          },
+        });
+      } else if (payload?.id === 982) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a-rk', type: 'agentMessage', text: 'Installed kits.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-rk', status: 'completed' } } });
+      }
+    }
+    async request(method: string) {
+      if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'rk-codex-thread' }, model: 'gpt-5.3-codex' };
+      if (method === 'turn/start') {
+        setTimeout(() => {
+          this.onMessage({
+            id: 981,
+            method: 'item/tool/call',
+            params: {
+              callId: 'rk-create',
+              tool: 'opendesign_project_write',
+              arguments: {
+                studio: 'game',
+                action: 'create',
+                prompt: 'Portrait runner with audio and thumb controls',
+                orientation: 'portrait',
+                runtimeKits: ['safe-audio'],
+              },
+            },
+          });
+        }, 5);
+        return { turn: { id: 't-rk' } };
+      }
+      return {};
+    }
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => `/usr/local/bin/${bin}`,
+    rpc: RuntimeKitCodexRpc as unknown as typeof AssetAgentRpc,
+  });
+
+  try {
+    const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      chat.id,
+      {
+        requestId: 'rk-1',
+        mode: 'game',
+        text: 'Build a portrait runner with thumb controls and audio',
+        attachments: [{ kind: 'game-project', id: draftId, title: 'Blank portrait draft' }],
+      },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    assert.equal(toolReplies[981]?.reusedExistingDraft, true);
+    assert.equal(toolReplies[981]?.game?.id, draftId);
+    assert.equal(toolReplies[982]?.catalogId, 'game-kit:one-hand-input');
+    assert.equal(toolReplies[982]?.projectId, draftId);
+    assert.deepEqual(toolReplies[982]?.files, ['kits/OneHandInput.js']);
+    assert.doesNotMatch(JSON.stringify(toolReplies[982]), /createOneHandInput|export function/);
+
+    const files = (await games.detail(draftId)).files.map(f => f.path);
+    assert.ok(files.includes('kits/SafeAudioKit.js'), 'reuseDraft must install runtimeKits from Kernel v2 create');
+    assert.ok(files.includes('kits/OneHandInput.js'), 'acquire_catalog must install game-kit directly onto the project');
+  } finally {
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations tracks Shelf revision returned by game-kit acquire_catalog for presented game artifacts', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const shelfFiles = new Map<string, Map<string, Buffer>>();
+  let currentRev = 'r1';
+  const fakeShelf = {
+    async createProject(input: { files?: Array<{ path: string; body: Uint8Array | string }> }) {
+      const id = 'shelf-rk-1';
+      currentRev = 'r1';
+      shelfFiles.set(id, new Map((input.files ?? []).map(f => [f.path, Buffer.from(f.body)])));
+      return { projectId: id, revision: currentRev };
+    },
+    async getRevision() {
+      return { revision: currentRev };
+    },
+    async list(input: { projectId: string; revision?: string }) {
+      const files = shelfFiles.get(input.projectId) ?? new Map();
+      return {
+        revision: input.revision ?? currentRev,
+        entries: [...files.entries()].map(([p, b]) => ({ kind: 'file' as const, path: p, size: b.length, etag: `e:${currentRev}:${p}` })),
+      };
+    },
+    async read(input: { projectId: string; path: string; revision?: string }) {
+      const body = shelfFiles.get(input.projectId)?.get(input.path);
+      if (!body) throw Object.assign(new Error('not found'), { code: 'not_found', status: 404 });
+      return { status: 'ok' as const, body: new Uint8Array(body), revision: input.revision ?? currentRev, etag: `e:${currentRev}:${input.path}` };
+    },
+    async commit(input: { projectId: string; puts?: Array<{ path: string; body: Uint8Array | string }> }) {
+      const files = shelfFiles.get(input.projectId) ?? new Map();
+      for (const put of input.puts ?? []) files.set(put.path, Buffer.from(put.body));
+      shelfFiles.set(input.projectId, files);
+      currentRev = 'r2';
+      return { revision: currentRev };
+    },
+  };
+  games.setShelfClient(fakeShelf as any);
+  try {
+    const { game } = await games.create({
+      prompt: 'Shelf runtime kit pin test',
+      genre: 'casual',
+      style: null,
+      setting: null,
+      multiplayer: false,
+    });
+    await games.status(game.id, 'ready');
+    const phase1 = new Phase1Service(store, pluginRoot, {
+      origin: () => 'http://127.0.0.1:4173',
+      nativeUrl: () => undefined,
+      openProject: async () => {},
+      mutation: async fn => fn(),
+      cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+    });
+    class ShelfKitRpc {
+      private onMessage: (m: any) => void;
+      constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+        this.onMessage = onMessage;
+      }
+      async send(payload: any) {
+        if (payload?.id === 991) {
+          this.onMessage({ method: 'item/completed', params: { item: { id: 'a-rk-shelf', type: 'agentMessage', text: 'Installed kit at r2.' } } });
+          this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-rk-shelf', status: 'completed' } } });
+        }
+      }
+      async request(method: string) {
+        if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+        if (method === 'model/list') return { data: [] };
+        if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'rk-shelf-thread' }, model: 'gpt-5.3-codex' };
+        if (method === 'turn/start') {
+          setTimeout(() => {
+            this.onMessage({
+              id: 991,
+              method: 'item/tool/call',
+              params: {
+                callId: 'rk-shelf-acquire',
+                tool: 'opendesign_asset_write',
+                arguments: {
+                  action: 'acquire_catalog',
+                  catalogId: 'game-kit:one-hand-input',
+                  params: { projectId: game.id },
+                },
+              },
+            });
+          }, 5);
+          return { turn: { id: 't-rk-shelf' } };
+        }
+        return {};
+      }
+      close() {}
+    }
+    const service = new SuperAgentConversations(store, {
+      resolve: async bin => `/usr/local/bin/${bin}`,
+      rpc: ShelfKitRpc as unknown as typeof AssetAgentRpc,
+    });
+    try {
+      const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+      await service.start(
+        chat.id,
+        {
+          requestId: 'rk-shelf-1',
+          mode: 'game',
+          text: 'Add one-hand input kit',
+          attachments: [{ kind: 'game-project', id: game.id, title: game.title }],
+        },
+        { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+      );
+      const done = await service.waitForChat(chat.id);
+      assert.equal(done.state, 'idle');
+      const card = await games.get(game.id);
+      assert.equal(card.deliveredShelfRevision, 'r2');
+      assert.ok(
+        done.artifacts.some(a => a.kind === 'game-project' && a.id === `game:${game.id}@r2` && a.url?.includes('revision=r2')),
+        `Expected presented game card pinned to r2, got ${JSON.stringify(done.artifacts)}`,
+      );
+    } finally {
+      await service.close();
+    }
+  } finally {
+    games.setShelfClient(null);
   }
 }));

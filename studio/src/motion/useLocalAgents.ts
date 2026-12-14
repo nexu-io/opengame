@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AgentDirectory } from '../../../shared/local-agents';
+import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { gatewayRequest } from './gatewayClient';
 
 let inflightAgents: Promise<AgentDirectory> | null = null;
@@ -22,13 +23,30 @@ export const notifyAgentsChanged = () => {
 };
 export const openAgentSettings = () => window.dispatchEvent(new Event('motion:agents-open'));
 export function useLocalAgents() {
+  const cloudGuest = useIsKnownCloudGuest();
   const [data, setData] = useState<AgentDirectory | null>(null), [error, setError] = useState(false), [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
+    if (cloudGuest) {
+      inflightAgents = null;
+      setData(null);
+      setError(false);
+      return;
+    }
     let active = true; setError(false);
     void loadLocalAgents().then(value => { if (active) setData(value); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [revision]);
-  useEffect(() => { window.addEventListener('motion:agents-changed', refresh); return () => window.removeEventListener('motion:agents-changed', refresh); }, [refresh]);
+  }, [cloudGuest, revision]);
+  useEffect(() => {
+    const onAccountChanged = () => {
+      if (!isKnownCloudGuest()) refresh();
+    };
+    window.addEventListener('motion:agents-changed', refresh);
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => {
+      window.removeEventListener('motion:agents-changed', refresh);
+      window.removeEventListener('motion:account-changed', onAccountChanged);
+    };
+  }, [refresh]);
   return { data, error, refresh };
 }

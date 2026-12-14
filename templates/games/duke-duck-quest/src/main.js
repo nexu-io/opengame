@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PHYSICS as P } from './config.js';
 import { Game, clamp, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -304,3 +305,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('duke-duck-quest');

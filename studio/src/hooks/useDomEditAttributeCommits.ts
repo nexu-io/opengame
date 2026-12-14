@@ -1,3 +1,4 @@
+import type { ProjectEditCommand } from "../../../packages/edit-core/commands";
 import { useCallback, useRef } from "react";
 import { HTML_BOOLEAN_ATTRIBUTES, type PatchOperation } from "../utils/sourcePatcher";
 import {
@@ -14,6 +15,7 @@ import { bumpDomEditCommitMapVersion, runDomEditCommit } from "./domEditCommitRu
 import { syncStoredAutomationFromPreview } from "../player/lib/automationStoreSync";
 import { HF_AUDIO_GROUP_ATTR, HF_AUDIO_GROUP_TAG } from "@hyperframes/core/audio-groups";
 import { invalidateGroupInfoCache } from "../player/lib/timelineGroupInfo";
+import { isStudioConflictReported } from "../utils/studioSaveDiagnostics";
 
 // ── Types ──
 
@@ -27,6 +29,7 @@ export interface UseDomEditAttributeCommitsParams {
 }
 
 interface DataAttributeCommitOptions {
+  projectEdit?: ProjectEditCommand;
   label: string;
   coalescePrefix: string;
   skipRefresh: boolean;
@@ -187,7 +190,7 @@ export function useDomEditAttributeCommits({
                 coalesceKey: commitKey,
                 skipRefresh: options.skipRefresh,
               }),
-        shouldRevert: () => isLatestCommit(),
+        shouldRevert: (error) => isLatestCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement) return;
           setOrRemovePreviewAttribute(editedElement, fullAttr, previousValue);
@@ -286,12 +289,15 @@ export function useDomEditAttributeCommits({
             coalesceKey: commitKey,
             skipRefresh: options.skipRefresh,
             prepareContent: options.prepareContent,
+            projectEdit: options.projectEdit,
             validateContent: options.validateContent,
             syncTimingInPlace: options.syncTimingInPlace,
             shouldSave: options.shouldSave,
           }),
         shouldRevert: (error) =>
-          isLatestCommit() && !(error instanceof DomEditPersistPreparedWriteError),
+          isLatestCommit() &&
+          !(error instanceof DomEditPersistPreparedWriteError) &&
+          !isStudioConflictReported(error),
         revert: () => {
           if (options.syncTimingInPlace) return;
           if (!captured) return;
@@ -361,6 +367,7 @@ export function useDomEditAttributeCommits({
         refreshAfter: true,
         syncAutomation: true,
         prepareContent: options.prepareContent,
+        projectEdit: options.projectEdit,
         validateContent: options.validateContent,
         syncTimingInPlace: options.syncTimingInPlace,
         shouldSave: options.shouldSave,
@@ -458,7 +465,7 @@ export function useDomEditAttributeCommits({
             coalesceKey: commitKey,
             skipRefresh: false,
           }),
-        shouldRevert: () => isLatestCommit(),
+        shouldRevert: (error) => isLatestCommit() && !isStudioConflictReported(error),
         revert: () => {
           if (!editedElement) return;
           setOrRemovePreviewAttribute(editedElement, attr, previousValue);

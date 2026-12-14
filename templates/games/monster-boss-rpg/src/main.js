@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, MODES, RULES, STAGES, UPGRADES } from './config.js';
 import { Game, attackPower, maxHealth, upgradeCost } from './game.js';
 import { Renderer } from './renderer.js';
@@ -348,3 +349,4 @@ function frame(now) {
 
 drawHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('monster-boss-rpg');

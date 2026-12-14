@@ -149,6 +149,7 @@ export interface GameTuningProposePresetsInput {
 }
 
 export interface GameTuningCommitInput {
+  expectedRevision?: string;
   patch?: Record<string, unknown>;
   savePresets?: boolean;
   note?: string;
@@ -170,7 +171,14 @@ export class GameTuningStore {
   private readonly commitQueues = new Map<string, Promise<unknown>>();
   private readonly locator: GameTuningLocator;
 
-  constructor(locator: GameTuningLocator) {
+  private readonly storage?: {
+    revision(): string;
+    read(): Promise<{ filePath: string; content: string } | null>;
+    write(path: string, content: string, expectedRevision?: string): Promise<void>;
+  };
+
+  constructor(locator: GameTuningLocator, storage?: GameTuningStore['storage']) {
+    this.storage = storage;
     this.locator = locator;
   }
 
@@ -201,7 +209,7 @@ export class GameTuningStore {
     const located = await this.locator.locate(gameId, false);
     const readOnly = located.source !== 'mine';
     const overlay = this.drafts.get(located.resolvedId);
-    const file = await readSavedTuningFile(located.dir);
+    const file = this.storage ? await this.storage.read() : await readSavedTuningFile(located.dir);
 
     if (!file) {
       return {
@@ -277,6 +285,7 @@ export class GameTuningStore {
 
     return {
       gameId: loaded.resolvedId,
+      ...(this.storage ? { shelfRevision: this.storage.revision() } : {}),
       available: true,
       readOnly: loaded.readOnly,
       filePath: loaded.filePath,
@@ -542,15 +551,19 @@ export class GameTuningStore {
       }
 
       const targetRel = loaded.filePath ?? GAME_TUNING_PRIMARY_PATH;
-      const targetAbs = await resolveSafeTuningPath(loaded.dir, targetRel, true);
-      await mkdir(path.dirname(targetAbs), { recursive: true });
-      const tmpPath = `${targetAbs}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(tmpPath, serialized, 'utf8');
-        await rename(tmpPath, targetAbs);
-      } catch (error) {
-        await unlink(tmpPath).catch(() => {});
-        throw error;
+      if (this.storage) {
+        await this.storage.write(targetRel, serialized, typeof input.expectedRevision === 'string' ? input.expectedRevision : undefined);
+      } else {
+        const targetAbs = await resolveSafeTuningPath(loaded.dir, targetRel, true);
+        await mkdir(path.dirname(targetAbs), { recursive: true });
+        const tmpPath = `${targetAbs}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(tmpPath, serialized, 'utf8');
+          await rename(tmpPath, targetAbs);
+        } catch (error) {
+          await unlink(tmpPath).catch(() => {});
+          throw error;
+        }
       }
 
       if (loaded.values.some(param => mergedValues[param.id] !== undefined && !valuesEqual(mergedValues[param.id], beforeSaved[param.id]))) {
@@ -582,6 +595,7 @@ export class GameTuningStore {
 
   async toolAction(args: {
     id: string;
+    expectedRevision?: string;
     action: 'get' | 'apply_draft' | 'propose_presets' | 'commit' | 'reset';
     patch?: Record<string, unknown>;
     focusIds?: unknown;
@@ -645,7 +659,7 @@ export class GameTuningStore {
         };
       }
       case 'commit': {
-        const res = await this.commit(gameId, { patch: args.patch, note: args.note });
+        const res = await this.commit(gameId, { patch: args.patch, note: args.note, expectedRevision: args.expectedRevision });
         return {
           action: 'commit',
           gameId: res.state.gameId,

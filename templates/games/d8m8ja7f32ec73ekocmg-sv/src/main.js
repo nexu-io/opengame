@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENDLESS, HEROES, STAGES, STORAGE_SLOT } from './config.js';
 import { RunnerGame, runSelfTests } from './game.js';
 import { TrailRenderer } from './renderer.js';
@@ -5,7 +6,7 @@ import { TrailAudio } from './audio.js';
 
 function readRecords() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+    const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
     return Object.fromEntries([...STAGES, ENDLESS].map((_, i) => [
       i, Number.isFinite(stored[i]) ? Math.max(0, Math.trunc(stored[i])) : 0
     ]));
@@ -59,7 +60,7 @@ new ResizeObserver(() => renderer.resize()).observe(canvas);
 
 function saveRecords() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(game.records));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(game.records));
   } catch {
     // The session record is available when storage is denied.
   }
@@ -219,3 +220,4 @@ function frame(now) {
 
 syncPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8m8ja7f32ec73ekocmg-sv');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PAGE, PALETTE } from './config.js';
 import { DoodleGame, selfTests } from './game.js';
 import { Renderer, geometry } from './renderer.js';
@@ -235,3 +236,4 @@ function animate(time) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+bootstrapGameSdk('kids-doodle-studio');

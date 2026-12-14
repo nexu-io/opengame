@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PALETTES, TRACK } from './config.js';
 import { RunwayGame, clamp, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -230,3 +231,4 @@ try {
   byId('game-controls').hidden = true;
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('queen-run-3d');

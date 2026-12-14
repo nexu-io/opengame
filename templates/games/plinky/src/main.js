@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { AUTO_INTERVALS, FIELD, LEVELS, payoutMultiplier } from './config.js';
 import { PlinkoGame } from './game.js';
 import { BoardRenderer } from './renderer.js';
@@ -8,7 +9,7 @@ const upgrades = [...document.querySelectorAll('[data-buy]')];
 const STORAGE_SLOT = 'plinky:sound:v2';
 
 function readSound() {
-  try { return localStorage.getItem(STORAGE_SLOT) !== 'off'; }
+  try { return sdkStorage.getItem(STORAGE_SLOT) !== 'off'; }
   catch { return true; }
 }
 
@@ -251,7 +252,7 @@ listen(ui['overlay-action'], () => ui['overlay-action'].dataset.action);
 ui.sound.addEventListener('click', () => {
   audio.enabled = !audio.enabled;
   if (audio.enabled) audio.unlock();
-  try { localStorage.setItem(STORAGE_SLOT, audio.enabled ? 'on' : 'off'); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, audio.enabled ? 'on' : 'off'); } catch {}
   soundLabel();
 });
 
@@ -314,3 +315,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('plinky');

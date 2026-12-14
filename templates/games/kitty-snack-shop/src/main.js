@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RECIPES, UPGRADES, MAX_UPGRADE, MODES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -13,7 +14,7 @@ const outcome = $('outcome');
 const hint = $('hint');
 
 function readSave() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; }
   catch { return {}; }
 }
 
@@ -26,7 +27,7 @@ let last = null;
 let hintTime = 0;
 
 function store() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, sound: audio.enabled })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, sound: audio.enabled })); }
   catch { /* Progress still works for the current session when storage is unavailable. */ }
 }
 
@@ -355,3 +356,4 @@ renderSound();
 syncPhase(false);
 renderer.draw(game, 0);
 requestAnimationFrame(renderFrame);
+bootstrapGameSdk('kitty-snack-shop');

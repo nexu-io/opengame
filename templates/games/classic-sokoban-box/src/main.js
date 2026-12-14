@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { DIRECTIONS, LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -17,7 +18,7 @@ const mute = document.querySelector('[data-action="mute"]');
 const undo = document.querySelector('[data-action="undo"]');
 let save = {};
 try {
-  save = JSON.parse(localStorage.getItem(RULES.storageSlot)) ?? {};
+  save = JSON.parse(sdkStorage.getItem(RULES.storageSlot)) ?? {};
 } catch {
   // Storage can be disabled in an embedded player.
 }
@@ -35,7 +36,7 @@ const stages = LEVELS.map((_, index) => {
 
 function persist() {
   try {
-    localStorage.setItem(RULES.storageSlot, JSON.stringify({ muted, best }));
+    sdkStorage.setItem(RULES.storageSlot, JSON.stringify({ muted, best }));
   } catch {
     // Stage progress still works for the current session.
   }
@@ -250,3 +251,4 @@ function frame(now) {
 paintStagePicker();
 load(0, 'title');
 requestAnimationFrame(frame);
+bootstrapGameSdk('classic-sokoban-box');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLORS, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -231,3 +232,4 @@ export function boot(THREE) {
   updateUi(0);
   requestAnimationFrame(loop);
 }
+bootstrapGameSdk('giant-rush-3d');

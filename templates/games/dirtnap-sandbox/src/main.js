@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WIDTH, DEPTH, TOOLS, LEVELS } from './config.js';
 import { Sandbox, inBounds, runSelfTests } from './game.js';
 import { SandboxRenderer } from './renderer.js';
@@ -323,3 +324,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('dirtnap-sandbox');

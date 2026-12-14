@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { ELEMENTS, RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -258,3 +259,4 @@ function frame(now) {
 paintHud();
 renderer.render(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-tower-defense');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { Sprint, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -205,3 +206,4 @@ function frame(time) {
 
 syncPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('turbo-hero-run');

@@ -1,13 +1,22 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
+import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentEngine } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
+import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { isDesktopApp } from '../utils/platformHost';
+import { routeUpgradeClick } from '../motion/upgradeRouting';
+import { isUltraPlanTier } from '../motion/yearEndFlagships';
+import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 
@@ -148,6 +157,8 @@ export function AgentModelPicker({
   activeRuntime,
   runtimes,
   runtimeOnline,
+  runtimesLoading = false,
+  onRefreshRuntimes,
   engineChoices,
   noRunnableAgent = false,
   browsingEngine,
@@ -156,17 +167,22 @@ export function AgentModelPicker({
   onChangeSelection,
   onOpenRuntimeSettings,
   onOpenAgentSettings,
+  modelLocked,
   mediaToolsExpected = true,
   side = 'top',
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
   disabled?: boolean;
+  /** The conversation already runs on its model; a new conversation is needed to change it. */
+  modelLocked?: boolean;
   selection: AgentSelection;
   activeAgent: LocalAgent | undefined;
   activeRuntime: AgentRuntimeInfo | undefined;
   runtimes?: AgentRuntimeInfo[];
   runtimeOnline: boolean;
+  runtimesLoading?: boolean;
+  onRefreshRuntimes?: () => void;
   engineChoices: EngineChoice[];
   /** Nothing can run here: show a neutral placeholder instead of an uninstalled Agent. */
   noRunnableAgent?: boolean;
@@ -180,7 +196,15 @@ export function AgentModelPicker({
   mediaToolsExpected?: boolean;
   side?: 'top' | 'bottom';
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const campaign = useBlackFridayActive();
+  const { account } = useAccountSummary({ eager: open });
+  const cloudWeb = useCloudWebMode();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
+  // Touchpoint 05 (Agent model picker): the Year-End upgrade bar.
+  const yearEndAgent = yearEndFields('ye_05', { account, campaign });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign && !isUltra && !cloudWeb });
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
@@ -193,6 +217,8 @@ export function AgentModelPicker({
       setActiveTab(selection.engine || browsingEngine);
       setSearch('');
     }
+    // The Year-End bar unmounts with the popover, so each opening is a new exposure: give the next one its own entry.
+    if (!open && wasOpenRef.current) setCampaignEntryId(newCampaignEntryId());
     wasOpenRef.current = open;
   }, [open, selection.engine, browsingEngine]);
 
@@ -210,12 +236,22 @@ export function AgentModelPicker({
     ? matchSupportedReasoning(selectedModelReasoning, selection.reasoning)
     : explicitReasoning;
 
-  const activeProviderRef = { id: activeAgent?.icon ?? selection.engine, custom: false };
+  // The cloud offers one runtime with one Agent, so only its models are shown (OPEND-5964).
+  const externalAgentSetup = useExternalAgentSetupAvailable();
+  const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
+  const cloudHasResolvedModel = Boolean(selectedModelMeta || (selection.model && selection.model !== 'default'));
+  const activeProviderRef = { id: activeAgent?.icon ?? (cloud ? 'cloud' : selection.engine), custom: false };
   const triggerPrimaryLabel = selectedModelMeta?.label
-    ?? (selection.model !== 'default' ? selection.model : activeAgent?.label ?? selection.engine);
+    ?? (selection.model !== 'default'
+      ? selection.model
+      : cloud
+        ? (runtimesLoading ? t('Loading cloud models…') : t('Cloud models'))
+        : (activeAgent?.label ?? selection.engine));
   const triggerSecondaryLabel = activeReasoningMatched
     ? formatReasoningLabel(activeReasoningMatched, t)
-    : selection.model !== 'default'
+    : cloud
+      ? null
+      : selection.model !== 'default'
       ? (activeAgent?.label ?? selection.engine)
       : t('Default');
   const triggerSecondaryTone = activeReasoningMatched ? 'reasoning' : selection.engine;
@@ -368,18 +404,26 @@ export function AgentModelPicker({
           variant="plain"
           type="button"
           className="om-sa-model-trigger"
-          disabled={disabled}
+          disabled={disabled || modelLocked}
           title={
-            noRunnableAgent
-              ? t('Connect Agent')
-              : activeReasoningMatched
-                ? `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, t)}`
-                : `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel}`
+            modelLocked
+              ? t('Start a new conversation to use another model')
+              : cloud
+                ? triggerPrimaryLabel
+                : noRunnableAgent
+                  ? t('Connect Agent')
+                  : activeReasoningMatched
+                    ? `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, t)}`
+                    : `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel}`
           }
           data-unavailable={noRunnableAgent || undefined}
         >
           {noRunnableAgent ? (
             <span className="om-sa-model-avatar" aria-hidden="true"><RemixIcon name="plug-line" size={14} /></span>
+          ) : cloud && !cloudHasResolvedModel ? (
+            <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
+              <RemixIcon name={runtimesLoading ? 'loader-4-line' : 'cloud-line'} size={14} className={runtimesLoading ? 'om-sa-spin' : undefined} />
+            </span>
           ) : <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
             {selection.model !== 'default' ? (
               <ModelAvatar name={triggerPrimaryLabel} modelId={selection.model} provider={activeProviderRef} preferMark />
@@ -393,7 +437,7 @@ export function AgentModelPicker({
               {triggerSecondaryLabel}
             </span>
           )}
-          {activeRuntime && activeRuntime.kind !== 'local-direct' && (
+          {activeRuntime && activeRuntime.kind !== 'local-direct' && !cloud && (
             <span className="om-sa-runtime-chip">
               <RemixIcon name={activeRuntime.kind === 'local-bridge' ? 'link' : 'plug-line'} size={11} />
               <span>{t(activeRuntime.name)}</span>
@@ -404,7 +448,7 @@ export function AgentModelPicker({
       }
     >
       <div className="om-sa-model-menu" data-has-thinking={hasThinkingColumn || undefined}>
-        {runtimes && (runtimes.length > 1 || (activeRuntime && activeRuntime.kind !== 'local-direct')) && (
+        {!cloud && runtimes && (runtimes.length > 1 || (activeRuntime && activeRuntime.kind !== 'local-direct')) && (
           <div className="om-sa-runtime-pills" role="group" aria-label={t('Execution runtime')}>
             {runtimes.map(rt => {
               const isRtActive = activeRuntime?.id === rt.id;
@@ -445,9 +489,9 @@ export function AgentModelPicker({
           </div>
         )}
 
-        <div className="om-sa-model-grid" data-has-thinking={hasThinkingColumn || undefined}>
+        <div className="om-sa-model-grid" data-has-thinking={hasThinkingColumn || undefined} data-single-agent={cloud || undefined}>
           {/* Left rail: Favorites + Installed Agents */}
-          <div className="om-sa-model-rail" role="tablist" aria-label={t('Local Agent')}>
+          {!cloud && <div className="om-sa-model-rail" role="tablist" aria-label={t('Local Agent')}>
             <Button
               variant="plain"
               type="button"
@@ -510,7 +554,7 @@ export function AgentModelPicker({
                 </Button>
               );
             })}
-          </div>
+          </div>}
 
           {/* Middle column: Search + Model list */}
           <div className="om-sa-model-col">
@@ -584,7 +628,7 @@ export function AgentModelPicker({
                           </span>
                           <span className="om-sa-model-option-text">
                             <strong>{model.label}</strong>
-                            <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>
+                            {!cloud && <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>}
                             {hasReasoning && (
                               <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
                                 <RemixIcon name="sparkling-fill" size={10} />
@@ -622,9 +666,12 @@ export function AgentModelPicker({
                     || m.id.toLowerCase().includes(query),
                   )
                 : allModels;
+              const isBookmarked = (model: AgentModel) => favoriteSet.has(favoriteKey(choice.id, model.id));
+              const pinned = cloud && !query ? filteredModels.filter(isBookmarked) : [];
+              const models = pinned.length ? [...pinned, ...filteredModels.filter(model => !isBookmarked(model))] : filteredModels;
               const providerRef = { id: choice.agent?.icon ?? choice.id, custom: false };
               const isDefaultSelected = selection.engine === choice.id && selection.model === 'default';
-              const showDefaultRow = !query || choice.label.toLowerCase().includes(query) || 'default'.includes(query);
+              const showDefaultRow = !cloud && (!query || choice.label.toLowerCase().includes(query) || 'default'.includes(query));
               const hasCustomSelected =
                 !query
                 && selection.engine === choice.id
@@ -634,27 +681,47 @@ export function AgentModelPicker({
               return (
                 <div className="om-sa-model-list" role="listbox" aria-label={choice.label}>
                   {!choice.ready ? (
-                    <div className="om-sa-model-unavailable">
-                      <p className="om-muted">
-                        {!runtimeOnline
-                          ? t('This runtime is currently offline.')
-                          : !choice.agent?.installed
-                            ? t('Not installed')
-                            : t('Sign-in required')}
-                      </p>
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-model-empty-cta"
-                        onClick={() => {
-                          onOpenChange(false);
-                          (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
-                        }}
-                      >
-                        <RemixIcon name="plug-line" size={13} />
-                        <span>{t('Connect Agent')}</span>
-                      </Button>
-                    </div>
+                    cloud && runtimesLoading ? (
+                      <div className="om-sa-model-loading">
+                        <Skeleton style={{ width: '100%', height: 32 }} />
+                        <Skeleton style={{ width: '82%', height: 32 }} />
+                      </div>
+                    ) : (
+                      <div className="om-sa-model-unavailable">
+                        <p className="om-muted">
+                          {!externalAgentSetup || (cloud && !runtimeOnline)
+                            ? t('Cloud models are temporarily unavailable.')
+                            : !runtimeOnline
+                            ? t('This runtime is currently offline.')
+                            : !choice.agent?.installed
+                              ? t('Not installed')
+                              : t('Sign-in required')}
+                        </p>
+                        {cloud && onRefreshRuntimes && (
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="om-sa-model-empty-cta"
+                            onClick={() => onRefreshRuntimes()}
+                          >
+                            <RemixIcon name="refresh-line" size={13} />
+                            <span>{t('Retry')}</span>
+                          </Button>
+                        )}
+                        {externalAgentSetup && <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-model-empty-cta"
+                          onClick={() => {
+                            onOpenChange(false);
+                            (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
+                          }}
+                        >
+                          <RemixIcon name="plug-line" size={13} />
+                          <span>{t('Connect Agent')}</span>
+                        </Button>}
+                      </div>
+                    )
                   ) : (
                     <>
                       {mediaToolsExpected && !agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id }) && (
@@ -719,7 +786,7 @@ export function AgentModelPicker({
                             </span>
                             <span className="om-sa-model-option-text">
                               <strong>{selection.model}</strong>
-                              <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>
+                              {!cloud && <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>}
                             </span>
                           </Button>
                           <div className="om-sa-model-row-end">
@@ -735,53 +802,57 @@ export function AgentModelPicker({
                         </div>
                       )}
 
-                      {filteredModels.map(model => {
+                      {models.map((model, index) => {
                         const isSelected = selection.engine === choice.id && selection.model === model.id;
-                        const isFav = favoriteSet.has(favoriteKey(choice.id, model.id));
+                        const isFav = isBookmarked(model);
                         const hasReasoning = Boolean(model.reasoning?.length);
                         return (
-                          <div
-                            key={`${choice.id}:${model.id}`}
-                            className="om-sa-model-row"
-                            data-active={isSelected || undefined}
-                          >
-                            <Button
-                              variant="plain"
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              className="om-sa-model-row-main"
-                              onClick={() => selectModel(choice, model)}
+                          <Fragment key={`${choice.id}:${model.id}`}>
+                            {pinned.length > 0 && (index === 0 || index === pinned.length) && (
+                              <div className="om-sa-model-section-label" role="presentation">{t(index === 0 ? 'Favorites' : 'All')}</div>
+                            )}
+                            <div
+                              className="om-sa-model-row"
+                              data-active={isSelected || undefined}
                             >
-                              <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
-                                <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                              </span>
-                              <span className="om-sa-model-option-text">
-                                <strong>{model.label}</strong>
-                                {hasReasoning && (
-                                  <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                    <RemixIcon name="sparkling-fill" size={10} />
-                                  </span>
-                                )}
-                              </span>
-                            </Button>
-                            <div className="om-sa-model-row-end">
-                              <IconButton
+                              <Button
                                 variant="plain"
-                                className="om-sa-model-fav-btn"
-                                data-favorited={isFav || undefined}
-                                aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                aria-pressed={isFav}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  toggleFavorite(choice.id, model.id);
-                                }}
-                                icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
-                              />
-                              {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                className="om-sa-model-row-main"
+                                onClick={() => selectModel(choice, model)}
+                              >
+                                <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
+                                  <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
+                                </span>
+                                <span className="om-sa-model-option-text">
+                                  <strong>{model.label}</strong>
+                                  {hasReasoning && (
+                                    <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
+                                      <RemixIcon name="sparkling-fill" size={10} />
+                                    </span>
+                                  )}
+                                </span>
+                              </Button>
+                              <div className="om-sa-model-row-end">
+                                <IconButton
+                                  variant="plain"
+                                  className="om-sa-model-fav-btn"
+                                  data-favorited={isFav || undefined}
+                                  aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
+                                  title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
+                                  aria-pressed={isFav}
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    toggleFavorite(choice.id, model.id);
+                                  }}
+                                  icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
+                                />
+                                {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                              </div>
                             </div>
-                          </div>
+                          </Fragment>
                         );
                       })}
 
@@ -830,7 +901,56 @@ export function AgentModelPicker({
           )}
         </div>
 
-        <div className="om-sa-model-menu-foot">
+        {campaign && !isUltra && (() => {
+          const yearEndSource = productCampaignSource('header_pricing');
+          const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+          const yearEndHref = yearEndHandoff
+            ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
+            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+          const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
+            const clickedId = campaignEntryId;
+            const method = interactionMethod(event);
+            event.currentTarget.href = yearEndHandoff
+              ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
+              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+            // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
+            if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
+            else markYearEndCheckoutReturn(clickedId);
+            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: 'game' });
+            const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
+              ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',
+            });
+            // Cloud Web opens Pricing in a new tab from the link itself.
+            if (cloudWeb) report('landing_pricing');
+            else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: 'game', modality: 'all' }, report });
+            onOpenChange(false);
+            window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
+          };
+          return (
+            <a
+              className="om-sa-model-yearend-bar"
+              href={yearEndHref}
+              {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
+              onClick={openYearEndBar}
+              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                if (event.button !== 1) return;
+                openYearEndBar(event);
+              }}
+            >
+              {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
+              {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
+                reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' });
+                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: 'game' });
+              }} />}
+              <RemixIcon name="flashlight-fill" size={11} />
+              <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
+              <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
+            </a>
+          );
+        })()}
+
+        {!cloud && <div className="om-sa-model-menu-foot">
           <Button
             variant="plain"
             type="button"
@@ -857,7 +977,7 @@ export function AgentModelPicker({
             <span>{t('Manage Local Agents')}</span>
             <RemixIcon name="arrow-right-up-line" size={13} />
           </Button>
-        </div>
+        </div>}
       </div>
     </Popover>
   );

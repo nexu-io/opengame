@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, RULES, STAGES } from "./config.js";
 import { Arena, runArenaTests } from "./game.js";
 import { ArenaRenderer } from "./renderer.js";
@@ -329,3 +330,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('blade-clash-arena');

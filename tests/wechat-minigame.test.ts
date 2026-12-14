@@ -938,3 +938,22 @@ test('project.config.json packOptions.ignore entries do not count toward package
   const status = await service.status('demo');
   assert.ok(status.project.totalBytes < 4096); assert.equal(status.project.sizeWarning, null);
 }));
+
+test('stale port-report.json file sizes invalidate readiness while generated bridge changes remain exempt', () => fixture(async workspace => {
+  const dir = await project(workspace), service = serviceFor(workspace);
+  const gameJsBytes = Buffer.byteLength(await readFile(path.join(dir, 'game.js')));
+  await writeFile(
+    path.join(dir, 'port-report.json'),
+    JSON.stringify({
+      smokeTest: 'passed',
+      files: [
+        { path: 'game.js', bytes: gameJsBytes },
+        { path: 'opengame-minigame-bridge.js', bytes: 12345 },
+      ],
+    }),
+  );
+  assert.equal((await service.status('demo')).project.portReady, true);
+
+  await writeFile(path.join(dir, 'game.js'), '// modified after smoke test\n');
+  assert.equal((await service.status('demo')).project.portReady, false);
+}));

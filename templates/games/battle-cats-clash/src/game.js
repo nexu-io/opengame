@@ -100,6 +100,22 @@ export class Game {
     return true;
   }
 
+  revive() {
+    if (this.phase !== 'gameover') return false;
+    const home = this.bases[0];
+    home.hp = Math.max(1, Math.ceil(home.maxHp * 0.5));
+    this.energy = Math.max(this.energy, Math.floor(this.capacity * 0.5));
+    this.effects.push({ type: 'beam' });
+    for (const unit of this.units) {
+      if (unit.side === 1 && unit.hp > 0) {
+        unit.x = Math.min(FIELD.right - 24, unit.x + 140);
+        unit.kick = Math.max(unit.kick, 24);
+      }
+    }
+    this.phase = 'playing';
+    return true;
+  }
+
   action(action) {
     const type = typeof action === 'string' ? action : action?.type ?? action?.action;
     switch (type) {

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ENEMIES, FIELD, PILOT, STAGES } from "./config.js";
 import { clamp, createGame } from "./game.js";
 import { createRenderer } from "./renderer.js";
@@ -23,7 +24,7 @@ let renderedPhase = "";
 let overlayDelay = 0;
 let hudSignature = "";
 let muted = false;
-try { muted = localStorage.getItem(STORAGE_SLOT) === "off"; } catch {}
+try { muted = sdkStorage.getItem(STORAGE_SLOT) === "off"; } catch {}
 
 function resetPresentation() {
   pointer = null;
@@ -266,7 +267,7 @@ sound.addEventListener("click", () => {
   muted = !muted;
   audio.setMuted(muted);
   drawSoundState();
-  try { localStorage.setItem(STORAGE_SLOT, muted ? "off" : "on"); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, muted ? "off" : "on"); } catch {}
 });
 
 function fieldPoint(event) {
@@ -350,3 +351,4 @@ function frame(now) {
 renderer.resize();
 new ResizeObserver(renderer.resize).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('star-fleet-war');

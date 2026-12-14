@@ -2,6 +2,11 @@
 // Follows OpenMotion's closed-schema page_name + area + element convention (see tracking/INTEGRATION.md).
 // Never sends prompts, product URLs, brand names, selling points, file names, or raw error messages.
 import { embeddedView, newTrackingId, optionId, send, slugField, type Fields } from '../motion/reporting';
+import {
+  trackV2ElementClicked,
+  trackV2ElementViewed,
+} from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 type Click = Fields<'ui_click'>;
 export type AdsArea = Extract<
@@ -11,7 +16,7 @@ export type AdsArea = Extract<
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
 
-/** One page_view per Ads Studio hub activation. */
+/** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
   send('page_view', {
     ...ADS_PAGE,
@@ -40,6 +45,16 @@ export function reportAdsRecreateModalShown(templateId: string): void {
     element: 'modal',
     ...slugField('template_id', templateId),
   });
+  const workId = sanitizeV2EntityId(templateId);
+  trackV2ElementViewed({
+    page: 'template_detail',
+    area: 'template_detail',
+    element: 'detail',
+    ...(workId ? { work_id: workId } : {}),
+  }, {
+    viewKey: `ads_recreate:${workId ?? 'default'}`,
+    studio: 'motion',
+  });
 }
 
 /** One surface_view when an OpenAds workbench modal or preview detail opens (closed slug only). */
@@ -54,6 +69,14 @@ export function reportAdsWorkbenchSurfaceShown(
     element,
     ...slugField('scene_id', sceneId),
     ...(filterValue === undefined ? {} : optionId(filterValue)),
+  });
+  trackV2ElementViewed({
+    page: 'studio',
+    area: 'modal',
+    element: element === 'detail' ? 'detail' : 'open',
+  }, {
+    viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(filterValue) ?? sanitizeSnakeEnum(sceneId) ?? 'default'}`,
+    studio: 'motion',
   });
 }
 
@@ -100,6 +123,18 @@ export function reportAdsClick(
     ...(templateAction ? { template_action: templateAction } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }),
   });
+  const v2Area = area === 'ads_recreate' ? 'template_detail' : area === 'ads_templates' ? 'template_library' : 'studio_toolbar';
+  const v2Element = sanitizeSnakeEnum(element) ?? 'other';
+  const workId = sanitizeV2EntityId(templateId);
+  const optionValue = sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  trackV2ElementClicked({
+    page: area === 'ads_recreate' ? 'template_detail' : 'studio',
+    area: v2Area,
+    element: v2Element,
+    ...(workId ? { work_id: workId } : {}),
+    ...(optionValue ? { option_value: optionValue } : {}),
+    ...(position === undefined ? {} : { position: Math.max(0, Math.floor(position)) }),
+  }, { studio: 'motion' });
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

@@ -1,4 +1,5 @@
 export const MAX_ASSET_BYTES = 500_000_000;
+export const MAX_GENERATION_PROMPT_LENGTH = 20_000;
 
 /** Source-image acceptance cap for OpenDesign reference inputs (covers AMR's 25 MiB output ceiling and OPEND-5519's 30 MiB upload cap). */
 export const OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES = 30 * 1024 * 1024;

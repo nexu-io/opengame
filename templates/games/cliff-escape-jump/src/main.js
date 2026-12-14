@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { PHYSICS, STAGES, STORAGE_SLOT } from './config.js';
 import { createGame, currentEdge, score, selfTests, stepGame, tap, timing } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -15,7 +16,7 @@ const ui = {
 const publicPhase = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
 let preferences = { route: 1, muted: false, best: {} };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved && typeof saved === 'object') {
     if (Number.isInteger(saved.route) && saved.route >= 0 && saved.route <= STAGES.length) preferences.route = saved.route;
     preferences.muted = saved.muted === true;
@@ -55,7 +56,7 @@ if (preferences.muted) audio.setMuted(true);
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
   } catch {
     // Storage is optional in embedded previews.
   }
@@ -255,3 +256,4 @@ function frame(now) {
 syncSoundButton();
 showPhase();
 requestAnimationFrame(frame);
+bootstrapGameSdk('cliff-escape-jump');

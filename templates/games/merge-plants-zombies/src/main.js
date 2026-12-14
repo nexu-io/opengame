@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PLANTS, RULES, VIEW } from './config.js';
 import { createGame, hitCell, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -288,3 +289,4 @@ function pickAllowed(cell) {
   return picked < 0 || picked === cell || game.canMove(picked, cell);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-plants-zombies');

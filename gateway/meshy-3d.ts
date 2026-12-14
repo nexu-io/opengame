@@ -1,7 +1,7 @@
 /**
  * Native Meshy API client for the `3d-asset` capability.
  *
- * Meshy is reached directly with the user's own key (`MESHY_API_KEY`), not through the
+ * Meshy is reached directly with the user's own key (`APP_MESHY_API_KEY`), not through the
  * OpenDesign media gateway. Protocol reference: https://docs.meshy.ai/api/v2
  * (API v2: Text to 3D, Image to 3D, Multi-Image to 3D, Rigging, Animation, and the Tasks routes).
  *
@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { CapabilityScriptStage, CapabilityScriptTelemetryMeta } from './capability-scripts.ts';
 import { isTransientNetworkError, parseRetryAfterMs, ProviderError, withErrorMeta, type Fetcher } from './network.ts';
 import type { Cloud3dModelEntry } from './opendesign.ts';
+import { runtimeEnv, type RuntimeEnv } from '../shared/runtime-env.ts';
 
 export const MESHY_PROVIDER = 'meshy';
 export const MESHY_DEFAULT_BASE_URL = 'https://api.meshy.ai';
@@ -61,14 +62,15 @@ export const meshyModels: Cloud3dModelEntry[] = [
 export type MeshyEnvConfig = { baseUrl: string; apiKey: string; taskTimeoutMs: number };
 
 /**
- * Read Meshy credentials from the environment. `MESHY_API_KEY` (or a file named by
- * `MESHY_API_KEY_FILE`) enables the provider; `OPENMOTION_MESHY_ENABLED=0` disables it;
- * `MESHY_BASE_URL` overrides the API origin and `MESHY_TASK_TIMEOUT_MS` the per-task deadline.
+ * Read Meshy credentials from the environment. `APP_MESHY_API_KEY` (or a file named by
+ * `APP_MESHY_KEY_FILE`) enables the provider; `APP_MESHY_ENABLED=0` disables it;
+ * `APP_MESHY_BASE_URL` overrides the API origin and `APP_MESHY_TASK_TIMEOUT_MS` the per-task deadline.
  */
-export function readMeshyEnvConfig(env: NodeJS.ProcessEnv = process.env): MeshyEnvConfig | undefined {
-  if (env.OPENMOTION_MESHY_ENABLED === '0' || env.OPENMOTION_MESHY_ENABLED === 'false') return undefined;
-  let apiKey = env.MESHY_API_KEY?.trim();
-  const keyFile = env.MESHY_API_KEY_FILE?.trim();
+export function readMeshyEnvConfig(env: RuntimeEnv = runtimeEnv): MeshyEnvConfig | undefined {
+  const enabled = env.raw('meshyEnabled');
+  if (enabled === '0' || enabled === 'false') return undefined;
+  let apiKey = env.get('meshyApiKey');
+  const keyFile = env.get('meshyKeyFile');
   if (!apiKey && keyFile && existsSync(keyFile)) {
     try {
       apiKey = readFileSync(keyFile, 'utf8').trim() || undefined;
@@ -77,8 +79,8 @@ export function readMeshyEnvConfig(env: NodeJS.ProcessEnv = process.env): MeshyE
     }
   }
   if (!apiKey) return undefined;
-  const baseUrl = (env.MESHY_BASE_URL?.trim() || MESHY_DEFAULT_BASE_URL).replace(/\/+$/, '');
-  const rawTimeout = Number(env.MESHY_TASK_TIMEOUT_MS);
+  const baseUrl = (env.get('meshyBaseUrl') || MESHY_DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const rawTimeout = Number(env.get('meshyTaskTimeoutMs'));
   const taskTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 30_000 ? rawTimeout : DEFAULT_MESHY_TASK_TIMEOUT_MS;
   return { baseUrl, apiKey, taskTimeoutMs };
 }
@@ -122,7 +124,7 @@ const TRANSIENT_TASK_ERROR_TYPES = new Set(['timeout', 'service_unavailable', 's
 
 /** What to tell the user for a rejected request, by HTTP status and Meshy API v2 error `code`. */
 function meshyErrorHint(status: number, code: string, retryAfterMs?: number): string {
-  if (status === 401) return 'check MESHY_API_KEY';
+  if (status === 401) return 'check APP_MESHY_API_KEY';
   if (status === 402) {
     if (code === 'insufficient_credits') return 'the Meshy account does not have enough credits';
     if (code === 'credit_limit_reached') return 'a Meshy member, workspace or API key credit limit was reached';

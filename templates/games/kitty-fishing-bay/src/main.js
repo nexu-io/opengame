@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, STORAGE_SLOT, WIDTH, clamp, depthInMeters } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -46,7 +47,7 @@ let lastMode;
 
 function readRecord() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       score: Number.isFinite(data?.score) ? Math.max(0, data.score) : 0,
       depth: Number.isFinite(data?.depth) ? Math.max(0, data.depth) : 0
@@ -63,7 +64,7 @@ function updateRecord() {
   if (stats.score <= record.score && stats.maxDepth <= record.depth) return;
   record.score = Math.max(stats.score, record.score);
   record.depth = Math.max(stats.maxDepth, record.depth);
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); } catch { /* Storage can be blocked in embeds. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(record)); } catch { /* Storage can be blocked in embeds. */ }
 }
 
 function text(id, value) {
@@ -245,3 +246,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('kitty-fishing-bay');

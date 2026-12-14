@@ -1,8 +1,4 @@
-/**
- * Calls to the local OpenMotion service for publishing a WeChat Mini Game
- * (gateway/wechat-minigame.ts). The upload key is sent once to be saved on this machine
- * and is never read back.
- */
+import type { ConfirmStep } from '../../../../shared/wechat-publish';
 
 const BASE = '/motion-api/publish/wechat';
 
@@ -15,6 +11,7 @@ export class WechatPublishError extends Error {
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
+    credentials: 'same-origin',
     ...init,
     headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers ?? {}) },
   });
@@ -24,6 +21,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const payload = await res.json();
       if (payload?.error?.code) code = String(payload.error.code);
+      else if (payload?.code) code = String(payload.code);
       if (payload?.error?.message) message = String(payload.error.message);
       else if (typeof payload?.error === 'string') message = payload.error;
     } catch {
@@ -81,6 +79,19 @@ export interface WechatPublishGuidance {
   summary: string;
 }
 
+export interface WechatAdUnitsInput {
+  rewardedUnitId?: string;
+  interstitialUnitId?: string;
+  bannerUnitId?: string;
+}
+
+export interface WechatAdsConfigSummary {
+  rewardedUnitId: string;
+  interstitialUnitId: string;
+  bannerUnitId: string;
+  declaredPlacements: Array<{ id: string; kind: 'rewarded' | 'interstitial' | 'banner'; label?: string }>;
+}
+
 /** Publish progress the local service keeps per game; updated by right-panel actions and local CI. */
 export interface WechatPublishStatus {
   gameId: string;
@@ -92,6 +103,7 @@ export interface WechatPublishStatus {
   steps: Array<{ key: WechatStepKey; status: 'done' | 'todo' | 'blocked' | 'unknown'; later: boolean; at?: string; detail?: string }>;
   current: WechatStepKey | null;
   guidance?: WechatPublishGuidance;
+  adsConfig?: WechatAdsConfigSummary;
   ipCheck?: { allowed: boolean; ip?: string; checkedAt: string } | null;
   preview: { createdAt: string; qrcodeUrl: string } | null;
   upload?: { state: 'done' | 'failed' | 'unknown'; version: string; desc?: string; at: string; error?: string } | null;
@@ -102,7 +114,16 @@ export interface WechatPublishStatus {
 
 export const APPID_PATTERN = /^wx[0-9a-f]{16}$/i;
 
+type StateAction =
+  | { action: 'appid'; appid: string }
+  | { action: 'confirm'; step: ConfirmStep }
+  | { action: 'confirm-upload'; present: boolean }
+  | { action: 'ip-check' | 'preview' }
+  | { action: 'upload'; version: string; desc?: string };
+
 export const wechatClient = {
+  action: (gameId: string, { action, ...body }: StateAction) =>
+    call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/${action}`, { method: 'POST', body: JSON.stringify(body) }),
   state: (gameId: string) => call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}`),
   listCredentials: () => call<{ saved: Array<{ appid: string; savedAt: string }> }>('/credentials'),
   saveKey: (appid: string, privateKey: string) =>
@@ -115,8 +136,11 @@ export const wechatClient = {
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/confirm-upload`, { method: 'POST', body: JSON.stringify({ present }) }),
   ipCheck: (gameId: string) =>
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/ip-check`, { method: 'POST', body: '{}' }),
-  preview: (gameId: string) =>
-    call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/preview`, { method: 'POST', body: '{}' }),
-  upload: (gameId: string, input: { version: string; desc: string; confirmMissing?: boolean }) =>
+  preview: (gameId: string, adUnits?: WechatAdUnitsInput) =>
+    call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify(adUnits ?? {}),
+    }),
+  upload: (gameId: string, input: { version: string; desc: string; confirmMissing?: boolean } & WechatAdUnitsInput) =>
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/upload`, { method: 'POST', body: JSON.stringify(input) }),
 };

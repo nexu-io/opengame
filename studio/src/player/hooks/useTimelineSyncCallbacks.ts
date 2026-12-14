@@ -8,6 +8,8 @@
  *  - onIframeLoad             — orchestrates initializeAdapter with a message-based fallback
  */
 
+import { hasPendingHistoryTimeline } from "../timelineRestorePending";
+import { takePreviewPosition } from "../lib/previewReconnect";
 import { appendUntimedText } from "../lib/timelineUntimedText";
 import { useCallback, useRef } from "react";
 import { liveTime, usePlayerStore } from "../store/playerStore";
@@ -25,12 +27,19 @@ import {
   collectSubCompositionHostState,
   hydrateTimelineFromPreview,
   isPreviewReadinessMessage,
+  resolveRestoreSeekTime,
   safeContentDocument,
   sanitizeDurationSeconds,
   seekAdapterToRestorePoint,
   syncAdapterDuration,
   type RuntimeTimelineMessage,
 } from "./timelineSyncHydration";
+
+export interface AdapterRestoreContext {
+  startTime: number;
+  adapter: PlaybackAdapter;
+  seekPainted?: Promise<void>;
+}
 
 // Re-exported for the tests and callers that have always imported it from here.
 export { resolveReloadSeekTime } from "./timelineSyncHydration";
@@ -56,12 +65,15 @@ export interface UseTimelineSyncCallbacksParams {
     iframe: HTMLIFrameElement | null,
     context: number | undefined,
     commit: () => void,
+    restore?: AdapterRestoreContext,
   ) => void;
   /** False when the load for `context` was superseded: it must then cause no side effects. */
   isCurrent?: (context?: number) => boolean;
   /** Fires when no adapter appeared within the wait window. */
   onLoadGiveUp?: (context?: number) => void;
   hostOwnsDeadline?: boolean;
+  /** When true, bridge adapters use an awaited seek-and-paint barrier before promotion. */
+  awaitRestoreSeekPaint?: boolean;
 }
 
 /**
@@ -166,11 +178,12 @@ export function useTimelineSyncCallbacks({
   isCurrent,
   onLoadGiveUp,
   hostOwnsDeadline,
+  awaitRestoreSeekPaint,
 }: UseTimelineSyncCallbacksParams) {
   // Convert a runtime timeline message (from iframe postMessage) into TimelineElements
   const processTimelineMessage = useCallback(
     (data: RuntimeTimelineMessage) => {
-      if (!data.clips) return;
+      if (!data.clips || hasPendingHistoryTimeline(iframeRef.current)) return;
 
       usePlayerStore.getState().setClipManifest(data.clips);
 
@@ -218,6 +231,7 @@ export function useTimelineSyncCallbacks({
   );
 
   const enrichMissingCompositions = useCallback(() => {
+    if (hasPendingHistoryTimeline(iframeRef.current)) return;
     try {
       const iframe = iframeRef.current;
       const doc = iframe?.contentDocument;
@@ -252,13 +266,22 @@ export function useTimelineSyncCallbacks({
       const adapter = getAdapter();
       if (!adapter || adapter.getDuration() <= 0) return false;
 
+      const reconnect = takePreviewPosition(iframeRef.current);
+      if (reconnect) pendingSeekRef.current = reconnect.time;
       adapter.pause();
-      const startTime = seekAdapterToRestorePoint(adapter, pendingSeekRef);
+      let startTime: number;
+      let seekPainted: Promise<void> | undefined;
+      if (awaitRestoreSeekPaint && typeof adapter.seekAndWaitForPaint === "function") {
+        startTime = resolveRestoreSeekTime(adapter, pendingSeekRef);
+        seekPainted = adapter.seekAndWaitForPaint(startTime, { reseek: true });
+      } else {
+        startTime = seekAdapterToRestorePoint(adapter, pendingSeekRef);
+      }
       const commit = () => {
         // Keep non-React listeners such as the time display in sync
         // with the initial adapter seek on iframe load.
         liveTime.notify(startTime);
-        syncAdapterDuration(adapter, setDuration);
+        if (!hasPendingHistoryTimeline(iframeRef.current)) syncAdapterDuration(adapter, setDuration);
         setCurrentTime(startTime);
         if (!isRefreshingRef.current) {
           // Enables Play from actual play-readiness, not just a known duration —
@@ -278,8 +301,9 @@ export function useTimelineSyncCallbacks({
           attachIframeShortcutListeners,
           syncTimelineElements,
         });
+        if (reconnect?.playing) usePlayerStore.getState().requestPlayback(true);
       };
-      onAdapterReady(iframeRef.current, context, commit);
+      onAdapterReady(iframeRef.current, context, commit, { startTime, adapter, seekPainted });
       return true;
     },
     [
@@ -298,6 +322,7 @@ export function useTimelineSyncCallbacks({
       iframeRef,
       isRefreshingRef,
       pendingSeekRef,
+      awaitRestoreSeekPaint,
     ],
   );
 
@@ -324,6 +349,9 @@ export function useTimelineSyncCallbacks({
       const stopWaiting = () => {
         window.removeEventListener("message", onMessage);
         cancelAnimationFrame(retryFrame);
+        if (stopWaitingRef.current === stopWaiting) {
+          stopWaitingRef.current = null;
+        }
       };
 
       const trySettle = () => {

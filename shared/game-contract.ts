@@ -8,6 +8,7 @@
  */
 
 import type { ExternalMcpOrigin } from './external-mcp-origin.ts';
+import type { GameRuntimeKitId } from './game-runtime-kit.ts';
 import type { GameAdsManifest } from '../packages/opengame-sdk/src/modules/ads/types.ts';
 
 export const gameGenres = ['shooter', 'platformer', 'story', 'casual', 'racing', 'horror', 'strategy'] as const;
@@ -34,6 +35,94 @@ export const gameGenreLabels: Record<GameGenre, string> = {
 
 /** Lifecycle of a game project. Only `published` games appear in Explore. */
 export type GameStatus = 'draft' | 'building' | 'ready' | 'published' | 'failed';
+/**
+ * Whether the playable source of a game was actually played by the Agent (OPEND-6489).
+ * `verified`: played in the sandbox; `unverified_env`: the sandbox could not run it; `unverified_missing`: no report
+ * for the current source; `exempt`: built by an external client that cannot playtest.
+ */
+export type GameSelfTestOutcome = 'verified' | 'unverified_env' | 'unverified_missing' | 'exempt';
+
+/** What the Agent reports after playing the game in its sandbox. */
+export type GameSelfTestReport = {
+  outcome: Extract<GameSelfTestOutcome, 'verified' | 'unverified_env'>;
+  checks: { name: string; pass: boolean; detail?: string }[];
+  /** Up to 3 screenshots inside the project mount, e.g. `['assets/playtest-shot-1.png']`. */
+  screenshotPaths?: string[];
+  /** Single screenshot inside the project mount, kept for backward compatibility. */
+  screenshotPath?: string;
+  /** Required for `unverified_env`. */
+  reason?: string;
+};
+
+/** The stored self-test result, bound to the playable source it was taken on. */
+export type GameSelfTestVerification = {
+  playableSourceDigest: string;
+  shelfRevision: string;
+  outcome: GameSelfTestOutcome;
+  reason?: string;
+  updatedAt: string;
+};
+
+/** At most this many playtest screenshots are kept per game, as project-relative paths under `assets/`. */
+export const GAMEPLAY_SCREENSHOTS_MAX = 3;
+
+const GAMEPLAY_SCREENSHOT_EXT_RE = /\.(?:png|jpe?g|webp|avif|gif)$/i;
+
+/**
+ * Validates and normalizes a single project-relative screenshot path under `assets/` (browser-safe, no `..`,
+ * hidden segments, URL schemes, or `assets/playtests/` internal scratch files). Returns `null` when invalid.
+ */
+export function parseGameplayScreenshotPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned || cleaned.length > 240 || cleaned.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(cleaned)) return null;
+  if (/[?#\\:\x00-\x1f\x7f<>"|?*]/.test(cleaned) || !GAMEPLAY_SCREENSHOT_EXT_RE.test(cleaned)) return null;
+  const parts = cleaned.split('/');
+  if (parts.length < 2 || parts[0] !== 'assets') return null;
+  if (parts[1].toLowerCase() === 'playtests') return null;
+  if (parts.some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) return null;
+  return parts.join('/');
+}
+
+/**
+ * Normalizes, deduplicates, and caps gameplay screenshot paths to `GAMEPLAY_SCREENSHOTS_MAX` (3).
+ * Accepts an array (`screenshotPaths` / `gameplayScreenshots`) and/or a legacy singular `screenshotPath`.
+ * When `strict` is true, throws an Error if any supplied entry is not a safe `assets/...` image path.
+ */
+export function normalizeGameplayScreenshots(
+  rawPaths?: readonly unknown[] | null,
+  singlePath?: unknown,
+  options: { strict?: boolean } = {},
+): string[] {
+  const candidates: unknown[] = [];
+  if (rawPaths !== undefined && rawPaths !== null) {
+    if (!Array.isArray(rawPaths)) {
+      if (options.strict) throw new Error('gameplayScreenshots must be an array of project-relative assets/ image paths');
+    } else {
+      candidates.push(...rawPaths);
+    }
+  }
+  if (singlePath !== undefined && singlePath !== null && singlePath !== '') {
+    candidates.push(singlePath);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of candidates) {
+    const parsed = parseGameplayScreenshotPath(candidate);
+    if (!parsed) {
+      if (options.strict) {
+        throw new Error('Gameplay screenshots must be safe project-relative image paths under assets/ (e.g. assets/playtest-shot-1.png)');
+      }
+      continue;
+    }
+    if (seen.has(parsed)) continue;
+    seen.add(parsed);
+    out.push(parsed);
+    if (out.length >= GAMEPLAY_SCREENSHOTS_MAX) break;
+  }
+  return out;
+}
+
 /** Whether a game workspace contains directly editable source files or a pre-compiled engine bundle (e.g. Cocos Creator). */
 export type GameEditableKind = 'source' | 'compiled-bundle';
 
@@ -47,9 +136,16 @@ export type GameBrief = {
   orientation?: 'landscape' | 'portrait';
   /** Portrait only: build a playable ad (instant play, hand tutorial, short levels, end card with a call to action) instead of a regular game. */
   playableAd?: boolean;
+  /** Optional explicit server-side runtime kits to copy into the new project (e.g. `['three-3d']`, `['one-hand-input', 'safe-audio']`). */
+  runtimeKits?: GameRuntimeKitId[];
+  /** The first-send request ID: creating again with the same ID and brief returns the same game. */
+  requestId?: string;
 };
 
 export type GameCard = {
+  remix?: GameRemixSpec;
+  /** Saved settings of this owned copy. Image paths are relative to its playable entry. */
+  remixState?: GameRemixState;
   id: string;
   title: string;
   /** The workspace owner named the game explicitly. Keep it when the Agent revises the game. */
@@ -78,13 +174,23 @@ export type GameCard = {
   favorite: boolean;
   /** `template` games ship with OpenMotion; `mine` games were made in this workspace; `community` games are external links. */
   source: 'template' | 'mine' | 'community';
-  /** Indicates whether files are directly editable source code or a pre-compiled bundle (e.g. Cocos Creator). */
+  /** The Prism publication that supplied this template card and its files. */
+  templatePublicationId?: string;
   editableKind?: GameEditableKind;
   /** Community games open on the creator's own site and cannot be remixed here. */
   external?: { url: string; author: string; postUrl: string; model: string; embeddable: boolean };
   remixOf: string | null;
-  /** Looks and numbers the player may change without an Agent turn; only built-in templates declare them. */
-  remix?: GameRemixSpec;
+  /** The selected publication of the template copied into this workspace. */
+  remixOfPublicationId?: string;
+  /** Shelf receipt for this owned game when its cloud copy completed. */
+  shelfProjectId?: string;
+  shelfRevision?: string;
+  /** Immutable Shelf revision of the last verified playable delivery of this owned game. */
+  deliveredShelfRevision?: string;
+  /** Up to 3 verified playtest screenshot paths inside the project (`assets/...`), persisted across turns. */
+  gameplayScreenshots?: string[];
+  /** Stored self-test verification bound to the playable source digest and Shelf revision. */
+  selfTestVerification?: GameSelfTestVerification;
   controls: string;
   /** Optional per-locale title, description and controls shipped with the game (e.g. { 'zh-CN': { title, description } }). */
   i18n?: Record<string, { title?: string; description?: string; controls?: string }>;
@@ -106,8 +212,6 @@ export type GameCard = {
   };
   /** Provenance recorded when an external MCP client creates, edits, or presents this workspace game. */
   mcpOrigin?: ExternalMcpOrigin;
-  /** Persisted quick-remix look, numbers, hero, and drawn-theme asset overrides saved on this copy. */
-  remixState?: GameRemixState;
   /** Optional public ad placements manifest declared in game.json (channel-agnostic; never stores real ad unit IDs). */
   ads?: GameAdsManifest;
   createdAt: string;
@@ -124,7 +228,7 @@ export type GameTrailer = {
   status: GameTrailerStatus;
   /** 0–1 overall progress, when known. */
   progress?: number;
-  /** Served MP4 of the finished trailer (game-relative URL under /api/games/:id/play/). */
+  /** Playback URL of the finished MP4. Cloud playback requires the owner's credentials. */
   videoUrl?: string;
   /** Raw gameplay clips recorded for the trailer. */
   clips?: string[];
@@ -192,59 +296,59 @@ export type ThemeAiPartSpec = {
   describe?: string; view?: HeroAiView; subject?: HeroAiSubject; fit?: 'cover' | 'contain';
 };
 
-/** One persisted or incoming asset override (such as an AI-drawn theme part) for a remix copy. */
-export type GameRemixAssetOverride = {
-  /** Game-relative file path once persisted, or an image data URL while being sent from Studio. */
-  src: string;
-  fit?: 'cover' | 'contain';
-};
+/** True when a part is drawn as a cut-out on a transparent background. */
+export const isCutOut = (part: ThemeAiPartSpec) => part.transparent ?? (part.role === 'hero' || part.role === 'prop');
 
-/** Quick-remix selection persisted on a workspace copy's `game.json` so shares, exports, and reloads match Studio. */
+/** How the game fits a part into the original picture's frame (sent with `og-asset`). */
+export const partFit = (part: ThemeAiPartSpec | undefined): 'cover' | 'contain' => part?.fit ?? (part && !isCutOut(part) ? 'cover' : 'contain');
+
+export type GameRemixAssetOverride = { src: string; fit?: 'cover' | 'contain' };
+export type GameRemixFileOverride = { slot: string; applied: string; original?: string };
 export type GameRemixState = {
+  /** Images written to declared template paths, and their copy-local originals for a reversible edit. */
+  fileOverrides?: Record<string, GameRemixFileOverride>;
   skinId: string;
   params: Record<string, number>;
-  /** Game-relative path of the replacement hero picture (e.g. `heroes/h6.png` or `remix-assets/hero-...png`). */
   hero?: string;
-  /** Asset key in the game bundle replaced by `hero` (from template `remix.heroAsset`, e.g. `car`). */
   heroAsset?: string;
-  /** Additional live asset overrides (e.g. AI-drawn theme parts) keyed by asset name. */
   assets?: Record<string, GameRemixAssetOverride>;
-  /** True when the Agent redrew the hero file directly so a drawn theme's hero does not cover it. */
   agentHero?: boolean;
 };
 
-/** Payload sent by Studio to save quick-remix state on an existing workspace copy. */
-export type GameRemixStateInput = {
+/** Fields and artwork slots are declared by the selected publication's game.json remix manifest. */
+export type GameCustomization = {
   skinId?: string;
   params?: Record<string, number>;
-  /** Game-relative file path or `data:image/...` URL for uploaded/AI-drawn hero. */
-  hero?: string | null;
-  heroAsset?: string | null;
-  /** Live asset overrides (game-relative file paths or `data:image/...` URLs for AI-drawn themes). */
-  assets?: Record<string, GameRemixAssetOverride> | null;
+  images?: Record<string, string>;
+  /** A generated theme layered over the template's original skin. */
+  themeId?: string;
+  /** The selected hero takes precedence over a theme's hero slot. */
+  hero?: string;
+  /** Keep the copy's own hero file after an Agent redraw. */
   agentHero?: boolean;
 };
 
 /** Optional metadata overrides applied when remixing an existing local game or template. */
 export type GameRemixOptions = {
+  customization?: GameCustomization;
+  templatePublicationId?: string;
   genre?: GameGenre | null;
   style?: GameStyle | null;
   setting?: GameSetting | null;
   orientation?: 'landscape' | 'portrait' | null;
+  /** The first-send request ID: remixing again with the same ID and options returns the same copy. */
+  requestId?: string;
   /** Promote a pristine built-in template copy straight to ready when no agent build turn follows. */
   ready?: boolean;
-  /** Prebuilt look or AI theme id the player picked. Persisted on the created copy. */
+  /** Prebuilt look to apply to the playable copy. */
   skinId?: string;
-  /** Tunable numbers that differ from the template defaults. Persisted on the created copy. */
+  /** Numeric overrides declared by the selected template. */
   params?: Record<string, number>;
-  /** Selected replacement hero (game-relative path or `data:image/...` URL). Persisted on the created copy. */
-  hero?: string;
-  /** Asset key in the game bundle replaced by `hero` (from template `remix.heroAsset`). */
-  heroAsset?: string;
-  /** Additional live asset overrides (e.g. AI-drawn theme parts). Persisted on the created copy. */
-  assets?: Record<string, GameRemixAssetOverride>;
+
   /** Start from a clean editable starter scaffold instead of copying a compiled bundle's 900+ engine files. */
   cleanScaffold?: boolean;
+  /** Optional explicit runtime kits to copy when `cleanScaffold` is enabled. */
+  runtimeKits?: GameRuntimeKitId[];
 };
 
 /** True when a game is a complete, playable built-in local template eligible for zero-rebuild remix delivery. */
@@ -285,6 +389,7 @@ export function hasOriginalRemakeIntent(
 export type GameComplianceStatus = 'clean' | 'needs-compliance' | 'template-risk';
 
 export type GameComplianceAuditSummary = {
+  revision?: string;
   status: GameComplianceStatus;
   passed: boolean;
   checksPassed: number;

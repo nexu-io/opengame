@@ -527,6 +527,13 @@ function PackageStepBody({ session, platform, stepRef }: {
   }
 
   const { result } = pkg;
+  const download = async () => {
+    const current = await gamePublishActions.packageForDownload(session.artifactId);
+    if (!current || current.checks.some(check => check.tone === 'fail')) return;
+    downloadPackage(current);
+    reportGamePublishClick('download_package', session.platformId);
+    gamePublishActions.completeStep(session.artifactId, stepRef);
+  };
   const failedChecks = result.checks.filter((check): check is GamePackageCheck => check.tone === 'fail');
   const notices = result.checks.filter(check => check.notice && check.tone !== 'fail');
   const sdkNotice = platform.id === 'crazygames'
@@ -601,11 +608,7 @@ function PackageStepBody({ session, platform, stepRef }: {
             variant="plain"
             type="button"
             className="om-gp-primary om-gp-btn-full"
-            onClick={() => {
-              downloadPackage(result);
-              reportGamePublishClick('download_package', session.platformId);
-              gamePublishActions.completeStep(session.artifactId, stepRef);
-            }}
+            onClick={() => void download()}
           >
             <RemixIcon name="download-2-line" size={14} />
             <span className="om-gp-btn-truncate">{t('Download {file}', { file: result.fileName })}</span>
@@ -624,11 +627,7 @@ function PackageStepBody({ session, platform, stepRef }: {
           variant="plain"
           type="button"
           className="om-gp-primary om-gp-btn-full"
-          onClick={() => {
-            downloadPackage(result);
-            reportGamePublishClick('download_package', session.platformId);
-            gamePublishActions.completeStep(session.artifactId, stepRef);
-          }}
+          onClick={() => void download()}
         >
           <RemixIcon name="download-2-line" size={14} />
           <span className="om-gp-btn-truncate">{t('Download {file}', { file: result.fileName })}</span>

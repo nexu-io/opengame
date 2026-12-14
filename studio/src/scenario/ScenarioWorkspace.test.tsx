@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 import type { ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
@@ -1484,7 +1485,7 @@ describe('ScenarioWorkspace', () => {
 
     const dialog = document.querySelector<HTMLElement>('[data-scenario-run-history="black-friday"]')!;
     expect(dialog).toBeTruthy();
-    expect(dialog.textContent).toContain('Black Friday Promo Kit · Run history');
+    expect(dialog.textContent).toContain('E-commerce Promo Kit · Run history');
     expect(dialog.querySelectorAll('[data-history-run]')).toHaveLength(7);
 
     // Click "Keep latest 5" -> archives the 2 older non-active drafts cleanly.
@@ -1688,7 +1689,7 @@ describe('ScenarioWorkspace', () => {
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/motion-api/games')) {
+      if (url === apiUrl('games')) {
         return jsonResponse({
           games: [
             {
@@ -1828,7 +1829,10 @@ describe('ScenarioWorkspace', () => {
     expect(container.textContent).not.toContain('Fill in Core idea first');
   });
 
-  it('keeps commerce design-full-chain out of game mode when opened without a game seed', async () => {
+  it.each([
+    { deferred: false, description: 'opens a commerce workflow without selecting a game' },
+    { deferred: true, description: 'shows the Phase 2 notice when the cloud defers OpenAds workflows' },
+  ])('$description', async ({ deferred }) => {
     clearAdsStudioSeed();
     saveRunVisualSeed('design-full-chain', null);
     const run = makeRun({
@@ -1836,12 +1840,13 @@ describe('ScenarioWorkspace', () => {
       title: 'Commerce launch kit',
       brief: { brandName: 'SOLIS' },
     });
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/scenarios/runs')) {
+      if (url === '/motion-api/phase1/call') {
+        if (deferred) return jsonResponse({ code: 'FEATURE_DEFERRED_P2', error: 'Deferred to Phase 2' }, 501);
         return jsonResponse({ runs: [], run });
       }
-      if (url.includes('/motion-api/games')) {
+      if (url === apiUrl('games')) {
         return jsonResponse({ games: [] });
       }
       return jsonResponse({ models: [], status: { providers: [] } });
@@ -1874,5 +1879,12 @@ describe('ScenarioWorkspace', () => {
     });
 
     expect(container.querySelector('.om-ads-game-option')).toBeNull();
+    if (deferred) {
+      expect(container.querySelector('[data-deferred-p2="true"][role="status"]')?.textContent).toContain('Workflows are coming in Phase 2.');
+      expect(container.querySelector('.om-ads-flow-primary-btn')).toBeNull();
+      expect(fetcher.mock.calls.some(([url]) => url === apiUrl('games'))).toBe(false);
+    } else {
+      expect(container.querySelector('.om-ads-flow-primary-btn')).not.toBeNull();
+    }
   });
 });

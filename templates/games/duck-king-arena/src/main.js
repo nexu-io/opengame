@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -157,3 +158,4 @@ function frame(now) {
 
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('duck-king-arena');

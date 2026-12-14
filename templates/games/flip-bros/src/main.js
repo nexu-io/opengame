@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, TRACK } from './config.js';
 import { Game, laneY, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -197,3 +198,4 @@ renderer.resize();
 syncInterface();
 renderer.draw(game, 0, compact.matches);
 requestAnimationFrame(frame);
+bootstrapGameSdk('flip-bros');

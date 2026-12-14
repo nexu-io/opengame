@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -50,7 +51,7 @@ syncUI();
 
 function readSettings() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return stored && typeof stored === 'object' ? stored : {};
   } catch {
     return {};
@@ -58,7 +59,7 @@ function readSettings() {
 }
 
 function saveSettings() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(settings)); } catch { /* Storage may be unavailable in a sandbox. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(settings)); } catch { /* Storage may be unavailable in a sandbox. */ }
 }
 
 function syncSound() {
@@ -275,3 +276,4 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 requestAnimationFrame(frame);
+bootstrapGameSdk('tetris-classic-pro');

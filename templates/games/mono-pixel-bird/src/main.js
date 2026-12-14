@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FLIGHT, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -21,7 +22,7 @@ let muted = false;
 const best = Array(STAGES.length).fill(0);
 
 try {
-  const save = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const save = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   STAGES.forEach((stage, index) => {
     const score = save?.best?.[index];
     if (Number.isInteger(score) && score > 0) best[index] = Math.min(score, stage.centers.length);
@@ -64,7 +65,7 @@ window.__omGame = {
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted }));
   } catch {
     // Keep the session scores in memory.
   }
@@ -211,3 +212,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mono-pixel-bird');

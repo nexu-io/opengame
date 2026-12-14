@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { DIRECTIONS, FLOORS, STEP_SECONDS } from './config.js';
 import { Tower, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -235,3 +236,4 @@ function frame(now) {
 
 updateHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('magic-tower-rpg');

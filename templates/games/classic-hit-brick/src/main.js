@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, RULES, clamp } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -268,3 +269,4 @@ function frame(now) {
 
 syncUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('classic-hit-brick');

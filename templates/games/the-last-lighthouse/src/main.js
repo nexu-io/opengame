@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { createAudio } from './audio.js';
 import { advance, createGame, dodge, ignite, onIsland, nextLevel, runSelfTests, stageFor, start } from './game.js';
 import { clamp, ENDLESS, FIELD, LEVELS } from './config.js';
@@ -61,7 +62,7 @@ route.add(new Option('∞ · Endless Tide', String(ENDLESS)));
 
 function readBest() {
   try {
-    const value = Number(localStorage.getItem(STORAGE_SLOT));
+    const value = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
   } catch {
     return 0;
@@ -71,7 +72,7 @@ function readBest() {
 function saveBest() {
   if (game.score <= best) return;
   best = game.score;
-  try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage can be unavailable in an embed. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage can be unavailable in an embed. */ }
 }
 
 function resetInput() {
@@ -407,3 +408,4 @@ function frame(now) {
 
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('the-last-lighthouse');

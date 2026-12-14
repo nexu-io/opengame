@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -233,3 +234,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('monkey-mart-idle');

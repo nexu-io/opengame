@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, LEVELS, PETS } from './config.js';
 import { RescueGame, laneX, pinY, runSelfTests } from './game.js';
 import { RescueRenderer } from './renderer.js';
@@ -200,3 +201,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('save-the-pets');

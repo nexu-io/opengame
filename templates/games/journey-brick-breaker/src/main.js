@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -248,3 +249,4 @@ function frame(timestamp) {
 syncUI();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('journey-brick-breaker');

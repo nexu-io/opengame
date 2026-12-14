@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { MODES, STAGES, STORAGE_SLOT, TIMING } from './config.js';
 import { BlockGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -47,7 +48,7 @@ window.__omGame = Object.freeze({
 });
 
 try {
-  const data = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {};
+  const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {};
   best = savedBest = Number.isSafeInteger(data.best) && data.best >= 0 ? data.best : 0;
   mute = data.mute === true;
 } catch {
@@ -67,7 +68,7 @@ refresh();
 function store() {
   savedBest = best;
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, mute }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, mute }));
   } catch {
     // Play continues when storage is blocked.
   }
@@ -304,3 +305,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('tetris-desktop-pro');

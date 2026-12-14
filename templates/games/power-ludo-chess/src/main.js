@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CARDS, ENERGY_CAP, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -240,3 +241,4 @@ observer.observe($('field'));
 observer.observe($('field').parentElement);
 resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('power-ludo-chess');

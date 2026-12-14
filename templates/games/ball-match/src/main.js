@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { COLORS, RULES, STAGES } from './config.js';
 import { Game, cellAt, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -338,3 +339,4 @@ export function init(THREE) {
   update();
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('ball-match');

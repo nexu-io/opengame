@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, SKILLS, STAGES, TROOPS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { drawInsignia, Renderer } from './renderer.js';
@@ -287,3 +288,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('three-kingdoms-cmd');

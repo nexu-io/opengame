@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { STEP, stages } from './config.js';
 import { RingGame, angleDelta, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -328,3 +329,4 @@ function frame(now) {
 renderer.resize();
 drawHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('ring-unlock-puzzle');

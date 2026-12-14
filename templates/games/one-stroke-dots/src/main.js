@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CAMPAIGNS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -19,7 +20,7 @@ const renderer = createRenderer(canvas, byId('hero-art'), byId('playfield'));
 
 function loadSave() {
   try {
-    return JSON.parse(localStorage.getItem(RULES.storageSlot)) || {};
+    return JSON.parse(sdkStorage.getItem(RULES.storageSlot)) || {};
   } catch {
     return {};
   }
@@ -38,7 +39,7 @@ let displayedPhase;
 
 function persist() {
   try {
-    localStorage.setItem(RULES.storageSlot, JSON.stringify({ records, selection, mode: game.state.mode, audioOn }));
+    sdkStorage.setItem(RULES.storageSlot, JSON.stringify({ records, selection, mode: game.state.mode, audioOn }));
   } catch {
     // The game remains playable when browser storage is unavailable.
   }
@@ -314,3 +315,4 @@ new ResizeObserver(() => {
   renderer.layout(game.state);
 }).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('one-stroke-dots');

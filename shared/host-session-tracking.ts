@@ -595,7 +595,7 @@ export function parseClaudeSessionTurns(
     const turnId = typeof rec.uuid === 'string' && SHORT_ID_PATTERN.test(rec.uuid)
       ? rec.uuid
       : `claude_turn_${rawTurns.length}`;
-    current = {
+    const turn: RawTurn = {
       turnId,
       startedMs: ts,
       endedMs: ts,
@@ -615,7 +615,8 @@ export function parseClaudeSessionTurns(
       hasAssistantActivity: false,
       closedByNextUser: false,
     };
-    rawTurns.push(current);
+    rawTurns.push(turn);
+    return turn;
   };
 
   for (const rec of records) {
@@ -694,7 +695,7 @@ export function parseClaudeSessionTurns(
       }
 
       if (rec.isMeta === true || !extracted.text) continue;
-      startTurn(rec, extracted.text);
+      current = startTurn(rec, extracted.text);
       continue;
     }
 

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES, clamp } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -287,3 +288,4 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('sunny-flower-dance');

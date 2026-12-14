@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { workbuddyConfigDirectory } from './workbuddy-config.mjs';
 import { canonical, readJSON, runFile, withLock, writeJSON } from './runtime-assets.mjs';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
 
 // Hosts with a dedicated registration adapter. Any other valid --host name installs the same
 // application, launcher and Skills, then hands the MCP entry to the calling Agent to register.
@@ -154,7 +155,7 @@ export async function hostPlan(options, home, launcher, previous, bundleId) {
     const configFile = path.join(await canonical(workbuddyDirectory), 'mcp.json');
     // WorkBuddy desktop sends the MCP server key as `clientInfo.name`; set an explicit
     // launch-environment tag so native WorkBuddy MCP traffic attributes cleanly to `workbuddy`.
-    const workbuddyTransport = { ...transport, env: { OPENMOTION_HOST_AGENT: 'workbuddy' } };
+    const workbuddyTransport = { ...transport, env: RuntimeEnv.childEnv({ hostAgent: 'workbuddy' }) };
     const check = config => {
       assert(config === null || (typeof config === 'object' && !Array.isArray(config)), 'Invalid WorkBuddy configuration');
       assert(config?.mcpServers === undefined || (config.mcpServers && typeof config.mcpServers === 'object' && !Array.isArray(config.mcpServers)), 'Invalid WorkBuddy mcpServers');

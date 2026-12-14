@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   'use strict';
 
@@ -420,3 +421,4 @@
 
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('bullet-storm-horde');

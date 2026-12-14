@@ -1,3 +1,4 @@
+import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import '../../../packages/design-system/studio/discovery.css';
 import './sceneDiscovery.css';
 import { createPortal } from 'react-dom';
@@ -6,6 +7,8 @@ import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { MotionIcon } from './icons';
 import { GitHubLink } from './GitHubLink';
 import { useI18n } from '../i18n/I18n';
@@ -14,23 +17,37 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
+import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
+import { selectModelForHub } from './creationModels';
 import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
+import { NanoBananaModelHubView } from './NanoBananaModelHubView';
 import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
-import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
-import { reportHubClick, reportHubPageView } from './exploreTracking';
+import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPromoPillViewV2 } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
+import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
 import { send, slugField } from './reporting';
+import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
+import { useTemplateImpressions } from './useTemplateImpressions';
 import { BackToExploreButton } from './BackToExploreButton';
 import { X_VIDEO_ESCAPE_EVENT, isXVideoUrl, xVideoDocument } from './xVideoEmbed';
+
+// Session-scoped showcase card impression deduplication keyed by `<hubId>:<selectedTag>`.
+// Persisting across remounts prevents bouncing between ModelHub and Studio from re-reporting the same fold.
+const seenShowcaseImpressions = new Map<string, Set<string>>();
+/** Test hook: clear page-session showcase card impression deduplication between renders. */
+export function resetModelHubCaseImpressions() {
+  seenShowcaseImpressions.clear();
+}
 
 function columnsForWidth(width: number): number {
   return width >= 1180 ? 4 : width >= 820 ? 3 : width >= 520 ? 2 : 1;
@@ -124,15 +141,18 @@ function ShowcaseHoverVideo({ src, poster }: { src: string; poster: string }) {
 }
 
 /** Aggregates one model family: what it is, what to make with it, and whether this installation can use it. */
-export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse, onScene, onSettings, onStartScenario, onPlayGame, onBuildGame, onRemixGame, hasProject = false }: {
-  id: string; backLabel?: string; hasProject?: boolean; onExplore: () => void; onProvider: (provider: string) => void; onModel: (id: string) => void;
+export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onModel, onUse, onScene, onSettings, onStartScenario, onPlayGame, onBuildGame, onRemixGame, hasProject = false }: {
+  id: string; backLabel?: string; onOpenMcp?: () => void; hasProject?: boolean; onExplore: () => void; onProvider: (provider: string) => void; onModel: (id: string) => void;
   onUse: () => void; onScene?: (destination: StudioDestination, seed?: string | AssetDraft) => void; onSettings: (section: 'account' | 'subscription') => void; onStartScenario?: () => void;
   onPlayGame?: (game: GameCard) => void; onBuildGame?: (preferredSelection?: FableAgentSelectionMatch | null) => void; onRemixGame?: (game: GameCard) => void;
 }) {
   const { t, locale } = useI18n();
+  const cloudWeb = useCloudWebMode();
+  const providersEnabled = useCloudFeatureEnabled('modelProviders');
   const bfActive = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const [query, setQuery] = useState('');
+  const [mcpConnected, setMcpConnected] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string>('all');
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [hoveredCaseId, setHoveredCaseId] = useState<string | null>(null);
@@ -144,9 +164,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   ));
   const [lightboxPrompt, setLightboxPrompt] = useState('');
   const toast = useToast();
+  const pageRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const lightboxIframeRef = useRef<HTMLIFrameElement>(null);
-  const [iframeDismissToken] = useState(() => newTrackingId());
+  const [iframeDismissToken] = useState(newCampaignEntryId);
   useDialogBehavior({ open: Boolean(activeCaseId), containerRef: dialogRef, onClose: () => setActiveCaseId(null) });
   useEffect(() => {
     if (!activeCaseId) return;
@@ -172,8 +193,40 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
-  // One view per visit, once the sign-in state is known (or could not be read).
-  const viewed = useRef(false);
+  const refreshAccount = account.refresh;
+  useEffect(() => {
+    if (cloudWeb && id === 'nano-banana-3' && signedIn) void refreshAccount(true, true);
+  }, [cloudWeb, id, signedIn, refreshAccount]);
+  const externalAgentSetup = useExternalAgentSetupAvailable();
+  const activeWorkspaceId = account.account?.activeWorkspace?.id;
+  useEffect(() => {
+    if (!externalAgentSetup || !signedIn) {
+      setMcpConnected(false);
+      return;
+    }
+    const controller = new AbortController();
+    void fetch('/motion-api/connections', { credentials: 'same-origin', signal: controller.signal })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { connections?: Array<{ workspaceId?: string; activeTokenCount?: number }> } | null) => {
+        if (controller.signal.aborted) return;
+        const connected = Boolean(
+          Array.isArray(data?.connections) &&
+            data.connections.some(
+              item =>
+                (!activeWorkspaceId || !item?.workspaceId || item.workspaceId === activeWorkspaceId) &&
+                typeof item?.activeTokenCount === 'number' &&
+                item.activeTokenCount > 0,
+            ),
+        );
+        setMcpConnected(connected);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMcpConnected(false);
+      });
+    return () => { controller.abort(); };
+  }, [signedIn, activeWorkspaceId, externalAgentSetup]);
+  const isUltra = signedIn && !account.account?.billingUnavailable && isUltraPlanTier(account.account?.plan);
+  const viewed = useRef<string | null>(null);
   const accountKnown = account.account !== null || account.error;
   useEffect(() => {
     setSelectedTag('all');
@@ -226,7 +279,6 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       }));
     };
     sync();
-    // Enable smooth glide after initial placement
     const raf = requestAnimationFrame(() => {
       setTabIndicator(prev => (prev.width > 0 ? { ...prev, ready: true } : prev));
     });
@@ -240,13 +292,13 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       window.removeEventListener('resize', sync);
     };
   }, [selectedTag, id, locale]);
-  const isShowcaseHub = Boolean(hub?.cases && hub.cases.length > 0 && hub.videos.length === 0);
+  const isShowcaseHub = Boolean(hub && (hub.kind === 'showcase' || (hub.cases && hub.cases.length > 0 && hub.videos.length === 0)));
   const promoBadgeText = hub?.promoBadge ? t(hub.promoBadge) : undefined;
   const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -254,8 +306,8 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     }
   }, [hub, showBfPill, entryId]);
   useEffect(() => {
-    if (!hub || viewed.current || !accountKnown) return;
-    viewed.current = true;
+    if (!hub || viewed.current === hub.id || !accountKnown) return;
+    viewed.current = hub.id;
     reportHubPageView(hub.id, hasProject, signedIn);
   }, [hub, accountKnown, signedIn, hasProject]);
   useEffect(() => {
@@ -270,12 +322,43 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       area: 'hub_header',
       element: 'banner',
       hook_id: 'model_hub_bf_pill',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
+      ...yearEndFields('ye_07', { account: account.account, campaign: true }),
       entry_id: impressionEntryId,
       ...slugField('hub_id', hub.id),
       signed_in: signedIn,
     });
+    reportHubPromoPillViewV2(hub.id, impressionEntryId);
   }, [hub, showBfPill, accountKnown, entryId, signedIn]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredCases: HubShowcaseCase[] = (hub?.cases ?? []).filter(item => {
+    if (isShowcaseHub && selectedTag !== 'all' && item.tag !== selectedTag) return false;
+    if (!normalizedQuery) return true;
+    return [item.title, t(item.title), item.tag, t(item.tag), item.prompt, t(item.prompt)]
+      .some(field => field.toLowerCase().includes(normalizedQuery));
+  });
+  const impressionResultKey = `${hub?.id ?? ''}:${selectedTag}`;
+  const impressionCatalogKey = `${impressionResultKey}:${masonryCount}:${filteredCases.map(item => item.id).join(',')}`;
+  useTemplateImpressions(
+    pageRef,
+    impressionCatalogKey,
+    isShowcaseHub && filteredCases.length > 0 && !activeCaseId && accountKnown,
+    impressionResultKey,
+    templateId => {
+      if (!hub || activeCaseId || !accountKnown) return false;
+      let seen = seenShowcaseImpressions.get(impressionResultKey);
+      if (seen?.has(templateId)) return true;
+      const index = filteredCases.findIndex(entry => entry.id === templateId);
+      if (index < 0) return false;
+      if (!seen) {
+        seen = new Set();
+        seenShowcaseImpressions.set(impressionResultKey, seen);
+      }
+      seen.add(templateId);
+      reportHubCardImpression(hub.id, templateId, index + 1, signedIn, selectedTag);
+      return true;
+    },
+    'data-template-id',
+  );
   if (!hub) return <main className="om-explore"><div className="om-discovery-page">
     <div><BackToExploreButton onClick={onExplore} /></div>
     <section><h1 className="om-title">{t('Page unavailable')}</h1><p className="om-muted">{id}</p></section>
@@ -311,28 +394,52 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     });
   const companions = catalog?.models.filter(model => !served.includes(model) && (hub.companionPattern.test(model.id) || hub.companionPattern.test(model.modelId))) ?? [];
   const provider = catalog?.status.providers.find(item => item.id === hub.provider);
-  const preferredModelId = served[0]?.id;
+  const gateway = catalog?.status.providers.find(item => item.id === 'opendesign') ?? catalog?.status.providers[0];
+  const matchHubModel = (scene?: StudioDestination['scene']) =>
+    selectModelForHub(hub.id, catalog?.models ?? [], scene, catalog?.status.providers);
+  const primaryMatchedModel = matchHubModel(hub.primaryDestination?.scene);
   const track = (area: Parameters<typeof reportHubClick>[1], element: Parameters<typeof reportHubClick>[2], fields: Parameters<typeof reportHubClick>[3] = {}) =>
     reportHubClick(hub.id, area, element, { signedIn, ...fields });
 
   const openDestination = (destination: StudioDestination, seed?: string | AssetDraft) => {
-    const resolved = preferredModelId
-      ? sceneDestination(destination.scene, destination, preferredModelId)
-      : destination;
-    if (onScene) onScene(resolved, seed);
+    const matched = matchHubModel(destination.scene);
+    // Resolve NB3 against the signed-in catalog after navigation, not a guest/old-plan preview.
+    const nb3Hub = cloudWeb && hub.id === 'nano-banana-3';
+    const resolved = sceneDestination(destination.scene, destination, nb3Hub ? null : matched?.id ?? null);
+    const nextSeed = seed ?? (nb3Hub || (!matched && !catalog && !failed) ? {
+      modality: destination.scene.modality,
+      prompt: '',
+      preferredModel: `hub:${hub.id}`,
+      references: [],
+      source: { hubId: hub.id },
+    } satisfies AssetDraft : !matched && catalog ? {
+      modality: destination.scene.modality,
+      prompt: '',
+      references: [],
+      source: { hubId: hub.id },
+    } satisfies AssetDraft : undefined);
+    if (onScene) onScene(resolved, nextSeed);
     else onUse();
   };
 
-  const launchShowcaseRemix = (item: HubShowcaseCase, promptOverride?: string) => {
-    const prompt = (promptOverride ?? t(item.prompt)).trim();
+  const launchShowcaseRemix = (
+    item: HubShowcaseCase,
+    area: 'hub_videos' | 'hub_video_detail',
+    position: number,
+    promptOverride?: string,
+  ) => {
+    const defaultPrompt = t(item.prompt).trim();
+    const prompt = (promptOverride ?? defaultPrompt).trim();
+    const promptEdited = promptOverride !== undefined && prompt !== defaultPrompt;
     const aspect = aspectRatioLabel(item.aspectRatio);
     const modality = item.destination.scene.modality;
     const remixClip = item.videoHd || item.video;
+    const matched = matchHubModel(item.destination.scene);
     const draft: AssetDraft = {
       modality,
       prompt,
-      preferredModel: preferredModelId,
-      shotPreferences: { aspect, duration: modality === 'video' ? 5 : undefined },
+      preferredModel: cloudWeb && hub.id === 'nano-banana-3' ? `hub:${hub.id}` : matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
+      shotPreferences: { aspect, duration: modality === 'video' ? Math.round(item.durationSec ?? 5) : undefined },
       guideExample: {
         title: t(item.title),
         prompt,
@@ -341,14 +448,71 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
         posterAspect: item.aspectRatio,
       },
       references: [],
+      source: { hubId: hub.id, templateId: item.id, promptEdited, initialPrompt: prompt },
     };
     setActiveCaseId(null);
-    track('hub_hero', 'open_in_studio', { model: preferredModelId ?? hub.id });
+    track(area, 'start_use', {
+      template: item.id,
+      ...(position >= 1 ? { position } : {}),
+      model: matched?.id ?? primaryMatchedModel?.id ?? hub.id,
+      promptEdited,
+    });
     openDestination(item.destination, draft);
   };
 
+  const openShowcaseDetail = (item: HubShowcaseCase, position: number) => {
+    track('hub_videos', 'open_detail', {
+      template: item.id,
+      ...(position >= 1 ? { position } : {}),
+      filter: selectedTag,
+    });
+    setActiveCaseId(item.id);
+  };
+
+  const selectShowcaseCategory = (nextTag: string) => {
+    if (nextTag === selectedTag) return;
+    track('hub_videos', 'category_select', { filter: nextTag });
+    setSelectedTag(nextTag);
+  };
+
   const eyebrowText = t(hub.eyebrow);
-  const summaryText = t(hub.summary);
+  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
+    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
+  );
+  const grant = account.account?.signupGrant;
+  const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
+    ? 'unknown' : signupGrantState(grant);
+  const summaryText = nb3FreeView
+    ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
+    : t(hub.summary);
+  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined
+    : account.account?.state === 'signed-out'
+    ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
+    : grantState === 'active' && grant && grant.allowedModels.includes(NB3_LITE_MODEL)
+      ? t('Shared signup gift remaining: ${amount}. Expires {date}.', {
+        amount: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(grant.remainingUsd)), date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
+      })
+      : !signedIn || grantState === 'unknown' ? undefined
+      : grantState === 'active'
+        ? t('This signup gift does not cover Nano Banana 3 Lite.')
+        : t('No active signup gift remains.');
+
+  if (hub.kind === 'nano-banana-3') {
+    const nb3PreferredModel = cloudWeb ? `hub:${hub.id}` : primaryMatchedModel?.id;
+    return (
+      <NanoBananaModelHubView
+        hub={hub}
+        preferredModelId={nb3PreferredModel}
+        pinDestinationModel={!cloudWeb}
+        cloudNotice={nb3FreeView ? { summary: summaryText, gift: nb3GrantText } : undefined}
+        onLaunchDraft={(destination, draft) => {
+          track('hub_hero', 'open_in_studio', { model: primaryMatchedModel?.id ?? hub.id });
+          if (onScene) onScene(destination, draft);
+          else onUse();
+        }}
+      />
+    );
+  }
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);
   const claimBfOffer = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -357,11 +521,13 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       bfPillImpressionEntryRef.current = { hubId: hub.id, entryId: clickedId };
     }
     markBfPillCheckoutReturn(clickedId);
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId);
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId, {
+      persistAuthContext: true,
+    });
     routeUpgradeClick(event, 'opengame_model_hub_bf_pill', clickedId, { report: destination => track('hub_header', 'claim_offer', {
       hookId: 'model_hub_bf_pill',
       entryId: clickedId,
-      campaignId: BLACK_FRIDAY_CAMPAIGN,
+      yearEnd: yearEndFields('ye_07', { account: account.account, campaign: true }),
       destination,
     }) });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -373,6 +539,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       setPendingAttribution('sign_in', 'model_hub_signin', entryId);
       track('hub_availability', 'sign_in', { hookId: 'model_hub_signin', entryId });
       onSettings('account');
+      return;
+    }
+    if (cloudWeb) {
+      setPendingAttribution('subscription', 'model_hub_upgrade', entryId);
+      track('hub_availability', 'view_plans', { hookId: 'model_hub_upgrade', entryId });
+      onSettings('subscription');
       return;
     }
     markPlansCheckoutReturn(entryId);
@@ -391,38 +563,52 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
     (hub.cases ?? []).map(item => [item.tag, t(item.tag)])
   ).entries());
 
-  const normalizedQuery = query.trim().toLowerCase();
-  const filteredCases: HubShowcaseCase[] = (hub.cases ?? []).filter(item => {
-    if (isShowcaseHub && selectedTag !== 'all' && item.tag !== selectedTag) return false;
-    if (!normalizedQuery) return true;
-    return [item.title, t(item.title), item.tag, t(item.tag), item.prompt, t(item.prompt)]
-      .some(field => field.toLowerCase().includes(normalizedQuery));
-  });
-
+  const caseIndexById = new Map(filteredCases.map((item, idx) => [item.id, idx]));
   const masonryColumns = packMasonryColumns(filteredCases, Math.min(masonryCount, Math.max(1, filteredCases.length)));
+
+  const claimPromo = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    const clickedEntryId = entryId;
+    markBfPillCheckoutReturn(clickedEntryId);
+    track('hub_header', 'claim_offer', {
+      yearEnd: yearEndFields('ye_07', { account: account.account, campaign: true }),
+      hookId: 'model_hub_bf_pill',
+      entryId: clickedEntryId,
+      interactionMethod: event.detail === 0 ? 'keyboard' : 'pointer',
+    });
+    const targetUrl = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedEntryId, {
+      persistAuthContext: true,
+    });
+    event.currentTarget.href = targetUrl;
+    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    if (isDesktopApp() && (event.button === 0 || event.button === 1)) {
+      event.preventDefault();
+      void openBillingAndRefreshOnFocus(targetUrl, undefined, { dispatchAccountChanged: false });
+    }
+  };
 
   if (isShowcaseHub) {
     return (
-      <main className="om-explore om-model-hub-page">
+      <main ref={pageRef} className="om-explore om-model-hub-page">
         <div className="om-discovery-page om-model-hub om-model-hub-showcase" data-hub={hub.id}>
           <header className="om-hub-editorial-header">
             <div className="om-hub-editorial-main">
               <div className="om-hub-editorial-title-block">
                 <div className="om-hub-editorial-heading-row">
                   <h1>{hub.latestModel}</h1>
-                  {bfActive && promoBadgeText && (
+                  {bfActive && !isUltra && promoBadgeText && (
                     <a
                       className="om-hub-promo-pill"
                       href={pricingHref}
                       {...pricingLinkTargetProps()}
-                      onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
-                      onClick={claimBfOffer}
+                      onAuxClick={event => { if (event.button === 1) (cloudWeb ? claimPromo : claimBfOffer)(event); }}
+                      onClick={cloudWeb ? claimPromo : claimBfOffer}
                     >
                       {promoBadgeText}
                     </a>
                   )}
                 </div>
                 <p>{summaryText}</p>
+                {nb3GrantText && <p className="om-muted">{nb3GrantText}</p>}
               </div>
 
               <div className="om-hub-editorial-controls">
@@ -435,7 +621,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
                       aria-selected={selectedTag === 'all'}
                       className="om-hub-editorial-tab"
                       data-active={selectedTag === 'all' ? 'true' : undefined}
-                      onClick={() => setSelectedTag('all')}
+                      onClick={() => selectShowcaseCategory('all')}
                     >
                       {t('All')}
                     </Button>
@@ -448,7 +634,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
                         aria-selected={selectedTag === tagKey}
                         className="om-hub-editorial-tab"
                         data-active={selectedTag === tagKey ? 'true' : undefined}
-                        onClick={() => setSelectedTag(tagKey)}
+                        onClick={() => selectShowcaseCategory(tagKey)}
                       >
                         {tagLabel}
                       </Button>
@@ -468,7 +654,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
 
                 {hub.primaryDestination && (
                   <>
-                    <span className="om-hub-editorial-divider" aria-hidden="true" />
+                    {showcaseTags.length > 1 && <span className="om-hub-editorial-divider" aria-hidden="true" />}
                     <Button
                       type="button"
                       variant="plain"
@@ -487,75 +673,100 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
           </header>
 
           <section ref={showcaseRef} className="om-hub-showcase" aria-label={hub.latestModel}>
-            <div key={`${hub.id}-${selectedTag}`} className="om-hub-masonry">
-              {masonryColumns.map((column, colIndex) => (
-                <div
-                  key={colIndex}
-                  className="om-hub-masonry-col"
-                  style={{ animationDelay: `${colIndex * 28}ms` }}
-                >
-                  {column.map(item => {
-                    const itemTitle = t(item.title);
-                    const isVideo = item.destination.scene.modality === 'video';
-                    const kindLabel = t(isVideo ? 'Video template' : 'Image template');
-                    const playingHoverVideo = Boolean(
-                      isVideo && item.video && hoveredCaseId === item.id && !activeCaseId && !reducedMotion,
-                    );
-                    return (
-                      <div
-                        key={item.id}
-                        className="om-hub-showcase-card"
-                        data-playing={playingHoverVideo ? 'true' : undefined}
-                        onMouseEnter={() => setHoveredCaseId(item.id)}
-                        onMouseLeave={() => setHoveredCaseId(prev => (prev === item.id ? null : prev))}
-                        onFocus={() => setHoveredCaseId(item.id)}
-                        onBlur={event => {
-                          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                            setHoveredCaseId(prev => (prev === item.id ? null : prev));
-                          }
-                        }}
-                      >
-                        <div className="om-hub-showcase-media" style={{ aspectRatio: String(item.aspectRatio) }}>
-                          <Button
-                            type="button"
-                            variant="plain"
-                            className="om-hub-showcase-open"
-                            aria-label={itemTitle}
-                            onClick={() => setActiveCaseId(item.id)}
-                          >
-                            <img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                            <span
-                              className="om-hub-showcase-kind"
-                              data-kind={isVideo ? 'video' : 'image'}
-                              title={kindLabel}
-                            >
-                              <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
-                            </span>
-                          </Button>
-                          {playingHoverVideo && item.video && (
-                            <div className="om-hub-showcase-preview" aria-hidden="true">
-                              <ShowcaseHoverVideo src={item.video} poster={item.poster} />
-                            </div>
-                          )}
-                          <div className="om-hub-showcase-overlay">
-                            <strong className="om-hub-showcase-title" title={itemTitle} aria-hidden="true">{itemTitle}</strong>
+            {filteredCases.length > 0 ? (
+              <div key={`${hub.id}-${selectedTag}`} className="om-hub-masonry">
+                {masonryColumns.map((column, colIndex) => (
+                  <div
+                    key={colIndex}
+                    className="om-hub-masonry-col"
+                    style={{ animationDelay: `${colIndex * 28}ms` }}
+                  >
+                    {column.map((item, rowIndex) => {
+                      const itemTitle = t(item.title);
+                      const itemIndex = caseIndexById.get(item.id);
+                      const itemPosition = itemIndex === undefined ? 0 : itemIndex + 1;
+                      const isVideo = item.destination.scene.modality === 'video';
+                      const eagerPoster = rowIndex < 2;
+                      const kindLabel = t(isVideo ? 'Video template' : 'Image template');
+                      const playingHoverVideo = Boolean(
+                        isVideo && item.video && hoveredCaseId === item.id && !activeCaseId && !reducedMotion,
+                      );
+                      return (
+                        <div
+                          key={item.id}
+                          className="om-hub-showcase-card"
+                          data-template-id={item.id}
+                          data-playing={playingHoverVideo ? 'true' : undefined}
+                          onMouseEnter={() => setHoveredCaseId(item.id)}
+                          onMouseLeave={() => setHoveredCaseId(prev => (prev === item.id ? null : prev))}
+                          onFocus={() => setHoveredCaseId(item.id)}
+                          onBlur={event => {
+                            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                              setHoveredCaseId(prev => (prev === item.id ? null : prev));
+                            }
+                          }}
+                        >
+                          <div className="om-hub-showcase-media" style={{ aspectRatio: String(item.aspectRatio) }}>
                             <Button
                               type="button"
                               variant="plain"
-                              className="om-hub-showcase-cta"
-                              onClick={() => launchShowcaseRemix(item)}
+                              className="om-hub-showcase-open"
+                              aria-label={itemTitle}
+                              onClick={() => openShowcaseDetail(item, itemPosition)}
                             >
-                              <span>{t('Remix this')}</span>
-                              <RemixIcon name="arrow-right-up-line" size={13} />
+                              <img src={item.poster} alt="" loading={eagerPoster ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
+                              <span
+                                className="om-hub-showcase-kind"
+                                data-kind={isVideo ? 'video' : 'image'}
+                                title={kindLabel}
+                              >
+                                <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
+                              </span>
                             </Button>
+                            {playingHoverVideo && item.video && (
+                              <div className="om-hub-showcase-preview" aria-hidden="true">
+                                <ShowcaseHoverVideo src={item.video} poster={item.poster} />
+                              </div>
+                            )}
+                            <div className="om-hub-showcase-overlay">
+                              <strong className="om-hub-showcase-title" title={itemTitle} aria-hidden="true">{itemTitle}</strong>
+                              <Button
+                                type="button"
+                                variant="plain"
+                                className="om-hub-showcase-cta"
+                                onClick={() => launchShowcaseRemix(item, 'hub_videos', itemPosition)}
+                              >
+                                <span>{t('Remix this')}</span>
+                                <RemixIcon name="arrow-right-up-line" size={13} />
+                              </Button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="om-hub-showcase-empty">
+                <RemixIcon name={hub.primaryDestination?.scene.modality === 'video' ? 'movie-line' : 'image-line'} size={24} />
+                <strong>{t('Templates coming soon')}</strong>
+                <p>{t('Curated {model} templates will appear here soon. You can start creating in the studio right now.', { model: hub.latestModel })}</p>
+                {hub.primaryDestination && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-hub-editorial-cta"
+                    onClick={() => {
+                      track('hub_hero', 'open_in_studio');
+                      openDestination(hub.primaryDestination!);
+                    }}
+                  >
+                    <span>{primaryCtaText}</span>
+                  </Button>
+                )}
+              </div>
+            )}
           </section>
         </div>
 
@@ -580,8 +791,10 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
             if (!text) return;
             try {
               await navigator.clipboard.writeText(text);
+              track('hub_video_detail', 'copy_prompt', { template: activeCase.id, copyStatus: 'clipboard_written' });
               toast.showToast(t('Copied'), 'info', 'feedback');
             } catch {
+              track('hub_video_detail', 'copy_prompt', { template: activeCase.id, copyStatus: 'failed' });
               toast.showToast(t('Could not copy. Select and copy the text manually.'), 'error', 'feedback');
             }
           };
@@ -712,7 +925,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
                       <div className="om-hub-lightbox-chips">
                         <span>{hub.latestModel}</span>
                         <span>{activeAspect}</span>
-                        {isVideoCase && <span>5s</span>}
+                        {isVideoCase && <span>{t('{seconds}s', { seconds: Math.round(activeCase.durationSec ?? 5) })}</span>}
                         {activeCase.author && activeCase.sourceUrl && (
                           <a
                             className="om-hub-lightbox-credit"
@@ -749,7 +962,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
                         type="button"
                         variant="plain"
                         className="om-hub-lightbox-cta"
-                        onClick={() => launchShowcaseRemix(activeCase, lightboxPrompt)}
+                        onClick={() => launchShowcaseRemix(activeCase, 'hub_video_detail', currentIndex >= 0 ? currentIndex + 1 : 0, lightboxPrompt)}
                       >
                         <span>{t('Remix this look')}</span>
                       </Button>
@@ -797,17 +1010,57 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
         <h1>{hub.latestModel}</h1>
         <p>{summaryText}</p>
         <div className="om-model-hub-actions">
-          {signedIn
-            ? <>
-              <Button variant="ghost" className="om-button h-auto" data-primary="media" onClick={() => { track('hub_hero', 'open_in_studio'); onUse(); }}>{t('Open in {studio}', { studio: t('Motion Studio') })}<RemixIcon name="arrow-right-line" size={16} /></Button>
-              <Button variant="plain" className="om-button om-model-hub-connected" onClick={() => { track('hub_hero', 'manage_connection'); onProvider('account'); }} title={t('Manage connection')}><RemixIcon name="checkbox-circle-fill" size={16} />{t('Connected to {provider}', { provider: 'OpenDesign' })}</Button>
-            </>
-            : <>
-              <Button variant="ghost" className="om-button h-auto" data-primary="media" onClick={() => { const entryId = newTrackingId(); setPendingAttribution('sign_in', 'model_hub_signin', entryId); track('hub_hero', 'sign_in', { hookId: 'model_hub_signin', entryId }); onSettings('account'); }}>{t('Sign in to use {model} now', { model: hub.latestModel })}<RemixIcon name="arrow-right-line" size={16} /></Button>
-              {provider?.available
-                ? <Button variant="plain" className="om-button om-model-hub-connected" onClick={() => { track('hub_hero', 'manage_connection'); onProvider(hub.provider); }} title={t('Manage connection')}><RemixIcon name="checkbox-circle-fill" size={16} />{t('Connected to {provider}', { provider: provider.label })}</Button>
-                : <Button variant="ghost" className="om-button h-auto" onClick={() => { track('hub_hero', 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</Button>}
-            </>}
+          <Button
+            variant="ghost"
+            className="om-button h-auto"
+            data-primary="media"
+            onClick={() => {
+              if (signedIn) {
+                track('hub_hero', 'open_in_studio');
+                onUse();
+                return;
+              }
+              const entryId = newTrackingId();
+              track('hub_hero', 'sign_in', { hookId: 'model_hub_signin', entryId });
+              if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
+                openEntitlementModal({ mode: 'guest', hookId: 'model_hub_signin', entryId });
+                return;
+              }
+              setPendingAttribution('sign_in', 'model_hub_signin', entryId);
+              onSettings('account');
+            }}
+          >
+            {t('Open in {studio}', { studio: t('Motion Studio') })}
+            <RemixIcon name="arrow-right-line" size={16} />
+          </Button>
+          {externalAgentSetup && (signedIn && mcpConnected ? (
+            <Button
+              variant="plain"
+              className="om-button om-model-hub-connected"
+              onClick={() => {
+                track('hub_hero', 'manage_connection');
+                if (onOpenMcp) onOpenMcp();
+                else onProvider('opendesign');
+              }}
+              title={t('Connect MCP')}
+            >
+              <RemixIcon name="checkbox-circle-fill" size={16} />
+              {t('Connected to {provider}', { provider: gateway?.label ?? 'OpenDesign' })} · MCP
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              className="om-button h-auto"
+              onClick={() => {
+                track('hub_hero', 'manage_connection');
+                if (onOpenMcp) onOpenMcp();
+                else onProvider('opendesign');
+              }}
+            >
+              <RemixIcon name="plug-line" size={16} />
+              {t('Connect MCP')}
+            </Button>
+          ))}
           {onStartScenario && (
             <Button variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
               <RemixIcon name="route-line" size={16} />{t('Start Gemini 4 Neon workflow')}
@@ -823,12 +1076,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
       {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
-        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index }); onModel(model.id); }}>
+        : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
             <span><strong>{model.label}</strong><small>{model.provider} · {model.modelId}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
           </Button>)}</div>
         : <div className="om-model-hub-paths">
-            <p className="om-muted">{t('Two ways to use {model}:', { model: hub.modelName })}</p>
+            {providersEnabled && <p className="om-muted">{t('Two ways to use {model}:', { model: hub.modelName })}</p>}
             <div className="om-model-hub-path" data-recommended="true">
               <span className="om-model-hub-path-label">{t('Recommended')}</span>
               {/* Signed-in people are never asked to sign in again; they see what their plan needs instead. */}
@@ -836,17 +1089,17 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
               <p>{t(signedIn ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.' : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.', { model: hub.modelName })}</p>
               <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
             </div>
-            <div className="om-model-hub-path">
+            {providersEnabled && <div className="om-model-hub-path">
               <strong><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</strong>
               <p>{t(provider?.available ? 'Your Gemini API key is connected. {model} appears here once your key has access.' : 'Add a Gemini API key with paid access. Usage is billed by Google.', { model: hub.modelName })}</p>
               <Button variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
-            </div>
+            </div>}
           </div>}
     </section>
 
     {companions.length > 0 && <section>
       <h2 className="om-subtitle">{t('Pair with {vendor} media models', { vendor: 'Google' })}</h2>
-      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index }); onModel(model.id); }}>
+      <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index + 1 }); onModel(model.id); }}>
         <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
         <span><strong>{model.label}</strong><small>{t(mediaLabels[model.modality])} · {model.provider}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
       </Button>)}</div>

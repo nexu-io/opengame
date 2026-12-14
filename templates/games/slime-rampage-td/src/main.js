@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, RULES, UPGRADES } from './config.js';
 import { createGame, applyAction, advance, upgradeCost } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -344,3 +345,4 @@ new ResizeObserver(resize).observe(canvas);
 resize();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('slime-rampage-td');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MAX_DT, RELAYS, STORAGE_SLOT } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -34,7 +35,7 @@ const { state } = game;
 let lastSnapshot = '';
 let lastPhase;
 let soundEnabled = true;
-try { soundEnabled = localStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
+try { soundEnabled = sdkStorage.getItem(STORAGE_SLOT) !== 'off'; } catch {}
 
 const audio = createAudio(soundEnabled);
 const publicPhase = { title: 'ready', playing: 'playing', paused: 'paused', victory: 'win', gameover: 'loss' };
@@ -149,7 +150,7 @@ byId('home').addEventListener('click', () => sendAction('title'));
 sound.addEventListener('click', () => {
   soundEnabled = !soundEnabled;
   audio.mute(!soundEnabled);
-  try { localStorage.setItem(STORAGE_SLOT, soundEnabled ? 'on' : 'off'); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, soundEnabled ? 'on' : 'off'); } catch {}
   syncSound();
 });
 
@@ -192,3 +193,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('b2wi5bsrgeusgdtgsx171o-sv');

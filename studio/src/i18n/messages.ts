@@ -185,12 +185,28 @@ export function getActivatedI18nNamespaces(): readonly I18nNamespace[] {
   return [...activatedNamespaces];
 }
 
+let testLocaleSnapshotLoader: ((locale: NonEnglishLocale) => Record<string, Message> | undefined) | null = null;
+let testLocaleSnapshotActive = false;
+
+function hydrateTestLocale(locale: Locale): void {
+  if (locale === 'en' || !testLocaleSnapshotActive || !testLocaleSnapshotLoader) return;
+  if (loadedDictionaries[locale]) return;
+  const dictionary = testLocaleSnapshotLoader(locale);
+  if (!dictionary) return;
+  loadedDictionaries[locale] = { ...dictionary };
+  loadedNamespaces[locale] = new Set(I18N_NAMESPACES);
+  delete reverseIndexes[locale];
+}
+
 export function isLocaleNamespaceLoaded(locale: Locale, namespace: I18nNamespace): boolean {
-  return locale === 'en' || Boolean(loadedNamespaces[locale]?.has(namespace));
+  if (locale === 'en') return true;
+  if (testLocaleSnapshotActive && testLocaleSnapshotLoader) return true;
+  return Boolean(loadedNamespaces[locale]?.has(namespace));
 }
 
 export function isLocaleLoaded(locale: Locale, namespaces: readonly I18nNamespace[] = ['core']): boolean {
   if (locale === 'en') return true;
+  if (testLocaleSnapshotActive && testLocaleSnapshotLoader) return true;
   const loaded = loadedNamespaces[locale];
   if (!loaded || !loaded.has('core')) return false;
   return namespaces.every(ns => loaded.has(ns));
@@ -229,6 +245,10 @@ export function ensureLocaleNamespaces(
     unique.add(ns);
   }
   if (locale === 'en') return Promise.resolve();
+  if (testLocaleSnapshotActive && testLocaleSnapshotLoader) {
+    hydrateTestLocale(locale);
+    return Promise.resolve();
+  }
   const tasks: Promise<void>[] = [];
   for (const ns of unique) {
     if (!loadedNamespaces[locale]?.has(ns)) {
@@ -250,11 +270,42 @@ export function ensureLocaleLoaded(locale: Locale): Promise<void> {
 
 /** Preload all non-English locale dictionaries (used in unit/DOM test setup). */
 export async function preloadAllLocales(): Promise<void> {
+  if (testLocaleSnapshotLoader) {
+    testLocaleSnapshotActive = true;
+    for (const ns of I18N_NAMESPACES) activatedNamespaces.add(ns);
+    return;
+  }
   await Promise.all(NON_ENGLISH_LOCALES.map(locale => ensureLocaleLoaded(locale)));
+}
+
+/** Register a lazy per-locale snapshot loader for Vitest per-file setup. */
+export function registerTestLocaleSnapshotLoader(
+  loader: (locale: NonEnglishLocale) => Record<string, Message> | undefined,
+): void {
+  testLocaleSnapshotLoader = loader;
+  testLocaleSnapshotActive = true;
+  for (const ns of I18N_NAMESPACES) activatedNamespaces.add(ns);
+  if (activeLocale !== 'en') notifyLocaleUpdates();
+}
+
+/** Hydrate pre-serialized locale dictionaries directly during Vitest per-file setup. */
+export function hydrateAllLocalesForTest(
+  dictionaries: Readonly<Partial<Record<NonEnglishLocale, Readonly<Record<string, Message>>>>>,
+): void {
+  for (const locale of NON_ENGLISH_LOCALES) {
+    const dictionary = dictionaries[locale];
+    if (!dictionary) continue;
+    loadedDictionaries[locale] = { ...dictionary };
+    loadedNamespaces[locale] = new Set(I18N_NAMESPACES);
+    delete reverseIndexes[locale];
+  }
+  for (const ns of I18N_NAMESPACES) activatedNamespaces.add(ns);
+  if (activeLocale !== 'en') notifyLocaleUpdates();
 }
 
 /** Clear cached locale dictionaries so tests can exercise cold lazy-loading paths. */
 export function resetLoadedLocalesForTest(): void {
+  testLocaleSnapshotActive = false;
   for (const locale of NON_ENGLISH_LOCALES) {
     delete loadedDictionaries[locale];
     delete loadedNamespaces[locale];
@@ -310,11 +361,17 @@ export const isKnownMessage = (message: string): boolean => {
 /** Accept legacy Chinese labels and already-localized built-in labels. */
 export function sourceMessage(message: string, locale: Locale = 'zh-CN'): string {
   if (isKnownMessage(message)) return message;
-  const fromRequested = getReverseIndex(locale)?.get(message);
-  if (fromRequested) return fromRequested;
   if (Object.hasOwn(legacyZhReverse, message)) return legacyZhReverse[message];
-  const fromZh = locale !== 'zh-CN' ? getReverseIndex('zh-CN')?.get(message) : undefined;
-  if (fromZh) return fromZh;
+  if (locale !== 'en') {
+    hydrateTestLocale(locale);
+    const fromRequested = getReverseIndex(locale)?.get(message);
+    if (fromRequested) return fromRequested;
+  }
+  if (locale !== 'zh-CN' && (loadedDictionaries['zh-CN'] || /[\u3400-\u9fff]/.test(message))) {
+    hydrateTestLocale('zh-CN');
+    const fromZh = getReverseIndex('zh-CN')?.get(message);
+    if (fromZh) return fromZh;
+  }
   for (const loadedLocale of NON_ENGLISH_LOCALES) {
     if (loadedLocale === locale || loadedLocale === 'zh-CN' || !loadedDictionaries[loadedLocale]) continue;
     const match = getReverseIndex(loadedLocale)?.get(message);
@@ -328,6 +385,7 @@ export function translate(locale: Locale, message: string, values: MessageValues
   const warningPrefix = '模板更新失败，使用已缓存目录：';
   if (message.startsWith(warningPrefix)) return translate(locale, 'Template update failed; using cached catalogue: {message}', { message: message.slice(warningPrefix.length) });
   message = sourceMessage(message, locale);
+  hydrateTestLocale(locale);
   const dictionary = locale === 'en' ? undefined : loadedDictionaries[locale];
   const value = (context ? dictionary?.[`${message} (${context})`] : undefined) ?? dictionary?.[message];
   const category = typeof values.count === 'number' ? pluralRules[locale].select(values.count) : 'other';

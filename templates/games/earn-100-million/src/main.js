@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BUSINESSES, GOODS, LEVELS, RULES, money } from './config.js';
 import { createGame, equity, occupied, payout, runSelfTests, salePrice, stakeCost, tradeLimit, wealth } from './game.js';
 import { createRenderer, drawIcon, drawSparkline } from './renderer.js';
@@ -254,3 +255,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('earn-100-million');

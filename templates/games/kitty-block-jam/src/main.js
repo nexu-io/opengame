@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { CATS, DIRECTIONS, LEVELS, RULES } from './config.js';
 import { Game, slide } from './game.js';
 import { Renderer } from './renderer.js';
@@ -375,13 +376,13 @@ function updateSound() {
   sound.setAttribute('aria-label', text);
   byId('sound-label').textContent = text;
 }
-try { audio.enabled = localStorage.getItem(STORAGE_SLOT) !== 'off'; } catch { /* Storage can be unavailable in embedded previews. */ }
+try { audio.enabled = sdkStorage.getItem(STORAGE_SLOT) !== 'off'; } catch { /* Storage can be unavailable in embedded previews. */ }
 updateSound();
 sound.addEventListener('click', () => {
   audio.setEnabled(!audio.enabled);
   updateSound();
   if (audio.enabled) audio.play('pick');
-  try { localStorage.setItem(STORAGE_SLOT, audio.enabled ? 'on' : 'off'); } catch { /* Keep the current session preference. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, audio.enabled ? 'on' : 'off'); } catch { /* Keep the current session preference. */ }
 });
 
 stage.append(...LEVELS.map((level, i) => new Option((i + 1) + ' · ' + level.name, i)));
@@ -420,3 +421,4 @@ syncUI();
 resize();
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('kitty-block-jam');

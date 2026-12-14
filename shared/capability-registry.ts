@@ -1,6 +1,7 @@
 import type { Modality, Model } from './gateway.ts';
 import { isSfxModel } from './audio-kind.ts';
 import { modelCapabilities } from './model-capabilities.ts';
+import { ToolInputError } from './tool-input-error.ts';
 
 export type CapabilityModality = Modality | '3d';
 export type CapabilityStatus = 'live' | 'coming_soon' | 'deprecated' | 'hidden';
@@ -521,7 +522,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: 'image-to-video',
     title: 'Image to video',
-    summary: 'Animate 1 pinned first-frame image asset into a motion video clip.',
+    summary: 'Animate pinned first/end frames or reference image assets into a motion video clip.',
     modality: 'video',
     category: 'generate',
     icon: 'movie-line',
@@ -529,13 +530,13 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 1, maxReferences: 1 },
+    input: { promptRequired: true, minReferences: 1, maxReferences: 5 },
     executor: { kind: 'model', mode: 'text-to-video' },
   },
   {
     id: 'camera-control',
     title: 'Camera control',
-    summary: 'Direct structured camera movement and pacing with an optional pinned first frame.',
+    summary: 'Direct structured camera movement and pacing with optional pinned frames or reference images.',
     modality: 'video',
     category: 'atomic-edit',
     icon: 'camera-line',
@@ -543,7 +544,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: cameraControlCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: cameraControlCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
@@ -562,7 +563,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'high',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: multiShotCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: multiShotCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
@@ -582,7 +583,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: false, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: nativeAudioCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: nativeAudioCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
@@ -963,6 +964,69 @@ export function resolveCapabilityOptions(
     }
   }
   return resolved;
+}
+
+export function validateCapabilityOptions(capability: CapabilityDefinition, options: unknown): Record<string, unknown> {
+  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
+    throw new ToolInputError('options must be an object', 'options', 'invalid_type');
+  }
+  const controls = capability.input.controls ?? [];
+  const record = (options ?? {}) as Record<string, unknown>;
+  if (controls.length > 0) {
+    for (const [key, value] of Object.entries(record)) {
+      const control = controls.find(item => item.key === key);
+      if (!control) throw new ToolInputError(`unknown options.${key} for capability ${capability.id}`, 'unknown_field', 'unknown_field');
+      if (typeof value !== 'string' || !control.choices.some(choice => choice.value === value)) {
+        throw new ToolInputError(`invalid choice for options.${key}`, 'options', 'invalid_enum');
+      }
+    }
+  }
+  return resolveCapabilityOptions(capability, record);
+}
+
+/**
+ * Static checks for generating a library asset with a capability, shared by the local
+ * gateway and the cloud API so both accept and reject the same requests. Model selection
+ * and provider readiness stay with each runtime. Returns the resolved capability options.
+ */
+export function checkCapabilityGenerateInput(
+  cap: CapabilityDefinition,
+  args: { modality?: string; prompt?: unknown; references?: unknown; capabilityOptions?: unknown },
+  channel: 'gui' | 'mcp',
+): Record<string, unknown> {
+  if (cap.status === 'coming_soon') {
+    throw new Error(`CAPABILITY_COMING_SOON: ${cap.title} (${cap.id}) is coming soon and cannot be executed yet`);
+  }
+  if (cap.status === 'deprecated' || cap.status === 'hidden') {
+    throw new Error(
+      `CAPABILITY_DEPRECATED: ${cap.id} is no longer active${cap.replacementCapabilityId ? `; use ${cap.replacementCapabilityId} instead` : ''}`,
+    );
+  }
+  if (!cap.channels[channel]) {
+    throw new Error(`CAPABILITY_CHANNEL_DISABLED: ${cap.id} is not enabled on channel ${channel}`);
+  }
+  if (cap.modality === '3d' || (args.modality && args.modality !== cap.modality)) {
+    throw new Error(`CAPABILITY_UNAVAILABLE: Capability ${cap.id} (${cap.modality}) cannot execute for modality ${args.modality ?? 'unknown'}`);
+  }
+  if (cap.executor.kind === 'script' || cap.executor.kind === 'service') {
+    throw new Error(
+      `CAPABILITY_EXECUTOR_UNSUPPORTED: ${cap.id} uses the ${cap.executor.kind} executor; run it through openmotion_capability_run or /motion-api/capabilities/run`,
+    );
+  }
+  const options = validateCapabilityOptions(cap, args.capabilityOptions);
+  const rawPrompt = typeof args.prompt === 'string' ? args.prompt : '';
+  if (cap.input.promptRequired && !rawPrompt.trim()) {
+    throw new ToolInputError(`prompt is required for capability ${cap.id}`, 'prompt', 'missing');
+  }
+  const referenceCount = Array.isArray(args.references) ? args.references.length : 0;
+  if (referenceCount < cap.input.minReferences || referenceCount > cap.input.maxReferences) {
+    throw new ToolInputError(
+      `capability ${cap.id} requires ${cap.input.minReferences}..${cap.input.maxReferences} reference assets`,
+      'references',
+      'out_of_range',
+    );
+  }
+  return options;
 }
 
 export function buildCapabilityParameters(

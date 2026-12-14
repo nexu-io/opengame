@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { GRID, LEVELS, MAX_STEP } from './config.js';
 import { fits, Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -27,7 +28,7 @@ let overlayDelay = 0;
 let bestScore = 0;
 let completed = 0;
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   bestScore = Math.max(0, Number(saved?.bestScore) || 0);
   completed = (Number(saved?.completed) || 0) & ((1 << LEVELS.length) - 1);
   audio.mute(saved?.muted === true);
@@ -37,7 +38,7 @@ try {
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ bestScore, completed, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ bestScore, completed, muted: audio.muted }));
   } catch {
     // The current stage is still playable.
   }
@@ -341,3 +342,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('tetris-blast-boom');

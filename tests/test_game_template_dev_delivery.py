@@ -40,6 +40,12 @@ def fixture():
 
 
 class DeliveryTest(unittest.TestCase):
+    def test_importer_reads_the_origin_passed_by_the_deploy_workflow(self):
+        importer = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, APP_PRISM_INTERNAL_ORIGIN='https://files.example.test/', clear=True):
+            spec.loader.exec_module(importer)
+        self.assertEqual(importer.FILES, 'https://files.example.test/files/')
+
     def test_head_uses_default_channel_when_omitted(self):
         live = dict(publicationId='p', versionId='v', schemaId='s')
         head = dict(environment='dev', current_publication_id='p', version_id='v', schema_id='s', delivery_status='succeeded')
@@ -114,11 +120,46 @@ class DeliveryTest(unittest.TestCase):
                    event='push', conclusion=None)
         for change in [dict(head_sha='2' * 40), dict(head_branch='feature'),
                        dict(event='pull_request'), dict(head_repository={'full_name': 'other/repo'}),
-                       dict(path='.github/workflows/other.yml')]:
+                       dict(path='.github/workflows/publish-template-catalog.yml'), dict(path='.github/workflows/other.yml')]:
             with self.subTest(change=change), patch.object(delivery, 'cli_json', return_value=run | change) as api:
                 with self.assertRaisesRegex(ValueError, 'No verified'):
                     delivery.from_github(commit, Path('.'), 50)
                 api.assert_called_once()
+
+    def test_recovery_prefers_staging_then_current_then_legacy_publishers_for_the_exact_sha(self):
+        def run(number, workflow, event='push', **overrides):
+            return dict(dict(id=number, path='.github/workflows/' + workflow, head_sha=commit, head_branch='main',
+                             head_repository={'full_name': delivery.REPO}, event=event, conclusion='success'), **overrides)
+
+        current = 'publish-template-catalog.yml'
+        staged = run(1, 'deploy-game-templates-dev.yml', conclusion=None)
+        public = run(2, current)
+        historical = run(3, 'publish-game-templates.yml', 'workflow_dispatch')
+        rejected = [run(4, current, 'workflow_dispatch'), run(5, current, conclusion='failure'),
+                    run(6, current, head_sha='2' * 40), run(7, current, head_branch='cloud/main'),
+                    run(8, current, head_repository={'full_name': 'fork/example'}), run(9, current, head_repository=None)]
+        for available in ([historical, public, staged], [historical, public], [historical]):
+            expected = min(r['id'] for r in available)
+            with self.subTest(expected=expected), TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                artifact = ('prism-games-' if expected == 1 else 'game-templates-') + commit
+
+                def api(*args):
+                    if '--paginate' in args:
+                        self.assertIn('head_sha=' + commit, args[-1])
+                        return [{'workflow_runs': rejected}, {'workflow_runs': available}]
+                    self.assertEqual(args[-1], f'repos/{delivery.REPO}/actions/runs/{expected}/artifacts?name={artifact}')
+                    return {'artifacts': [dict(name=artifact, expired=False)]}
+
+                def download(argv, check):
+                    self.assertEqual(argv, ['gh', 'run', 'download', str(expected), '--repo', delivery.REPO,
+                                            '--name', artifact, '--dir', directory])
+                    if expected == 1:
+                        (directory / 'objects').mkdir()
+                    (directory / 'game-templates.json').write_text(json.dumps({'commit': commit}))
+
+                with patch.object(delivery, 'cli_json', api), patch.object(delivery.subprocess, 'run', download):
+                    self.assertEqual(delivery.from_github(commit, directory), {'commit': commit})
 
     def test_dev_publish_validates_all_locales_and_only_uses_the_verified_artifact(self):
         manifest, release = fixture()

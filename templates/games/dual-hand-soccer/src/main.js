@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { MODES, RULES, STAGES } from './config.js';
 import { advance, createGame, runSelfTests, tap } from './game.js';
 import { createAudio } from './audio.js';
@@ -244,3 +245,4 @@ function frame(now) {
 
 load(0, 'ready', false);
 requestAnimationFrame(frame);
+bootstrapGameSdk('dual-hand-soccer');

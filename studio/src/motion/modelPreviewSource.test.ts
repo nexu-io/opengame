@@ -26,9 +26,15 @@ describe('local model preview sources', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each(['https://example.com/model.glb', 'blob:http://localhost:4173/id', '/motion-api/settings', '/motion-api/super-agent/file-content?path=knight.glb'])('rejects %s before fetching', async url => {
+  it.each(['https://example.com/model.glb', 'blob:http://localhost:4173/id', '/motion-api/settings', '/cloud-api/super-agent/file-content?path=knight.glb'])('rejects %s before fetching', async url => {
     await expect(load(url)).rejects.toThrow('Preview unavailable');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['/motion-api/super-agent/uploads/knight.glb', '/cloud-api/super-agent/uploads/knight.glb'])('reads conversation uploads stored under either API prefix: %s', async url => {
+    vi.mocked(fetch).mockResolvedValue(new Response(glb({})));
+    await load(url).catch(() => undefined);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it.each([{ buffers: [{ uri: '/private.bin' }] }, { images: [{ uri: 'https://example.com/map.webp' }] }, { images: [{ mimeType: 'image/svg+xml', bufferView: 0 }] }])('rejects external and unsupported embedded resources', async json => {

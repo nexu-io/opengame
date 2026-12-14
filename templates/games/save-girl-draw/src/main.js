@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -13,7 +14,7 @@ const { game } = sim;
 
 function readProgress() {
   try {
-    const save = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const save = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     const scores = {};
     for (let i = 0; i < STAGES.length; i++) {
       const score = save?.scores?.[i];
@@ -40,7 +41,7 @@ let selectedMenu = false;
 
 function saveProgress() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress));
   } catch {
     // Play remains available in embedded contexts with storage disabled.
   }
@@ -347,3 +348,4 @@ drawSoundButtons();
 renderer.resize();
 new ResizeObserver(renderer.resize).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('save-girl-draw');

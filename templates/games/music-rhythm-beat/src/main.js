@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LANES, STAGES, RULES, clamp } from './config.js';
 import { RhythmGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -40,7 +41,7 @@ let primaryAction = 'restart';
 
 function readRecords() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     if (Array.isArray(saved)) return saved;
   } catch {
     // A restricted iframe can still play without saved records.
@@ -152,7 +153,7 @@ function showScreen(focusTarget) {
       if (newBest) {
         records[game.level] = { score: game.score, rank: game.rank };
         try {
-          localStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
+          sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
         } catch {
           // Keep the best score for the current visit when storage is unavailable.
         }
@@ -226,3 +227,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('music-rhythm-beat');

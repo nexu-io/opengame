@@ -17,7 +17,7 @@ async function fixture(run: (context: { directory: string; destination: string; 
     const destination = path.join(directory, 'new user', 'open-motion');
     const log = path.join(directory, 'commands.log');
     await mkdir(bin);
-    for (const file of ['scripts/install-motion.command', 'scripts/install-public-skill.ts', 'scripts/source-build-state.mjs', 'scripts/inline-onboarding.mjs', 'scripts/source-marketplace.mjs', 'scripts/install-onboarding.mjs', 'scripts/codex-host-handoff.mjs', 'scripts/check-installed-mcp.mjs', 'shared/onboarding-templates.ts', 'shared/kernel-mode.ts', 'scripts/runtime-assets.mjs',
+    for (const file of ['scripts/install-motion.command', 'scripts/install-public-skill.ts', 'scripts/source-build-state.mjs', 'scripts/inline-onboarding.mjs', 'scripts/source-marketplace.mjs', 'scripts/install-onboarding.mjs', 'scripts/codex-host-handoff.mjs', 'scripts/check-installed-mcp.mjs', 'shared/runtime-env.ts', 'shared/onboarding-templates.ts', 'shared/kernel-mode.ts', 'shared/inline-onboarding-renderer.ts', 'scripts/runtime-assets.mjs',
       'docs/install.md', 'shared/template-config.json', 'marketplace.example.json', 'mcp-ui/template-recommendations/i18n.ts']) {
       await mkdir(path.dirname(path.join(source, file)), { recursive: true });
       await copyFile(path.join(root, file), path.join(source, file));
@@ -37,11 +37,11 @@ async function fixture(run: (context: { directory: string; destination: string; 
       await writeFile(path.join(bin, name), '#!/bin/bash\nset -eu\n' + command + '\n', { mode: 0o755 });
     }
     await run({ directory, destination, log, env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH,
-      OPENMOTION_SKIP_PUBLIC_SKILL: '1', OPENMOTION_INSTALL_DIR: destination, OPENMOTION_REF: 'test-ref', MOTION_TEST_SOURCE: source,
+      APP_SKIP_PUBLIC_SKILL: '1', OPENMOTION_INSTALL_DIR: destination, OPENMOTION_REF: 'test-ref', MOTION_TEST_SOURCE: source,
       // Exercise a known calling chat without inheriting a developer's real
       // session or relying on CI to provide one. The control socket is absent.
       CODEX_THREAD_ID: '11111111-1111-4111-8111-111111111111', CODEX_SESSION_ID: '',
-      OPENMOTION_CODEX_SOCKET: path.join(directory, 'absent-host.sock'),
+      APP_CODEX_SOCKET: path.join(directory, 'absent-host.sock'),
       MOTION_TEST_NODE: process.execPath, MOTION_TEST_LOG: log } });
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -100,7 +100,7 @@ for (const threadId of ['', '11111111-1111-4111-8111-111111111111']) test('prepa
 export { onboardingPresentationInstructions } from ${JSON.stringify(path.join(root, 'scripts/inline-onboarding.mjs'))};
 export async function prepareInlineOnboarding({output, language}) { await fs.mkdir(path.dirname(output), {recursive:true}); await fs.writeFile(output, 'verified cards'); return {status:'prepared', path:output, sha256:createHash('sha256').update('verified cards').digest('hex'), language}; }`);
     const result = spawnSync('bash', [path.join(root, 'install.sh')], {
-      env: { ...env, MOTION_DATA_DIR: path.join(env.MOTION_TEST_SOURCE!, 'data'), CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: '' }, encoding: 'utf8',
+      env: { ...env, APP_DATA_DIR: path.join(env.MOTION_TEST_SOURCE!, 'data'), CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: '' }, encoding: 'utf8',
     });
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(await readFile(log, 'utf8'), /codex queue/);
@@ -235,7 +235,7 @@ test('the source entry overrides broken global LFS filters without downloading o
 test('an optional public Skill failure does not block the installed plugin or onboarding', async () => {
   await fixture(async ({ env }) => {
     await writeFile(path.join(env.MOTION_TEST_SOURCE!, 'scripts/install-public-skill.ts'), 'console.error("Public Skill fixture offline"); process.exitCode = 1;');
-    const result = spawnSync('bash', [path.join(root, 'install.sh')], { env: { ...env, OPENMOTION_SKIP_PUBLIC_SKILL: '' }, encoding: 'utf8' });
+    const result = spawnSync('bash', [path.join(root, 'install.sh')], { env: { ...env, APP_SKIP_PUBLIC_SKILL: '' }, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /Public Skill fixture offline/);
     const phases = (await readFile(path.join(env.OPENMOTION_INSTALL_DIR!, '.artifacts/install/timings.jsonl'), 'utf8'))

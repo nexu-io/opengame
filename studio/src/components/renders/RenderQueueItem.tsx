@@ -5,6 +5,7 @@ import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { RenderQueueInfo } from "./RenderQueueInfo";
 import { RenderPreview } from "./RenderPreview";
+import { RenderArchiveStatus } from "./RenderArchiveStatus";
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
 import { Tooltip } from "../ui/Tooltip";
@@ -15,6 +16,22 @@ import { redactDiagnostic } from "../../../../scripts/diagnostic-redaction.mjs";
 import { useToast } from "../../hooks/useToast";
 import { StudioToastViewport } from "../StudioToastViewport";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
+import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext";
+import { newCampaignEntryId } from "../../motion/campaignAttribution";
+import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsellBar";
+import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
+import { copyTextToClipboard } from "../../utils/clipboard";
+import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
+
+const EXPORT_UPSELL_DISMISSED_KEY = 'openmotion.export-upsell.dismissed';
+function isExportUpsellDismissed(): boolean {
+  try { return typeof localStorage !== 'undefined' && localStorage.getItem(EXPORT_UPSELL_DISMISSED_KEY) === '1'; }
+  catch { return false; }
+}
+function dismissExportUpsell(): void {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(EXPORT_UPSELL_DISMISSED_KEY, '1'); }
+  catch { /* ignore storage errors */ }
+}
 
 interface RenderQueueItemProps {
   job: RenderJob;
@@ -23,6 +40,8 @@ interface RenderQueueItemProps {
   onCancel: () => void;
   onRecheck?: () => void;
   checking?: boolean;
+  /** Closes the surrounding Export dialog when this row takes the user to another page. */
+  onClose?: () => void;
 }
 
 type FileAccess = 'unchecked' | 'available' | 'unavailable' | 'unknown';
@@ -55,8 +74,13 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   onCancel,
   onRecheck,
   checking = false,
+  onClose,
 }: RenderQueueItemProps) {
   const { t } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const [upsellDismissed, setUpsellDismissed] = useState(isExportUpsellDismissed);
+  const upsellEntryIdRef = useRef<string>(newCampaignEntryId());
+  const upsellTrackedRef = useRef(false);
   const [hovered, setHovered] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -71,12 +95,16 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   // Managed attempts retain task-bound URLs after refresh or restart. A name
   // alone could resolve to another export after its original record is deleted.
   const legacyFileSrc = buildProjectApiPath(projectId, `/renders/file/${encodeURIComponent(job.filename)}`);
-  const fileSrc = job.nativeJobId
-    ? studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/view`, projectId)
-    : legacyFileSrc;
-  const downloadSrc = job.nativeJobId
-    ? studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/download`, projectId)
-    : legacyFileSrc + "?download=1";
+  const fileSrc = job.localBlobUrl
+    ? job.localBlobUrl
+    : job.nativeJobId
+      ? studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/view`, projectId)
+      : legacyFileSrc;
+  const downloadSrc = job.localBlobUrl
+    ? job.localBlobUrl
+    : job.nativeJobId
+      ? studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/download`, projectId)
+      : legacyFileSrc + "?download=1";
 
   useEffect(() => {
     setFileAccess(job.fileAvailable === false ? 'unavailable' : 'unchecked');
@@ -88,6 +116,10 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   }, [fileSrc, job.fileAvailable]);
 
   const checkFile = useCallback(async (): Promise<CheckedFileAccess> => {
+    if (job.localBlobUrl) {
+      setFileAccess('available');
+      return 'available';
+    }
     if (fileRequest.current) return 'unknown';
     const controller = new AbortController();
     fileRequest.current = controller;
@@ -109,7 +141,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         setCheckingFile(false);
       }
     }
-  }, [fileSrc]);
+  }, [fileSrc, job.localBlobUrl]);
 
   const handleOpen = async () => {
     if (fileRequest.current) return;
@@ -144,6 +176,22 @@ export const RenderQueueItem = memo(function RenderQueueItem({
     e.stopPropagation();
     if (fileRequest.current) return;
     trackStudioClick("export_panel", "download_render", projectId, clickMethod(e));
+    const jobFormat = typeof job.settings?.format === 'string'
+      ? job.settings.format
+      : typeof job.settings?.render_format === 'string'
+        ? job.settings.render_format
+        : undefined;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'video',
+        area: 'render_queue',
+        element: 'download_export',
+        work_id: sanitizeV2EntityId(projectId),
+        option_value: sanitizeSnakeEnum(jobFormat),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
     const finish = beginStudioIo('download_render');
     const fileStatus = await checkFile();
     if (fileStatus !== 'available') {
@@ -153,7 +201,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
     try {
       const a = document.createElement("a");
       a.href = downloadSrc;
-      a.download = "";
+      a.download = job.localBlobUrl ? job.filename : "";
       a.click();
       // The browser does not report whether the user saved the file.
       finish({ outcome: 'unknown', file_status: 'available', delivery_status: 'browser_save_requested' });
@@ -171,8 +219,10 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   };
 
   const copyDiagnostic = async () => {
-    try { await navigator.clipboard.writeText(diagnostic); toast.showToast('Copied!', 'info', 'feedback'); }
-    catch {
+    try {
+      if (!(await copyTextToClipboard(diagnostic))) throw new Error('Clipboard copy failed');
+      toast.showToast('Copied!', 'info', 'feedback');
+    } catch {
       setShowDiagnostic(true);
       toast.showToast('Copy failed. Select the details to copy them.', 'error', 'feedback');
     }
@@ -183,6 +233,41 @@ export const RenderQueueItem = memo(function RenderQueueItem({
   const isRendering = job.status === "rendering";
   const awaitingResult = job.status === 'unknown' || job.status === 'cancelling';
   const canAccessFile = isComplete && fileAccess !== 'unavailable' && fileAccess !== 'unknown' && !checkingFile;
+
+  useEffect(() => {
+    if (!isComplete || !canAccessFile || upsellDismissed || !chrome || upsellTrackedRef.current) return;
+    if (typeof window === 'undefined') return;
+    upsellTrackedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        scene: 'video',
+        area: 'render_queue',
+        element: 'banner',
+        hook_id: normalizeHookId('export_done_upsell'),
+        entry_id: upsellEntryIdRef.current,
+        work_id: sanitizeV2EntityId(projectId),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
+    void import('../../motion/tracking').then(({ trackMotion }) => trackMotion('surface_view', {
+      page_name: 'studio',
+      area: 'entitlement_gate',
+      element: 'banner',
+      hook_id: 'export_done_upsell',
+      entry_id: upsellEntryIdRef.current,
+    }));
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'banner',
+        hook_id: 'artifact_upgrade',
+        entry_id: upsellEntryIdRef.current,
+      },
+      { studio: 'motion' },
+    );
+  }, [isComplete, canAccessFile, upsellDismissed, chrome]);
 
   return (
     <div
@@ -250,14 +335,61 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               onClick={(e) => {
                 e.stopPropagation();
                 trackStudioClick("export_panel", "cancel_render", projectId, clickMethod(e));
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'render_queue',
+                    element: 'cancel_export',
+                    work_id: sanitizeV2EntityId(projectId),
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
                 onCancel();
               }}
             >
               {t("Cancel")}</Button>
           ) : awaitingResult ? (
-            onRecheck && <Button size="sm" variant="secondary" disabled={checking} onClick={onRecheck}>
-              {t(checking ? 'Checking…' : 'Recheck')}
-            </Button>
+            <>
+              {onRecheck && <Button size="sm" variant="secondary" disabled={checking} onClick={onRecheck}>
+                {t(checking ? 'Checking…' : 'Recheck')}
+              </Button>}
+              {job.status === 'unknown' && job.nativeJobId && !job.requestNotFound && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    trackStudioClick("export_panel", "cancel_render", projectId, clickMethod(e));
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        scene: 'video',
+                        area: 'render_queue',
+                        element: 'cancel_export',
+                        work_id: sanitizeV2EntityId(projectId),
+                      },
+                      { studio: 'motion', workType: 'motion' },
+                    );
+                    onCancel();
+                  }}
+                >
+                  {t("Cancel")}
+                </Button>
+              )}
+              {job.status === 'unknown' && job.requestNotFound && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete();
+                  }}
+                >
+                  {t("Remove")}
+                </Button>
+              )}
+            </>
           ) : confirmingDelete ? (
             <>
               <Button
@@ -283,20 +415,19 @@ export const RenderQueueItem = memo(function RenderQueueItem({
             </>
           ) : (
             <>
-              {/* The tooltip explains the control whether or not it is
-                  reachable; `disabled:` on the shared Button keeps pointer
-                  events alive precisely so a disabled one can still say why. */}
-              <Tooltip label={isComplete ? t(canAccessFile ? 'Download' : checkingFile ? 'Checking file…' : 'Recheck the file before downloading') : t("Available when the render finishes")}>
-                <IconButton
-                  size="sm"
-                  onClick={(event) => void handleDownload(event)}
-                  disabled={!canAccessFile}
-                  aria-label={t("Download {value0}", { value0: job.filename })}
-                  icon={
-                    <RemixIcon name="download-2-line" size={14} />
-                  }
-                />
-              </Tooltip>
+              {isComplete && (
+                <Tooltip label={t(canAccessFile ? 'Download' : checkingFile ? 'Checking file…' : 'Recheck the file before downloading')}>
+                  <IconButton
+                    size="sm"
+                    onClick={(event) => void handleDownload(event)}
+                    disabled={!canAccessFile}
+                    aria-label={t("Download {value0}", { value0: job.filename })}
+                    icon={
+                      <RemixIcon name="download-2-line" size={14} />
+                    }
+                  />
+                </Tooltip>
+              )}
               <Tooltip label={t("Delete")}>
                 <IconButton
                   size="sm"
@@ -315,8 +446,10 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         </div>
       </div>
       {job.status === 'unknown' && <div className="mt-2">
-        <p className="text-step-11 text-text-4">{t(job.requestNotFound && !job.nativeJobId
-          ? 'No matching task was found. Copy diagnostics, then reload the editor before exporting again.'
+        <p className="text-step-11 text-text-4">{t(job.requestNotFound
+          ? (!job.nativeJobId
+            ? 'No matching task was found. Copy diagnostics, then reload the editor before exporting again.'
+            : 'No matching task was found. Copy diagnostics, remove this record, or start a new export.')
           : job.workerActive === false
             ? 'No active worker is attached. A new export keeps this unknown record.'
             : 'The export result is not confirmed. Recheck the original task.')}</p>
@@ -331,10 +464,91 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         </div>
         {showDiagnostic && <pre id={diagnosticId} tabIndex={0} aria-label={t('Diagnostic information')} className="mt-1 p-2 rounded-md bg-input text-step-11 text-text-3 whitespace-pre-wrap break-all max-h-40 overflow-auto">{diagnostic}</pre>}
       </div>}
+      {isComplete && !job.browserLocal && <RenderArchiveStatus
+        jobId={job.nativeJobId ?? job.id}
+        archive={job.archive}
+        onError={message => toast.showToast(message, 'error', 'feedback')}
+        onNavigate={onClose}
+      />}
       {isComplete && (checkingFile || fileAccess === 'unavailable' || fileAccess === 'unknown') && <div className="mt-2 flex flex-wrap items-center gap-2">
         <p className="text-step-11 text-text-4">{t(checkingFile ? 'Checking file…' : fileAccess === 'unavailable' ? 'Export completed. The original file is currently unavailable; the record is kept.' : 'Export completed. File access could not be confirmed.')}</p>
         <Button size="sm" variant="secondary" disabled={checkingFile} onClick={() => void handleRecheckFile()}>{t(checkingFile ? 'Checking file…' : 'Recheck file')}</Button>
       </div>}
+      {isComplete && canAccessFile && !upsellDismissed && chrome && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-input px-2.5 py-1.5 text-step-11 text-text-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{t('Make it ready to publish:')}</span>
+            <Button size="sm" variant="ghost" onClick={() => {
+              const entryId = upsellEntryIdRef.current;
+              upsellEntryIdRef.current = newCampaignEntryId();
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'video',
+                  area: 'render_queue',
+                  element: 'export_upsell_cta',
+                  option_value: 'audio',
+                  hook_id: normalizeHookId('export_done_upsell'),
+                  entry_id: entryId,
+                  work_id: sanitizeV2EntityId(projectId),
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
+              if (typeof window !== 'undefined') {
+                void import('../../motion/tracking').then(({ trackMotion }) => trackMotion('ui_click', {
+                  page_name: 'studio', area: 'entitlement_gate', element: 'open_assets',
+                  hook_id: 'export_done_upsell', entry_id: entryId, modality: 'audio',
+                }));
+                trackV2ElementClicked(
+                  { page: 'studio', area: 'entitlement_gate', element: 'cta_secondary', hook_id: 'artifact_upgrade', entry_id: entryId },
+                  { studio: 'motion' },
+                );
+              }
+              chrome.openAssets();
+              onClose?.();
+            }}>{t('AI voiceover / BGM')}</Button>
+            <Button size="sm" variant="ghost" onClick={() => {
+              const entryId = upsellEntryIdRef.current;
+              upsellEntryIdRef.current = newCampaignEntryId();
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'video',
+                  area: 'render_queue',
+                  element: 'export_upsell_cta',
+                  option_value: 'image',
+                  hook_id: normalizeHookId('export_done_upsell'),
+                  entry_id: entryId,
+                  work_id: sanitizeV2EntityId(projectId),
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
+              if (typeof window !== 'undefined') {
+                void import('../../motion/tracking').then(({ trackMotion }) => trackMotion('ui_click', {
+                  page_name: 'studio', area: 'entitlement_gate', element: 'open_assets',
+                  hook_id: 'export_done_upsell', entry_id: entryId, modality: 'image',
+                }));
+                trackV2ElementClicked(
+                  { page: 'studio', area: 'entitlement_gate', element: 'cta_secondary', hook_id: 'artifact_upgrade', entry_id: entryId },
+                  { studio: 'motion' },
+                );
+              }
+              chrome.openAssets();
+            }}>{t('AI cover / clips')}</Button>
+          </div>
+          <IconButton size="sm" variant="plain" aria-label={t('Dismiss')} onClick={() => {
+            trackV2ElementClicked(
+              { page: 'studio', area: 'entitlement_gate', element: 'dismiss', hook_id: 'artifact_upgrade', entry_id: upsellEntryIdRef.current },
+              { studio: 'motion' },
+            );
+            dismissExportUpsell();
+            setUpsellDismissed(true);
+          }} icon={<RemixIcon name="close-line" size={14} />} />
+        </div>
+      )}
+      {isComplete && canAccessFile && (
+        <FirstExportUpsellBar studioId="motion" pageName="studio" />
+      )}
       {job.status === "failed" && job.error && <div className="mt-2"><ErrorNotice key={job.error} message={job.error} diagnostic={diagnostic} context="export" compact /></div>}
       <StudioToastViewport {...toast} />
     </div>

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GEMS, LEVELS, MAX_DT, SIZE } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { MarbleAudio } from './audio.js';
@@ -286,3 +287,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('lines98');

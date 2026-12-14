@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FLOW_TIME, LEVELS, MATERIALS, STAGES, VIEW } from './config.js';
 import { RescueGame, pinHandle } from './game.js';
 import { Renderer } from './renderer.js';
@@ -31,7 +32,7 @@ let resumeFocus = null;
 
 function loadProfile() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       complete: new Set(Array.isArray(data?.complete)
         ? data.complete.filter((index) => Number.isInteger(index) && LEVELS[index]) : []),
@@ -47,7 +48,7 @@ audio.muted = profile.muted;
 
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ complete: [...profile.complete], muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ complete: [...profile.complete], muted: audio.muted }));
   } catch {
     // Play remains available in previews where storage is disabled.
   }
@@ -363,3 +364,4 @@ updateSound();
 renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('mermaid-pin-rescue');

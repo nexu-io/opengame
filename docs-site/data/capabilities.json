@@ -498,16 +498,22 @@
       "zh": "数据统计",
       "shortZh": "统计",
       "icon": "ri-bar-chart-line",
-      "summary": "统一的游玩漏斗、广告转化、SDK 健康度汇总与自定义业务事件采集接口；按分发渠道合规分流，默认严格静默且零隐私泄漏。",
+      "summary": "统一的游玩漏斗、通用步骤漏斗（trackFunnel）、广告转化、SDK 健康度汇总与自定义业务事件采集接口；按分发渠道合规分流，默认严格静默且零隐私泄漏。",
       "prompts": [
-        "帮我在新手引导完成和解锁新关卡时通过 OpenDesignGameSDK.analytics.track 上报自定义事件，只传简单字段，不要传玩家隐私。",
+        "帮我用 OpenDesignGameSDK.analytics.trackFunnel 给新手引导或核心流程加一个步骤漏斗，统计每一步的流失率。",
+        "帮我在玩家购买道具、达成里程碑或击败 Boss 时通过 OpenDesignGameSDK.analytics.track 上报自定义事件，只传扁平基础字段，不要传玩家隐私。",
         "在游戏结算点调用 analytics.flush() 确保关键游玩事件及时发出。"
       ],
       "methods": [
         {
           "sig": "analytics.track(eventName, properties?)",
           "returns": "void",
-          "desc": "上报自定义业务事件（eventName 仅接受 snake_case 且 <= 48 字符，properties 仅接受扁平 string/number/boolean 且 <= 16 键，自动剔除敏感字段）。"
+          "desc": "上报自定义业务事件（eventName 仅接受 snake_case 且 <= 48 字符，properties 仅接受扁平 string/number/boolean 且 <= 16 键，自动剔除敏感字段），适合统计道具使用、武器偏好、击杀来源等任意玩法事件。"
+        },
+        {
+          "sig": "analytics.trackFunnel(funnelName, stepIndex, stepName?, properties?)",
+          "returns": "void",
+          "desc": "上报通用步骤漏斗事件（funnel_step）：不绑定“关卡”概念，适用于新手引导、商店购买、分数里程碑或任意多步骤玩法。funnelName 需为 snake_case（<= 48 字符），stepIndex 为 1–100 整数，stepName 可选（<= 48 字符，也可省略直接将第 3 参数作为 properties）。"
         },
         {
           "sig": "analytics.flush(options?)",
@@ -525,11 +531,12 @@
           "desc": "返回当前数据采集是否处于开启状态（自动尊重浏览器 Do Not Track）。"
         }
       ],
-      "example": "const analytics = globalThis.OpenDesignGameSDK?.analytics;\n\n// Track custom gameplay milestones with flat primitive properties\nanalytics?.track?.(\"tutorial_completed\", {\n  step: 3,\n  duration_sec: 18,\n});\n\n// Optional manual flush at major checkpoints\nvoid analytics?.flush?.();",
+      "example": "const analytics = globalThis.OpenDesignGameSDK?.analytics;\n\n// Track a genre-agnostic multi-step funnel (onboarding, shop, score milestones, etc.)\nanalytics?.trackFunnel?.(\"onboarding\", 1, \"select_hero\", { hero: \"cat\" });\nanalytics?.trackFunnel?.(\"onboarding\", 2, \"first_battle\");\n\n// Track custom gameplay events with flat primitive properties\nanalytics?.track?.(\"boss_defeated\", {\n  boss_id: \"slime_king\",\n  hp_left: 42,\n  no_damage: true,\n});\n\n// Optional manual flush at major checkpoints\nvoid analytics?.flush?.();",
       "tips": [
         "切勿在游戏源码里硬编码 game_id 或上报域名，导出与在线分享流程会自动注入渠道对应的采集通道。",
+        "没有“关卡”概念的肉鸽、2048、沙盒或无尽玩法，直接用 analytics.trackFunnel() 定义自己的进度或引导漏斗即可，无需强行调用 lifecycle.levelStart。",
         "Playgama 导出包通过 bridge.analytics.send 转发，零第三方外链；小红书与 SUD OpenPaaS 保持静默零网络请求。",
-        "不要在每帧渲染循环里调用 analytics.track()；高频事件请聚合后再上报。"
+        "不要在每帧渲染循环里调用 analytics.track() 或 trackFunnel()；高频事件请聚合后再上报。"
       ]
     }
   ],

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { PHYSICS as P, STAGES } from './config.js'
 import { Game, clamp, surfaceAt } from './game.js'
 import { Renderer } from './renderer.js'
@@ -335,3 +336,4 @@ function frame(now) {
 
 updateInterface(true)
 requestAnimationFrame(frame)
+bootstrapGameSdk('drive-mad');

@@ -16,6 +16,10 @@ test('privacy rules reject internal URLs, employee paths and private files witho
   assert.deepEqual(privacyFindings('README.md', url).map(x => x.rule), ['internal-link']);
   assert.deepEqual(privacyFindings('README.md', text).map(x => x.rule), ['personal-path']);
   assert(!JSON.stringify(privacyFindings('README.md', url)).includes('private'));
+  for (const file of ['desktop/src/auth-handoff.ts', 'desktop/tests/one-tap-handoff.test.mjs']) {
+    assert(privacyFindings(file, url, 'source').some(finding => finding.rule === 'internal-link'));
+    assert(privacyFindings(file, url, 'package').some(finding => finding.rule === 'internal-link'));
+  }
   for (const name of ['../escape', '/absolute', 'C:/drive', 'safe/../../outside', 'bad\\file', 'bad\tname']) assert.throws(() => archivePaths(name));
 });
 
@@ -50,6 +54,22 @@ test('retired Feishu community invitations are rejected in product READMEs, Stud
   }
 });
 
+test('the approved public Tracert collector URL is permitted only inside bundled Studio JS assets', () => {
+  const collectorUrl = 'https://' + 'tracert.' + 'powerformer.net/t/events';
+  const otherInternal = 'https://' + 'admin.' + 'powerformer.net/internal';
+  for (const kind of ['source', 'package']) {
+    const prefix = kind === 'package' ? 'package/' : '';
+    const bundlePath = `${prefix}studio/build/editor-assets/tracert-a1b2c3d4.js`;
+    assert.deepEqual(privacyFindings(bundlePath, `const DEFAULT_COLLECTOR_ENDPOINT = "${collectorUrl}";`, kind), []);
+    for (const bad of [collectorUrl + '?debug=1', collectorUrl + '/extra', collectorUrl.replace('https:', 'http:'), otherInternal]) {
+      assert(privacyFindings(bundlePath, bad, kind).some(hit => hit.rule === 'internal-link'));
+    }
+    for (const nonBundle of ['studio/src/motion/tracertClient.ts', 'deploy/.env.example', 'studio/build/index.html', 'studio/build/editor-assets/tracert-a1b2c3d4.css']) {
+      assert(privacyFindings(prefix + nonBundle, collectorUrl, kind).some(hit => hit.rule === 'internal-link'));
+    }
+  }
+});
+
 async function scanner(t, findings = []) {
   const work = await mkdtemp(path.join(os.tmpdir(), 'motion-scanner-test-')); t.after(() => rm(work, { recursive: true, force: true }));
   const binary = path.join(work, 'scanner');
@@ -69,16 +89,23 @@ test('tracked source is scanned without ignore-file bypasses; secret errors expo
 
 test('catalog and game template sources are scanned alongside gallery and product source without skipping privacy checks', async t => {
   const { work, binary } = await scanner(t);
+  const countFile = path.join(work, 'invocations.txt');
+  const countingBinary = path.join(work, 'counting-scanner');
+  await writeFile(countingBinary, `#!/usr/bin/env node\nimport{appendFileSync}from'node:fs';import{execFileSync}from'node:child_process';appendFileSync(${JSON.stringify(countFile)},'1\\n');execFileSync(${JSON.stringify(binary)},process.argv.slice(2),{stdio:'inherit'});\n`);
+  await chmod(countingBinary, 0o755);
   const source = path.join(work, 'source');
   const catalog = path.join(source, 'library/templates/catalog/demo/guide.md');
   const game = path.join(source, 'templates/games/demo/index.html');
+  const secondGame = path.join(source, 'templates/games/other/index.html');
   await mkdir(path.dirname(catalog), { recursive: true });
   await mkdir(path.dirname(game), { recursive: true });
+  await mkdir(path.dirname(secondGame), { recursive: true });
   await mkdir(path.join(source, 'docs/readme'), { recursive: true });
   await writeFile(path.join(source, 'README.md'), 'Public product');
   await writeFile(path.join(source, 'docs/readme/gallery.md'), 'Public gallery');
   await writeFile(catalog, 'https://' + 'workspace.' + 'feishu.cn/wiki/private');
   await writeFile(game, 'Public game');
+  await writeFile(secondGame, 'Second public game');
   await runFile('git', ['init', '-q', source]);
   await runFile('git', ['add', '.'], { cwd: source });
   await assert.rejects(scanSource(source, binary), /catalog\/demo\/guide.md.*internal-link/);
@@ -86,9 +113,10 @@ test('catalog and game template sources are scanned alongside gallery and produc
   await writeFile(game, '/' + 'Users/' + 'employee/private/file');
   await assert.rejects(scanSource(source, binary), /templates\/games\/demo\/index\.html.*personal-path/);
   await writeFile(game, 'Public game');
-  const report = await scanSource(source, binary);
+  const report = await scanSource(source, countingBinary);
   assert.equal(report.status, 'passed');
-  assert.equal(report.files, 4);
+  assert.equal(report.files, 5);
+  assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 1, 'scanSource should invoke gitleaks once across all units');
 });
 
 test('the scanner opens the nested application, rejects hidden private content and rejects linked archive entries', async t => {

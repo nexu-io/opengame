@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { GameProjects } from '../../../../game-projects';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../../shared/game-contract';
 import { isPlayableAdArtifact } from '../../../../shared/super-agent';
-import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, formatModePromptPrefix, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
+import { buildModeHiddenDirective, canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, formatModePromptPrefix, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
 import {
   buildDirectGamePrompt,
   buildGameHiddenInstructions,
@@ -315,6 +315,20 @@ describe('editing a playable remix copy', () => {
       [],
     );
     expect(prefix).toContain('Players: Single player');
-    expect(prefix).toContain('Format hint: Playable ad (UI default, non-binding)');
+    expect(prefix).toContain('Game type: Ad-revenue game (UI default, non-binding)');
+
+    const directive = buildModeHiddenDirective(
+      { id: 'game', label: 'Game', placeholder: '', icon: 'gamepad-line', tone: 'agent' } as any,
+      { ...DEFAULT_MODE_COMPOSER_OPTIONS, gameOrientation: 'portrait', gamePlayableAd: true },
+      [],
+    );
+    expect(directive).toContain('opendesign_catalog(kind="templates", action="search", studio="game")');
+    expect(directive).toContain('action="get"');
+    expect(directive).toMatch(/0 hits/i);
+    expect(directive).toMatch(/paged/i);
+    expect(directive).toMatch(/official localized titles?/i);
+    expect(directive).toMatch(/APK/i);
+    expect(directive).toMatch(/only when multiplayer or paid generation is asked/i);
+    expect(directive).not.toMatch(/Little Prince|Beardie Craft|小王子|胡子大叔/i);
   });
 });

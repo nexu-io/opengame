@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RUNES, SIZE } from './config.js';
 import { ForestGame, column, neighbors, row, selfTests } from './game.js';
 import { Renderer, goalIcon } from './renderer.js';
@@ -231,3 +232,4 @@ function frame(time) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('forest-spirit-magic');

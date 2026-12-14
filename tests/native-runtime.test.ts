@@ -43,12 +43,13 @@ async function fixture(t: any) {
     if (launched) await waitForPreparation();
     await rm(directory, { recursive: true, force: true });
   });
-  const keys = ['HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'MOTION_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
+  const keys = ['HYPERFRAMES_BROWSER_PATH', 'HYPERFRAMES_FFMPEG_PATH', 'HYPERFRAMES_FFPROBE_PATH', 'APP_BROWSER_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH'];
   const previous = keys.map(key => process.env[key]); keys.forEach(key => delete process.env[key]);
   t.after(() => keys.forEach((key, i) => previous[i] === undefined ? delete process.env[key] : process.env[key] = previous[i]));
   const root = path.join(directory, 'app'); await mkdir(path.join(root, 'scripts'), { recursive: true });
   await cp(new URL('../scripts/npm-runtime.mjs', import.meta.url), path.join(root, 'scripts/npm-runtime-worker.mjs'));
   await cp(new URL('../scripts/runtime-assets.mjs', import.meta.url), path.join(root, 'scripts/runtime-assets.mjs'));
+  await cp(new URL('../shared/runtime-env.ts', import.meta.url), path.join(root, 'shared/runtime-env.ts'));
   await writeFile(path.join(root, 'scripts/npm-runtime.mjs'), `
     import { writeFile } from 'node:fs/promises';
     import { ensureNativeRuntime } from './npm-runtime-worker.mjs';
@@ -523,10 +524,10 @@ test('managed runtime falls back to verified system ffmpeg/ffprobe and supports 
 
 test('Desktop mode activates managed configuration from runtime-lock.json without .npm-install.json', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'motion-desktop-managed-'));
-  const origDesktop = process.env.MOTION_DESKTOP_APP;
+  const origDesktop = process.env.APP_DESKTOP_APP;
   const origCache = process.env.MOTION_DESKTOP_NATIVE_CACHE_DIR;
   t.after(async () => {
-    if (origDesktop === undefined) delete process.env.MOTION_DESKTOP_APP; else process.env.MOTION_DESKTOP_APP = origDesktop;
+    if (origDesktop === undefined) delete process.env.APP_DESKTOP_APP; else process.env.APP_DESKTOP_APP = origDesktop;
     if (origCache === undefined) delete process.env.MOTION_DESKTOP_NATIVE_CACHE_DIR; else process.env.MOTION_DESKTOP_NATIVE_CACHE_DIR = origCache;
     await rm(directory, { recursive: true, force: true });
   });
@@ -544,7 +545,7 @@ test('Desktop mode activates managed configuration from runtime-lock.json withou
       },
     },
   });
-  process.env.MOTION_DESKTOP_APP = '1';
+  process.env.APP_DESKTOP_APP = '1';
   process.env.MOTION_DESKTOP_NATIVE_CACHE_DIR = path.join(directory, 'desktop-cache');
 
   const native = await nativeConfiguration(root);
@@ -609,9 +610,12 @@ test('requireNativeRuntime honors retryScope and caches negative system media di
 
   const native = await nativeConfiguration(root);
   await mkdir(native.cache, { recursive: true });
-  await writeJSON(path.join(native.cache, 'ffmpeg-' + assets.ffmpeg.sha256 + '.status.json'), {
-    pid: 2147483647, stage: 'failed', errorCode: 'download', error: 'offline', retryable: false, nextRetryAt: null,
-  });
+  // Hold both managed tools unavailable so the gate exercises system discovery throughout.
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    await writeJSON(path.join(native.cache, tool + '-' + assets[tool].sha256 + '.status.json'), {
+      stage: 'failed', errorCode: 'platform', retryable: false, nextRetryAt: null,
+    });
+  }
 
   // Default retryScope is 'same_request' for pre-mutation/import gates; post-enqueue workers opt into 'new_request'.
   await assert.rejects(
@@ -622,6 +626,8 @@ test('requireNativeRuntime honors retryScope and caches negative system media di
     requireNativeRuntime(root, 'media', { waitMs: 0, retryScope: 'new_request' }),
     (err: any) => err?.code === 'NATIVE_RUNTIME_NOT_READY' && /new requestId/.test(err.message) && !/same requestId/.test(err.message),
   );
+
+  await assert.rejects(readFile(path.join(native.cache, 'preparation.log')), { code: 'ENOENT' });
 
   // Installing tools on PATH stays hidden behind the negative cache until explicit recheck clears it.
   for (const tool of ['ffmpeg', 'ffprobe']) {

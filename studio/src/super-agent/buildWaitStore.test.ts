@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildWaitTitleFrom, finishedBuildPhase, readBuildWait, updateBuildWait, writeBuildWait } from './buildWaitStore';
 
 const base = { chatId: 'chat-1', artifactId: 'game:g1', title: 'Fruit Catch', startedAt: 1000, phase: 'building' as const, updatedAt: 0 };
@@ -11,6 +13,23 @@ afterEach(() => {
 });
 
 describe('buildWaitStore', () => {
+  it('scopes a hosted build notice to the signed-in workspace', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      writeBuildWait(base);
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'second' });
+      expect(readBuildWait()).toBeNull();
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      setPrivateSwrIdentity(null);
+      expect(readBuildWait()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('persists the build across reads so a reload still knows about it', () => {
     writeBuildWait(base);
     expect(JSON.parse(window.localStorage.getItem('opengame.build-wait.v1')!).chatId).toBe('chat-1');

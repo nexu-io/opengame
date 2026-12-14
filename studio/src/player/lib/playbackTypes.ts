@@ -10,6 +10,10 @@ export interface PlaybackAdapter {
   play: () => void;
   pause: () => void;
   seek: (time: number, options?: { keepPlaying?: boolean }) => void;
+  seekAndWaitForPaint?: (
+    time: number,
+    options?: { reseek?: boolean; timeoutMs?: number },
+  ) => Promise<void>;
   getTime: () => number;
   getDuration: () => number;
   isPlaying: () => boolean;
@@ -37,6 +41,17 @@ export interface TimelineLike {
 }
 
 export interface ClipManifestClip extends RuntimeTimelineClipIdentity {
+  authored?: {
+    sourceFile: string;
+    domId?: string;
+    hfId?: string;
+    hidden: boolean;
+    timelineLocked: boolean;
+    muted: boolean;
+    hasAudioAttr?: string | null;
+    volume?: number;
+    containsCanvas?: boolean;
+  };
   zIndex?: number;
   stackingContextId?: string | null;
   compositionAncestors?: string[];

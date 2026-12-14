@@ -12,8 +12,8 @@ import { FieldInput, FieldTextarea } from '../../components/ui/FormField';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { gemini4Spotlight } from '../../motion/gemini4Spotlight';
 import { gemini4Videos } from '../../motion/gemini4Videos';
-import { findModelHub } from '../../motion/modelHubs';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { briefSnapshot, formatBriefFieldValue } from '../briefVersion';
@@ -79,7 +79,7 @@ export function BriefStep({
   const isBlackFriday = scenario.id === 'black-friday';
   const isAiInfluencer = scenario.id === 'ai-influencer';
 
-  const geminiHub = useMemo(() => (isGemini ? findModelHub('gemini-4') : null), [isGemini]);
+  const geminiHub = isGemini ? gemini4Spotlight : null;
   const { catalog: geminiCatalog, failed: geminiCatalogFailed, retry: retryGeminiCatalog } = useMediaCatalog(active && isGemini);
 
   const [values, setValues] = useState<Record<string, string | string[]>>(() =>
@@ -349,8 +349,8 @@ export function BriefStep({
 
   // Gemini 4 Neon availability & inspiration
   const geminiInspiration = useMemo(
-    () => (geminiHub?.videos ?? gemini4Videos).slice(0, 8),
-    [geminiHub],
+    () => gemini4Videos.slice(0, 8),
+    [],
   );
   const geminiServedModels = useMemo(() => {
     if (!geminiHub || !geminiCatalog) return [];

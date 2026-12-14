@@ -142,6 +142,20 @@ export class Game {
     this.events.push({ type: reason, side: object.side, x });
   }
 
+  revive() {
+    if (this.phase !== 'gameover') return false;
+    const safeUntil = this.elapsed + 1.0;
+    for (const object of this.objects) {
+      if (!object.resolved && object.time <= safeUntil) {
+        object.resolved = true;
+      }
+    }
+    this.reason = '';
+    this.phase = 'playing';
+    this.events.push({ type: 'start' });
+    return true;
+  }
+
   getState() {
     const phase = publicPhase[this.phase];
     return {

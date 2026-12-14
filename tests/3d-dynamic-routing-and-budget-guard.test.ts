@@ -730,8 +730,8 @@ test('atomic weighted 3D spend slot guard prevents concurrent races, weights rig
   assert.equal(get3dSpendUsage(dir, 'conv:00000000-0000-4000-8000-000000000101').usedUnits, 0);
 
   // 8) Configurable cap via env var
-  assert.equal(resolve3dBudgetCapUnits(undefined, { OPENMOTION_3D_BUDGET_CAP_UNITS: '5' }), 5);
-  assert.equal(resolve3dBudgetCapUnits(2, { OPENMOTION_3D_BUDGET_CAP_UNITS: '5' }), 2);
+  assert.equal(resolve3dBudgetCapUnits(undefined, { APP_3D_BUDGET_CAP_UNITS: '5' }), 5);
+  assert.equal(resolve3dBudgetCapUnits(2, { APP_3D_BUDGET_CAP_UNITS: '5' }), 2);
 });
 
 test('interactive Studio forces approval card over 3D cap even when autoMultimodalGeneration and generationAutoApproved (Always allow) are true', async t => {

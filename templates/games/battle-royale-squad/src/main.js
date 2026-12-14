@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, MAX_STEP, PLAYER, STAGES, WEAPONS, WIDTH } from './config.js';
 import { Blitz, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -255,3 +256,4 @@ function frame(now) {
 syncHud();
 renderer.draw(game, 0, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('battle-royale-squad');

@@ -2,17 +2,42 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SignupGrant } from '../../../shared/signup-grant';
 
-const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
-vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: { models: [], status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] } }, failed: false, retry: () => {} }) }));
+const account = vi.hoisted(() => ({
+  state: 'signed-out' as string | null,
+  plan: undefined as string | undefined,
+  signupGrant: undefined as SignupGrant | null | undefined,
+  error: false,
+}));
+const defaultCatalog = vi.hoisted(() => ({
+  models: [] as Array<Record<string, unknown>>,
+  status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] as Array<Record<string, unknown>>, routes: {} as Record<string, string>, agents: [], capabilities: [] },
+}));
+const catalogState = vi.hoisted(() => ({
+  catalog: defaultCatalog as typeof defaultCatalog | undefined,
+  failed: false,
+}));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({
+  account: account.state === null ? null : { state: account.state, plan: account.plan, signupGrant: account.signupGrant },
+  error: account.error, refresh: vi.fn(),
+}) }));
+vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: catalogState.catalog, failed: catalogState.failed, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
-import { ModelHub } from './ModelHub';
-import { findModelHub } from './modelHubs';
 import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
+import { ModelHub } from './ModelHub';
+import { BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
+import { findModelHub } from './modelHubs';
+import { buildCorridorArtworks } from './model-hubs/curatedCases';
+import { creationModels } from './creationModels';
+import { mediaEditorDestination } from './creativeStudios';
+import { gptImageStory, storyModels } from './exploreModelStories';
 import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces } from '../i18n/messages';
 import modelHubUi from '../i18n/model-hub-ui.json';
+
+declare const __MODEL_HUB_PREVIEW_URLS__: Record<string, string>;
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let container: HTMLDivElement;
@@ -23,31 +48,60 @@ afterEach(() => {
     root = undefined;
   }
   container?.remove();
+  vi.useRealTimers();
+  account.state = 'signed-out';
+  account.plan = undefined;
+  account.signupGrant = undefined;
+  account.error = false;
+  catalogState.catalog = defaultCatalog;
+  catalogState.failed = false;
 });
 async function render() {
   container = document.createElement('div'); document.body.append(container);
   root = createRoot(container);
   const onProvider = vi.fn();
-  await act(async () => root!.render(<I18nProvider initialLocale="en"><ModelHub id="gemini-4" onExplore={() => {}} onProvider={onProvider} onModel={() => {}} onUse={() => {}} onSettings={() => {}} /></I18nProvider>));
-  return { onProvider, hero: () => [...container.querySelectorAll<HTMLButtonElement>('.om-model-hub-hero-copy button')].map(button => button.textContent) };
+  const onOpenMcp = vi.fn();
+  const onSettings = vi.fn();
+  const onUse = vi.fn();
+  await act(async () => root!.render(<I18nProvider initialLocale="en"><ModelHub id="gemini-4" onExplore={() => {}} onProvider={onProvider} onOpenMcp={onOpenMcp} onModel={() => {}} onUse={onUse} onSettings={onSettings} /></I18nProvider>));
+  return { onProvider, onOpenMcp, onSettings, onUse, hero: () => [...container.querySelectorAll<HTMLButtonElement>('.om-model-hub-hero-copy button')].map(button => button.textContent) };
 }
 
-it('offers to connect when nothing is connected and shows the connection once signed in', async () => {
+it('guides guests to sign in on Open in Motion Studio and always surfaces Connect MCP until connected', async () => {
   account.state = 'signed-out';
   let view = await render();
-  expect(view.hero()).toContain('Sign in to use Gemini 4 Neon now');
-  expect(view.hero()).toContain('Connect your own API key');
+  expect(view.hero()).toContain('Open in Motion Studio');
+  expect(view.hero()).toContain('Connect MCP');
+  const [openBtn, mcpBtn] = [...container.querySelectorAll<HTMLButtonElement>('.om-model-hub-hero-copy button')];
+  await act(async () => openBtn.click());
+  expect(view.onSettings).toHaveBeenCalledWith('account');
+  await act(async () => mcpBtn.click());
+  expect(view.onOpenMcp).toHaveBeenCalled();
   act(() => root!.unmount());
   root = undefined;
   container.remove();
+
   account.state = 'signed-in';
+  const fetchSpy = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ connections: [{ activeTokenCount: 1 }] }),
+  });
+  vi.stubGlobal('fetch', fetchSpy);
   view = await render();
-  expect(view.hero()).toContain('Connected to OpenDesign');
+  expect(fetchSpy).toHaveBeenCalledWith(
+    '/motion-api/connections',
+    expect.objectContaining({ credentials: 'same-origin' }),
+  );
+  expect(view.hero()).toContain('Open in Motion Studio');
+  expect(view.hero()).toContain('Connected to Gemini · MCP');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-model-hub-connected')!.click());
-  expect(view.onProvider).toHaveBeenCalledWith('account');
+  expect(view.onOpenMcp).toHaveBeenCalled();
+  vi.unstubAllGlobals();
 });
 
-it('renders curated Seedance 2.5 and GPT Image 2.6 showcase galleries with lightbox preview and remix handoff', async () => {
+it('renders curated Seedance 2.5 and GPT Image 2.0 showcase galleries with lightbox preview and remix handoff', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
   for (const hubId of ['seedance-2-5', 'gpt-image-2-6'] as const) {
     const hub = findModelHub(hubId)!;
     const firstCase = hub.cases![0];
@@ -59,6 +113,11 @@ it('renders curated Seedance 2.5 and GPT Image 2.6 showcase galleries with light
         <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
       </I18nProvider>,
     ));
+
+    const promoPill = container.querySelector<HTMLAnchorElement>('.om-hub-promo-pill');
+    expect(promoPill).not.toBeNull();
+    expect(promoPill!.getAttribute('target')).toBeNull();
+    expect(promoPill!.getAttribute('rel')).toBeNull();
 
     const cards = container.querySelectorAll<HTMLElement>('.om-hub-showcase-card');
     expect(cards.length).toBe(hubId === 'seedance-2-5' ? 70 : 35);
@@ -74,11 +133,9 @@ it('renders curated Seedance 2.5 and GPT Image 2.6 showcase galleries with light
     await act(async () => { remix.dispatchEvent(key); });
     expect(key.defaultPrevented).toBe(false);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const openPreview = cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!;
-    expect(openPreview.getAttribute('aria-label')).toBeTruthy();
-    expect(openPreview.contains(remix)).toBe(false);
-    openPreview.focus();
-    await act(async () => openPreview.click());
+    const preview = cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!;
+    preview.focus();
+    await act(async () => preview.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog?.parentElement).toBe(document.body);
     expect(dialog?.contains(document.activeElement)).toBe(true);
@@ -150,35 +207,80 @@ it('falls back from videoHd to video and then poster when non-X lightbox streams
   }
 });
 
-it('plays X-hosted Seedance showcase videos inside a no-referrer srcDoc iframe on hover and lightbox', async () => {
+it('serves all curated Seedance and GPT Image showcase media exclusively from first-party assets', () => {
+  const locked = __MODEL_HUB_PREVIEW_URLS__;
+  const firstPartyCdn = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
   const seedance = findModelHub('seedance-2-5')!;
-  const xCase = seedance.cases!.find(item => item.video?.startsWith('https://video.twimg.com/'))!;
-  expect(xCase).toBeDefined();
-  container = document.createElement('div'); document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root!.render(
-    <I18nProvider initialLocale="en">
-      <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
-    </I18nProvider>,
-  ));
+  const gptImage = findModelHub('gpt-image-2-6')!;
+  expect(seedance.cases).toHaveLength(70);
+  expect(gptImage.cases).toHaveLength(35);
 
-  const xCard = [...container.querySelectorAll<HTMLElement>('.om-hub-showcase-card')]
-    .find(card => card.querySelector('.om-hub-showcase-open')?.getAttribute('aria-label') === xCase.title)!;
-  expect(xCard).toBeDefined();
-  await act(async () => xCard.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  const hoverIframe = xCard.querySelector<HTMLIFrameElement>('iframe.om-hub-showcase-video')!;
-  expect(hoverIframe).not.toBeNull();
-  expect(hoverIframe.getAttribute('srcdoc')).toContain('name="referrer" content="no-referrer"');
-  expect(hoverIframe.getAttribute('srcdoc')).toContain(xCase.video!);
-
-  await act(async () => xCard.querySelector<HTMLElement>('.om-hub-showcase-open')!.click());
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  const lightboxIframe = dialog.querySelector<HTMLIFrameElement>('iframe.om-hub-lightbox-video')!;
-  expect(lightboxIframe).not.toBeNull();
-  expect(lightboxIframe.getAttribute('srcdoc')).toContain(xCase.videoHd ?? xCase.video!);
+  for (const item of seedance.cases!) {
+    expect(item.poster).toBe(locked[`hub-${item.id}.webp`]);
+    expect(item.video).toBe(locked[`hub-${item.id}.mp4`]);
+    expect(item.poster, `${item.id} poster`).toMatch(firstPartyCdn);
+    expect(item.video, `${item.id} video`).toMatch(firstPartyCdn);
+    expect(item.videoHd, `${item.id} videoHd`).toBeUndefined();
+  }
+  for (const item of gptImage.cases!) {
+    expect(item.poster, `${item.id} poster`).toBeTruthy();
+    if (/^https?:\/\//.test(item.poster)) {
+      expect(item.poster).toBe(locked[`hub-${item.id}.webp`]);
+      expect(item.poster, `${item.id} poster`).toMatch(firstPartyCdn);
+    } else {
+      expect(item.poster, `${item.id} bundled poster`).toMatch(/\.(webp|avif)$/);
+    }
+  }
 });
 
-it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 10 non-English locales and adapts masonry columns to viewport widths', async () => {
+it('interleaves the local GPT showcase artwork and the locked gallery posters in the corridor', () => {
+  const videoCases = findModelHub('seedance-2-5')!.cases!;
+  const imageCases = findModelHub('gpt-image-2-6')!.cases!.filter(item => item.id !== 'gi-28');
+  const corridor = buildCorridorArtworks();
+  expect(corridor).toHaveLength(videoCases.length + imageCases.length);
+  const localIds = imageCases.filter(item => !item.poster.startsWith('https:')).map(item => item.id);
+  expect(localIds).toEqual(['gi-1', 'gi-7', 'gi-21', 'gi-22', 'gi-23']);
+  expect(corridor).toEqual(videoCases.flatMap((item, index) =>
+    imageCases[index] ? [item.poster, imageCases[index].poster] : [item.poster]));
+});
+
+it('plays X-hosted Seedance showcase videos inside a no-referrer srcDoc iframe on hover and lightbox', async () => {
+  const seedance = findModelHub('seedance-2-5')!;
+  const xCase = seedance.cases![0];
+  const originalVideo = xCase.video;
+  const originalVideoHd = xCase.videoHd;
+  xCase.video = 'https://video.twimg.com/amplify_video/2111041977894797313/vid/avc1/640x360/sample.mp4';
+  xCase.videoHd = 'https://video.twimg.com/amplify_video/2111041977894797313/vid/avc1/1280x720/sample-hd.mp4';
+  try {
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    const xCard = [...container.querySelectorAll<HTMLElement>('.om-hub-showcase-card')]
+      .find(card => card.querySelector('.om-hub-showcase-open')?.getAttribute('aria-label') === xCase.title)!;
+    expect(xCard).toBeDefined();
+    await act(async () => xCard.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    const hoverIframe = xCard.querySelector<HTMLIFrameElement>('iframe.om-hub-showcase-video')!;
+    expect(hoverIframe).not.toBeNull();
+    expect(hoverIframe.getAttribute('srcdoc')).toContain('name="referrer" content="no-referrer"');
+    expect(hoverIframe.getAttribute('srcdoc')).toContain(xCase.video!);
+
+    await act(async () => xCard.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const lightboxIframe = dialog.querySelector<HTMLIFrameElement>('iframe.om-hub-lightbox-video')!;
+    expect(lightboxIframe).not.toBeNull();
+    expect(lightboxIframe.getAttribute('srcdoc')).toContain(xCase.videoHd ?? xCase.video!);
+  } finally {
+    xCase.video = originalVideo;
+    xCase.videoHd = originalVideoHd;
+  }
+});
+
+it('ships complete, self-contained prompts and full 10-locale showcase translations while adapting masonry columns', async () => {
   const originalWidth = window.innerWidth;
   try {
     for (const [width, expectedCols] of [[375, 1], [768, 2], [1024, 3], [1440, 4]] as const) {
@@ -196,16 +298,22 @@ it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 10 non-English loca
       container.remove();
     }
 
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
-    const firstSeedance = findModelHub('seedance-2-5')!.cases![0];
-    const zhMessages = modelHubUi['zh-CN'] as Record<string, string>;
+    const locales = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const;
     for (const hubId of ['seedance-2-5', 'gpt-image-2-6']) {
       for (const example of findModelHub(hubId)!.cases!) {
-        expect(zhMessages[example.title], `zh-CN title: ${example.title}`).toBeTruthy();
-        expect(zhMessages[example.prompt], `zh-CN prompt: ${example.title}`).toBeTruthy();
+        expect(example.prompt, `placeholder ref in ${example.id}`).not.toMatch(/<<<image_|uploaded image|Transform your photo|Empower your digital identity|Surround yourself with/i);
+        expect(example.prompt, `clipped ending in ${example.id}`).not.toMatch(/\b(a|an|the|and|of|to|in|on|with|from|into|through|beneath|behind|above|across|as|at|for|or)\.\s*$/i);
+        for (const locale of locales) {
+          const messages = modelHubUi[locale] as Record<string, string>;
+          expect(messages[example.title], `${locale} title: ${example.title}`).toBeTruthy();
+          expect(messages[example.prompt], `${locale} prompt: ${example.id}`).toBeTruthy();
+        }
       }
     }
-    for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    const firstSeedance = findModelHub('seedance-2-5')!.cases![0];
+    for (const locale of locales) {
       const messages = modelHubUi[locale] as Record<string, string>;
       container = document.createElement('div'); document.body.append(container);
       root = createRoot(container);
@@ -217,11 +325,11 @@ it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 10 non-English loca
       expect(container.textContent, locale).toContain(messages['Start Creating']);
       expect(container.textContent, locale).toContain(messages['Cinema & VFX']);
       expect(container.textContent, locale).toContain(messages['Fashion & Visual']);
-      expect(container.textContent, locale).toContain(messages[firstSeedance.title] ?? firstSeedance.title);
+      expect(container.textContent, locale).toContain(messages[firstSeedance.title]);
       await act(async () => container.querySelector<HTMLElement>('.om-hub-showcase-open')!.click());
       expect(document.querySelector('.om-hub-lightbox-cta')!.textContent, locale).toContain(messages['Remix this look']);
       expect(document.querySelector<HTMLTextAreaElement>('.om-hub-lightbox textarea')!.value, locale)
-        .toBe(messages[firstSeedance.prompt] ?? firstSeedance.prompt);
+        .toBe(messages[firstSeedance.prompt]);
       act(() => root!.unmount());
       root = undefined;
       container.remove();
@@ -267,10 +375,273 @@ it('only mounts showcase card video playback on hover/focus and stops when leavi
   }
 });
 
+it('carries and preselects the hub model on remix and hero CTA only when returned by the backend catalog', async () => {
+  const opendesignProvider = { id: 'opendesign', label: 'OpenDesign', protocol: 'opendesign', category: 'gateway', kinds: ['image', 'video'], configured: true, enabled: true, available: true };
+  const imageModelsWithGpt2 = [
+    { id: 'opendesign:seedream-5.5', provider: 'opendesign', modelId: 'seedream-5.5', label: 'Seedream 5.5', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+    { id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+    { id: 'opendesign:gpt-image-2.0', provider: 'opendesign', modelId: 'gpt-image-2.0', label: 'GPT Image 2.0', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+  ];
+  const videoModelsWithSeedance = [
+    { id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+    { id: 'opendesign:doubao-seedance-2-5-flash-261115', provider: 'opendesign', modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+    { id: 'opendesign:doubao-seedance-2-5-260628', provider: 'opendesign', modelId: 'doubao-seedance-2-5-260628', label: 'Seedance 2.5', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+  ];
+
+  // 1. Backend returns GPT Image 2.0 + Seedance 2.5 -> remix & hero CTA carry and preselect exact preferred model
+  for (const [hubId, models, expectedId] of [
+    ['gpt-image-2-6', imageModelsWithGpt2, 'opendesign:gpt-image-2.0'],
+    ['seedance-2-5', videoModelsWithSeedance, 'opendesign:doubao-seedance-2-5-260628'],
+  ] as const) {
+    catalogState.catalog = {
+      models: [...models],
+      status: { providers: [opendesignProvider], routes: {}, agents: [], capabilities: [] },
+    };
+    const onScene = vi.fn();
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    // Card "做同款" CTA
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+    expect(onScene).toHaveBeenCalledTimes(1);
+    const [remixDest, remixDraft] = onScene.mock.calls[0];
+    expect(remixDest.model).toBe(expectedId);
+    expect(remixDraft.preferredModel).toBe(expectedId);
+
+    // Creation page resolves and selects that exact model
+    const resolved = creationModels(
+      catalogState.catalog as Parameters<typeof creationModels>[0],
+      remixDest.scene.modality,
+      remixDest.model,
+      remixDest,
+      0,
+      remixDraft.preferredModel,
+    );
+    expect(resolved.selected?.id).toBe(expectedId);
+    expect(resolved.preferred?.id).toBe(expectedId);
+
+    // Hero primary CTA ("前往生图" / "开始创作") also carries the matched model
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-editorial-cta')!.click());
+    expect(onScene).toHaveBeenCalledTimes(2);
+    expect(onScene.mock.calls[1][0].model).toBe(expectedId);
+
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+  }
+
+  // 2. Backend does NOT return GPT Image 2.x -> remix & hero CTA leave model unselected (no fake pin)
+  const catalogWithoutGpt2 = {
+    models: [
+      { id: 'opendesign:seedream-5.5', provider: 'opendesign', modelId: 'seedream-5.5', label: 'Seedream 5.5', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+      { id: 'opendesign:nano-banana-2', provider: 'opendesign', modelId: 'nano-banana-2', label: 'Nano Banana 2', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+    ],
+    status: { providers: [opendesignProvider], routes: { image: 'opendesign:seedream-5.5' }, agents: [], capabilities: [] },
+  };
+  catalogState.catalog = catalogWithoutGpt2;
+  const onSceneMissing = vi.fn();
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="gpt-image-2-6" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onSceneMissing} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  const [missingDest, missingDraft] = onSceneMissing.mock.calls[0];
+  expect(missingDest.model).toBeNull();
+  expect(missingDraft.preferredModel).toBeUndefined();
+  const resolvedMissing = creationModels(
+    catalogWithoutGpt2 as Parameters<typeof creationModels>[0],
+    'image',
+    missingDest.model,
+    missingDest,
+    0,
+    missingDraft.preferredModel,
+  );
+  expect(resolvedMissing.selected?.id).toBe('opendesign:seedream-5.5');
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  // 3. Catalog still loading on ModelHub -> passes soft hub hint; creationModels selects only if backend returns it
+  catalogState.catalog = undefined;
+  const onSceneLoading = vi.fn();
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="gpt-image-2-6" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onSceneLoading} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  const [loadingDest, loadingDraft] = onSceneLoading.mock.calls[0];
+  expect(loadingDest.model).toBeNull();
+  expect(loadingDraft.preferredModel).toBe('hub:gpt-image-2-6');
+
+  const liveWithGpt2 = {
+    models: [
+      { id: 'opendesign:seedream-5.5', provider: 'opendesign', modelId: 'seedream-5.5', label: 'Seedream 5.5', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+      { id: 'opendesign:gpt-image-2', provider: 'opendesign', modelId: 'gpt-image-2', label: 'GPT Image 2.0', modality: 'image', mode: 'text-to-image', source: 'builtin' },
+    ],
+    status: { providers: [opendesignProvider], routes: { image: 'opendesign:seedream-5.5' }, agents: [], capabilities: [] },
+  };
+  expect(creationModels(liveWithGpt2 as Parameters<typeof creationModels>[0], 'image', null, loadingDest, 0, loadingDraft.preferredModel).selected?.id)
+    .toBe('opendesign:gpt-image-2');
+  expect(creationModels(catalogWithoutGpt2 as Parameters<typeof creationModels>[0], 'image', null, loadingDest, 0, loadingDraft.preferredModel).selected?.id)
+    .toBe('opendesign:seedream-5.5');
+  // Explicit user switch overrides soft hub hint
+  expect(creationModels(liveWithGpt2 as Parameters<typeof creationModels>[0], 'image', 'opendesign:seedream-5.5', loadingDest, 0, loadingDraft.preferredModel).selected?.id)
+    .toBe('opendesign:seedream-5.5');
+
+  // 4. Explore story models + Cinema template preferredModel work for both live and guest/compatible catalogs
+  expect(storyModels(gptImageStory, liveWithGpt2 as Parameters<typeof storyModels>[1])[0]?.id).toBe('opendesign:gpt-image-2');
+  expect(storyModels(gptImageStory, catalogWithoutGpt2 as Parameters<typeof storyModels>[1])).toEqual([]);
+  const guestVideoCatalog = {
+    models: videoModelsWithSeedance,
+    status: { providers: [], routes: {}, agents: [], capabilities: [] },
+  };
+  const guestCinemaResolved = creationModels(
+    guestVideoCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    null,
+    mediaEditorDestination('text-to-video'),
+    0,
+    'doubao-seedance-2-5-260628',
+  );
+  expect(guestCinemaResolved.preferred?.id).toBe('opendesign:doubao-seedance-2-5-260628');
+});
+
+it('localizes the Nano Banana 3 workbench and template controls in German', async () => {
+  await ensureLocaleNamespaces('de', ['model-hub', 'game']);
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="de">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  expect(container.querySelector('.om-nb3-core-title')?.textContent).toBe('Kernfunktionen');
+  expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.placeholder).toBe('Bildvorlagen suchen …');
+  expect(container.querySelector('.om-nb3-more-btn')?.textContent).toBe('Mehr laden (noch 243)');
+  const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.some(button => button.textContent === 'Architektur')).toBe(true);
+  const inpaint = tabs.find(button => button.textContent === 'Lokale Bildkorrektur');
+  expect(inpaint).toBeDefined();
+  await act(async () => inpaint!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Vergleichen');
+  expect(container.querySelector('[aria-label="Vergleichsregler für die lokale Bildkorrektur"]')).not.toBeNull();
+
+  const upscale = tabs.find(button => button.textContent === '8K-Hochskalierung');
+  expect(upscale).toBeDefined();
+  await act(async () => upscale!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Zoom');
+  expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
+});
+
+it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
+  const { modelHubs } = await import('./modelHubs');
+  expect(modelHubs[0].id).toBe('nano-banana-3');
+  expect(modelHubs[1].id).toBe('happywan');
+
+  // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={vi.fn()} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
+  expect(container.querySelector('.om-nb3-hero-banner')).toBeNull();
+  expect(container.textContent).not.toMatch(/注册即赠送|100 Free Generations/i);
+  expect(container.querySelector('.om-nb3-core')).not.toBeNull();
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  // Happywan uses the showcase masonry hub with lightbox duration remix handoff and empty-state fallback.
+  for (const hubId of ['happywan'] as const) {
+    const hub = findModelHub(hubId)!;
+    expect(hub.cases!.length).toBeGreaterThan(0);
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    expect(container.querySelector('h1')?.textContent).toBe(hub.latestModel);
+    const cards = container.querySelectorAll<HTMLElement>('.om-hub-showcase-card');
+    expect(cards.length).toBe(hub.cases!.length);
+    const kindBadge = cards[0].querySelector<HTMLElement>('.om-hub-showcase-kind')!;
+    const expectedModality = hubId === 'nano-banana-3' ? 'image' : 'video';
+    expect(kindBadge.dataset.kind).toBe(expectedModality);
+
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const promptBox = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(promptBox.value.length).toBeGreaterThan(0);
+    if (hubId === 'happywan') {
+      const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
+      expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('video');
+      expect(draft).toMatchObject({
+        modality: 'video',
+        prompt: promptBox.value,
+        references: [],
+        shotPreferences: { duration: expectedDuration },
+      });
+    } else {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('image');
+      expect(draft).toMatchObject({ modality: 'image', prompt: promptBox.value, references: [] });
+    }
+
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+
+    // Empty showcase array still stays on the showcase layout with a clean empty state instead of falling back to Gemini 4.
+    const originalCases = hub.cases;
+    hub.cases = [];
+    try {
+      container = document.createElement('div'); document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+        </I18nProvider>,
+      ));
+      expect(container.querySelector('.om-model-hub-showcase')).not.toBeNull();
+      expect(container.querySelector('.om-hub-showcase-empty')?.textContent).toContain('模板持续上新中');
+    } finally {
+      hub.cases = originalCases;
+    }
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+  }
+});
+
 it('keeps the BF pill impression entry_id aligned with the first click when account status resolves afterwards', async () => {
   await loadReportingTransport();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in' })));
   vi.mocked(trackMotion).mockClear();
   const prevState = account.state;
@@ -325,6 +696,116 @@ it('keeps the BF pill impression entry_id aligned with the first click when acco
   } finally {
     account.state = prevState;
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('prefers Lite for a Free hub draft, never substitutes another model, and prefers flagship for paid accounts', async () => {
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const { isModelRunnableOnProvider } = await import('../../../shared/gateway');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite = { ...preview, source: 'live' as const };
+  const flagship = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3', label: 'Nano Banana 3' };
+  const other = { ...lite, id: 'opendesign:other', modelId: 'other', label: 'Another model' };
+  const destination = mediaEditorDestination('text-to-image');
+  const free: import('../../../shared/gateway').ProviderState = {
+    id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true, available: true,
+    credentialSource: 'environment' as const, verification: 'verified' as const, reason: '',
+    plan: 'free', mediaEntitlement: 'not-included' as const, signupGrantState: 'active' as const,
+    signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(), entitledModelIds: [lite.id],
+  };
+  const resolve = (models: typeof lite[], provider = free) => creationModels({
+    mode: 'opendesign', models, status: { routes: { image: other.id }, providers: [provider], agents: [], capabilities: [] },
+  }, 'image', null, destination, 0, 'hub:nano-banana-3');
+  expect(resolve([flagship, other, lite]).selected?.id).toBe(lite.id);
+  expect(resolve([flagship, other]).selected).toBeUndefined();
+  expect(isModelRunnableOnProvider(preview, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, plan: undefined, mediaEntitlement: 'unknown', signupGrantState: undefined, entitledModelIds: undefined }])).toBe(false);
+  expect(isModelRunnableOnProvider(flagship, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, signupGrantExpiresAt: '2020-01-01T00:00:00Z' }])).toBe(false);
+  expect(resolve([flagship, lite], { ...free, plan: undefined, mediaEntitlement: 'unknown',
+    signupGrantState: 'unknown', entitledModelIds: [flagship.id] }).selected?.id).toBe(lite.id);
+  expect(resolve([lite, flagship], { ...free, plan: 'plus', mediaEntitlement: 'included' }).selected?.id).toBe(flagship.id);
+});
+
+it.each(['missing', 'failed', 'none', 'active'] as const)('shows signup gift copy only for a known signed-in account gift (%s)', async state => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-in';
+    account.plan = 'free';
+    account.error = state === 'failed';
+    account.signupGrant = state === 'none' ? null : state === 'missing' ? undefined : {
+      status: 'active', remainingUsd: '0.08', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowedModels: ['nano-banana-3-lite'],
+    };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).not.toContain('Signup gift status is unavailable.');
+    expect(container.textContent).not.toContain('Standard Free signup gift:');
+    expect(container.textContent?.includes('Shared signup gift remaining:')).toBe(state === 'active');
+    expect(container.textContent?.includes('No active signup gift remains.')).toBe(state === 'none');
+  } finally {
+    setCachedCloudDisklessMode(false);
+  }
+});
+
+it('hands a hosted guest NB3 template to the login-return composer without pinning a public preview', async () => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-out';
+    const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+    const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+    catalogState.catalog = { ...defaultCatalog, models: [preview] };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).toContain('Nano Banana 3 Lite generates 1K images');
+    expect(container.textContent).toContain('shared with other eligible models');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const prompt = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value;
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+    const [destination, draft] = onScene.mock.calls[0];
+    expect(destination.model).toBeNull();
+    expect(draft).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt, references: [] });
+    expect(draft.model).toBeUndefined();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides the Model Hub Year-End discount pill and skips its impression for Ultra subscribers', async () => {
+  await loadReportingTransport();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.mocked(trackMotion).mockClear();
+  const prevState = account.state;
+  const prevPlan = account.plan;
+  try {
+    account.state = 'signed-in';
+    account.plan = 'ultra';
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+    expect(container.querySelector('.om-hub-promo-pill')).toBeNull();
+    const impressions = vi.mocked(trackMotion).mock.calls.filter(([event, properties]) =>
+      event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'model_hub_bf_pill',
+    );
+    expect(impressions).toHaveLength(0);
+  } finally {
+    account.state = prevState;
+    account.plan = prevPlan;
     vi.useRealTimers();
   }
 });

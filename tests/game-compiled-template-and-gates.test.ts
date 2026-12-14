@@ -761,6 +761,62 @@ test('P1-11: stop() and openmotion_present_artifact enforce server-side validate
       await codexService.close();
     }
 
+    // Scenario A2: a later turn that only presents the still-broken game, through either present tool, leaves an
+    // unfinished card with nothing to play, publish or export (OPEND-6782).
+    for (const presentCall of [
+      { tool: 'openmotion_present_artifact', arguments: { kind: 'game-project', projectId: brokenCodexId } },
+      { tool: 'opendesign_present', arguments: { target: 'artifact', studio: 'game', projectId: brokenCodexId } },
+    ]) {
+      let presentOnlyPayload: any = null;
+      class PresentOnlyRpc {
+        private onNotification: (msg: any) => void;
+        constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
+          this.onNotification = onNotification;
+        }
+        async request(method: string) {
+          if (method === 'initialize') return {};
+          if (method === 'thread/start') return { thread: { id: 'thread-present-only' } };
+          if (method === 'turn/start') {
+            queueMicrotask(() => {
+              this.onNotification({
+                id: 1,
+                method: 'item/tool/call',
+                params: { callId: 'po-1', ...presentCall },
+              });
+            });
+            return { turn: { id: 'turn-po-1' } };
+          }
+          return {};
+        }
+        send(payload: any) {
+          if (payload.id !== 1) return;
+          presentOnlyPayload = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+          queueMicrotask(() => {
+            this.onNotification({ method: 'item/completed', params: { item: { id: 'a-po', type: 'agentMessage', text: 'Here it is.' } } });
+            this.onNotification({ method: 'turn/completed', params: { turn: { id: 'turn-po-1', status: 'completed' } } });
+          });
+        }
+        close() {}
+      }
+      const presentOnlyService = new SuperAgentConversations(store, {
+        resolve: async () => '/usr/local/bin/codex',
+        rpc: PresentOnlyRpc as unknown as typeof AssetAgentRpc,
+      });
+      try {
+        const chat = await presentOnlyService.create({ engine: 'codex', intent: 'game', permissionMode: 'auto' });
+        await presentOnlyService.start(chat.id, { requestId: 'req-po', mode: 'game', text: 'Show me the game' }, { origin, phase1: () => phase1 });
+        const done = await presentOnlyService.waitForChat(chat.id);
+        assert.equal(done.state, 'idle');
+        assert.equal(presentOnlyPayload?.validationPassed, false, presentCall.tool);
+        const art = done.artifacts.find(a => a.kind === 'game-project' && a.projectId === brokenCodexId);
+        assert.equal(art?.buildPhase, 'building', presentCall.tool);
+        assert.equal(art?.playableRevision, undefined, presentCall.tool);
+        assert.doesNotMatch(art?.url ?? '', /[?&](?:revision|rev)=/, presentCall.tool);
+      } finally {
+        await presentOnlyService.close();
+      }
+    }
+
     // Scenario B: Codex timeout with broken code must NOT promote to ready
     const brokenTimeout = await games.create({ prompt: 'Broken timeout game', multiplayer: false });
     const brokenTimeoutId = brokenTimeout.game.id;
@@ -915,6 +971,119 @@ test('P1-11: stop() and openmotion_present_artifact enforce server-side validate
     } finally {
       await fpService.close();
     }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('validateGameScript accepts valid compound #id and [data-*] CSS click selectors while rejecting invalid CSS, combinators, and pseudos', () => {
+  const validSelectors = [
+    '#start',
+    '#shopButton',
+    '[data-action=select]',
+    '[data-action=-primary]',
+    '[data-pin="0"]',
+    'button[data-skill=rally]',
+    ".piece[data-stack='8']",
+    'button.cta[data-mode=start][data-tier="pro"]',
+  ];
+  for (const selector of validSelectors) {
+    const validated = validateGameScript([{ type: 'mouse', event: 'click', selector }]);
+    assert.equal(validated[0].type, 'mouse');
+    assert.equal((validated[0] as any).selector, selector);
+  }
+  const invalidSelectors = [
+    'body button',
+    '#overlay button',
+    'button',
+    '.btn',
+    '.piece[data-stack="8"]:not([disabled])',
+    '[onclick="alert(1)"]',
+    '[data-pin=0]',
+    '[data-x=1.5]',
+    '[data-x=-1]',
+    '[data-x=a.b]',
+    '.-1[data-a]',
+    '[data-x="a\nb"]',
+    `#${'a'.repeat(90)}`,
+  ];
+  for (const selector of invalidSelectors) {
+    assert.throws(
+      () => validateGameScript([{ type: 'mouse', event: 'click', selector }]),
+      /Click selectors must be/,
+      `Expected selector ${JSON.stringify(selector)} to be rejected`,
+    );
+  }
+});
+
+test('live headless playtest resolves unique [data-*] click selectors and reports missing/ambiguous selectors without aborting subsequent actions', async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'om-selector-runtime-'));
+  const games = new GameProjects(workspace);
+  try {
+    const created = await games.create({ prompt: 'Selector runtime test', genre: 'casual', style: 'pixel', setting: null, multiplayer: false, orientation: 'landscape' });
+    const id = created.game.id;
+    await games.write(id, [
+      {
+        path: 'index.html',
+        content: `<!doctype html><html><body style="margin:0;background:#111;color:#fff">
+          <canvas id="c" width="1280" height="720"></canvas>
+          <button id="pinBtn" data-pin="0" style="position:fixed;top:16px;left:16px;padding:12px 20px">Pin</button>
+          <fieldset disabled style="position:fixed;top:70px;left:16px;border:0;padding:0"><button data-pin="0">Disabled Pin</button></fieldset>
+          <button data-covered="1" style="position:fixed;top:130px;left:16px;width:120px;height:40px">Covered</button>
+          <div id="blocker" style="position:fixed;top:130px;left:16px;width:120px;height:40px;background:#ef4444">Blocker</div>
+          <div style="position:fixed;top:200px;left:16px;width:140px;height:60px;overflow:auto;background:#1e293b">
+            <div style="height:180px"></div>
+            <button id="scrollBtn" data-scrolled="1" style="width:120px;height:36px">Scrolled</button>
+          </div>
+          <button data-dup="yes" style="position:fixed;top:16px;left:140px;padding:12px 20px">Dup 1</button>
+          <button data-dup="yes" style="position:fixed;top:16px;left:260px;padding:12px 20px">Dup 2</button>
+          <script>
+            const ctx = document.getElementById('c').getContext('2d');
+            ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 1280, 720);
+            ctx.fillStyle = '#38bdf8'; ctx.fillRect(100, 180, 320, 240);
+            ctx.fillStyle = '#f59e0b'; ctx.fillRect(520, 180, 320, 240);
+            let clicks = 0, blockerClicks = 0, scrollClicks = 0, phase = 'playing';
+            document.getElementById('pinBtn').addEventListener('click', () => {
+              clicks += 1;
+              ctx.fillStyle = '#22c55e'; ctx.fillRect(920, 180, 220, 240);
+            });
+            document.getElementById('scrollBtn').addEventListener('click', () => { scrollClicks += 1; });
+            document.getElementById('blocker').addEventListener('click', () => { blockerClicks += 1; });
+            window.__omGame = {
+              getState: () => ({ selfId: 'player-1', players: { 'player-1': { connected: true, x: clicks * 20, y: blockerClicks, z: scrollClicks } }, phase, result: null }),
+              getStats: () => ({ fps: 60, drawCalls: 1, triangles: 0, entities: 1, tick: clicks }),
+              sendAction: (a) => { if (a?.type === 'finish') phase = 'won'; },
+              runSelfTests: () => ({ ok: true }),
+            };
+          </script>
+        </body></html>`,
+      },
+    ], { replaceAll: true });
+
+    const res = await games.playtest(id, {
+      clients: 1,
+      durationMs: 600,
+      movementThreshold: 0,
+      scripts: [
+        { type: 'mouse', event: 'click', selector: '[data-pin="0"]' },
+        { type: 'mouse', event: 'click', selector: '[data-scrolled="1"]' },
+        { type: 'mouse', event: 'click', selector: '[data-covered="1"]' },
+        { type: 'mouse', event: 'click', selector: '[data-dup=yes]' },
+        { type: 'mouse', event: 'click', selector: '[data-missing=none]' },
+        { type: 'action', action: { type: 'finish' } },
+      ],
+    });
+    const report = res.clients[0];
+    // Unique enabled [data-pin="0"] click incremented x to 20 (fieldset-disabled duplicate ignored),
+    // nested scroll-container button [data-scrolled="1"] scrolled into view and clicked (z === 1),
+    // occluded [data-covered="1"] did NOT click the covering blocker (y === 0), AND trailing action still ran.
+    assert.equal(report.authoritative?.state?.players?.['player-1']?.x, 20);
+    assert.equal(report.authoritative?.state?.players?.['player-1']?.y, 0);
+    assert.equal(report.authoritative?.state?.players?.['player-1']?.z, 1);
+    assert.equal(report.authoritative?.state?.phase, 'won');
+    assert.ok(report.consoleErrors.some((e: string) => e.includes('none visible/enabled')), `Expected occlusion diagnostic, got: ${JSON.stringify(report.consoleErrors)}`);
+    assert.ok(report.consoleErrors.some((e: string) => e.includes('matched 2 visible elements')), `Expected ambiguity diagnostic, got: ${JSON.stringify(report.consoleErrors)}`);
+    assert.ok(report.consoleErrors.some((e: string) => e.includes('matched 0 elements')), `Expected 0-match diagnostic, got: ${JSON.stringify(report.consoleErrors)}`);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

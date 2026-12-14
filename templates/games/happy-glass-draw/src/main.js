@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, SCORING, WATER } from './config.js';
 import { createGame, fillRatio } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -16,7 +17,7 @@ const audio = createAudio();
 const STORAGE_SLOT = 'opengame.happy-glass-draw.v2';
 let preferences = { muted: false, best: [] };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (Array.isArray(saved?.best)) preferences.best = saved.best;
   preferences.muted = saved?.muted === true;
 } catch {
@@ -24,7 +25,7 @@ try {
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences)); } catch {
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences)); } catch {
     // The stage remains playable without persistence.
   }
 }
@@ -346,3 +347,4 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+bootstrapGameSdk('happy-glass-draw');

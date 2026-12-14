@@ -1,3 +1,4 @@
+import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isAllowedExternalCoverUrl } from '../../../../shared/external-playable-feed';
@@ -15,7 +16,7 @@ import {
   useExternalCoverOriginHealth,
   warmExternalGameOrigins,
 } from './externalPlayableGames';
-import { coverUrl, formatPlays, genreCovers, genreLabels, prefetchGameFrameUrl, settingCovers } from './gameCatalog';
+import { coverUrl, formatPlays, genreCovers, genreLabels, settingCovers } from './gameCatalog';
 import {
   buildGameLeaderboards,
   buildOpportunityBoard,
@@ -246,7 +247,6 @@ export function GameLeaderboards({
     || effectiveTrendBoardStatus === 'loading';
   const hasPlayable = playableBoards.length > 0;
   const hasOpportunities = opportunityBoard.entries.length > 0;
-  const hasBoards = hasPlayable || hasOpportunities;
 
   /**
    * Every board on one level, in reading order: the regional heat board, blue-ocean opportunities,
@@ -398,15 +398,15 @@ export function GameLeaderboards({
   };
 
   /** A board chip scrolls its column to the start of the row; every board stays on screen. */
-  const jumpToColumn = (key: string) => {
+  const jumpToColumn = (key: string, position: number) => {
     dismissGuide();
     setActiveChip(key);
     const column = spreadColumns.find(item => item.key === key);
-    if (column) reportLeaderboardChipClick(column.board);
+    if (column) reportLeaderboardChipClick(column.board, position);
     const scroller = scrollerRef.current;
     const node = scroller?.querySelector<HTMLElement>(`[data-board="${key}"]`);
     if (scroller && node && typeof scroller.scrollTo === 'function') {
-      scroller.scrollTo({ left: node.offsetLeft - scroller.offsetLeft, behavior: 'smooth' });
+      scroller.scrollTo({ left: node.offsetLeft - scroller.offsetLeft });
     }
   };
 
@@ -415,7 +415,7 @@ export function GameLeaderboards({
       <div className="om-game-boards-toolbar">
         {spreadColumns.length > 1 ? (
           <ChipRail className="om-game-boards-chips" role="group" aria-label={t('Jump to a leaderboard')}>
-            {spreadColumns.map(column => (
+            {spreadColumns.map((column, index) => (
               <Button
                 key={column.key}
                 variant="plain"
@@ -423,7 +423,7 @@ export function GameLeaderboards({
                 className="om-game-boards-subchip"
                 data-board-chip={column.key}
                 aria-pressed={(activeChip ?? spreadColumns[0]?.key) === column.key}
-                onClick={() => jumpToColumn(column.key)}
+                onClick={() => jumpToColumn(column.key, index + 1)}
               >
                 {column.label}
               </Button>
@@ -665,30 +665,7 @@ function LeaderboardRow({
     : externalMeta
       ? externalMeta.providerLabel
       : leaderboardAuthor(entry.game).handle;
-  const templateWarmTimerRef = useRef<number | null>(null);
-  const cancelTemplateWarm = () => {
-    if (templateWarmTimerRef.current !== null && typeof window !== 'undefined') {
-      window.clearTimeout(templateWarmTimerRef.current);
-      templateWarmTimerRef.current = null;
-    }
-  };
-  useEffect(() => cancelTemplateWarm, []);
-  const warmRowIntent = () => {
-    onPreloadGameFeed?.();
-    if (entry.game.external?.embeddable) {
-      warmExternalGameOrigins(entry.game.external.url, { includeGameSubdomain: true });
-      return;
-    }
-    if (!entry.game.external && entry.game.source !== 'mine' && entry.game.id) {
-      cancelTemplateWarm();
-      if (typeof window !== 'undefined') {
-        templateWarmTimerRef.current = window.setTimeout(() => {
-          templateWarmTimerRef.current = null;
-          prefetchGameFrameUrl(entry.game.id, { warm: true });
-        }, 100);
-      }
-    }
-  };
+  const intent = useTrialPlayIntent(onPreloadGameFeed);
 
   return (
     <div
@@ -697,16 +674,16 @@ function LeaderboardRow({
       data-guided-row={guided || undefined}
       data-game-id={entry.game.id}
       data-provider={externalMeta?.provider}
-      onPointerEnter={warmRowIntent}
-      onPointerLeave={cancelTemplateWarm}
+      onPointerEnter={() => intent.warm(entry.game)}
+      onPointerLeave={intent.cancel}
     >
       <Button
         variant="plain"
         type="button"
         className="om-game-board-main"
         aria-label={`${t('Rank {rank}', { rank: entry.rank })} · ${t('Play {title}', { title })} · ${metric}`}
-        onFocus={warmRowIntent}
-        onBlur={cancelTemplateWarm}
+        onFocus={() => intent.warm(entry.game)}
+        onBlur={intent.cancel}
         onClick={onOpen}
       >
         <span className="om-game-board-rank" data-rank={entry.rank} aria-hidden="true">{entry.rank}</span>

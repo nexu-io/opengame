@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { COINS, LEVELS, STORAGE_SLOT } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { MintAudio } from './audio.js';
@@ -18,7 +19,7 @@ let combo = 0;
 let comboTime = -Infinity;
 let resultTimer = 0;
 let saved = {};
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {}; } catch {}
 const audio = new MintAudio(!!saved.muted);
 let stageChoice = Number.isInteger(saved.stage) && LEVELS[saved.stage] ? saved.stage : 0;
 
@@ -38,7 +39,7 @@ window.__omGame = {
 };
 
 function store() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ stage: stageChoice, muted: audio.muted })); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ stage: stageChoice, muted: audio.muted })); } catch {}
 }
 
 function text(element, value) {
@@ -291,3 +292,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('pipe-ball-sort');

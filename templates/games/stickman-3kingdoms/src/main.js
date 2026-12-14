@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 (() => {
   'use strict';
 
@@ -332,3 +333,4 @@
   updatePhase();
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('stickman-3kingdoms');

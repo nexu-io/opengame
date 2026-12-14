@@ -15,6 +15,8 @@ import {
   type RefObject,
 } from "react";
 import { Player } from "../../player";
+import { CachedCompositionPoster } from "../../player/components/CachedCompositionPoster";
+import { compositionPathOfPreviewUrl } from "../../utils/projectCompositionPath";
 import { postFrameDisplayScale } from "../../player/lib/runtimeProtocol";
 import type { NLEContextValue } from "./NLEContext";
 import {
@@ -32,11 +34,13 @@ import {
 import { RULER_GUTTER_PX, usePreviewGuidesStore } from "../editor/previewGuidesStore";
 import { PreviewZoomOverlay, usePreviewNavigator } from "./PreviewZoomOverlay";
 import {
+  LIVE_IFRAME_STYLE,
   PREVIEW_STAGE_INSET_PX,
   resolvePreviewStageSize,
   SHADOW_IFRAME_STYLE,
 } from "./previewStage";
 import { usePreviewFirstFrameTelemetry } from "../../player/hooks/usePreviewFirstFrameTelemetry";
+import { useRetainedClipPlayers } from "./useRetainedClipPlayer";
 import { PreviewPoster, usePreviewPoster } from "./PreviewPoster";
 interface NLEPreviewProps extends Pick<
   NLEContextValue,
@@ -54,8 +58,10 @@ interface NLEPreviewProps extends Pick<
   portrait?: boolean;
   directUrl?: string;
   suppressLoadingOverlay?: boolean;
+  canEditWhileLoading?: boolean;
   loadingUi?: "studio" | "host";
   onStageRef?: (ref: React.RefObject<HTMLDivElement | null>) => void;
+  onLivePainted?: () => void;
   /** Reports the authored composition size measured from the loaded preview. */
   onCompositionSizeChange?: (size: PreviewCompositionSize | null) => void;
   /** Draws the picture edge to edge in this box, without Studio's inset band. */
@@ -93,8 +99,10 @@ export const NLEPreview = memo(function NLEPreview({
   portrait,
   directUrl,
   suppressLoadingOverlay,
+  canEditWhileLoading,
   loadingUi,
   onStageRef,
+  onLivePainted,
   onCompositionSizeChange,
   fillBox,
   compositionSizeHint,
@@ -110,9 +118,10 @@ export const NLEPreview = memo(function NLEPreview({
     onStageRef?.(stageRef);
   }, [onStageRef]);
 
-  // Composition switch: drop any in-flight shadow reload (skipped on first mount).
+  // Composition switch: drop any in-flight shadow reload BEFORE the new Player's mount effect
+  // navigates its iframe, so resetPreviewSlots() never clears a freshly settled timelineReady.
   const previousActiveKeyRef = useRef(activeKey);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (previousActiveKeyRef.current === activeKey) return;
     previousActiveKeyRef.current = activeKey;
     resetPreviewSlots();
@@ -151,7 +160,7 @@ export const NLEPreview = memo(function NLEPreview({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
 
@@ -181,8 +190,11 @@ export const NLEPreview = memo(function NLEPreview({
   const onCompositionSizeChangeRef = useRef(onCompositionSizeChange);
   onCompositionSizeChangeRef.current = onCompositionSizeChange;
 
-  const updateCompositionSizeFromPreview = useCallback(() => {
+  const updateCompositionSizeFromPreview = useCallback((settled = false) => {
     const next = readPreviewCompositionSize(previewIframeRef.current);
+    // The incoming iframe can load about:blank before its authored document.
+    // Keep the current stage until we measure the new size or the frame is ready.
+    if (!next && !settled) return;
     // Pure updater; the effect below notifies the parent (Strict Mode may run updaters twice).
     setCompositionSize((prev) =>
       prev?.width === next?.width && prev?.height === next?.height ? prev : next,
@@ -472,6 +484,59 @@ export const NLEPreview = memo(function NLEPreview({
 
   const initial = presentationMode ? DEFAULT_PREVIEW_ZOOM : zoomRef.current;
 
+  const players = previewSlots.map((slot) =>
+    slot.role === "live" ? (
+      <Player
+        key={`${activeKey}-${slot.gen}`}
+        ref={setPreviewIframeRef}
+        showInitialLoading
+        loadingPoster={<CachedCompositionPoster projectId={projectId} compositionPath={directUrl ? compositionPathOfPreviewUrl(directUrl) : "index.html"} />}
+        canEditWhileLoading={canEditWhileLoading}
+        trackAssets
+        projectId={projectId}
+        directUrl={directUrl}
+        onLoad={() => {
+          updateCompositionSizeFromPreview();
+          onIframeLoad();
+          applyInitialZoom();
+        }}
+        onCompositionLoadingChange={onCompositionLoadingChange}
+        onReadyToShowChange={(ready) => {
+          if (ready) updateCompositionSizeFromPreview(true);
+          poster.onLiveReadyToShowChange(ready);
+        }}
+        onPreviewError={poster.onPreviewError}
+        onPainted={(details) => {
+          reportPreviewFirstFrame(slot, details);
+          onLivePainted?.();
+        }}
+        portrait={portrait}
+        suppressLoadingOverlay={suppressLoadingOverlay || poster.posterVisible}
+        loadingUi={loadingUi}
+        style={LIVE_IFRAME_STYLE}
+      />
+    ) : (
+      // Loads hidden behind the live slot until promoted.
+      <Player
+        key={`${activeKey}-${slot.gen}`}
+        ref={setShadowIframeNode}
+        directUrl={slot.url}
+        onLoad={() => onShadowIframeLoad(slot.gen)}
+        onReadyToShowChange={(ready) => onShadowReadyChange(slot.gen, ready)}
+        onPainted={(details) => reportPreviewFirstFrame(slot, details)}
+        onPreviewError={(message) => onShadowError(slot.gen, message)}
+        portrait={portrait}
+        suppressLoadingOverlay
+        noLoadTimeout
+        inert
+        style={SHADOW_IFRAME_STYLE}
+      />
+    ),
+  );
+
+  const renderedPlayers = useRetainedClipPlayers(projectId, directUrl, previewIframeRef, players,
+    players[previewSlots.findIndex(slot => slot.role === "live")]);
+
   return (
     <div className="flex flex-col h-full min-h-0">
       <div
@@ -507,48 +572,7 @@ export const NLEPreview = memo(function NLEPreview({
                 style={{ position: "absolute", inset: 0, zIndex: 0 }}
               />
             )}
-            {previewSlots.map((slot) =>
-              slot.role === "live" ? (
-                <Player
-                  key={`${activeKey}-${slot.gen}`}
-                  ref={setPreviewIframeRef}
-                  projectId={directUrl ? undefined : projectId}
-                  directUrl={directUrl}
-                  onLoad={() => {
-                    updateCompositionSizeFromPreview();
-                    onIframeLoad();
-                    applyInitialZoom();
-                  }}
-                  onCompositionLoadingChange={onCompositionLoadingChange}
-                  onReadyToShowChange={poster.onLiveReadyToShowChange}
-                  onPreviewError={poster.onPreviewError}
-                  onPainted={(details) => reportPreviewFirstFrame(slot, details)}
-                  portrait={portrait}
-                  suppressLoadingOverlay={suppressLoadingOverlay}
-                  loadingUi={loadingUi}
-                  style={
-                    directUrl?.includes("/components/")
-                      ? { position: "absolute", inset: 0, zIndex: 1 }
-                      : undefined
-                  }
-                />
-              ) : (
-                // Loads hidden behind the live slot until promoted.
-                <Player
-                  key={`${activeKey}-${slot.gen}`}
-                  ref={setShadowIframeNode}
-                  directUrl={slot.url}
-                  onLoad={() => onShadowIframeLoad(slot.gen)}
-                  onReadyToShowChange={(ready) => onShadowReadyChange(slot.gen, ready)}
-                  onPainted={(details) => reportPreviewFirstFrame(slot, details)}
-                  onPreviewError={(message) => onShadowError(slot.gen, message)}
-                  portrait={portrait}
-                  suppressLoadingOverlay
-                  noLoadTimeout
-                  style={SHADOW_IFRAME_STYLE}
-                />
-              ),
-            )}
+            {renderedPlayers}
             {poster.mountPoster && (
               <PreviewPoster
                 key={activeKey}

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { HEIGHT, STAGES, STEP_LIMIT, WIDTH } from './config.js';
 import { runSelfTests, ScrewGame } from './game.js';
 import { Renderer } from './renderer.js';
@@ -283,3 +284,4 @@ document.addEventListener('visibilitychange', () => {
 
 syncHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('hammer-screw-jam');

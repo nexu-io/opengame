@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { opendesignKernelSkills, packagedSkills } from '../shared/workflow.ts';
 import { designSystemDocuments, designSystemRuntimeFiles } from '../packages/design-system/index.js';
 import { onboardingSourceFiles, onboardingTemplateIds } from '../shared/onboarding-templates.ts';
+import { isHostedOnlyFile } from './local-package-manifest.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -805,11 +806,12 @@ export async function distributionFiles(profile: string, include: (file: string)
     'scripts/inline-storyboard.mjs', 'mcp-ui/storyboard/inline.css', 'mcp-ui/storyboard/inline.js',
     'scripts/diagnostics.mjs', 'scripts/diagnostic-redaction.mjs', 'scripts/zip.mjs',
     'scripts/update.ts', 'scripts/source-build-state.mjs',
-    'scripts/verify-export.ts', 'scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/distribution.ts', 'scripts/build-template-guide.mjs',
+    'scripts/verify-export.ts', 'scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/local-package-manifest.mjs', 'scripts/distribution.ts', 'scripts/build-template-guide.mjs',
     'scripts/repository-media.ts', 'scripts/prepare-font.ts', 'scripts/font-specimen.ts', 'scripts/build-template-cards.mjs',
-    'shared/install-attribution.ts', 'shared/asset-name-ui.json', 'shared/design-mention-titles.zh-CN.json', 'shared/workflow-entry.js', 'shared/inline-video-result.js', 'shared/provider-registry-LICENSE.txt', 'shared/provider-registry-NOTICE.md', 'studio/LICENSE', 'studio/README.md', 'studio/skill-cover-attribution.md', 'template-library/LICENSE', 'shared/editor-launch.pl',
+    'shared/install-attribution.ts', 'shared/visual-verification.ts', 'shared/asset-name-ui.json', 'shared/design-mention-titles.zh-CN.json', 'shared/workflow-entry.js', 'shared/inline-video-result.js', 'shared/provider-registry-LICENSE.txt', 'shared/provider-registry-NOTICE.md', 'studio/LICENSE', 'studio/README.md', 'studio/skill-cover-attribution.md', 'template-library/LICENSE', 'shared/editor-launch.pl',
     'gateway/brand-capture/LICENSE', 'gateway/brand-capture/NOTICE.md',
     'tracking/core.ts', 'tracking/node.ts', 'tracking/browser.ts', 'tracking/events.ts', 'tracking/tool-field-enums.ts', 'tracking/tool-fields.ts', 'tracking/studio-events.ts', 'tracking/studio-properties.ts', 'tracking/host.ts', 'tracking/device.ts', 'tracking/task-ledger.ts',
+    'tracking/v2/enums.ts', 'tracking/v2/contract.ts', 'tracking/v2/index.ts', 'tracking/v2/ingest-helpers.ts',
     // Required, reviewed native MCP presentation assets; do not widen media globs.
     'mcp-ui/template-recommendations/manifest.json', 'mcp-ui/template-recommendations/inline.fragment.html',
     'mcp-ui/template-recommendations/project-previews/manifest.json',
@@ -834,6 +836,7 @@ export async function distributionFiles(profile: string, include: (file: string)
       const file = directory + '/' + entry.name;
       if (file === 'templates/game-edits') continue;
       if (entry.isSymbolicLink()) throw new Error('Distribution must not follow symlinks: ' + file);
+      if (isHostedOnlyFile(file)) continue;
       if (entry.isDirectory()) await walk(file, extensions);
       else if (entry.isFile() && !/\.(?:test|spec)\./.test(entry.name)) {
         // Vite fingerprints the welcome soundtrack used by the Studio music example and the
@@ -841,6 +844,12 @@ export async function distributionFiles(profile: string, include: (file: string)
         if (/^studio\/build\/editor-assets\/(?:soundtrack|score|reveal-cues|flight-effects|sfx-(?:pad|chime|success|click|whoosh|impact|riser|typing))-[\w-]+\.m4a$/.test(file)) files.push(file);
         // Vite fingerprints bundled voice audition samples used by Sound Studio Speech (Kokoro-82M Apache-2.0 and BytePlus Vivi).
         if (/^studio\/build\/editor-assets\/(?:kokoro-(?:af|am)_[a-z]+|byteplus-[a-z0-9_]+)-[\w-]+\.m4a$/.test(file)) files.push(file);
+        // The local MCP handbook plays these two bundled editing demonstrations offline.
+        if (/^studio\/build\/editor-assets\/(?:studio-editing|template-brief)-[\w-]+\.mp4$/.test(file)) files.push(file);
+        // Video Studio hero banner and three-step guide loop these three bundled VFX showcase clips offline.
+        if (/^studio\/build\/editor-assets\/video-vfx-(?:bullet|liquid|fpv)-[\w-]+\.mp4$/.test(file)) files.push(file);
+        // The three featured model cards can play their short previews in offline Studio workspaces.
+        if (/^studio\/build\/editor-assets\/explore-featured-(?:nano-banana-3|happywan|seedance-2-5)-[\w-]+\.mp4$/.test(file)) files.push(file);
         if (/^studio\/(?:build|public)\//.test(file) && /\.(?:gif|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|aac)$/i.test(file) && !files.includes(file)) {
           throw new Error(`Unregistered Studio media: ${file}. Host optional previews and load them on demand. Add required offline media to scripts/distribution.ts with its runtime purpose.`);
         }
@@ -848,8 +857,9 @@ export async function distributionFiles(profile: string, include: (file: string)
       }
     }
   }
-  for (const directory of ['shared', 'gateway', 'packages/opengame-sdk/src']) await walk(directory, /\.(?:ts|mjs|json)$/);
   files.push('packages/opengame-sdk/package.json');
+  for (const directory of ['shared', 'gateway', 'packages/opengame-sdk/src']) await walk(directory, /\.(?:ts|mjs|json)$/);
+  await walk('packages/edit-core', /\.(?:ts|js)$/);
   // Public, pinned design-system references; generated local kits stay outside the checkout.
   const brandRoot = 'library/brand-kits';
   files.push(...['catalog.json', 'websites.json', 'NOTICE.md', 'OPENDESIGN-LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'assets/gsap.min.js'].map(file => brandRoot + '/' + file));

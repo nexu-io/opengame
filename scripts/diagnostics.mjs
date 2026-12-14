@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { zip } from './zip.mjs';
 import { redactDiagnostic } from './diagnostic-redaction.mjs';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 export const diagnosticLimits = { fileBytes: 128 * 1024, logBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024, jobs: 5, directoryEntries: 100, cooldownMs: 30_000 };
 const appDirectory = fileURLToPath(new URL('../', import.meta.url));
@@ -95,7 +96,7 @@ export async function recordDiagnostic(directory, event) {
  * Collect a redacted diagnostics bundle for one installation.
  * @param {{ appRoot?: string, dataDirectory?: string, installHome?: string, desktopLogDirectory?: string, browserErrors?: unknown[] }} [options]
  */
-export async function collectDiagnostics({ appRoot = appDirectory, dataDirectory, installHome, desktopLogDirectory = process.env.MOTION_DESKTOP_LOG_DIR || undefined, browserErrors = [] } = {}) {
+export async function collectDiagnostics({ appRoot = appDirectory, dataDirectory, installHome, desktopLogDirectory = runtimeEnv.raw('desktopLogDir'), browserErrors = [] } = {}) {
   const entries = [], files = [];
   let remaining = diagnosticLimits.totalBytes;
   let logRemaining = diagnosticLimits.logBytes;

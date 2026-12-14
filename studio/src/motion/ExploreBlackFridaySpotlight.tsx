@@ -1,455 +1,562 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { motionStudio, type StudioDestination } from './creativeStudios';
-import { gemini4Spotlight as geminiHub } from './gemini4Spotlight';
-import { motionStudioCover } from './skillCatalog';
-import { destinationTarget, reportCreativeClick } from './exploreTracking';
-import { gptImageSpotlight as gptImageHub, seedanceSpotlight as seedanceHub } from './mediaModelSpotlights';
-import blackFridayHeroPoster from './scene-art/black-friday-spotlight.webp?no-inline';
+import { RemixIcon } from '../icons/RemixIcons';
+import type { StudioDestination } from './creativeStudios';
+import { reportCreativeClick } from './exploreTracking';
+import { postGameAudioState } from './game/gameAudioPref';
+import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalog';
+import type { GameGenre } from '../../../shared/game-contract';
 
-const track = (element: Parameters<typeof reportCreativeClick>[2], target: Parameters<typeof reportCreativeClick>[3]) => reportCreativeClick('explore', 'explore_spotlight', element, target);
+const HOVER_PREVIEW_MUTED_AUDIO = { muted: true, volume: 0 } as const;
 
-const motionPoster = motionStudioCover?.poster ?? '';
+const track = (element: Parameters<typeof reportCreativeClick>[2], target: Parameters<typeof reportCreativeClick>[3]) =>
+  reportCreativeClick('explore', 'explore_spotlight', element, target);
 
-interface FeaturedSlide {
+interface EditorialPick {
   id: string;
   title: string;
-
+  meta: string;
+  genreLabel: string;
+  genre: GameGenre;
+  cover: string;
   badge?: string;
-
-  badgeTone?: 'top' | 'promo' | 'neutral';
-  tagline: string;
-
-  icon: string;
-  poster: string;
-  credit?: string;
-  scene?: { target: StudioDestination; prompt: string };
-  /** Opens a model hub page instead of a studio. */
-  hub?: string;
 }
 
+interface BentoSegment {
+  key: string;
+  featured: EditorialPick;
+  quad: readonly [EditorialPick, EditorialPick, EditorialPick, EditorialPick];
+}
 
-const slides: FeaturedSlide[] = [{
-  id: gptImageHub.id,
-  title: gptImageHub.latestModel,
-  badge: '7 Days Unlimited',
+interface HoverPreviewState {
+  pick: EditorialPick;
+  slot: 'featured' | 'compact';
+  position: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  fromX: number;
+  fromY: number;
+  fromScale: number;
+}
 
-  badgeTone: 'promo',
-  tagline: 'Annual Pro & Max · Includes Seedream 5.5 / 5.0 & Nano Banana 2',
+const BENTO_SEGMENTS: readonly BentoSegment[] = [
+  {
+    key: 'seg-1',
+    featured: {
+      id: 'plants-vs-zombies',
+      title: 'Garden vs Zombies',
+      meta: 'Tower Defense · Play & Remix',
+      genreLabel: 'Strategy',
+      genre: 'strategy',
+      cover: 'cover.webp',
+      badge: 'Hot',
+    },
+    quad: [
+      { id: 'fire-water-duo', title: 'Fire & Water Duo', meta: 'Co-op Platformer', genreLabel: 'Platformer', genre: 'platformer', cover: 'cover.webp' },
+      { id: 'fruit-slash-frenzy', title: 'Fruit Slash Frenzy', meta: 'Arcade Slice', genreLabel: 'Arcade', genre: 'casual', cover: 'cover.webp' },
+      { id: 'gold-miner', title: 'Gold Miner Classic', meta: 'Classic Arcade', genreLabel: 'Arcade', genre: 'casual', cover: 'cover.webp' },
+      { id: 'dream-kitchen-chef', title: 'Dream Kitchen Chef', meta: 'Time Management', genreLabel: 'Casual', genre: 'casual', cover: 'cover.webp' },
+    ],
+  },
+  {
+    key: 'seg-2',
+    featured: {
+      id: 'big-hero-squad',
+      title: 'Big Hero Squad',
+      meta: 'Sci-Fi Squad Shooter · Play & Remix',
+      genreLabel: 'Shooter',
+      genre: 'shooter',
+      cover: 'cover.webp',
+      badge: 'Hot',
+    },
+    quad: [
+      { id: 'billiards-3d-pro', title: '3D Billiards Pro', meta: '3D Sports', genreLabel: 'Sports', genre: 'casual', cover: 'cover.webp' },
+      { id: 'hoop-dunk-master', title: 'Hoop Dunk Master', meta: 'Arcade Sports', genreLabel: 'Sports', genre: 'casual', cover: 'cover.webp' },
+      { id: 'zuma-marble-blast', title: 'Zuma Marble Blast', meta: 'Marble Puzzle', genreLabel: 'Puzzle', genre: 'casual', cover: 'cover.webp' },
+      { id: 'beach-soccer-pro', title: 'Beach Soccer Pro', meta: 'Sports Arcade', genreLabel: 'Sports', genre: 'casual', cover: 'cover.webp' },
+    ],
+  },
+  {
+    key: 'seg-3',
+    featured: {
+      id: 'shanghai-vice',
+      title: 'Shanghai Vice: Bund Outlaw',
+      meta: 'Neon Street Racing · Play & Remix',
+      genreLabel: 'Racing',
+      genre: 'racing',
+      cover: 'cover.webp',
+      badge: 'Hot',
+    },
+    quad: [
+      { id: 'chibi-3kingdoms', title: 'Chibi Three Kingdoms', meta: 'Strategy Tactics', genreLabel: 'Strategy', genre: 'strategy', cover: 'cover.webp' },
+      { id: 'boba-tea-adventure', title: 'Boba Tea Adventure', meta: 'Cozy Casual', genreLabel: 'Casual', genre: 'casual', cover: 'cover.webp' },
+      { id: 'doomsday-escape-run', title: 'Doomsday Escape', meta: 'Action Shooter', genreLabel: 'Shooter', genre: 'shooter', cover: 'cover.webp' },
+      { id: 'heroes-tactics-war', title: 'Heroes Tactics War', meta: 'Battle Strategy', genreLabel: 'Strategy', genre: 'strategy', cover: 'cover.webp' },
+    ],
+  },
+];
 
-  icon: 'image-line',
-  poster: gptImageHub.poster,
-  hub: gptImageHub.id,
-}, {
-  id: seedanceHub.id,
-  title: seedanceHub.latestModel,
-  badge: '50% Off Annual',
+function computePopoverRect(rect: DOMRect, slot: 'featured' | 'compact') {
+  const scale = slot === 'compact' ? 1.28 : 1.09;
+  const width = Math.round(Math.min(476, Math.max(284, rect.width * scale)));
+  const height = Math.round(Math.min(278, Math.max(176, rect.height * scale + (slot === 'compact' ? 18 : 6))));
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const left = Math.round(Math.max(14, Math.min(vw - width - 14, cx - width / 2)));
+  const top = Math.round(Math.max(64, Math.min(vh - height - 14, cy - height / 2)));
+  const targetCx = left + width / 2;
+  const targetCy = top + height / 2;
+  const fromX = Math.round(cx - targetCx);
+  const fromY = Math.round(cy - targetCy);
+  const fromScale = Number(Math.max(0.68, Math.min(0.96, Math.min(rect.width / width, rect.height / height))).toFixed(3));
+  return { left, top, width, height, fromX, fromY, fromScale };
+}
 
-  badgeTone: 'top',
-  tagline: 'Cinema multi-shot video with Plus+ · 70 1-click templates',
-
-  icon: 'film-line',
-  poster: seedanceHub.poster,
-  hub: seedanceHub.id,
-}, {
-  id: 'black-friday',
-  title: 'Black Friday collection',
-  tagline: 'Black Friday promo templates · Ready to use',
-
-  icon: 'sparkling-line',
-  poster: blackFridayHeroPoster,
-}, {
-  id: 'hub-' + geminiHub.id,
-  title: geminiHub.latestModel,
-  tagline: 'Generate code animations from one prompt',
-
-  icon: 'sparkling-line',
-  poster: geminiHub.poster,
-  hub: geminiHub.id,
-}, {
-  id: motionStudio.id,
-  title: motionStudio.title,
-  tagline: 'Animate type & graphics on a timeline',
-
-  icon: motionStudio.icon,
-  poster: motionPoster,
-}];
-
-const smoothstep = (e0: number, e1: number, x: number) => {
-  const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-  return u * u * (3 - 2 * u);
-};
-
-export function ExploreBlackFridaySpotlight({ active, onNavigate, onOpenMotionEditor, motionEditorDisabled, onOpenBlackFriday, onModelHub }: {
-  active: boolean;
-  onNavigate: (target: StudioDestination, prompt: string) => void;
-  onOpenMotionEditor: () => void;
-  motionEditorDisabled?: boolean;
-  onOpenBlackFriday: (trigger: HTMLButtonElement) => void;
-  onModelHub: (id: string) => void;
+function FloatingGameHoverPreview({
+  preview,
+  onOpen,
+  onKeepOpen,
+  onClose,
+}: {
+  preview: HoverPreviewState;
+  onOpen: () => void;
+  onKeepOpen: () => void;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
-  const root = useRef<HTMLElement>(null);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const viewportRectRef = useRef<{ left: number; width: number } | null>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [visible, setVisible] = useState(false);
-  const [edges, setEdges] = useState({ left: false, right: false });
-  const dragState = useRef({ active: false, moved: false, startX: 0, startOffset: 0, lastX: 0, lastTime: 0, releaseVel: 0 });
-  const panRef = useRef({
-    offset: 0,
-    maxOffset: 0,
-    targetVel: 0,
-    currentVel: 0,
-    wheelVel: 0,
-  });
-  const rafIdRef = useRef<number>(0);
-  const lastFrameRef = useRef<number>(0);
-  const animEnabledRef = useRef(false);
-  animEnabledRef.current = active && visible && !paused;
+  const [liveUrl, setLiveUrl] = useState<string | null>(null);
+  const [frameLoaded, setFrameLoaded] = useState(false);
+  const [startupState, setStartupState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const startupFailedRef = useRef(false);
+  const loadConfirmTimerRef = useRef<number | null>(null);
+  const poster = coverUrl({ id: preview.pick.id, cover: preview.pick.cover }) ?? genreCovers[preview.pick.genre] ?? '';
+  const fallbackPoster = genreCovers[preview.pick.genre] ?? '';
+  const frameReady = Boolean(liveUrl) && frameLoaded && startupState !== 'loading' && startupState !== 'failed';
 
-  useEffect(() => {
-    const preference = matchMedia('(prefers-reduced-motion: reduce)');
-    const change = () => setPaused(preference.matches);
-    preference.addEventListener('change', change);
-    return () => preference.removeEventListener('change', change);
-  }, []);
-
-  useEffect(() => {
-    const element = root.current;
-    if (!element) return;
-    let inView = false;
-    const update = () => setVisible(inView && !document.hidden);
-    const observer = new IntersectionObserver(entries => {
-      inView = entries[entries.length - 1].isIntersecting;
-      update();
-    });
-    observer.observe(element);
-    document.addEventListener('visibilitychange', update);
-    return () => { observer.disconnect(); document.removeEventListener('visibilitychange', update); };
-  }, []);
-
-  const syncEdges = useCallback((offset: number, maxOffset: number) => {
-    const left = offset > 2;
-    const right = maxOffset - offset > 2;
-    setEdges(old => (old.left === left && old.right === right ? old : { left, right }));
-  }, []);
-
-  const stopAnimation = useCallback(() => {
-    if (rafIdRef.current) {
-      window.cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = 0;
+  const markPreviewFailed = useCallback(() => {
+    startupFailedRef.current = true;
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
+      loadConfirmTimerRef.current = null;
     }
+    setFrameLoaded(false);
+    setStartupState('failed');
   }, []);
 
-  // Run the camera-dolly rAF loop strictly on demand (pointer edge-pan, trackpad swipe, or drag inertia)
-  // so an idle Spotlight contributes zero animation frames per second.
-  const startAnimation = useCallback(() => {
-    if (rafIdRef.current || !animEnabledRef.current) return;
-    const pan = panRef.current;
-    if (dragState.current.active || pan.maxOffset <= 0) return;
-    if (pan.targetVel === 0 && pan.currentVel === 0 && pan.wheelVel === 0) return;
-
-    lastFrameRef.current = performance.now();
-    const tick = (now: number) => {
-      rafIdRef.current = 0;
-      if (!animEnabledRef.current || dragState.current.active) return;
-
-      const dt = Math.min(0.05, (now - lastFrameRef.current) / 1000);
-      lastFrameRef.current = now;
-
-      const trackEl = trackRef.current;
-      const state = panRef.current;
-      if (!trackEl || state.maxOffset <= 0) return;
-
-      let desiredVel = state.targetVel;
-
-      // Hydraulic soft-stop cushion within 180px of either end so it never hits a brick wall
-      const cushionDist = 180;
-      if (desiredVel > 0) {
-        const remaining = state.maxOffset - state.offset;
-        desiredVel *= smoothstep(0, cushionDist, remaining);
-      } else if (desiredVel < 0) {
-        const remaining = state.offset;
-        desiredVel *= smoothstep(0, cushionDist, remaining);
+  useEffect(() => {
+    let cancelled = false;
+    let frameReq: number | null = null;
+    startupFailedRef.current = false;
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
+      loadConfirmTimerRef.current = null;
+    }
+    setLiveUrl(null);
+    setFrameLoaded(false);
+    setStartupState('idle');
+    const id = preview.pick.id;
+    const playPath = `/motion-api/games/${encodeURIComponent(id)}/play/index.html?gameStartup=1&omViewportGuard=1&audioBridge=1&omMuted=1`;
+    // Wait until the 220ms FLIP expand animation has completely settled before fetching/mounting the live iframe.
+    const bootTimer = window.setTimeout(() => {
+      prefetchGameFrameUrl(id, { warm: true });
+      void resolveGameFrameUrl(id, playPath).then(url => {
+        if (cancelled || !url) return;
+        frameReq = window.requestAnimationFrame(() => {
+          if (!cancelled) setLiveUrl(url);
+        });
+      });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(bootTimer);
+      if (frameReq !== null) window.cancelAnimationFrame(frameReq);
+      if (loadConfirmTimerRef.current !== null) {
+        window.clearTimeout(loadConfirmTimerRef.current);
+        loadConfirmTimerRef.current = null;
       }
+    };
+  }, [preview.pick.id]);
 
-      // Asymmetric dolly inertia: weighted glide-in, velvety long coast-to-stop
-      const accelerating = Math.abs(desiredVel) > Math.abs(state.currentVel);
-      const rate = accelerating ? 3.8 : 2.7;
-      const damp = 1 - Math.exp(-rate * dt);
-      state.currentVel += (desiredVel - state.currentVel) * damp;
-      if (Math.abs(state.currentVel) < 0.4 && Math.abs(desiredVel) < 0.4) state.currentVel = 0;
-
-      // Decay trackpad/flick momentum
-      state.wheelVel *= Math.exp(-5.2 * dt);
-      if (Math.abs(state.wheelVel) < 1) state.wheelVel = 0;
-
-      const totalVel = state.currentVel + state.wheelVel;
-      if (totalVel !== 0) {
-        const next = Math.max(0, Math.min(state.maxOffset, state.offset + totalVel * dt));
-        if (next !== state.offset) {
-          state.offset = next;
-          trackEl.style.transform = `translate3d(${-state.offset.toFixed(2)}px, 0, 0)`;
-          syncEdges(state.offset, state.maxOffset);
-        } else {
-          state.currentVel *= 0.6;
-          if (Math.abs(state.currentVel) < 0.4) state.currentVel = 0;
-          state.wheelVel = 0;
+  useEffect(() => {
+    if (!liveUrl) return;
+    const onMessage = (event: MessageEvent) => {
+      const frame = frameRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      const data = event.data as { type?: unknown; state?: unknown } | null;
+      if (data?.type === 'opengame:startup') {
+        if (data.state === 'failed') {
+          markPreviewFailed();
+        } else if (data.state === 'loading' || data.state === 'ready') {
+          setStartupState(data.state);
         }
+        return;
       }
-
-      const needsMoreFrames =
-        Math.abs(desiredVel) >= 0.4 ||
-        state.currentVel !== 0 ||
-        state.wheelVel !== 0;
-      if (needsMoreFrames) {
-        rafIdRef.current = window.requestAnimationFrame(tick);
+      if (data?.type === 'vela:game-audio-ready' || data?.type === 'om:audio-guard-ready') {
+        postGameAudioState(frame, HOVER_PREVIEW_MUTED_AUDIO);
       }
     };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [liveUrl, markPreviewFailed]);
 
-    rafIdRef.current = window.requestAnimationFrame(tick);
-  }, [syncEdges]);
-
-  useEffect(() => {
-    if (!active || !visible || paused) {
-      stopAnimation();
-      return;
-    }
-    startAnimation();
-    return stopAnimation;
-  }, [active, visible, paused, startAnimation, stopAnimation]);
-
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    const trackEl = trackRef.current;
-    if (!viewport || !trackEl) return;
-    const measure = () => {
-      const rect = viewport.getBoundingClientRect();
-      if (rect.width > 0) {
-        viewportRectRef.current = { left: rect.left, width: rect.width };
+  const handleFrameLoad = () => {
+    if (startupFailedRef.current) return;
+    const frame = frameRef.current;
+    try {
+      const doc = frame?.contentDocument;
+      if (doc?.contentType && !/^text\/html\b/i.test(doc.contentType)) {
+        markPreviewFailed();
+        return;
       }
-      const maxOffset = Math.max(0, viewport.scrollWidth - viewport.clientWidth, trackEl.scrollWidth - viewport.clientWidth);
-      panRef.current.maxOffset = maxOffset;
-      panRef.current.offset = Math.max(0, Math.min(maxOffset, panRef.current.offset));
-      trackEl.style.transform = `translate3d(${-panRef.current.offset.toFixed(2)}px, 0, 0)`;
-      syncEdges(panRef.current.offset, maxOffset);
-    };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    ro?.observe(viewport);
-    ro?.observe(trackEl);
-    measure();
-    return () => ro?.disconnect();
-  }, [syncEdges]);
-
-  // Trackpad two-finger horizontal swipe support with smooth inertia
-  useEffect(() => {
-    const viewport = viewportRef.current;
-    if (!viewport || paused) return;
-    const onWheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) < 1) return;
-      event.preventDefault();
-      panRef.current.wheelVel = Math.max(-1400, Math.min(1400, panRef.current.wheelVel + event.deltaX * 9));
-      startAnimation();
-    };
-    viewport.addEventListener('wheel', onWheel, { passive: false });
-    return () => viewport.removeEventListener('wheel', onWheel);
-  }, [paused, startAnimation]);
-
-  const updateEdgePan = (clientX: number) => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    let rect = viewportRectRef.current;
-    if (!rect || rect.width <= 0) {
-      const measured = viewport.getBoundingClientRect();
-      if (measured.width <= 0) return;
-      rect = { left: measured.left, width: measured.width };
-      viewportRectRef.current = rect;
+    } catch { /* cross-origin isolated frame cannot be inspected directly */ }
+    postGameAudioState(frame, HOVER_PREVIEW_MUTED_AUDIO);
+    try {
+      frame?.contentWindow?.postMessage({ type: 'om:audio-mute', muted: true }, '*');
+    } catch { /* cross-origin sandboxed frame ignores postMessage safely */ }
+    if (loadConfirmTimerRef.current !== null) {
+      window.clearTimeout(loadConfirmTimerRef.current);
     }
-    const nx = (clientX - rect.left) / rect.width;
-    const edgeZone = 0.26;
-    const maxSpeed = 620;
-    const smoothCurve = (u: number) => {
-      const c = Math.max(0, Math.min(1, u));
-      return c * c * (3 - 2 * c);
-    };
-    if (nx < edgeZone) {
-      const t = smoothCurve((edgeZone - nx) / edgeZone);
-      panRef.current.targetVel = -t * maxSpeed;
-      startAnimation();
-    } else if (nx > 1 - edgeZone) {
-      const t = smoothCurve((nx - (1 - edgeZone)) / edgeZone);
-      panRef.current.targetVel = t * maxSpeed;
-      startAnimation();
-    } else {
-      panRef.current.targetVel = 0;
-    }
+    // Defer one macrotask so any inline opengame:startup failure/loading postMessage
+    // queued during HTML parse (e.g. 503 template fetch error) lands before fading in the iframe.
+    loadConfirmTimerRef.current = window.setTimeout(() => {
+      loadConfirmTimerRef.current = null;
+      if (!startupFailedRef.current) setFrameLoaded(true);
+    }, 0);
   };
 
-  const onTrackPointerEnter = () => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const rect = viewport.getBoundingClientRect();
-    if (rect.width > 0) {
-      viewportRectRef.current = { left: rect.left, width: rect.width };
-    }
-  };
+  if (typeof document === 'undefined') return null;
 
-  const onTrackPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    stopAnimation();
-    panRef.current.wheelVel = 0;
-    panRef.current.currentVel = 0;
-    dragState.current = {
-      active: true,
-      moved: false,
-      startX: event.clientX,
-      startOffset: panRef.current.offset,
-      lastX: event.clientX,
-      lastTime: performance.now(),
-      releaseVel: 0,
-    };
-  };
-
-  const onTrackPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== 'touch') {
-      updateEdgePan(event.clientX);
-    }
-    if (!dragState.current.active || !trackRef.current) return;
-    const dx = event.clientX - dragState.current.startX;
-    if (Math.abs(dx) > 6) dragState.current.moved = true;
-    if (!dragState.current.moved) return;
-
-    const now = performance.now();
-    const stepDt = Math.max(4, now - dragState.current.lastTime) / 1000;
-    dragState.current.releaseVel = ((dragState.current.lastX - event.clientX) / stepDt) * 0.7;
-    dragState.current.lastX = event.clientX;
-    dragState.current.lastTime = now;
-
-    const next = Math.max(0, Math.min(panRef.current.maxOffset, dragState.current.startOffset - dx));
-    panRef.current.offset = next;
-    trackRef.current.style.transform = `translate3d(${-next.toFixed(2)}px, 0, 0)`;
-    syncEdges(next, panRef.current.maxOffset);
-  };
-
-  const endTrackDrag = () => {
-    const hadDrag = dragState.current.active && dragState.current.moved;
-    if (hadDrag) {
-      panRef.current.wheelVel = Math.max(-1200, Math.min(1200, dragState.current.releaseVel));
-    }
-    dragState.current.active = false;
-    if (hadDrag || panRef.current.targetVel !== 0 || panRef.current.currentVel !== 0) {
-      startAnimation();
-    }
-    window.setTimeout(() => { dragState.current.moved = false; }, 40);
-  };
-
-  const handleTrackLeave = () => {
-    panRef.current.targetVel = 0;
-    endTrackDrag();
-  };
-
-  const revealCardInView = (card: HTMLButtonElement) => {
-    const viewport = viewportRef.current;
-    const trackEl = trackRef.current;
-    if (!viewport || !trackEl || panRef.current.maxOffset <= 0) return;
-    if (paused) {
-      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      return;
-    }
-    const bounds = viewport.getBoundingClientRect();
-    const item = card.getBoundingClientRect();
-    const inset = parseFloat(getComputedStyle(viewport).paddingInlineStart) || 0;
-    const leftGap = item.left - bounds.left - inset;
-    const rightOverflow = item.right - bounds.right + inset;
-    const delta = leftGap < 0 ? leftGap : Math.max(0, rightOverflow);
-    const next = Math.max(0, Math.min(panRef.current.maxOffset, panRef.current.offset + delta));
-    if (next !== panRef.current.offset) {
-      panRef.current.offset = next;
-      trackEl.style.transform = `translate3d(${-next.toFixed(2)}px, 0, 0)`;
-      syncEdges(next, panRef.current.maxOffset);
-    }
-  };
-
-  return <section
-    ref={root}
-    className="om-feature-carousel om-spotlight-carousel"
-    data-bf-spotlight="true"
-    aria-label={t('Featured')}
-    onPointerLeave={handleTrackLeave}
-  >
+  return createPortal(
     <div
-      ref={viewportRef}
-      className="om-rail-viewport om-overflow-fade om-spotlight-edge-viewport"
-      data-fade-start={edges.left || undefined}
-      data-fade-end={edges.right || undefined}
-      onPointerEnter={onTrackPointerEnter}
-      onPointerDown={onTrackPointerDown}
-      onPointerMove={onTrackPointerMove}
-      onPointerUp={endTrackDrag}
-      onPointerCancel={endTrackDrag}
-      role="group"
-      aria-label={t('Featured')}
+      className="om-editorial-hover-card"
+      role="button"
+      tabIndex={-1}
+      data-live={frameReady ? 'true' : 'false'}
+      style={{
+        left: `${preview.left}px`,
+        top: `${preview.top}px`,
+        width: `${preview.width}px`,
+        height: `${preview.height}px`,
+        ['--hover-from-x' as string]: `${preview.fromX}px`,
+        ['--hover-from-y' as string]: `${preview.fromY}px`,
+        ['--hover-from-scale' as string]: preview.fromScale,
+      }}
+      onPointerEnter={onKeepOpen}
+      onPointerLeave={onClose}
+      onClick={onOpen}
     >
-      <div ref={trackRef} className="om-spotlight-edge-track">
-        {slides.map((slide, i) => {
-          const scene = slide.scene;
-          const blackFriday = slide.id === 'black-friday';
-          const title = t(slide.title);
-          const badge = slide.badge ? t(slide.badge) : null;
-          const tagline = t(slide.tagline);
-
-          const openSlide = (trigger: HTMLButtonElement) => {
-            if (dragState.current.moved) return;
-            if (slide.hub) {
-              track('slide_action', { slide: slide.id, position: i });
-              onModelHub(slide.hub);
-              return;
+      <div className="om-editorial-hover-media">
+        <img
+          className="om-editorial-hover-poster"
+          src={poster}
+          alt=""
+          draggable={false}
+          decoding="sync"
+          onError={event => {
+            if (fallbackPoster && event.currentTarget.src !== fallbackPoster) {
+              event.currentTarget.src = fallbackPoster;
             }
-            if (blackFriday) {
-              track('slide_action', { slide: slide.id, position: i });
-              onOpenBlackFriday(trigger);
-              return;
-            }
-            track('slide_action', { slide: slide.id, position: i, ...(scene ? destinationTarget(scene.target) : { studio: motionStudio.id }) });
-            if (scene) onNavigate(scene.target, t(scene.prompt));
-            else onOpenMotionEditor();
-          };
-
-          return (
-            <Button
-              key={slide.id}
-              type="button"
-              variant="plain"
-              className="om-discovery-hero om-feature-slide om-spotlight-card"
-              disabled={Boolean(motionEditorDisabled && !slide.hub && !scene && !blackFriday)}
-              data-scene={slide.id}
-              data-clickable="true"
-              onFocus={event => revealCardInView(event.currentTarget)}
-              onClick={event => openSlide(event.currentTarget)}
-            >
-              <div className="om-feature-art" aria-hidden="true"><div className="om-feature-camera">
-                <img src={slide.poster} alt="" draggable={false} loading={i < 3 ? 'eager' : 'lazy'} decoding="async" />
-              </div></div>
-              <div className="om-spotlight-overlay">
-                {badge && (
-                  <span className="om-spotlight-badge" data-tone={slide.badgeTone ?? 'neutral'} title={badge}>
-                    {badge}
-                  </span>
-                )}
-                <div className="om-spotlight-footer">
-                  <div className="om-spotlight-copy">
-                    <h2 title={title}>{title}</h2>
-                    <p title={tagline}>{tagline}</p>
-                  </div>
-                </div>
-              </div>
-            </Button>
-          );
-        })}
+          }}
+        />
+        {liveUrl && startupState !== 'failed' && (
+          <iframe
+            ref={frameRef}
+            className="om-editorial-hover-frame"
+            src={liveUrl}
+            title={preview.pick.title}
+            sandbox="allow-scripts allow-same-origin"
+            allow=""
+            tabIndex={-1}
+            aria-hidden="true"
+            onLoad={handleFrameLoad}
+            onError={markPreviewFailed}
+          />
+        )}
       </div>
+      <div className="om-editorial-hover-scrim" aria-hidden="true" />
+      <div className="om-editorial-hover-foot">
+        <div className="om-editorial-hover-copy">
+          <h4 className="om-editorial-hover-title">{preview.pick.title}</h4>
+          <div className="om-editorial-hover-meta">
+            <span className="om-editorial-hover-chip">{t(preview.pick.genreLabel)}</span>
+            <span>{t('1-Click Remix')}</span>
+          </div>
+        </div>
+        <span className="om-editorial-hover-cta">
+          <RemixIcon name="play-fill" size={11} />
+          <span>{t('Play / Remix')}</span>
+        </span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function ExploreBlackFridaySpotlight({
+  onOpenGame,
+}: {
+  active: boolean;
+  onNavigate?: (target: StudioDestination, prompt: string) => void;
+  onOpenMotionEditor?: () => void;
+  motionEditorDisabled?: boolean;
+  onOpenBlackFriday?: (trigger: HTMLButtonElement) => void;
+  onModelHub?: (id: string) => void;
+  onOpenGame?: (id?: string, view?: 'templates') => void;
+}) {
+  const { t } = useI18n();
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const trackHalfRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollLeftRef = useRef(0);
+  const wrappingRef = useRef(false);
+  const hoverOpenTimerRef = useRef<number | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const [hasScrolled, setHasScrolled] = useState(false);
+  const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearHoverTimers(), [clearHoverTimers]);
+
+  const scheduleHoverOpen = useCallback((pick: EditorialPick, slot: 'featured' | 'compact', position: number, el: HTMLElement) => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+    }
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      setHoverPreview({ pick, slot, position, ...computePopoverRect(rect, slot) });
+    }, 90);
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      setHoverPreview(null);
+    }, 110);
+  }, []);
+
+  const keepHoverOpen = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const normalizeLoop = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const half = trackHalfRef.current;
+    if (!scroller || !half || wrappingRef.current) return;
+    const loopWidth = half.offsetWidth + 10;
+    if (loopWidth <= 0) return;
+    const current = scroller.scrollLeft;
+    const delta = current - lastScrollLeftRef.current;
+    if (delta >= 0 && current >= loopWidth) {
+      wrappingRef.current = true;
+      scroller.scrollLeft = current - loopWidth;
+      lastScrollLeftRef.current = scroller.scrollLeft;
+      wrappingRef.current = false;
+      return;
+    }
+    if (delta < 0 && current <= 1 && hasScrolled) {
+      wrappingRef.current = true;
+      scroller.scrollLeft = current + loopWidth;
+      lastScrollLeftRef.current = scroller.scrollLeft;
+      wrappingRef.current = false;
+      return;
+    }
+    lastScrollLeftRef.current = current;
+  }, [hasScrolled]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (hoverPreview) setHoverPreview(null);
+      if (scroller.scrollLeft > 12 && !hasScrolled) setHasScrolled(true);
+      normalizeLoop();
+    };
+    const onWindowScroll = () => { if (hoverPreview) setHoverPreview(null); };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onWindowScroll, { passive: true, capture: true });
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onWindowScroll, { capture: true });
+    };
+  }, [hasScrolled, hoverPreview, normalizeLoop]);
+
+  const scrollByStep = useCallback((direction: 1 | -1) => {
+    clearHoverTimers();
+    setHoverPreview(null);
+    const scroller = scrollerRef.current;
+    const half = trackHalfRef.current;
+    if (!scroller || !half) return;
+    const loopWidth = half.offsetWidth + 10;
+    const step = Math.max(460, Math.round(scroller.clientWidth * 0.68));
+    if (direction === -1 && scroller.scrollLeft < step && loopWidth > 0) {
+      wrappingRef.current = true;
+      scroller.scrollLeft += loopWidth;
+      lastScrollLeftRef.current = scroller.scrollLeft;
+      wrappingRef.current = false;
+    } else if (direction === 1 && scroller.scrollLeft >= loopWidth && loopWidth > 0) {
+      wrappingRef.current = true;
+      scroller.scrollLeft -= loopWidth;
+      lastScrollLeftRef.current = scroller.scrollLeft;
+      wrappingRef.current = false;
+    }
+    setHasScrolled(true);
+    scroller.scrollBy({ left: direction * step, behavior: 'smooth' });
+  }, [clearHoverTimers]);
+
+  const renderCard = (pick: EditorialPick, slot: 'featured' | 'compact', position: number, keyPrefix: string) => {
+    const poster = coverUrl({ id: pick.id, cover: pick.cover }) ?? genreCovers[pick.genre] ?? '';
+    const fallback = genreCovers[pick.genre] ?? '';
+    const isFeatured = slot === 'featured';
+    return (
+      <Button
+        key={`${keyPrefix}-${pick.id}`}
+        variant="plain"
+        type="button"
+        className="om-editorial-pick-card"
+        data-scene={pick.id}
+        data-slot={slot}
+        data-clickable="true"
+        aria-label={`${pick.title} — ${t('Play / Remix')}`}
+        onPointerEnter={event => {
+          if (event.pointerType === 'touch') return;
+          scheduleHoverOpen(pick, slot, position, event.currentTarget);
+        }}
+        onPointerLeave={scheduleHoverClose}
+        onClick={() => {
+          clearHoverTimers();
+          setHoverPreview(null);
+          track('slide_action', { slide: pick.id, position, studio: 'game' });
+          onOpenGame?.(pick.id);
+        }}
+      >
+        <img
+          className="om-editorial-pick-art"
+          src={poster}
+          alt=""
+          draggable={false}
+          loading={keyPrefix === 'a' && position < 6 ? 'eager' : 'lazy'}
+          decoding="async"
+          onError={(event) => {
+            if (fallback && event.currentTarget.src !== fallback) {
+              event.currentTarget.src = fallback;
+            }
+          }}
+        />
+        {pick.badge && (
+          <span className="om-editorial-pick-badge" aria-hidden="true">
+            <RemixIcon name="sparkling-fill" size={11} />
+            <span>{t(pick.badge)}</span>
+          </span>
+        )}
+        <div className="om-editorial-pick-scrim" aria-hidden="true" />
+        <div className="om-editorial-pick-footer">
+          <div className="om-editorial-pick-copy">
+            {isFeatured && <span className="om-editorial-pick-meta">{t(pick.meta)}</span>}
+            <h3 className="om-editorial-pick-title">{pick.title}</h3>
+          </div>
+          <span className="om-editorial-pick-cta">
+            <RemixIcon name="play-fill" size={10} />
+            <span>{t('Play / Remix')}</span>
+          </span>
+        </div>
+      </Button>
+    );
+  };
+
+  const renderHalf = (prefix: 'a' | 'b', ref?: React.RefObject<HTMLDivElement | null>) => (
+    <div className="om-editorial-bento-half" ref={ref} aria-hidden={prefix === 'b' ? true : undefined}>
+      {BENTO_SEGMENTS.map((segment, segIdx) => (
+        <div key={`${prefix}-${segment.key}`} className="om-editorial-bento-segment">
+          {renderCard(segment.featured, 'featured', segIdx * 5, prefix)}
+          <div className="om-editorial-bento-quad">
+            {segment.quad.map((item, qIdx) => renderCard(item, 'compact', segIdx * 5 + 1 + qIdx, prefix))}
+          </div>
+        </div>
+      ))}
     </div>
-  </section>;
+  );
+
+  return (
+    <section
+      className="om-editorial-picks"
+      data-bf-spotlight="true"
+      aria-label={t('Play Hot Games, Remix in 1 Click')}
+    >
+      <div className="om-editorial-rail-wrap">
+        {hasScrolled && (
+          <Button
+            variant="plain"
+            type="button"
+            className="om-editorial-rail-nav om-editorial-rail-nav-prev"
+            aria-label={t('Previous')}
+            onClick={() => scrollByStep(-1)}
+          >
+            <RemixIcon name="arrow-left-s-line" size={20} />
+          </Button>
+        )}
+        <div className="om-editorial-rail-scroller" ref={scrollerRef} data-layout="bento-infinite">
+          <div className="om-editorial-rail-track">
+            {renderHalf('a', trackHalfRef)}
+            {renderHalf('b')}
+          </div>
+        </div>
+        <Button
+          variant="plain"
+          type="button"
+          className="om-editorial-rail-nav om-editorial-rail-nav-next"
+          aria-label={t('Next')}
+          onClick={() => scrollByStep(1)}
+        >
+          <RemixIcon name="arrow-right-s-line" size={20} />
+        </Button>
+      </div>
+      {hoverPreview && (
+        <FloatingGameHoverPreview
+          key={hoverPreview.pick.id}
+          preview={hoverPreview}
+          onKeepOpen={keepHoverOpen}
+          onClose={scheduleHoverClose}
+          onOpen={() => {
+            clearHoverTimers();
+            const target = hoverPreview;
+            setHoverPreview(null);
+            track('slide_action', { slide: target.pick.id, position: target.position, studio: 'game' });
+            onOpenGame?.(target.pick.id);
+          }}
+        />
+      )}
+    </section>
+  );
 }

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { BOARD, COLORS, LEVELS } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -226,3 +227,4 @@ renderer.resize();
 refresh();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('bus-queue-sort');

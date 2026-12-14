@@ -34,7 +34,7 @@ Three diagrams, each in English, Simplified Chinese and Japanese, complement the
 
 ## Real product interface
 
-The source Studio was built with `npm run build:studio` using Node.js 26.11.1 and served on loopback with a separate `MOTION_DATA_DIR`. The screenshot session used the browser's normal 1309 × 955 viewport. The campaign banner was dismissed and the conversation sidebar collapsed through the existing UI. No product controls, labels or results were redrawn for the images.
+The source Studio was built with `npm run build:studio` using Node.js 26.11.1 and served on loopback with a separate `APP_DATA_DIR`. The screenshot session used the browser's normal 1309 × 955 viewport. The campaign banner was dismissed and the conversation sidebar collapsed through the existing UI. No product controls, labels or results were redrawn for the images.
 
 | Image | Actual state |
 | --- | --- |

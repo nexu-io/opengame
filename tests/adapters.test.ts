@@ -43,7 +43,7 @@ test('local adapters share one runtime, launch outside its cwd and preserve prev
       const plugin = path.join(output, host, 'openmotion');
       const config = JSON.parse(await readFile(path.join(plugin, host === 'workbuddy' ? 'mcp.json' : '.mcp.json'), 'utf8')).mcpServers.openmotion;
       assert.equal(config.command, launch.command); assert.deepEqual(config.args, launch.args);
-      assert.equal(config.env.MOTION_DATA_DIR, data);
+      assert.equal(config.env.APP_DATA_DIR, data);
       const manifest = JSON.parse(await readFile(path.join(plugin, host === 'workbuddy' ? 'connector-meta.json' : `.${host}-plugin/plugin.json`), 'utf8'));
       if (host === 'workbuddy') {
         assert.equal(manifest.type, 'mcp'); assert.equal(manifest.source, 'openmotion');
@@ -90,7 +90,7 @@ test('local adapters share one runtime, launch outside its cwd and preserve prev
     assert.equal(existsSync(data), false, 'Export must not initialize a video project');
     const patch = await readFile(path.join(output, 'deepseek/openmotion/cordis.patch.yml'), 'utf8');
     assert.match(patch, /^- insert:\n    - id: mcp-openmotion/);
-    assert.ok(patch.includes(`MOTION_DATA_DIR: ${JSON.stringify(data)}`));
+    assert.ok(patch.includes(`APP_DATA_DIR: ${JSON.stringify(data)}`));
     const existing = await readFile(path.join(output, 'launch-spec.json'));
     await assert.rejects(exportAdapters(source, data, output), { code: 'EEXIST' });
     assert.deepEqual(await readFile(path.join(output, 'launch-spec.json')), existing);
@@ -120,13 +120,13 @@ test('bundled runtime adapters preserve the Node preload and launch with a minim
     await cp(process.execPath, node);
     await mkdir(path.join(runtime, 'docs'));
     for (const name of ['AGENTS.md', 'CLAUDE.md']) await writeFile(path.join(runtime, name), '# Fixture');
-    for (const filename of ['scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/zip.mjs', 'scripts/distribution.ts', 'shared/onboarding-templates.ts', 'packages/design-system/index.js', 'packages/design-system/provider-icons.js', 'packages/design-system/platform-icons.js', 'shared/entry.ts', 'shared/integration.ts', 'shared/capability-tools.ts', 'shared/mcp-tool-annotations.ts', 'shared/brand-kit-tool.ts', 'shared/review-comments.ts', 'shared/template-guide.ts', 'shared/transcript-workflow.ts', 'shared/template-locale.ts', 'shared/template-prompts.ts', 'shared/workflow.ts', 'shared/font-catalog.ts', 'shared/workflow-entry.js', 'shared/public-names.mjs', 'shared/product-identity.ts', 'packages/design-system/icons.svg', 'packages/design-system/remix-icon-LICENSE.txt', 'packages/design-system/remix-icon-NOTICE.txt']) {
+    for (const filename of ['scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/zip.mjs', 'scripts/distribution.ts', 'shared/onboarding-templates.ts', 'packages/design-system/index.js', 'packages/design-system/provider-icons.js', 'packages/design-system/platform-icons.js', 'shared/entry.ts', 'shared/integration.ts', 'shared/external-media-mcp.ts', 'shared/external-game-mcp.ts', 'shared/runtime-env.ts', 'shared/capability-tools.ts', 'shared/mcp-tool-annotations.ts', 'shared/brand-kit-tool.ts', 'shared/project-file-guide.ts', 'shared/clip-move-guide.ts', 'shared/review-comments.ts', 'shared/template-guide.ts', 'shared/transcript-workflow.ts', 'shared/template-locale.ts', 'shared/template-prompts.ts', 'shared/workflow.ts', 'shared/font-catalog.ts', 'shared/workflow-entry.js', 'shared/public-names.mjs', 'shared/product-identity.ts', 'packages/design-system/icons.svg', 'packages/design-system/remix-icon-LICENSE.txt', 'packages/design-system/remix-icon-NOTICE.txt']) {
       await mkdir(path.dirname(path.join(runtime, filename)), { recursive: true });
       await cp(path.join(source, filename), path.join(runtime, filename));
     }
     await writeFile(path.join(runtime, 'package.json'), JSON.stringify({ type: 'module', version: '0.6.0' }));
     await writeFile(path.join(runtime, 'bootstrap.mjs'), 'process.env.ADAPTER_PRELOAD_TEST = "loaded";');
-    await writeFile(path.join(runtime, 'mcp.ts'), 'console.log(JSON.stringify({preload:process.env.ADAPTER_PRELOAD_TEST,data:process.env.MOTION_DATA_DIR}));');
+    await writeFile(path.join(runtime, 'mcp.ts'), 'console.log(JSON.stringify({preload:process.env.ADAPTER_PRELOAD_TEST,data:process.env.APP_DATA_DIR}));');
     const data = path.join(directory, 'projects'), output = path.join(directory, 'adapters');
     const exported = spawnSync(node, ['--experimental-strip-types', path.join(runtime, 'scripts/export-adapters.ts'), runtime, data, output], { cwd: tmpdir(), encoding: 'utf8', timeout: 10_000 });
     assert.equal(exported.status, 0, exported.stderr);

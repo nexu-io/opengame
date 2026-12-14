@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PALETTES, RULES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -259,3 +260,4 @@ function frame(now) {
 sync();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('liquid-swarm');

@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, memo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import repositoryMedia from '../../../../repository-media.json';
 import type { GameCard } from '../../../../shared/game-contract';
 import {
+  computeColumnWindow,
+  computeMasonryLayout,
   GameMasonry,
   VIEWPORT_PREVIEW_SCROLL_SETTLE_MS,
   VIEWPORT_AFTER_SCROLL_DELAY_MS,
@@ -244,6 +246,363 @@ it('cascades visible viewport cards sequentially along scroll direction and unmo
     scroller.remove();
     globalThis.IntersectionObserver = originalIO;
     for (const spy of [play, pause, load, hidden, motion, matches]) spy.mockRestore();
+    vi.useRealTimers();
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+function makeSyntheticGames(count: number): GameCard[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    id: idx === 0 ? 'castle-crush' : idx === 1 ? 'catch-goose-3d' : `synthetic-game-${idx + 1}`,
+    title: `Synthetic Game ${idx + 1}`,
+    source: 'template',
+    status: 'published',
+    orientation: idx % 3 === 2 ? 'portrait' : 'landscape',
+  })) as GameCard[];
+}
+
+it('keeps column assignments prefix-stable on append and conserves exact column heights in computeColumnWindow', () => {
+  const firstPage = makeSyntheticGames(24);
+  const twoPages = makeSyntheticGames(48);
+  const layout1 = computeMasonryLayout(firstPage, 1180, 248, 12);
+  const layout2 = computeMasonryLayout(twoPages, 1180, 248, 12);
+  expect(layout1.count).toBe(4);
+  expect(layout2.count).toBe(4);
+
+  // Every card from page 1 must stay in the exact same column, slot, and vertical coordinates after page 2 appends.
+  for (let c = 0; c < layout1.count; c += 1) {
+    const col1 = layout1.columns[c];
+    const col2 = layout2.columns[c];
+    for (let i = 0; i < col1.entries.length; i += 1) {
+      expect(col2.entries[i].game.id).toBe(col1.entries[i].game.id);
+      expect(col2.entries[i].top).toBeCloseTo(col1.entries[i].top, 5);
+      expect(col2.entries[i].bottom).toBeCloseTo(col1.entries[i].bottom, 5);
+    }
+
+    // Windowing over a mid-column range conserves exact total column height.
+    const win = computeColumnWindow(col2, 600, 1400);
+    expect(win.indices.length).toBeGreaterThan(0);
+    expect(win.indices.length).toBeLessThan(col2.entries.length);
+    const first = col2.entries[win.indices[0]];
+    const last = col2.entries[win.indices[win.indices.length - 1]];
+    expect(win.paddingTop + (last.bottom - first.top) + win.paddingBottom).toBeCloseTo(col2.totalHeight, 5);
+
+    // Pinning an off-screen focused card keeps it mounted alongside the visible slice.
+    const pinnedWin = computeColumnWindow(col2, 900, 1500, [0]);
+    expect(pinnedWin.indices[0]).toBe(0);
+    expect(pinnedWin.paddingTop).toBe(0);
+    const emptyWin = computeColumnWindow(col2, 99999, 100999);
+    expect(emptyWin.indices).toEqual([]);
+    expect(emptyWin.paddingTop).toBeCloseTo(col2.totalHeight, 5);
+  }
+});
+
+it('bounds mounted DOM nodes across pagination and scrolling, keeps IO incremental, pins focused cards, and resets cleanly on filter', async () => {
+  let ioConstructions = 0;
+  let ioDisconnects = 0;
+  const observedSet = new Set<Element>();
+  const observeCalls = new Map<Element, number>();
+  const originalIO = globalThis.IntersectionObserver;
+  class CountingIntersectionObserver {
+    constructor() {
+      ioConstructions += 1;
+    }
+    observe(el: Element) {
+      observedSet.add(el);
+      observeCalls.set(el, (observeCalls.get(el) ?? 0) + 1);
+    }
+    unobserve(el: Element) {
+      observedSet.delete(el);
+    }
+    disconnect() {
+      ioDisconnects += 1;
+      observedSet.clear();
+    }
+    takeRecords() { return []; }
+  }
+  globalThis.IntersectionObserver = CountingIntersectionObserver as unknown as typeof IntersectionObserver;
+
+  const resizeCallbacks = new Set<() => void>();
+  const originalRO = globalThis.ResizeObserver;
+  class FakeResizeObserver {
+    private readonly cb: () => void;
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = () => cb([], this as unknown as ResizeObserver);
+      resizeCallbacks.add(this.cb);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() { resizeCallbacks.delete(this.cb); }
+  }
+  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+  const triggerResize = () => { for (const cb of [...resizeCallbacks]) cb(); };
+
+  const scroller = document.body.appendChild(document.createElement('div'));
+  scroller.style.overflowY = 'auto';
+  let viewportHeight = 800;
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => viewportHeight });
+  const host = scroller.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  let masonryWidth = 1180;
+  let masonryTopOffset = 0;
+  const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).classList.contains('om-game-masonry') ? masonryWidth : 0;
+    },
+  });
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('om-game-masonry')) {
+      const top = masonryTopOffset - scroller.scrollTop;
+      return { top, left: 0, right: masonryWidth, bottom: top + 1000, width: masonryWidth, height: 1000, x: 0, y: top, toJSON() {} } as DOMRect;
+    }
+    return originalRect.call(this);
+  });
+
+  const renderCounts = new Map<string, number>();
+  const TrackedCard = memo(function TrackedCard({
+    game,
+    aspectRatio,
+    preview,
+  }: {
+    game: GameCard;
+    aspectRatio: number;
+    preview: ReactNode;
+  }) {
+    renderCounts.set(game.id, (renderCounts.get(game.id) ?? 0) + 1);
+    return (
+      <article data-game-preview-id={game.id} style={{ aspectRatio }}>
+        <button type="button">{game.title}</button>
+        {preview}
+      </article>
+    );
+  });
+  const renderCard = (game: GameCard, aspectRatio: number, preview: ReactNode) => (
+    <TrackedCard key={game.id} game={game} aspectRatio={aspectRatio} preview={preview} />
+  );
+
+  try {
+    const games240 = makeSyntheticGames(240);
+    // Start directly with 240 items: pendingMeasure defers card mounting until useLayoutEffect measures
+    // real column geometry, so far off-screen cards are never mounted or rendered even once.
+    await act(async () => root.render(<GameMasonry games={games240.slice(0, 24)} minColumn={248} gap={12} render={renderCard} />));
+
+    const masonry = host.querySelector<HTMLElement>('.om-game-masonry')!;
+    expect(masonry.getAttribute('data-virtualized')).toBe('true');
+    const firstCard = host.querySelector<HTMLElement>('[data-game-preview-id="castle-crush"]')!;
+    const secondCard = host.querySelector<HTMLElement>('[data-game-preview-id="catch-goose-3d"]')!;
+    expect(firstCard).toBeTruthy();
+    expect(secondCard).toBeTruthy();
+    expect(observeCalls.get(firstCard)).toBe(1);
+    expect(renderCounts.get('castle-crush')).toBe(1);
+    expect(renderCounts.get('catch-goose-3d')).toBe(1);
+
+    // Appending 24 -> 48 -> 240 must keep mounted cards strictly bounded, retain existing DOM nodes,
+    // avoid re-rendering existing memoized cards, never mount far off-screen cards, and never tear down IO.
+    await act(async () => root.render(<GameMasonry games={games240.slice(0, 48)} minColumn={248} gap={12} render={renderCard} />));
+    await act(async () => root.render(<GameMasonry games={games240} minColumn={248} gap={12} render={renderCard} />));
+
+    const mountedAtTop = host.querySelectorAll('article').length;
+    expect(mountedAtTop).toBeGreaterThan(0);
+    expect(mountedAtTop).toBeLessThan(48);
+    expect(host.querySelector('[data-game-preview-id="castle-crush"]')).toBe(firstCard);
+    expect(renderCounts.get('castle-crush')).toBe(1);
+    expect(renderCounts.get('catch-goose-3d')).toBe(1);
+    expect(renderCounts.get('synthetic-game-240')).toBeUndefined();
+    expect(ioConstructions).toBe(1);
+    expect(ioDisconnects).toBe(0);
+    expect(observeCalls.get(firstCard)).toBe(1);
+
+    // Focus the top card, then scroll deep into the 240-card list: the focused card stays pinned
+    // with an exact-height spacer while off-screen siblings unmount and deep cards mount in bounded numbers.
+    await act(async () => {
+      firstCard.querySelector('button')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    await act(async () => {
+      scroller.scrollTop = 6000;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+
+    const mountedDeep = host.querySelectorAll('article').length;
+    expect(mountedDeep).toBeGreaterThan(0);
+    expect(mountedDeep).toBeLessThan(48);
+    expect(host.querySelector('[data-game-preview-id="castle-crush"]')).toBe(firstCard);
+    const spacer = host.querySelector<HTMLElement>('[data-masonry-spacer]')!;
+    expect(spacer).not.toBeNull();
+    const layout240 = computeMasonryLayout(games240, 1180, 248, 12);
+    const col0 = layout240.columns[0];
+    const secondMountedId = host.querySelectorAll('.om-game-masonry-column')[0]
+      .querySelectorAll('article')[1]
+      .getAttribute('data-game-preview-id');
+    const secondMountedEntry = col0.entries.find(e => e.game.id === secondMountedId)!;
+    const expectedSpacerHeight = secondMountedEntry.top - col0.entries[0].bottom - 24;
+    expect(parseFloat(spacer.style.height)).toBeCloseTo(expectedSpacerHeight, 2);
+
+    // Blurring the focused card releases its pin so only the deep scroll window remains mounted.
+    await act(async () => {
+      firstCard.querySelector('button')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(host.querySelector('[data-game-preview-id="castle-crush"]')).toBeNull();
+    expect(host.querySelector('[data-masonry-spacer]')).toBeNull();
+    const paddedColumns = Array.from(host.querySelectorAll<HTMLElement>('.om-game-masonry-column'))
+      .filter(col => parseFloat(col.style.paddingTop || '0') > 0);
+    expect(paddedColumns.length).toBe(4);
+
+    // Hidden masonry subtree (width=0 while scroller remains visible) preserves virtualization instead of unvirtualizing.
+    masonryWidth = 0;
+    await act(async () => triggerResize());
+    expect(masonry.getAttribute('data-virtualized')).toBe('true');
+    expect(host.querySelectorAll('article').length).toBeLessThan(48);
+    masonryWidth = 1180;
+    await act(async () => triggerResize());
+
+    // Deep-scroll shrink (240 -> 30, still virtualized) followed by browser scrollTop clamp and re-expansion (30 -> 240)
+    // must keep scrollTop aligned and never produce an empty 0-card frame.
+    await act(async () => root.render(<GameMasonry games={games240.slice(0, 30)} minColumn={248} gap={12} render={renderCard} />));
+    expect(host.querySelectorAll('article').length).toBeGreaterThan(0);
+    await act(async () => {
+      scroller.scrollTop = 900;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    await act(async () => root.render(<GameMasonry games={games240} minColumn={248} gap={12} render={renderCard} />));
+    expect(host.querySelectorAll('article').length).toBeGreaterThan(0);
+    expect(host.querySelectorAll('article').length).toBeLessThan(48);
+
+    // Shrinking below threshold (240 -> 6) resets cleanly without stale padding; growing back to 240 syncs live scrollTop.
+    await act(async () => root.render(<GameMasonry games={games240.slice(0, 6)} minColumn={248} gap={12} render={renderCard} />));
+    expect(masonry.getAttribute('data-virtualized')).toBeNull();
+    expect(host.querySelectorAll('article')).toHaveLength(6);
+    for (const col of host.querySelectorAll<HTMLElement>('.om-game-masonry-column')) {
+      expect(col.style.paddingTop).toBe('');
+      expect(col.style.paddingBottom).toBe('');
+    }
+    scroller.scrollTop = 0;
+    await act(async () => root.render(<GameMasonry games={games240} minColumn={248} gap={12} render={renderCard} />));
+    expect(masonry.getAttribute('data-virtualized')).toBe('true');
+    expect(host.querySelector('[data-game-preview-id="castle-crush"]')).toBeTruthy();
+
+    // Non-zero scrollMargin shift (e.g. hero banner collapsing above masonry) updates the visible slice.
+    masonryTopOffset = 2000;
+    await act(async () => triggerResize());
+    expect(host.querySelectorAll('article').length).toBe(0);
+    masonryTopOffset = 0;
+    await act(async () => triggerResize());
+    expect(host.querySelector('[data-game-preview-id="castle-crush"]')).toBeTruthy();
+
+    // Resizing from 4 columns to 1 column moves previewable cards across columns and re-observes the new DOM nodes.
+    const movedBefore = host.querySelector<HTMLElement>('[data-game-preview-id="catch-goose-3d"]')!;
+    expect(observedSet.has(movedBefore)).toBe(true);
+    masonryWidth = 320;
+    await act(async () => triggerResize());
+    const movedAfter = host.querySelector<HTMLElement>('[data-game-preview-id="catch-goose-3d"]')!;
+    expect(movedAfter).toBeTruthy();
+    expect(movedAfter).not.toBe(movedBefore);
+    expect(observedSet.has(movedBefore)).toBe(false);
+    expect(observedSet.has(movedAfter)).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    scroller.remove();
+    globalThis.IntersectionObserver = originalIO;
+    globalThis.ResizeObserver = originalRO;
+    vi.restoreAllMocks();
+    if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+    else delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
+  }
+});
+
+it('keeps memoized sibling cards from re-rendering when another card starts a hover preview and clears pending dwell timers on unmount', async () => {
+  let ioCallback: ((entries: IntersectionObserverEntry[]) => void) | null = null;
+  const originalIO = globalThis.IntersectionObserver;
+  class PreviewIO {
+    constructor(cb: IntersectionObserverCallback) {
+      ioCallback = entries => cb(entries, this as unknown as IntersectionObserver);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  }
+  globalThis.IntersectionObserver = PreviewIO as unknown as typeof IntersectionObserver;
+
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const motion = vi.spyOn(window, 'matchMedia');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const matches = vi.spyOn(reduced, 'matches', 'get').mockReturnValue(false);
+  motion.mockReturnValue(reduced);
+
+  const renderCounts = new Map<string, number>();
+  const MemoTile = memo(function MemoTile({ game, preview }: { game: GameCard; preview: ReactNode }) {
+    renderCounts.set(game.id, (renderCounts.get(game.id) ?? 0) + 1);
+    return <article data-game-preview-id={game.id}><img alt="" />{preview}</article>;
+  });
+  const renderTile = (game: GameCard, _aspectRatio: number, preview: ReactNode) => (
+    <MemoTile key={game.id} game={game} preview={preview} />
+  );
+  const games = [
+    { id: 'castle-crush', source: 'template', orientation: 'portrait' },
+    { id: 'catch-goose-3d', source: 'template', orientation: 'landscape' },
+  ] as GameCard[];
+
+  try {
+    await act(async () => root.render(<GameMasonry games={games} render={renderTile} />));
+    expect(renderCounts.get('castle-crush')).toBe(1);
+    expect(renderCounts.get('catch-goose-3d')).toBe(1);
+
+    // Start preview on card A via IO cascade, then hover card B: card A's cached preview element
+    // stays referentially identical so card A does not re-render when card B starts playing.
+    const cardA = container.querySelector<HTMLElement>('[data-game-preview-id="castle-crush"]')!;
+    const cardB = container.querySelector<HTMLElement>('[data-game-preview-id="catch-goose-3d"]')!;
+    await act(async () => {
+      ioCallback?.([{
+        target: cardA,
+        isIntersecting: true,
+        intersectionRatio: 0.9,
+        boundingClientRect: { top: 40, left: 0 },
+      } as unknown as IntersectionObserverEntry]);
+    });
+    await act(async () => vi.advanceTimersByTime(VIEWPORT_AUTOPLAY_DELAY_MS + 50));
+    expect(renderCounts.get('castle-crush')).toBe(2);
+    expect(renderCounts.get('catch-goose-3d')).toBe(1);
+
+    await act(async () => {
+      cardB.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+      vi.advanceTimersByTime(250);
+    });
+    expect(renderCounts.get('catch-goose-3d')).toBe(2);
+    expect(renderCounts.get('castle-crush')).toBe(2);
+
+    // Queue a pending dwell timer on card B, then unmount before it fires: cleanup cancels it cleanly.
+    await act(async () => {
+      ioCallback?.([{
+        target: cardB,
+        isIntersecting: true,
+        intersectionRatio: 0.8,
+        boundingClientRect: { top: 200, left: 0 },
+      } as unknown as IntersectionObserverEntry]);
+    });
+    const setTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    await act(async () => root.unmount());
+    expect(setTimeoutSpy).toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(VIEWPORT_AUTOPLAY_DELAY_MS + 200));
+  } finally {
+    container.remove();
+    globalThis.IntersectionObserver = originalIO;
+    for (const spy of [play, pause, load, hidden, motion, matches]) spy.mockRestore();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment;
   }

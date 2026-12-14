@@ -277,6 +277,7 @@ export const gameTuningActions = {
 
   async commitDraftValue(gameId: string, id: string, value: GameTuningScalar) {
     gameTuningActions.previewValue(gameId, id, value);
+    if (sessions.get(gameId)?.state?.shelfRevision) return;
     const seq = mutationSeq.get(gameId) ?? 0;
     try {
       const nextState = await fetchJson<GameTuningState>(
@@ -365,7 +366,7 @@ export const gameTuningActions = {
       }, 1200);
       flashTimers.set(gameId, timer);
 
-      if (options?.persistDraft) {
+      if (options?.persistDraft && !current.shelfRevision) {
         const seq = mutationSeq.get(gameId) ?? 0;
         void fetchJson<GameTuningState>(
           `/motion-api/games/${encodeURIComponent(gameId)}/tuning/draft`,
@@ -458,6 +459,7 @@ export const gameTuningActions = {
       source: 'preset',
       persistDraft: false,
     });
+    if (current?.shelfRevision) return;
     void fetchJson<GameTuningState>(
       `/motion-api/games/${encodeURIComponent(gameId)}/tuning/draft`,
       {
@@ -537,7 +539,7 @@ export const gameTuningActions = {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(effectivePatch ? { patch: effectivePatch } : {}),
+          body: JSON.stringify({ ...(effectivePatch ? { patch: effectivePatch } : {}), expectedRevision: current?.shelfRevision }),
         },
       );
       // A value or preset changed while this commit was in flight: keep the newer local draft and
@@ -564,6 +566,17 @@ export const gameTuningActions = {
     if (!loaded?.available) return;
 
     const isRecent = Date.now() - card.appliedAt < RECENT_CARD_ANIMATION_WINDOW_MS;
+    if (loaded.shelfRevision && card.shelfRevision === loaded.shelfRevision && isRecent && card.targetValues &&
+        (card.action === 'apply_draft' || card.action === 'propose_presets')) {
+      gameTuningActions.animatePatch(card.gameId, card.targetValues, {
+        fromValues: card.previousValues,
+        activePreset: card.activePreset ?? null,
+        source: 'agent',
+        focusIds: card.focusIds,
+        note: card.note,
+      });
+      return;
+    }
     const revisionMatches = card.revision === undefined || loaded.revision === card.revision;
     const targetEntries = card.targetValues ? Object.entries(card.targetValues) : [];
     const targetsMatchServer = targetEntries.length > 0

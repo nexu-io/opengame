@@ -37,3 +37,13 @@ export function effectiveEngineForRuntime(
   if (runtime.runnableAgentIds.includes(currentEngine)) return currentEngine;
   return runtime.runnableAgentIds[0] ?? runtime.agents[0]?.id;
 }
+
+/**
+ * The cloud model to preselect for an engine on the Pilot runtime: the user's last pick while the runtime
+ * still lists it, else the model Pilot marks as default (OPEND-6233).
+ */
+export function preferredCloudModel(runtime: AgentRuntimeInfo, engine: string, lastPick: string | null | undefined): string | undefined {
+  const models = runtime.agents.find(agent => agent.id === engine)?.models ?? [];
+  if (lastPick && models.some(model => model.id === lastPick)) return lastPick;
+  return models.find(model => model.default)?.id;
+}

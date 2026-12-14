@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -10,8 +11,8 @@ const args = new Set(process.argv.slice(2));
 const modeArg = process.argv.find(item => item.startsWith('--mode='));
 const mode = modeArg ? modeArg.split('=')[1] : args.has('--desktop') ? 'desktop' : 'web';
 
-const backendPort = Number(process.env.MOTION_BACKEND_PORT || 4174);
-const vitePort = Number(process.env.MOTION_VITE_PORT || 5173);
+const backendPort = runtimeEnv.number('devBackendPort', 4174);
+const vitePort = runtimeEnv.number('devVitePort', 5173);
 const backendOrigin = `http://127.0.0.1:${backendPort}`;
 const viteOrigin = `http://127.0.0.1:${vitePort}`;
 
@@ -74,12 +75,14 @@ async function main() {
   spawnService(process.execPath, ['--experimental-strip-types', 'server.ts'], {
     name: 'backend',
     env: {
-      PORT: String(backendPort),
-      HOST: '127.0.0.1',
-      MOTION_HEADLESS: '1',
-      MOTION_OPEN_BROWSER: '0',
+      ...RuntimeEnv.childEnv({
+        port: backendPort,
+        host: '127.0.0.1',
+        headless: '1',
+        openBrowser: '0',
+        devBackendProxy: backendOrigin,
+      }),
       HYPERFRAMES_HEADLESS: '1',
-      MOTION_DEV_BACKEND_PROXY: backendOrigin,
     },
   });
   await waitForUrl(`${backendOrigin}/motion-api/health`);
@@ -98,8 +101,7 @@ async function main() {
     {
       name: 'vite-studio',
       env: {
-        OPENMOTION_STUDIO_BACKEND: backendOrigin,
-        MOTION_DEV_BACKEND_PROXY: backendOrigin,
+        ...RuntimeEnv.childEnv({ devStudioBackend: backendOrigin, devBackendProxy: backendOrigin }),
         VITE_BACKEND_PROXY: backendOrigin,
       },
     },
@@ -147,10 +149,7 @@ async function main() {
 
     const desktopChild = spawnService(electronBin, ['desktop'], {
       name: 'electron-desktop',
-      env: {
-        MOTION_DESKTOP_DEV_URL: viteOrigin,
-        MOTION_DESKTOP_API_URL: backendOrigin,
-      },
+      env: RuntimeEnv.childEnv({ desktopDevUrl: viteOrigin, desktopApiUrl: backendOrigin }),
     });
     desktopChild.on('exit', code => shutdown(code ?? 0));
   }

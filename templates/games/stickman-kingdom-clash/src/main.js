@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, RULES, STAGES, TROOPS } from './config.js';
 import { Clash, runSelfTests } from './game.js';
 import { Renderer, drawTroopIcon } from './renderer.js';
@@ -252,3 +253,4 @@ syncPhase();
 new ResizeObserver(() => renderer.resize()).observe(arena);
 renderer.resize();
 requestAnimationFrame(frame);
+bootstrapGameSdk('stickman-kingdom-clash');

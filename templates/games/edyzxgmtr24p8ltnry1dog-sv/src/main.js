@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { AMBIENT, PHYSICS, STAGES, clamp } from './config.js';
 import { FusionGame } from './game.js';
 import { FusionRenderer } from './renderer.js';
@@ -309,3 +310,4 @@ function frame(now) {
 
 openLevel(0, 'title');
 requestAnimationFrame(frame);
+bootstrapGameSdk('edyzxgmtr24p8ltnry1dog-sv');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RUN } from './config.js';
 import { action, createGame, selfTests, step } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -23,7 +24,7 @@ const phaseName = { title: 'ready', playing: 'playing', paused: 'paused', victor
 const STORAGE_SLOT = 'dreadhead-parkour-v2-scores';
 
 let records = {};
-try { records = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {}; } catch {}
+try { records = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {}; } catch {}
 if (typeof records !== 'object' || Array.isArray(records)) records = {};
 
 let game = createGame();
@@ -218,7 +219,7 @@ function frame(now) {
     } else {
       if (game.phase === 'victory' && game.score > (Number(records[game.level]) || 0)) {
         records[game.level] = game.score;
-        try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch {}
+        try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records)); } catch {}
       }
       paintPhase();
     }
@@ -229,3 +230,4 @@ function frame(now) {
 
 paintPhase(false);
 requestAnimationFrame(frame);
+bootstrapGameSdk('dreadhead-parkour');

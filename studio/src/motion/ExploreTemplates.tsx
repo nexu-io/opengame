@@ -8,44 +8,58 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { motionApi } from './useWorkspace';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import './sceneDiscovery.css';
 
 // Each Explore collection owns its loaded pages. New pages append to the existing collection.
-export function useExploreTemplates(category: string | undefined, locale: string, search = '', limit = 8, firstPages?: Map<string, TemplatePage>) {
-  const queryKey = JSON.stringify([category, locale, search, limit]);
-  const cached = firstPages?.get(queryKey);
+interface ExploreTemplateQuery {
+  search?: string;
+  limit?: number;
+  covered?: boolean;
+  firstPages?: Map<string, TemplatePage>;
+}
+
+export function useExploreTemplates(category: string | undefined, locale: string, { search = '', limit = 8, covered = true, firstPages }: ExploreTemplateQuery = {}) {
+  const cacheKey = JSON.stringify([category, locale, search, limit, covered]);
+  const cached = firstPages?.get(cacheKey);
   const [pages, setPages] = useState<TemplatePage[]>(() => cached ? [cached] : []);
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(Boolean(category) && !cached);
-  const [loadedQuery, setLoadedQuery] = useState(queryKey);
+  const [loadedQuery, setLoadedQuery] = useState(cacheKey);
   const [loadedFetchKey, setLoadedFetchKey] = useState<string | null>(null);
-  if (loadedQuery !== queryKey) {
-    setLoadedQuery(queryKey);
+  if (loadedQuery !== cacheKey) {
+    setLoadedQuery(cacheKey);
     setLoadedFetchKey(null);
     setPages(cached ? [cached] : []);
     setOffset(0);
     setError(false);
     setLoading(Boolean(category) && !cached);
   }
-  const fetchKey = `${queryKey}:${offset}:${attempt}`;
+  const fetchKey = `${cacheKey}:${offset}:${attempt}`;
   useEffect(() => {
     if (!category || loadedFetchKey === fetchKey) return;
     setError(false);
     if (!cached || offset > 0) setLoading(true);
     const controller = new AbortController();
-    const query = new URLSearchParams({ category, locale, covered: 'true', limit: String(limit), offset: String(offset) });
+    const query = new URLSearchParams({ category, locale, limit: String(limit), offset: String(offset) });
+    if (covered) query.set('covered', 'true');
     if (search) query.set('query', search);
-    motionApi<TemplatePage>('/template-catalog?' + query, {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-    }).then(page => {
+    retryOnTimeout(
+      () => runWithRequestTimeout(
+        signal => motionApi<TemplatePage>('/template-catalog?' + query, { signal }),
+        12_000,
+        controller.signal,
+      ),
+      { retries: 1, signal: controller.signal },
+    ).then(page => {
       if (!Array.isArray(page.items)) throw new Error('Invalid template page');
       if (controller.signal.aborted) return;
-      if (offset === 0) firstPages?.set(queryKey, page);
+      if (offset === 0) firstPages?.set(cacheKey, page);
       setError(false);
       // Settle loading with the page: once this fetch key is recorded the effect no longer refetches, so a re-render
       // that aborts this controller before `finally` runs would otherwise leave the shelf loading for good.
@@ -64,7 +78,7 @@ export function useExploreTemplates(category: string | undefined, locale: string
     }).catch(() => { if (!controller.signal.aborted) setError(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [category, locale, offset, attempt, search, limit, firstPages, queryKey, cached, fetchKey, loadedFetchKey]);
+  }, [category, locale, offset, attempt, search, limit, covered, firstPages, cacheKey, cached, fetchKey, loadedFetchKey]);
   const next = pages.at(-1)?.next;
   function loadMore() {
     if (loading || next == null || next <= offset) return;
@@ -85,20 +99,23 @@ function exploreCategories(purposes: string[]): (readonly [ExploreTemplateFilter
   return [
     ['all', 'All'], ['top-100-brands', 'TOP 100 brands'],
     ...purposes.map(purpose => [`purpose:${purpose}`, purpose] as const),
-    ['ai-technology', aiTechnologyIndustry], ['black-friday', 'Black Friday collection'],
+    ['ai-technology', aiTechnologyIndustry],
     ...Object.entries(formatCategories).map(([id, label]) => [id as keyof typeof formatCategories, label] as const),
   ];
 }
 
-export function useExploreTemplateShelf(filter: ExploreTemplateFilter, locale: string, enabled: boolean, active: boolean, all: ReturnType<typeof useExploreTemplates>, limit: number) {
+export function useExploreTemplateShelf(filter: ExploreTemplateFilter, locale: string, enabled: boolean, loadFilters: boolean, all: ReturnType<typeof useExploreTemplates>, limit: number) {
   const collection = filter === 'all' ? null : filter;
-  const curated = useCoveredTemplates(locale, enabled && active);
-  const filtered = useExploreTemplates(enabled && isFormatCategory(filter) ? filter : undefined, locale, '', limit);
+  const curated = useCoveredTemplates(locale, enabled && loadFilters);
+  const filtered = useExploreTemplates(enabled && isFormatCategory(filter) ? filter : undefined, locale, { limit });
   const page = filter === 'all' ? all : filtered;
+  const fullCatalog = enabled && loadFilters ? curated.catalog : null;
+  const firstPage = all.pages[0];
   const { categories, industries } = useMemo(() => {
-    const { purposes, industries } = curated.catalog ? templateCollectionFacets(curated.catalog) : { purposes: purposeOrder, industries: [] };
-    return { categories: exploreCategories(purposes), industries };
-  }, [curated.catalog]);
+    const { purposes, industries } = templateCollectionFacets(fullCatalog ?? firstPage?.items ?? []);
+    // Keep the standard shortcuts while only a sample of the catalogue is available.
+    return { categories: exploreCategories(fullCatalog ? purposes : [...new Set([...purposeOrder, ...purposes])]), industries };
+  }, [fullCatalog, firstPage]);
   const items = useMemo(() => {
     const catalog = curated.catalog ?? [];
     if (collection === 'top-100-brands') return rankDiscoverySeries(groupBrandSeries(catalog)).slice(0, limit).map(brand => brand.items[0]);

@@ -19,8 +19,8 @@ await mkdir(lock);
 const work = await mkdtemp(path.join(tmpdir(), 'openmotion-template-browser-'));
 let publication;
 async function scenario(appRoot, source, hook) {
-  const data = path.join(work, source), env = { ...process.env, MOTION_DATA_DIR: data, OPENMOTION_TELEMETRY: '0', HYPERFRAMES_NO_TELEMETRY: '1', HYPERFRAMES_BROWSER_PATH: process.env.HYPERFRAMES_BROWSER_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', HYPERFRAMES_FFMPEG_PATH: process.env.HYPERFRAMES_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg', HYPERFRAMES_FFPROBE_PATH: process.env.HYPERFRAMES_FFPROBE_PATH || '/opt/homebrew/bin/ffprobe' };
-  delete env.MOTION_TEMPLATE_SOURCE;
+  const data = path.join(work, source), env = { ...process.env, APP_DATA_DIR: data, APP_TELEMETRY: '0', HYPERFRAMES_NO_TELEMETRY: '1', HYPERFRAMES_BROWSER_PATH: process.env.HYPERFRAMES_BROWSER_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', HYPERFRAMES_FFMPEG_PATH: process.env.HYPERFRAMES_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg', HYPERFRAMES_FFPROBE_PATH: process.env.HYPERFRAMES_FFPROBE_PATH || '/opt/homebrew/bin/ffprobe' };
+  delete env.APP_TEMPLATE_SOURCE;
   if (hook) env.NODE_OPTIONS = '--import=' + hook;
   const child = spawn(process.execPath, ['--experimental-strip-types', path.join(appRoot, 'mcp.ts')], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
   const closed = once(child, 'exit');

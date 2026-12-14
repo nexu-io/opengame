@@ -7,6 +7,8 @@ export const actionSets = {
   openmotion_capability_run: ['run'],
   openmotion_job_manage: ['list', 'status', 'wait_all', 'cancel', 'retry_save', 'resume'],
   openmotion_asset_manage: ['list', 'get', 'read', 'import', 'update', 'import_to_project', 'brand_kit', 'present_asset', 'browse_models', 'search_models', 'acquire_model'],
+  openmotion_game_create: ['remix'],
+  openmotion_game_customize: ['get', 'save'],
   openmotion_game_trailer: ['start', 'status'],
   openmotion_game_tune: ['get', 'apply_draft', 'propose_presets', 'commit', 'reset', 'mechanic', 'mechanic_verify'],
   openmotion_game_wechat: ['status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'],
@@ -18,7 +20,7 @@ export const actionSets = {
   openmotion_project_archive: ['export', 'import'],
   openmotion_manage_project: ['comments', 'info', 'rename', 'duplicate', 'reveal', 'trash', 'restore', 'delete'],
   openmotion_design_catalog: ['list_scenarios', 'list_templates', 'get_template', 'list_skills', 'get_skill', 'list_design_systems', 'get_design_system', 'get_craft'],
-  openmotion_design_project: ['create', 'list', 'get', 'rename', 'duplicate', 'trash', 'restore', 'delete', 'open', 'open_in', 'export', 'import', 'deploy', 'deploy_status', 'unpublish'],
+  openmotion_design_project: ['create', 'list', 'get', 'apply_design_system', 'rename', 'duplicate', 'trash', 'restore', 'delete', 'open', 'open_in', 'export', 'import', 'deploy', 'deploy_status', 'unpublish'],
   openmotion_design_edit: ['read_file', 'write', 'list_versions', 'restore_version', 'import_asset'],
   openmotion_design_comments: ['list', 'create', 'update', 'delete'],
   // OpenDesign Kernel v2 tools
@@ -28,19 +30,21 @@ export const actionSets = {
   opendesign_asset_read: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'],
   opendesign_verify: ['validate', 'playtest', 'simulate', 'compliance', 'lint', 'info', 'check', 'verify'],
   opendesign_project_write: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'],
+  opendesign_file_read: ['list', 'read'],
   opendesign_file_write: ['write', 'import_asset'],
   opendesign_asset_write: ['import', 'update', 'acquire_catalog', 'brand_kit_write'],
-  opendesign_studio_action: ['capture_cover', 'trailer', 'tune', 'comments', 'export', 'import', 'open_in', 'canvas', 'captions', 'work_round', 'archive'],
+  opendesign_studio_action: ['customize', 'capture_cover', 'trailer', 'tune', 'comments', 'export', 'import', 'open_in', 'canvas', 'captions', 'work_round', 'archive'],
   opendesign_capability_run: ['run'],
   opendesign_job_read: ['list', 'status', 'wait_all'],
   opendesign_job_write: ['cancel', 'retry_save', 'resume'],
   opendesign_publish: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'],
+  opendesign_present: ['publish', 'status', 'stop', 'resume'],
 } as const;
 export const targets = [
   'project', 'templates', 'providers',
   'studios', 'capabilities', 'models', 'automation', 'workspace',
   'cloud_web', 'local_market', 'wechat_minigame',
-  'artifact', 'workspace_surface',
+  'artifact', 'workspace_surface', 'share',
 ] as const;
 
 export const mcpKernelVersions = ['v1', 'v2'] as const;
@@ -249,7 +253,9 @@ export const invalidFields = [
   'brandKit.style.background', 'brandKit.style.bodyFont', 'brandKit.style.foreground', 'brandKit.style.gradient',
   'brandKit.style.headingFont', 'brandKit.style.onPrimary', 'brandKit.style.primary', 'brandKit.style.radius',
   'brandKit.style.surface', 'brandKit.url', 'changes', 'changes.currentVersionId', 'changes.name',
-  'changes.trashed', 'compositionPath', 'conversationId', 'cursor', 'display', 'display.contentVerified',
+  'changes.trashed', 'cleanScaffold', 'compositionPath', 'conversationId', 'cursor', 'customization',
+  'customization.skinId', 'customization.params', 'customization.images', 'customization.themeId',
+  'customization.hero', 'customization.agentHero', 'display', 'display.contentVerified',
   'display.evidence', 'display.hostStatus', 'display.hostTabId', 'display.previewUrl', 'display.revision',
   'display.versionId', 'display.visibility', 'duration', 'embedded', 'entry', 'expectedRevision',
   'expectedRevisions', 'expectedTitle', 'expectedVersionId', 'exportJobId', 'file', 'file.length',
@@ -261,7 +267,7 @@ export const invalidFields = [
   'referenceVideoId', 'references', 'references[]', 'references[].assetId', 'references[].versionId', 'refresh',
   'requestId', 'requirements', 'review', 'review.conclusion', 'review.evidence', 'review.objectId',
   'review.range', 'review.range.end', 'review.range.start', 'review.source', 'review.versionId', 'sessionId',
-  'sort', 'source', 'sourcePath', 'start', 'summary', 'target', 'templateId', 'templateIds', 'templateIds[]', 'simulateBroken',
+  'sort', 'source', 'sourcePath', 'start', 'summary', 'target', 'templateId', 'templateIds', 'templateIds[]', 'templatePublicationId', 'simulateBroken',
   'timestamps', 'timestamps[]', 'title', 'transcript', 'transcript.captionSettings',
   'transcript.captionSettings.pacing', 'transcript.captionSettings.position',
   'transcript.captionSettings.preset', 'transcript.captionSettings.scale', 'transcript.captionSettings.visible',
@@ -280,7 +286,7 @@ export const invalidFields = [
   'outputPath', 'path', 'deletes', 'deletes[]', 'anchor.filePath', 'anchor.viewport', 'anchor.viewport.id',
   'anchor.viewport.width', 'anchor.viewport.height', 'anchor.slideIndex', 'anchor.element.elementId',
   'anchor.element.htmlHint', 'anchor.region', 'anchor.region.x', 'anchor.region.y', 'anchor.region.width',
-  'anchor.region.height', 'capabilityId', 'capabilityOptions', 'dryRun', 'includeComingSoon', 'options',
+  'anchor.region.height', 'capabilityId', 'capabilityOptions', 'dryRun', 'includeComingSoon', 'options', 'referenceCount',
   'scenario.command', 'scenario.runId', 'scenario.expectedRevision', 'scenario.requestId', 'scenario.scenarioId',
   'scenario.includeArchived', 'scenario.offset', 'scenario.limit', 'scenario.title', 'scenario.locale',
   'scenario.brief', 'scenario.changes', 'scenario.changes.title', 'scenario.changes.archived',
@@ -310,9 +316,12 @@ export const invalidFields = [
   'scenario.poolItemIds[]', 'scenario.projectId', 'scenario.stepIds', 'scenario.stepIds[]',
   'scenario.activeOnly', 'scenario.includeStandaloneHtml', 'scenario.includeMotionSource',
   // Game tool input fields (kept in sync with shared/game-tools.ts via unit test)
-  'multiplayer', 'genre', 'style', 'setting', 'orientation', 'playableAd',
+  'multiplayer', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'runtimeKits', 'runtimeKits[]', 'subAction', 'shelfRevision',
   'deletePaths', 'deletePaths[]', 'replaceAll',
-  'description', 'controls', 'cover', 'i18n', 'room', 'delayMs', 'waitForReadyMs',
+  'description', 'controls', 'cover', 'gameplayScreenshots', 'gameplayScreenshots[]', 'i18n', 'room', 'delayMs', 'waitForReadyMs',
+  'selfTestReport', 'selfTestReport.outcome', 'selfTestReport.checks', 'selfTestReport.checks[]',
+  'selfTestReport.checks[].name', 'selfTestReport.checks[].pass', 'selfTestReport.checks[].detail',
+  'selfTestReport.screenshotPaths', 'selfTestReport.screenshotPaths[]', 'selfTestReport.screenshotPath', 'selfTestReport.reason',
   'ads', 'ads.placements', 'ads.placements[]', 'ads.placements[].id', 'ads.placements[].kind',
   'ads.placements[].label', 'ads.placements[].minIntervalSec',
   'actions', 'actions[]', 'actions[].type', 'actions[].key', 'actions[].event', 'actions[].x', 'actions[].y',
@@ -331,7 +340,7 @@ export const invalidFields = [
   'filters.tags', 'filters.tags[]', 'filters.since', 'filters.until', 'filters.days',
   'patch', 'focusIds', 'focusIds[]', 'presets', 'presetId', 'note',
   'containerAudit', 'audioAudit', 'personaAudit',
-  'chinaStore', 'triage', 'includeTemplates', 'sourceGameId', 'includeMarkdown',
+  'chinaStore', 'triage', 'includeTemplates', 'sourceGameId', 'includeMarkdown', 'includeAssetManifest',
   'skillId',
   // OpenDesign Kernel v2 input fields (kept in sync with shared/opendesign-kernel-tools.ts via unit test)
   'studio', 'kind', 'verifier', 'surface', 'kitId', 'catalogId', 'dimension', 'command', 'length',
@@ -392,6 +401,15 @@ export type VerifyFailureReason = typeof verifyFailureReasons[number];
 export const exportInterruptionReasons = ['queued_blocked_by_active_export', 'queued_never_claimed', 'worker_process_vanished', 'running_deadline_exceeded'] as const;
 export type ExportInterruptionReason = typeof exportInterruptionReasons[number];
 export const exportFailureStages = ['queued', 'lint', 'render', 'output', 'verification', 'finalize', 'unknown'] as const;
+export const webLoginStages = [
+  'authorization_start',
+  'provider_discovery',
+  'token_exchange',
+  'identity_verification',
+  'workspace_access',
+  'session_creation',
+] as const;
+export type WebLoginStage = (typeof webLoginStages)[number];
 export const exportFailureCodes = ['EXPORT_LINT_FAILED', 'EXPORT_RENDER_FAILED', 'EXPORT_RENDER_TIMEOUT',
   'EXPORT_OUTPUT_MISSING', 'EXPORT_OUTPUT_INVALID', 'EXPORT_VERIFICATION_FAILED', 'EXPORT_VERIFICATION_BLOCKED',
   'EXPORT_FINALIZE_FAILED', 'EXPORT_DEADLINE_EXCEEDED', 'EXPORT_WORKER_INTERRUPTED', 'EXPORT_FAILED'] as const;

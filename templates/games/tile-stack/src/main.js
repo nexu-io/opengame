@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ICONS, LAYOUT, RULES, STAGES, VIEW } from './config.js';
 import { TileStack, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -30,7 +31,7 @@ function saveMute(muted) {
   audio.setMuted(muted);
   mute.setAttribute('aria-pressed', String(muted));
   mute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
-  try { localStorage.setItem('tile-stack.muted', String(muted)); } catch { /* Storage is optional in embeds. */ }
+  try { sdkStorage.setItem('tile-stack.muted', String(muted)); } catch { /* Storage is optional in embeds. */ }
 }
 
 function announce(message) {
@@ -172,7 +173,7 @@ for (const [index, stage] of STAGES.entries()) {
 }
 
 try {
-  if (localStorage.getItem('tile-stack.muted') === 'true') saveMute(true);
+  if (sdkStorage.getItem('tile-stack.muted') === 'true') saveMute(true);
 } catch { /* Storage is optional in embeds. */ }
 
 frame.addEventListener('click', event => {
@@ -264,3 +265,4 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
+bootstrapGameSdk('tile-stack');

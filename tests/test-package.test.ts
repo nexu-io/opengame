@@ -14,6 +14,9 @@ test('complete bundle starts on macOS 15 while retaining CPU, executable and Win
   await copyFile(new URL('../scripts/bundle/bootstrap.mjs', import.meta.url), bootstrap);
   await writeFile(path.join(directory, 'release.json'), JSON.stringify({ target: 'mac-arm64' }));
   await mkdir(path.join(directory, 'scripts'));
+  // The bundle root ships shared/ next to bootstrap.mjs.
+  await mkdir(path.join(directory, 'shared'));
+  await copyFile(new URL('../shared/runtime-env.ts', import.meta.url), path.join(directory, 'shared/runtime-env.ts'));
   await copyFile(new URL('../scripts/runtime-lock.json', import.meta.url), path.join(directory, 'scripts/runtime-lock.json'));
   const browser = path.join('runtime/browser', lock.targets['mac-arm64'].browser.executable);
   for (const file of ['runtime/media/bin/ffmpeg', 'runtime/media/bin/ffprobe', browser]) {

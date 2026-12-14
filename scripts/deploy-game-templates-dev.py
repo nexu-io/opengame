@@ -14,7 +14,7 @@ import uuid
 REPO = 'nexu-io/opengame'
 RESOURCE = 'b298833a-6acd-4353-8244-1b9353648f67'
 CHANNEL = os.getenv('OPENGAME_PRISM_DEV_CHANNEL_URL', '')
-FILES = os.getenv('OPENGAME_PRISM_INTERNAL_ORIGIN', '').rstrip('/') + '/files/'
+FILES = os.getenv('APP_PRISM_INTERNAL_ORIGIN', '').rstrip('/') + '/files/'
 BUNDLES = 'https://releases.open-design.ai/open-game/games/objects/'
 HASH = r'[0-9a-f]{64}'
 SLUG = r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}'
@@ -49,35 +49,37 @@ def fetch_json(url):
 
 
 def from_github(commit, directory, build_run=None):
-    # A staged artifact is available as soon as the hosted packaging job succeeds.
-    # Older main builds supplied only a catalog and published their ZIPs to the CDN.
-    sources = [('deploy-game-templates-dev.yml', 'prism-games-', False)]
-    if not build_run:
-        sources.append(('publish-game-templates.yml', 'game-templates-', True))
-    for workflow, prefix, legacy in sources:
-        if build_run:
-            runs = [cli_json('gh', 'api', f'repos/{REPO}/actions/runs/{int(build_run)}')]
-        else:
-            runs = cli_json('gh', 'api', f'repos/{REPO}/actions/workflows/{workflow}/runs'
-                            f'?branch=main&head_sha={commit}&per_page=100')['workflow_runs']
+    staging = 'deploy-game-templates-dev.yml'
+    legacy = 'publish-game-templates.yml'
+    if build_run is not None:
+        runs = [cli_json('gh', 'api', f'repos/{REPO}/actions/runs/{int(build_run)}')]
+        workflows = [staging]
+    else:
+        # Repository history includes successful runs of the retired standalone publisher.
+        pages = cli_json('gh', 'api', '--paginate', '--slurp', f'repos/{REPO}/actions/runs'
+                         f'?branch=main&head_sha={commit}&per_page=100')
+        runs = [run for page in pages for run in page['workflow_runs']]
+        workflows = [staging, 'publish-template-catalog.yml', legacy]
+    for workflow in workflows:
+        staged = workflow == staging
         for run in runs:
             if (run['path'] != '.github/workflows/' + workflow or run['head_sha'] != commit
-                    or run['head_branch'] != 'main' or run['head_repository']['full_name'] != REPO
-                    or run['event'] not in (('push', 'workflow_dispatch') if legacy else ('push',))
-                    or (legacy and run['conclusion'] != 'success')):
+                    or run['head_branch'] != 'main' or (run.get('head_repository') or {}).get('full_name') != REPO
+                    or run['event'] not in (('push', 'workflow_dispatch') if workflow == legacy else ('push',))
+                    or (not staged and run['conclusion'] != 'success')):
                 continue
-            artifact = prefix + commit
+            artifact = ('prism-games-' if staged else 'game-templates-') + commit
             artifacts = cli_json('gh', 'api', f'repos/{REPO}/actions/runs/{run["id"]}/artifacts?name={artifact}')
             if any(a['name'] == artifact and not a['expired'] for a in artifacts['artifacts']):
                 subprocess.run(['gh', 'run', 'download', str(run['id']), '--repo', REPO, '--name',
                                 artifact, '--dir', directory], check=True)
-                require(legacy or (directory / 'objects').is_dir(), 'Staged archive directory is missing')
+                require(not staged or (directory / 'objects').is_dir(), 'Staged archive directory is missing')
                 return json.loads((directory / 'game-templates.json').read_text())
     raise ValueError('No verified template artifact found for this main commit')
 
 
 def published(warp=None):
-    require(re.fullmatch(r'https://[a-zA-Z0-9.-]+/files/', FILES), 'Configure OPENGAME_PRISM_INTERNAL_ORIGIN')
+    require(re.fullmatch(r'https://[a-zA-Z0-9.-]+/files/', FILES), 'Configure APP_PRISM_INTERNAL_ORIGIN')
     require(re.fullmatch(r'https://[a-zA-Z0-9.-]+/resources/' + re.escape(RESOURCE) + '/channels/default/main.json', CHANNEL),
             'Configure OPENGAME_PRISM_DEV_CHANNEL_URL for the game directory')
     release = warp.channel() if warp else fetch_json(CHANNEL)

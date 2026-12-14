@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GRID, STAGES, TROOPS, VIEW } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -271,3 +272,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('battlefield-formation');

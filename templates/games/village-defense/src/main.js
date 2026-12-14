@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, GEAR, STAGES } from './config.js';
 import { advance, aim, chooseUpgrade, choicesFor, createGame, openChest, runSelfTests, start, useSkill } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -340,3 +341,4 @@ renderer = createRenderer(canvas, reducedMotion);
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 refresh();
 requestAnimationFrame(frame);
+bootstrapGameSdk('village-defense');

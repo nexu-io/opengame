@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { GAME, LEVELS, MODES } from './config.js';
 import { CandyGame, neighbors, runSelfTests } from './game.js';
 import { CandyAudio } from './audio.js';
@@ -317,3 +318,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('magic-candy');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, PHYSICS, formatStage } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -13,7 +14,7 @@ const numbers = new Intl.NumberFormat('en');
 
 function readRecords() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return {
       best: Number.isSafeInteger(saved?.best) && saved.best > 0 ? saved.best : 0,
       collection: Array.isArray(saved?.collection) ? saved.collection.filter((stage) =>
@@ -38,7 +39,7 @@ const phaseNames = { title: 'ready', victory: 'win', gameover: 'loss' };
 
 function saveRecords() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({
       best: game.best, collection: [...game.collection], sound: audio.enabled,
     }));
   } catch {
@@ -246,3 +247,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('planet-knife-battle');

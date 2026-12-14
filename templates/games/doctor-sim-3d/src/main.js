@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, SETTINGS, SPOTS, TOOLS } from './config.js';
 import { ClinicGame, runSelfTests } from './game.js';
 import { createClinicAudio } from './audio.js';
@@ -351,3 +352,4 @@ export function mount(THREE) {
   paint();
   requestAnimationFrame(frame);
 }
+bootstrapGameSdk('doctor-sim-3d');

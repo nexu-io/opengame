@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { WIDTH, HEIGHT, COLS, ROWS, POINTS, ROW_Y, COST, STAGES, MODES, DEFENDERS, ENEMIES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -272,3 +273,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-fight-td');

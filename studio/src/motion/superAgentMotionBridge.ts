@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import type { BrowserPickedElement } from '../../../shared/browser';
 import type {
   SuperAgentEditorElementSelection,
@@ -92,7 +93,42 @@ export type MotionBridgeParentCommand =
       token: string;
       command: 'sync-theme';
       theme: 'light' | 'dark';
+    }
+  | {
+      type: 'om:sa-motion-command';
+      token: string;
+      command: 'sync-generating';
+      generating: boolean;
     };
+
+let motionBridgeGenerating = false;
+const motionBridgeGeneratingListeners = new Set<() => void>();
+
+export function setMotionBridgeGenerating(next: boolean): void {
+  const normalized = Boolean(next);
+  if (motionBridgeGenerating === normalized) return;
+  motionBridgeGenerating = normalized;
+  for (const listener of motionBridgeGeneratingListeners) listener();
+}
+
+export function getMotionBridgeGenerating(): boolean {
+  return motionBridgeGenerating;
+}
+
+function subscribeMotionBridgeGenerating(listener: () => void): () => void {
+  motionBridgeGeneratingListeners.add(listener);
+  return () => {
+    motionBridgeGeneratingListeners.delete(listener);
+  };
+}
+
+export function useMotionBridgeGenerating(): boolean {
+  return useSyncExternalStore(
+    subscribeMotionBridgeGenerating,
+    getMotionBridgeGenerating,
+    () => false,
+  );
+}
 
 export function getSuperAgentMotionEmbedConfig(
   search = typeof window !== 'undefined' ? window.location.search : '',

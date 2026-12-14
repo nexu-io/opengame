@@ -10,12 +10,13 @@ import { WorkspaceStore, Conflict } from './workspace.ts';
 import { isMain } from './shared/entry.ts';
 import { templateConfig } from './shared/template-config.ts';
 import { phase1McpCapabilities, supportsPhase1Tool } from './shared/phase1-tools.ts';
+import { RuntimeEnv, runtimeEnv } from './shared/runtime-env.ts';
 import { isProcessLockHeld, waitForProcessLockRelease } from './shared/process-lock.ts';
 
 export const sharedEditorEnabled =
   process.platform === 'darwin'
-  && process.env.MOTION_DESKTOP_APP !== '1'
-  && process.env.MOTION_SHARED_EDITOR !== '0';
+  && runtimeEnv.get('desktopApp') !== '1'
+  && runtimeEnv.get('sharedEditor') !== '0';
 const root = fileURLToPath(new URL('./', import.meta.url));
 const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const runtimeFiles = ['package-lock.json', 'scripts/npm-runtime.mjs', 'scripts/runtime-assets.mjs', 'scripts/runtime-lock.json', 'scripts/verify-export.ts', ...readdirSync(root).filter(file => file.endsWith('.ts')),
@@ -167,7 +168,7 @@ export async function ensureEditor(
       } catch (error) { if ((error as any).terminal) throw error; if (!(error instanceof SyntaxError) && (error as any).code !== 'ENOENT') throw error; }
       const log = await open(path.join(runtime, 'editor.log'), 'a', 0o600);
       try {
-        launcher = spawn('/usr/bin/perl', [path.join(root, 'shared/editor-launch.pl'), data, process.execPath, path.join(root, 'shared/editor-daemon.ts')], { detached: true, stdio: ['ignore', log.fd, log.fd], env: { ...process.env, MOTION_DATA_DIR: data } });
+        launcher = spawn('/usr/bin/perl', [path.join(root, 'shared/editor-launch.pl'), data, process.execPath, path.join(root, 'shared/editor-daemon.ts')], { detached: true, stdio: ['ignore', log.fd, log.fd], env: { ...process.env, ...RuntimeEnv.childEnv({ dataDir: data }) } });
         await new Promise<void>((resolve, reject) => { launcher!.once('spawn', resolve); launcher!.once('error', () => reject(new Error('macOS 系统 Perl 启动器不可用，请检查系统 /usr/bin/perl'))); });
         launcher.unref();
       } finally { await log.close(); }
@@ -188,7 +189,7 @@ export async function editorHeaders(store: WorkspaceStore, origin: string): Prom
 
 export async function serveEditor(directory: string) {
   const { data, runtime } = await editorDirectory(directory);
-  const held = fstatSync(Number(process.env.OPENMOTION_EDITOR_LOCK_FD)), lock = statSync(path.join(runtime, 'runtime.lock'));
+  const held = fstatSync(runtimeEnv.number('editorLockFd', Number.NaN)), lock = statSync(path.join(runtime, 'runtime.lock'));
   if (held.dev !== lock.dev || held.ino !== lock.ino) throw new Error('请通过共享编辑器启动器运行后台');
   const store = new WorkspaceStore(data), token = randomBytes(32).toString('hex'), instanceId = randomUUID();
   // All production macOS writers enter this authority; stale private workspace locks died with the old owner.

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { templates } from '../template-library.ts';
 import { builtinRecommendationIds, onboardingSourceFiles, onboardingTemplateIds, recommendationTemplateIds } from './onboarding-templates.ts';
+import { runtimeEnv } from './runtime-env.ts';
 
 export const templatePresentationName = 'openmotion_show_template_recommendations';
 export const templatePresentationUriPrefix = 'ui://openmotion/template-recommendations/';
@@ -196,7 +197,7 @@ export function negotiateTemplatePresentation(state: McpClientState | undefined,
   if (!state) return;
   state.presentation = undefined;
   const mimeTypes = capabilities?.extensions?.[templatePresentationCapability]?.mimeTypes;
-  if (!['phase1', 'opendesign'].includes(profile) || process.env.OPENMOTION_TEMPLATE_CARDS === '0'
+  if (!['phase1', 'opendesign'].includes(profile) || runtimeEnv.get('templateCards') === '0'
     || !Array.isArray(mimeTypes) || !mimeTypes.includes(templatePresentationMime)) return;
   try { state.presentation = loadTemplatePresentation(); }
   catch { /* Optional presentation failure must leave the domain tools available. */ }

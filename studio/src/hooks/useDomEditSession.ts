@@ -1,4 +1,9 @@
-import { useCallback } from "react";
+import { projectPreviewAdapter } from "../player/lib/projectPreviewAdapter";
+import { inspectIsolatedElement } from "../components/editor/isolatedInspector";
+import { useCloudGroupMove } from "./cloudGroupMove";
+import { useCallback, useEffect, useRef } from "react";
+import { followGroupSelection, type GroupTarget } from "./groupResultSelection";
+import { findElementForSelection } from "../components/editor/domEditing";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { isAudioDomElement } from "../utils/timelineInspector";
 import type { TimelineElement } from "../player";
@@ -21,6 +26,7 @@ import { useStudioSelectionPublisher } from "./useStudioSelectionPublisher";
 import { useKeyframeEaseCommits } from "./useKeyframeEaseCommits";
 import { useCommitPreflightCapabilities } from "./useCommitPreflightCapabilities";
 import type { DomEditSelection } from "../components/editor/domEditingTypes";
+import type { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 import { membersForDelete, timelineElementsForDelete } from "./domEditDeleteMembers";
 import type { RecordEditInput } from "./domEditDeleteMembers";
 import type { DomEditTimelineParams } from "./useDomSelectionTypes";
@@ -52,7 +58,7 @@ export interface UseDomEditSessionParams extends DomEditTimelineParams {
     (iframe: HTMLIFrameElement) => Promise<void>
   >;
   syncPreviewHotkeys: (iframe: HTMLIFrameElement | null) => void;
-  reloadPreview: () => void;
+  reloadPreview: (changedPaths?: string | readonly string[]) => void;
   setRefreshKey: React.Dispatch<React.SetStateAction<number>>;
   openSourceForSelection?: (sourceFile: string, target: PatchTarget) => void;
   sdkSession?: Composition | null;
@@ -62,6 +68,7 @@ export interface UseDomEditSessionParams extends DomEditTimelineParams {
    *  timeline row hands off here instead of the REST remove-elements path. */
   handleTimelineElementsDelete: (elements: TimelineElement[]) => Promise<void>;
   readOnlyPreview: boolean;
+  onFileConflict?: (error: StudioFileConflictError, conflictProjectId?: string) => boolean;
 }
 
 export function useDomEditSession({
@@ -103,6 +110,7 @@ export function useDomEditSession({
   forceReloadSdkSession,
   handleTimelineElementsDelete,
   readOnlyPreview,
+  onFileConflict,
 }: UseDomEditSessionParams) {
   const isMasterView = !activeCompPath || activeCompPath === "index.html";
   const previewCaptionEditMode = captionEditMode && !readOnlyPreview;
@@ -172,7 +180,7 @@ export function useDomEditSession({
     refreshDomEditSelectionFromPreview,
   });
   // ── GSAP cache (hoisted so both useGsapScriptCommits and useDomEditWiring share the same instance) ──
-  const { version: gsapCacheVersion, bump: bumpGsapCache } = useGsapCacheVersion();
+  const { version: gsapCacheVersion, changedPath: gsapChangedPath, bump: bumpGsapCache } = useGsapCacheVersion();
 
   const {
     commitMutation: gsapCommitMutation,
@@ -195,6 +203,7 @@ export function useDomEditSession({
   });
 
   const {
+    commitDomEditPatchBatches,
     resolveImportedFontAsset,
     handleDomStyleCommit,
     handleDomStyleCommitForSelection,
@@ -237,6 +246,7 @@ export function useDomEditSession({
     buildDomSelectionFromTarget,
     forceReloadSdkSession,
     readOnlyPreview,
+    onFileConflict,
     onTrySdkPersist: sdkSession
       ? (selection, operations, originalContent, targetPath, options) => {
           // Decoupled tripwire, regardless of the cutover flag. originalContent lets the runtime-node
@@ -291,7 +301,35 @@ export function useDomEditSession({
   });
 
   // ── Element groups (wrap selected elements in a data-hf-group div) ──
+  const groupSelectionCleanup = useRef<() => void>(undefined);
+  useEffect(() => () => groupSelectionCleanup.current?.(), [projectId, activeCompPath]);
   const { groupSelection, ungroupSelection } = useGroupCommits({
+    previewIframeRef,
+    followSelection(frame, path, group) {
+      groupSelectionCleanup.current?.();
+      const old = group.wrap ? group.members : [group.wrapper];
+      const prior = domEditSelectionRef.current;
+      const previous = (target: GroupTarget) => prior && (target.id && target.id === prior.id || target.hfId && target.hfId === prior.hfId);
+      if (!old.some(previous)) return;
+      const pending = followGroupSelection(frame, group, async (live, result, current) => {
+        const adapter = projectPreviewAdapter(live, projectId);
+        const inspect = async (t: GroupTarget) => {
+          if (adapter) return inspectIsolatedElement(adapter, {sourceFile:path, elementId:t.id, hfId:t.hfId}, isMasterView);
+          const doc = live.contentDocument;
+          if (!doc) return;
+          const element = findElementForSelection(doc, {sourceFile:path, id:t.id ?? undefined, hfId:t.hfId ?? undefined}, activeCompPath);
+          return element && buildDomSelectionFromTarget(element);
+        };
+        if (!result.wrap && await inspect(result.wrapper) !== null) return false;
+        const targets = result.wrap ? [result.wrapper] : result.members;
+        const resolved = await Promise.all(targets.map(inspect));
+        if (!current() || !resolved.length || !resolved.every(s => s != null)) return false;
+        applyMarqueeSelection(resolved, false);
+        return true;
+      });
+      groupSelectionCleanup.current = pending.cancel;
+      return pending;
+    },
     activeCompPath,
     showToast,
     writeProjectFile,
@@ -400,9 +438,8 @@ export function useDomEditSession({
     previewIframeRef,
     previewIframe,
     captionEditMode: previewCaptionEditMode,
-    refreshKey,
     gsapCacheVersion,
-    bumpGsapCache,
+    gsapChangedPath,
     showToast,
     refreshPreviewDocumentVersion,
     syncPreviewHotkeys,
@@ -429,6 +466,7 @@ export function useDomEditSession({
     setActiveGroupElement,
     onClickToSource,
   });
+  const commitCanvasGroup = useCloudGroupMove(projectIdRef, writeProjectFile, bumpGsapCache, reloadPreview);
   const {
     getGsapAnimationsForSelection,
     handleGsapAwarePathOffsetCommit,
@@ -442,6 +480,7 @@ export function useDomEditSession({
     handleUnroll,
     commitMutation,
   } = useGsapAwareEditing({
+    commitCanvasGroup,
     domEditSelection,
     selectedGsapAnimations,
     gsapCommitMutation,
@@ -488,6 +527,7 @@ export function useDomEditSession({
     agentPromptSelectionContext,
     domEditSelectionRef,
     // Callbacks
+    commitDomEditPatchBatches,
     handleTimelineElementSelect,
     handlePreviewCanvasMouseDown,
     handlePreviewCanvasPointerMove,

@@ -14,8 +14,8 @@ vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: { 
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
-vi.mock('./game/gameCatalog', async importOriginal => {
-  const actual = await importOriginal<typeof import('./game/gameCatalog')>();
+vi.mock('./game/gameCatalogRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: async () => ({ games: [] }) } };
 });
 vi.mock('./AssetComposer', () => ({ AssetComposer: (props: ComponentProps<typeof AssetComposer>) => {
@@ -137,4 +137,48 @@ it('opens a recoverable project task and retries local saving through the shared
   expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.action === 'retry_save' && args.jobId === 'project-save' && args.requestId === 'save-project-save')).toBe(true);
   expect(composer.jobs.find(job => job.id === 'project-save')?.state).toBe('queued');
   expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.action === 'generate')).toBe(false);
+});
+
+it('does not trigger a duplicate asset list fetch on initial cold hydration of historical completed jobs', async () => {
+  jobs = [
+    { ...job('hist-1', 20, 'completed'), libraryAssets: [{ assetId: asset.id, versionId: 'v2' }] },
+  ];
+  await render();
+  const listCalls = () => vi.mocked(assetRequest).mock.calls.filter(([args]) => args.action === 'list').length;
+  expect(listCalls()).toBe(1);
+
+  // A subsequent live job completion still triggers a list refresh.
+  jobs = [
+    ...jobs,
+    { ...job('live-2', 40, 'completed'), libraryAssets: [{ assetId: 'new-asset', versionId: 'new-v1' }] },
+  ];
+  await tick();
+  expect(listCalls()).toBe(2);
+});
+
+it('still refreshes on initial hydration when a delayed or retried first jobs poll discovers an unseen newer output', async () => {
+  const listCalls = () => vi.mocked(assetRequest).mock.calls.filter(([args]) => args.action === 'list').length;
+
+  // Case A: delayed first jobs poll settles after the initial list fetch with a newer unseen completion.
+  const pending = deferred<{ jobs: GenerationJob[] }>();
+  delayedJobs = pending;
+  await render();
+  expect(listCalls()).toBe(1);
+  await act(async () => pending.resolve({
+    jobs: [{ ...job('raced-1', 20, 'completed'), libraryAssets: [{ assetId: 'raced-asset', versionId: 'raced-v1' }] }],
+  }));
+  await flush();
+  expect(listCalls()).toBe(2);
+
+  // Case B: first jobs poll fails transiently and recovers on retry with an unseen completion.
+  await act(async () => root.unmount());
+  vi.clearAllMocks();
+  offline = true;
+  jobs = [{ ...job('recovered-1', 1, 'completed'), libraryAssets: [{ assetId: 'recovered-asset', versionId: 'recovered-v1' }] }];
+  root = createRoot(container);
+  await render();
+  expect(listCalls()).toBe(1);
+  offline = false;
+  await tick();
+  expect(listCalls()).toBe(2);
 });

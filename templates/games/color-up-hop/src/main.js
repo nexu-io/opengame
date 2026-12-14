@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, FIELD, PALETTE } from './config.js';
 import { advance, createGame, hop, PHASES, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -30,7 +31,7 @@ let progressDots = [];
 
 function readBest() {
   try {
-    const value = Number(localStorage.getItem(STORAGE_SLOT));
+    const value = Number(sdkStorage.getItem(STORAGE_SLOT));
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   } catch {
     return 0;
@@ -41,7 +42,7 @@ function recordBest() {
   if (game.score <= best) return;
   best = game.score;
   try {
-    localStorage.setItem(STORAGE_SLOT, String(best));
+    sdkStorage.setItem(STORAGE_SLOT, String(best));
   } catch {
     // The in-memory score survives when storage is disabled.
   }
@@ -243,3 +244,4 @@ function frame(now) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('color-up-hop');

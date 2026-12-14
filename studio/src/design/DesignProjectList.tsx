@@ -1,14 +1,16 @@
+import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import {
-  designRoutes, designScenarios, findDesignScenario,
+  designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import {
@@ -106,7 +108,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
     return (
       <article key={project.id} className="om-design-card">
         <ScaledPreviewThumb
-          src={designRoutes.raw(project.id, project.entry)}
+          src={designPreviewHref(project, project.entry)}
           title={project.title}
           badge={scen ? t(scen.label) : project.scenario}
         />
@@ -227,6 +229,7 @@ export function DesignProjectList({
   const [projects, setProjects] = useState<DesignProject[]>([]);
   const [editors, setEditors] = useState<DesignEditorApp[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deferred, setDeferred] = useState(false);
   const [query, setQuery] = useState('');
   const [filterScenario, setFilterScenario] = useState<string>(scenario ?? 'all');
   const [trashed, setTrashed] = useState(false);
@@ -237,19 +240,56 @@ export function DesignProjectList({
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Only the newest request's answer is shown, so a slower earlier one (a background refresh, or the list before a
+  // filter changed) never replaces it. A user-started load is never skipped; a background refresh waits for it.
+  const loadSeq = useRef(0);
+  const userLoads = useRef(0);
+  // When the shown list arrived, on the viewer's own clock.
+  const loadedAt = useRef(0);
+  // `silent` refreshes the list in the background (new preview tokens) without a loading state or an error notice.
+  const load = useCallback(async (silent = false) => {
+    if (silent && userLoads.current > 0) return;
+    const request = ++loadSeq.current;
+    if (!silent) {
+      userLoads.current += 1;
+      setLoading(true);
+    }
     try {
       const res = await designClient.listProjects({ scenario, trashed });
-      if (Array.isArray(res?.projects)) setProjects(res.projects);
+      if (request !== loadSeq.current) return;
+      setDeferred(false);
+      if (Array.isArray(res?.projects)) {
+        setProjects(res.projects);
+        loadedAt.current = Date.now();
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
+      if (request !== loadSeq.current) return;
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        setProjects([]);
+      } else if (!silent) {
+        showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        userLoads.current -= 1;
+        if (userLoads.current === 0) setLoading(false);
+      }
     }
   }, [scenario, trashed, showToast, t]);
 
   useEffect(() => { void load(); }, [load]);
+  // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
+  // before they end, so a thumbnail that mounts later (scrolling a virtualized grid, returning to the tab) still loads.
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  useVisibilityPolling(
+    async () => {
+      const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) await load(true);
+    },
+    { enabled: !deferred && projects.some(project => project.previewBase), intervalMs: 60_000, immediate: true },
+  );
   useEffect(() => {
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
@@ -260,7 +300,12 @@ export function DesignProjectList({
       const { project } = await designClient.createProject({ scenario: scen });
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+      }
     }
   };
 
@@ -275,7 +320,12 @@ export function DesignProjectList({
       await load();
       if (res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not import ZIP'), 'error', 'feedback');
+      if (isDeferredP2Error(err)) {
+        setDeferred(true);
+        showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not import ZIP'), 'error', 'feedback');
+      }
     } finally {
       setImporting(false);
     }
@@ -429,16 +479,16 @@ export function DesignProjectList({
           </div>
 
           <div className="om-design-header-group">
-            <Button type="button" size="sm" variant={trashed ? 'secondary' : 'ghost'} icon={<RemixIcon name="delete-bin-line" size={14} />} onClick={() => setTrashed(v => !v)}>
+            <Button type="button" size="sm" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RemixIcon name="delete-bin-line" size={14} />} onClick={() => setTrashed(v => !v)}>
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
-            <Button type="button" size="sm" variant="secondary" loading={importing} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
+            <Button type="button" size="sm" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
-            <Popover.Root modal={false} open={newMenuOpen} onOpenChange={setNewMenuOpen}>
+            <Popover.Root modal={false} open={!deferred && newMenuOpen} onOpenChange={open => { if (!deferred) setNewMenuOpen(open); }}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="primary" icon={<RemixIcon name="add-line" size={14} />}>
+                <Button type="button" size="sm" variant="primary" disabled={deferred} icon={<RemixIcon name="add-line" size={14} />}>
                   {t('New project')}
                 </Button>
               } />
@@ -458,7 +508,15 @@ export function DesignProjectList({
         </div>
       )}
 
-      <DesignProjectGrid
+      {deferred ? (
+        <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 10 }}>
+          <RemixIcon name="time-line" size={24} />
+          <strong>{t('Design Studio is coming in Phase 2')}</strong>
+          <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
+            {t('Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.')}
+          </p>
+        </div>
+      ) : <DesignProjectGrid
         filtered={filtered}
         compact={compact}
         loading={loading}
@@ -472,7 +530,7 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
-      />
+      />}
       <Popover.Root
         handle={actionsHandle}
         modal={false}

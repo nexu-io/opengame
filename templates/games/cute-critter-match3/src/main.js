@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CRITTERS, LEVELS, SIZE } from './config.js';
 import { MatchGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -318,3 +319,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('cute-critter-match3');

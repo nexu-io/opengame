@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES, STORAGE_SLOT } from './config.js';
 import { Game, bestSlide, lineLimits, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -40,7 +41,7 @@ window.__omGame = {
 const renderer = new Renderer(canvas, element('board-target'));
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}') || {};
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}') || {};
   if (Array.isArray(saved.cleared)) {
     for (const index of saved.cleared) if (Number.isInteger(index) && LEVELS[index]) cleared.add(index);
   }
@@ -50,7 +51,7 @@ try {
 }
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ cleared: [...cleared], sound: audio.enabled }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ cleared: [...cleared], sound: audio.enabled }));
   } catch {
     // Gameplay remains available without persistence.
   }
@@ -366,3 +367,4 @@ updateSoundLabels();
 syncScene(false);
 new ResizeObserver(() => { cancelDrag(); renderer.resize(); }).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('mahjong-slide-pairs');

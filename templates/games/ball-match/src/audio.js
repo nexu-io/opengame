@@ -1,8 +1,9 @@
+import { sdkStorage } from './sdk.js';
 // A short tuned bubble pluck climbs with each link, then opens into a fizzy burst.
 export class JellyAudio {
   constructor() {
     this.muted = false;
-    try { this.muted = localStorage.getItem('ball-match-muted') === 'yes'; }
+    try { this.muted = sdkStorage.getItem('ball-match-muted') === 'yes'; }
     catch { /* The game also runs with blocked storage. */ }
   }
 
@@ -30,7 +31,7 @@ export class JellyAudio {
 
   toggle() {
     this.muted = !this.muted;
-    try { localStorage.setItem('ball-match-muted', this.muted ? 'yes' : 'no'); }
+    try { sdkStorage.setItem('ball-match-muted', this.muted ? 'yes' : 'no'); }
     catch { /* Mute still applies to this session. */ }
     if (this.context) this.level.gain.setTargetAtTime(this.muted ? 0 : 0.23, this.context.currentTime, 0.012);
     if (!this.muted) this.unlock();

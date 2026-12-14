@@ -1,16 +1,24 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
+import { loadMarketTrendsFeed, loadTrendBoardFeed, resolveRemoteFeedUrl } from '../shared/external-playable-loader.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { mcpRegistry } from '../mcp.ts';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, symlink, cp } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, rename, symlink, cp, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import vm from 'node:vm';
-import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableFeed, loadMarketTrendsFeed, loadTrendBoardFeed, resolveRemoteFeedUrl, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml, inspectPublishPortability, TERMINAL_GAME_PHASES, isTerminalGameState } from '../game-projects.ts';
+import { diskGameStore, BoundedExternalCoverCache, EXTERNAL_COVER_CACHE_TTL_MS, EXTERNAL_COVER_MAX_BYTES, EXTERNAL_COVER_MAX_ENTRIES, GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableCover, loadExternalPlayableFeed, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml, inspectPublishPortability, TERMINAL_GAME_PHASES, isTerminalGameState } from '../game-projects.ts';
 import { readCachedWebPublishShareStats } from '../gateway/web-publish.ts';
+import { installCloudTrackingBridgeHooks, runWithCloudTrackingActor } from '../gateway/cloud-tracking-context.ts';
+import type { CloudBridgeWorkCreatedEvent, CloudTrackingBridgeHooks } from '../shared/cloud-tracking-bridge.ts';
+import type { ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { readProjectZip } from '../shared/project-zip.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import type { GameBrief } from '../shared/game-contract.ts';
@@ -64,6 +72,31 @@ test('renaming a game updates the entry title and preserves it across Agent edit
   assert.equal(regeneratedIndex.replace(managedTitleScript, ''), '<!doctype html><title>Nova &amp; &lt;Stars&gt;</title><svg><title>Icon</title></svg>');
 }));
 
+test('forwards sanitized share referrals on game creation and remix without affecting request replay', () =>
+  fixture(async (service, workspace) => {
+    const events: CloudBridgeWorkCreatedEvent[] = [];
+    installCloudTrackingBridgeHooks({
+      onWorkCreated(_actor, event) { events.push(event); },
+    } as CloudTrackingBridgeHooks);
+    try {
+      await runWithCloudTrackingActor({ accountId: 'creator', externalWorkspaceId: null, workspaceType: 'personal' }, workspace, async () => {
+        const created = await service.create({ ...brief, requestId: 'referral-create', refShareId: 'share_1' });
+        const replay = await service.create({ ...brief, requestId: 'referral-create', refShareId: 'share_2' });
+        assert.equal(replay.game.id, created.game.id);
+        const remixed = await service.remix(created.game.id, { requestId: 'referral-remix', refShareId: ' share_3 ' });
+        const replayedRemix = await service.remix(created.game.id, { requestId: 'referral-remix' });
+        assert.equal(replayedRemix.game.id, remixed.game.id);
+        const privateRemix = await service.remix(created.game.id, { refShareId: 'https://private.example/path' });
+
+        assert.deepEqual(events.map(event => [event.workId, event.sourceWorkId, event.refShareId]), [
+          [created.game.id, undefined, 'share_1'],
+          [remixed.game.id, created.game.id, 'share_3'],
+          [privateRemix.game.id, created.game.id, undefined],
+        ]);
+      });
+    } finally { installCloudTrackingBridgeHooks(null); }
+  }));
+
 test('draft lifecycle, remix, persisted local viewer and concurrent counters',()=>fixture(async(service,workspace)=>{
   assert.deepEqual(await service.catalog(),{games:[]});
   const { game, agentInstruction }=await service.create(brief);
@@ -76,7 +109,7 @@ test('draft lifecycle, remix, persisted local viewer and concurrent counters',()
   assert.match(agentInstruction,/opendesign_capability_run/);
   assert.doesNotMatch(agentInstruction,/\bopenmotion_[a-z_]+\b/);
   assert.match(agentInstruction,/OpenDesign Game Studio/); assert.match(agentInstruction,new RegExp(game.id));
-  assert.match((await service.read(game.id,'index.html')).content,/requestAnimationFrame/);
+  assert.match((await service.read(game.id,'index.html')).content,/<title>Game draft<\/title>/);
   assert.equal((await service.validate(game.id)).passed,true);
   await Promise.all(Array.from({length:12},()=>service.interact(game.id,'play')));
   assert.equal((await service.interact(game.id,'reaction',1)).likes,1);
@@ -98,6 +131,72 @@ test('draft lifecycle, remix, persisted local viewer and concurrent counters',()
   assert.equal((await service.get(remix.game.id)).remixOf,game.id);
 }));
 
+test('a save that finds its game deleted by another replica reports it missing and restores the source', () => fixture(async service => {
+  const created = await service.create(brief);
+  const id = created.game.id;
+  const before = (await service.read(id, 'index.html')).content;
+  // Another replica deletes the game after this one read it: the store refuses the save and writes nothing.
+  const disk = diskGameStore(service.root);
+  service.setGameStore({ ...disk, save: async () => { throw Object.assign(new Error(`Game ${id} does not exist`), { code: 'ENOENT' }); } });
+  await assert.rejects(service.rename(id, 'Renamed'), { status: 404, code: 'GAME_NOT_FOUND' });
+  await assert.rejects(
+    service.write(id, [{ path: 'index.html', content: '<!doctype html><title>Edited</title>' }]),
+    { status: 404, code: 'GAME_NOT_FOUND' },
+    'the source write is rolled back without trying to save the metadata again',
+  );
+  assert.equal((await service.read(id, 'index.html')).content, before);
+}));
+
+test('local remix request IDs converge across workers and recover a staged result', () => fixture(async (service, workspace) => {
+  const source = await service.create(brief);
+  const peer = new GameProjects(workspace, service.templates, legacyKits);
+  const options = { requestId: 'retry-local', style: 'voxel' as const };
+  const [a, b] = await Promise.all([service.remix(source.game.id, options), peer.remix(source.game.id, options)]);
+  assert.deepEqual(a, b);
+  const gameIds = async () => (await readdir(service.root, { withFileTypes: true })).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name).sort();
+  assert.deepEqual(await gameIds(), [source.game.id, a.game.id].sort());
+  assert.equal(a.game.shelfProjectId, undefined);
+  assert.equal(a.game.shelfRevision, undefined);
+  await assert.rejects(peer.remix(source.game.id, { ...options, style: '3d' }), { status: 409 });
+  await assert.rejects(peer.remix(a.game.id, options), { status: 409 });
+  await assert.rejects(peer.remix(source.game.id, { templatePublicationId: '00000000-0000-4000-8000-000000000001' }), { status: 404 });
+
+  const key = createHash('sha256').update(options.requestId).digest('hex');
+  const requestPath = path.join(service.root, `.remix-${key}.json`);
+  const complete = JSON.parse(await readFile(requestPath + '.complete', 'utf8'));
+  const stage = '.remix-stage-' + complete.attemptId;
+  await rename(path.join(service.root, a.game.id), path.join(service.root, stage));
+  assert.deepEqual(await peer.remix(source.game.id, options), a);
+  assert.deepEqual(await gameIds(), [source.game.id, a.game.id].sort());
+  // A pre-upgrade completion has the full result in the original request file and a key-derived stage.
+  delete complete.attemptId;
+  await writeFile(requestPath, JSON.stringify(complete));
+  await rm(requestPath + '.complete');
+  await rename(path.join(service.root, a.game.id), path.join(service.root, '.remix-stage-' + key));
+  assert.deepEqual(await service.remix(source.game.id, options), a);
+  await peer.delete(a.game.id);
+  await assert.rejects(service.remix(source.game.id, options), { status: 410 });
+
+  const other = new GameProjects(path.join(workspace, 'other'), service.templates, legacyKits);
+  const otherGame = await other.create(brief);
+  assert.notEqual((await other.remix(otherGame.game.id, options)).game.id, a.game.id);
+  const raced = await Promise.allSettled([
+    service.remix(source.game.id, { requestId: 'different-payloads', style: 'voxel' }),
+    peer.remix(source.game.id, { requestId: 'different-payloads', style: '3d' }),
+  ]);
+  assert.equal(raced.filter(outcome => outcome.status === 'fulfilled').length, 1);
+  assert.equal(raced.find(outcome => outcome.status === 'rejected')?.reason.status, 409);
+
+  const program = `import { GameProjects } from ${JSON.stringify(new URL('../game-projects.ts', import.meta.url).href)};
+    const [workspace, templates, kits, sourceId] = process.argv.slice(1);
+    const copy = await new GameProjects(workspace, templates, kits).remix(sourceId, { requestId: 'child-workers' });
+    console.log(JSON.stringify(copy));`;
+  const child = () => promisify(execFile)(process.execPath, ['--input-type=module', '-e', program, workspace, service.templates, legacyKits, source.game.id]);
+  const children = await Promise.all([child(), child()]);
+  assert.deepEqual(JSON.parse(children[0].stdout), JSON.parse(children[1].stdout));
+  assert.equal((await gameIds()).length, 3);
+}));
+
 test('templates are optional, read-only and remix into independent owned files',()=>fixture(async(service,workspace)=>{
   const {game}=await service.create(brief),template=path.join(service.templates,'racer');
   await mkdir(template,{recursive:true}); await writeFile(path.join(template,'game.json'),JSON.stringify({...game,id:'racer',status:'published',source:'template',tags:['TOP赚钱']}));
@@ -110,7 +209,7 @@ test('templates are optional, read-only and remix into independent owned files',
   await assert.rejects(service.delete('racer'),/not found/); await assert.rejects(service.publish('racer'),/not found/);
   const remix=await service.remix('racer'); await service.write(remix.game.id,[{path:'index.html',content:'<title>Remixed</title>'}]);
   assert.equal((await service.read('racer','index.html')).content,'<title>Template</title>');
-  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png`);
+  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png?updatedAt=${encodeURIComponent(remix.game.updatedAt)}`);
   assert.equal(remix.game.tags,undefined);
   assert.equal(remix.game.source,'mine'); assert.equal(remix.game.status,'draft');
   await service.interact('racer','favorite',true); assert.equal((await service.get('racer')).favorite,true);
@@ -136,7 +235,7 @@ test('a one-click remix copies the template project files and briefs an in-place
   assert.doesNotMatch(handoff.agentInstruction,/refreshes once the changes are done|change is live in the preview/);
   assert.equal(handoff.agentInstruction.match(/Do NOT set its status to "building"/gi)?.length,1);
   assert.match(handoff.agentInstruction,/smallest in-place edits/);
-  assert.match(handoff.agentInstruction,/Verify once: opendesign_verify\(studio="game", projectId="[^"]+", verifier="validate"\), then a single opendesign_verify\(studio="game", projectId="[^"]+", verifier="playtest"\)/);
+  assert.match(handoff.agentInstruction,/Verify once: opendesign_verify\(studio="game", projectId="[^"]+", verifier="validate"\), then a single opendesign_verify\(studio="game", projectId="[^"]+", verifier="playtest", params=\{requireSelfTests:true\}\)/);
   // A game built from a brief has no template files to copy and keeps the full build workflow.
   const scratch=await service.handoff(game.id);
   assert.doesNotMatch(scratch.agentInstruction,/keep it playable while you work/);
@@ -187,7 +286,8 @@ test('multiplayer validation, determinism, contract errors, CDN rules and public
 }));
 
 test('MCP game tools author single-player games and preserve access to existing multiplayer games',()=>fixture(async(service,workspace)=>{
-  assert.equal(gameTools.length,16);
+  assert.equal(gameTools.length,17);
+  assert.ok(gameTools.some(tool => tool.name === 'openmotion_game_customize'));
   assert.ok(gameTools.some(tool=>tool.name==='openmotion_game_community'));
   assert.ok(gameTools.some(tool=>tool.name==='openmotion_game_tune'));
   assert.ok(gameTools.some(tool=>tool.name==='openmotion_game_compliance_audit'));
@@ -299,7 +399,7 @@ test('mounted game HTTP adapters block multiplayer authoring while preserving lo
     const req=Readable.from(body===undefined?[]:[Buffer.from(JSON.stringify(body))]) as any;
     Object.assign(req,{method,url,headers:{host:'localhost',origin:'http://localhost','content-type':'application/json'}});
     let status=0,data:Buffer=Buffer.alloc(0);const headers:Record<string,unknown>={};
-    const res={setHeader(key:string,value:unknown){headers[key.toLowerCase()]=value;},writeHead(code:number,values:Record<string,unknown>){status=code;for(const [key,value] of Object.entries(values??{}))headers[key.toLowerCase()]=value;},end(value?:any){data=Buffer.from(value??'');}} as any;
+    const res=Object.assign(new EventEmitter(), {setHeader(key:string,value:unknown){headers[key.toLowerCase()]=value;},writeHead(code:number,values:Record<string,unknown>){status=code;for(const [key,value] of Object.entries(values??{}))headers[key.toLowerCase()]=value;},end(value?:any){data=Buffer.from(value??'');}}) as any;
     await handler(req,res,store,{} as any);return {status,data,headers};
   }
   for (const prefix of ['/api/games','/motion-api/games']) {
@@ -392,6 +492,7 @@ async function fakeKits(workspace: string) {
     'arcade-2d/index.html': '<canvas id="game"></canvas>',
     'arcade-2d/logic.js': soloLogic,
     'arcade-2d/assets/marker.txt': 'arcade asset',
+    'arcade-2d/kits/OneHandInput.js': '// touch controls',
     'coop-3d/index.html': '<canvas id="coop"></canvas>',
     'coop-3d/logic.js': starterLogic,
     'vendor/three.module.min.js': '// local three',
@@ -403,20 +504,24 @@ async function fakeKits(workspace: string) {
   return {kits, soloLogic, service:new GameProjects(workspace, path.join(workspace, 'templates'), kits)};
 }
 
-test('single-player pixel platformer copies every arcade file and keeps kit metadata private',()=>fixture(async(_,workspace)=>{
+test('single-player pixel platformer starts with only an HTML entry and keeps kit metadata private',()=>fixture(async(_,workspace)=>{
   const {service}=await fakeKits(workspace);
   const {game}=await service.create({...brief,prompt:'A single-player pixel platformer',genre:'platformer'});
   assert.equal(game.multiplayer,false);assert.equal(game.maxPlayers,1);assert(!('kit' in game));
-  assert.equal((await service.read(game.id,'assets/marker.txt')).content,'arcade asset');
-  assert.equal(JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8')).kit,'arcade-2d');
+  const detail = await service.detail(game.id);
+  assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json'), ['index.html']);
+  const entry = await service.read(game.id, 'index.html');
+  assert.doesNotMatch(entry.content, /<script|<canvas/i);
+  assert.equal(await service.isUntouchedDraft(game.id), true);
+  assert.ok((await service.validate(game.id)).warnings.some(w => w.includes('still equals the starter kit')));
   assert(!('kit' in await service.get(game.id)));assert(!('kit' in (await service.catalog()).games[0]));
   const remix=await service.remix(game.id);assert(!('kit' in remix.game));
-  assert.equal(JSON.parse(await readFile(path.join(service.root,remix.game.id,'game.json'),'utf8')).kit,'arcade-2d');
+  assert.equal((await service.read(remix.game.id, 'index.html')).content, entry.content);
   // A single-player meta export must not enable room checks, redirects or invites.
   await service.write(game.id,[{path:'client.js',content:'const ui="<button>Join room</button>";'}]);
   const result=await service.validate(game.id);assert(result.passed,JSON.stringify(result));assert(!result.warnings.some(w=>/room query/.test(w)));
   assert.equal((await service.publish(game.id)).roomInviteUrlPattern,undefined);
-  for(const prefix of ['/api','/motion-api']) {
+  for(const prefix of ['/api','/motion-api','/cloud-api']) {
     let status=0;let headers:Record<string,string>={};
     await gameHttp({method:'GET'} as any,{writeHead(code:number,values:Record<string,string>){status=code;headers=values;},end(){}} as any,new URL(`${prefix}/games/${game.id}/play/index.html`,'http://localhost'),workspace,async()=>({}));
     assert.equal(status,200);assert.equal(headers.Location,undefined);
@@ -514,27 +619,145 @@ test('a playable ad may name store pages, other games may not; threshold 0 skips
   const blind=movement(0,{after:{}});assert.equal(blind.passed,false);assert.match(blind.reason,/Missing authoritative/);
 }));
 
-test('single-player 3d selects arcade plus vendor without characters',()=>fixture(async(_,workspace)=>{
-  const {service}=await fakeKits(workspace);const {game}=await service.create({...brief,style:'3d'});
-  assert.equal((await service.read(game.id,'assets/marker.txt')).content,'arcade asset');
-  assert.equal((await service.read(game.id,'vendor/three.module.min.js')).content,'// local three');
-  await assert.rejects(service.read(game.id,'characters/marker.txt'),/ENOENT/);
-}));
-
-test('missing or incomplete arcade kit falls back to the existing starter',()=>fixture(async(_,workspace)=>{
-  for(const missing of ['arcade-2d','arcade-2d/index.html','arcade-2d/logic.js']) {
-    const {service,kits}=await fakeKits(workspace);await rm(path.join(kits,missing),{recursive:true,force:true});
-    for(const multiplayer of [false,true]) {
-      const {game}=await service.create({...brief,multiplayer});
-      assert.match((await service.read(game.id,'index.html')).content,/requestAnimationFrame|Copy invite link/);
-      assert.equal(JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8')).kit,'starter');
-      assert.equal((await service.validate(game.id)).passed,true);
-    }
+test('single-player 3D racing stays blank unless runtimeKits opts into three-3d',()=>fixture(async(_,workspace)=>{
+  const {service} = await fakeKits(workspace);
+  const racing = {...brief, genre: 'racing' as const, style: '3d' as const, prompt: 'Make a 3D racing game'};
+  const {game: blank3d} = await service.create(racing);
+  const {game: flat} = await service.create(brief);
+  assert.equal((await service.reuseDraft(flat.id, racing))?.game.id, flat.id);
+  const cleanBlank = await service.remix(blank3d.id, { cleanScaffold: true });
+  for (const id of [blank3d.id, flat.id, cleanBlank.game.id]) {
+    const detail = await service.detail(id);
+    assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json').sort(), ['index.html']);
+    assert.doesNotMatch((await service.read(id,'index.html')).content, /<script|<canvas/i);
   }
+  const racingWithKit = {...racing, runtimeKits: ['three-3d'] as const};
+  const {game} = await service.create(racingWithKit);
+  assert.equal((await service.reuseDraft(flat.id, racingWithKit))?.game.id, flat.id);
+  const clean = await service.remix(game.id, { cleanScaffold: true, runtimeKits: ['three-3d'] });
+  for (const id of [game.id, flat.id, clean.game.id]) {
+    const detail = await service.detail(id);
+    assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json').sort(), ['index.html', 'vendor/three.module.min.js']);
+    assert.doesNotMatch((await service.read(id,'index.html')).content, /<script|<canvas/i);
+  }
+  assert.equal(await service.isUntouchedDraft(game.id), true);
+  await service.write(game.id, [{ path: 'vendor/three.module.min.js', content: '// edited' }]);
+  assert.equal(await service.isUntouchedDraft(game.id), false);
 }));
 
-test('arcade validation compares its own logic baseline and warns below 20 changed lines',()=>fixture(async(_,workspace)=>{
+test('explicit runtimeKits at create, post-create installRuntimeKits, and missing-kit validate hints work without echoing source code',()=>fixture(async(_,workspace)=>{
+  const {service} = await fakeKits(workspace);
+  // Create with explicit portrait runtime kit: files copied on disk, starterKits stays private, untouched until edited.
+  const {game: createdWithKit} = await service.create({
+    ...brief,
+    orientation: 'portrait',
+    runtimeKits: ['one-hand-input'],
+  });
+  assert.equal('starterKits' in createdWithKit, false);
+  assert.equal((await service.read(createdWithKit.id, 'kits/OneHandInput.js')).content, '// touch controls');
+  assert.equal(await service.isUntouchedDraft(createdWithKit.id), true);
+
+  // Blank game referencing missing kits/*, vendor/*, and characters/* gets exact actionable game-kit:* diagnostics.
+  const {game} = await service.create(brief);
+  await service.write(game.id, [
+    { path: 'index.html', content: '<!doctype html><script type="module" src="./kits/PlayableShell.js"></script><script type="module" src="./client.js"></script>' },
+    { path: 'client.js', content: 'import "./kits/OneHandInput.js";\nimport "./vendor/three.module.min.js";\nconst HERO_MODEL = "./characters/Knight.glb";\nconsole.log(HERO_MODEL);' },
+  ]);
+  const missingVal = await service.validate(game.id);
+  assert.equal(missingVal.passed, false);
+  const messages = missingVal.diagnostics.map(d => d.message).join('\n');
+  assert.match(messages, /game-kit:one-hand-input/);
+  assert.match(messages, /game-kit:playable-shell/);
+  assert.match(messages, /game-kit:three-3d/);
+  assert.match(messages, /game-kit:characters-cc0/);
+
+  // Install kits directly on disk: returns metadata only (zero raw source code), bumps visualRevision atomically,
+  // idempotent on retry, and 409 on conflict.
+  const metaBeforeInstall = await service.readMetadata(game.id);
+  const installed = await service.installRuntimeKits(game.id, ['game-kit:one-hand-input', 'three-3d', 'characters-cc0']);
+  assert.equal(installed.projectId, game.id);
+  assert.equal(installed.catalogId, 'game-kit:one-hand-input');
+  assert.deepEqual(installed.kitIds, ['one-hand-input', 'three-3d', 'characters-cc0']);
+  assert.ok(installed.installed.includes('kits/OneHandInput.js'));
+  assert.ok(installed.installed.includes('vendor/three.module.min.js'));
+  assert.ok(installed.installed.includes('characters/marker.txt'));
+  assert.doesNotMatch(JSON.stringify(installed), /touch controls|local three|coop character/);
+  const metaAfterInstall = await service.readMetadata(game.id);
+  assert.notEqual(metaAfterInstall.visualRevision, metaBeforeInstall.visualRevision);
+
+  const repeated = await service.installRuntimeKits(game.id, ['one-hand-input']);
+  assert.deepEqual(repeated.installed, []);
+  assert.deepEqual(repeated.skipped, ['kits/OneHandInput.js']);
+  assert.equal((await service.readMetadata(game.id)).visualRevision, metaAfterInstall.visualRevision);
+
+  // Atomic rollback on local install failure: a metadata commit error rolls back every staged kit file so retry self-heals.
+  const { game: rollbackGame } = await service.create(brief);
+  const storeRef = (service as unknown as { games: { save: (...args: any[]) => Promise<void> } }).games;
+  const origSave = storeRef.save.bind(storeRef);
+  let failNextSave = true;
+  storeRef.save = async (...args: any[]) => {
+    if (failNextSave) {
+      failNextSave = false;
+      throw new Error('simulated metadata commit failure');
+    }
+    return origSave(...args);
+  };
+  try {
+    await assert.rejects(
+      service.installRuntimeKits(rollbackGame.id, ['one-hand-input', 'three-3d']),
+      /simulated metadata commit failure/,
+    );
+    await assert.rejects(service.read(rollbackGame.id, 'kits/OneHandInput.js'), /ENOENT/);
+    await assert.rejects(service.read(rollbackGame.id, 'vendor/three.module.min.js'), /ENOENT/);
+    const healed = await service.installRuntimeKits(rollbackGame.id, ['one-hand-input', 'three-3d']);
+    assert.ok(healed.installed.includes('kits/OneHandInput.js'));
+    assert.ok(healed.installed.includes('vendor/three.module.min.js'));
+
+    // Atomic rollback on reuseDraft with runtimeKits: a metadata commit failure leaves no partial kit files on disk.
+    const { game: reuseRollback } = await service.create(brief);
+    failNextSave = true;
+    await assert.rejects(
+      service.reuseDraft(reuseRollback.id, { ...brief, runtimeKits: ['three-3d', 'one-hand-input'] }),
+      /simulated metadata commit failure/,
+    );
+    await assert.rejects(service.read(reuseRollback.id, 'vendor/three.module.min.js'), /ENOENT/);
+    await assert.rejects(service.read(reuseRollback.id, 'kits/OneHandInput.js'), /ENOENT/);
+    const reused = await service.reuseDraft(reuseRollback.id, { ...brief, runtimeKits: ['three-3d', 'one-hand-input'] });
+    assert.equal(reused?.game.id, reuseRollback.id);
+    assert.equal((await service.read(reuseRollback.id, 'vendor/three.module.min.js')).content, '// local three');
+    assert.equal((await service.read(reuseRollback.id, 'kits/OneHandInput.js')).content, '// touch controls');
+  } finally {
+    storeRef.save = origSave;
+  }
+
+  // Editing an installed kit file prevents silent overwrite on reinstall.
+  await service.write(game.id, [{ path: 'kits/OneHandInput.js', content: '// author customized' }]);
+  await assert.rejects(
+    service.installRuntimeKits(game.id, ['one-hand-input']),
+    (err: any) => err?.status === 409 && err?.code === 'RUNTIME_KIT_CONFLICT',
+  );
+}));
+
+test('portrait drafts stay blank on reuse until the author adds a helper',()=>fixture(async(_,workspace)=>{
+  const {service}=await fakeKits(workspace);
+  const {game}=await service.create(brief);
+  const portrait = await service.reuseDraft(game.id, {...brief, orientation:'portrait', playableAd:true});
+  assert.equal(portrait?.game.id, game.id);
+  const detail = await service.detail(game.id);
+  assert.deepEqual(detail.files.map(file => file.path).filter(file => file !== 'game.json').sort(), ['index.html']);
+  assert.equal(await service.isUntouchedDraft(game.id), true);
+  await service.write(game.id, [{path:'kits/OneHandInput.js',content:'// touch controls'}]);
+  assert.equal(await service.isUntouchedDraft(game.id), false);
+}));
+
+test('legacy arcade validation compares its own logic baseline and warns below 20 changed lines',()=>fixture(async(_,workspace)=>{
   const {service,soloLogic}=await fakeKits(workspace);const {game}=await service.create(brief);
+  await installLegacyArcade(service, game.id);
+  assert.equal(await service.isUntouchedDraft(game.id), true);
+  assert.equal(await service.reuseDraft(game.id, {...brief, prompt:'Build a portrait racer', orientation:'portrait'}), null);
+  const remix = await service.remix(game.id);
+  assert.equal((await service.read(remix.game.id, 'assets/marker.txt')).content, 'arcade asset');
+  await service.write(game.id, [{ path: 'index.html', content: '<script type="module" src="./logic.js"></script>' }]);
   for(const lines of [0,19,20]) {
     await service.write(game.id,[{path:'logic.js',content:soloLogic+Array.from({length:lines},(_,i)=>`const custom${i}=${i};`).join('\n')}]);
     const result=await service.validate(game.id);assert(result.passed);assert.equal(result.warnings.some(w=>/fewer than 20/.test(w)),lines<20);
@@ -716,6 +939,7 @@ test('both generated clients build ws/wss room URLs from the served location and
 test('metadata tool persists safe owned fields and locale merges, preserves counters and warns without blocking publication',()=>fixture(async(service,workspace)=>{
   const {game}=await service.create(brief);
   await service.write(game.id,['plan.md','assets.csv','verification.md'].map(name=>({path:'design/'+name,content:'Test fixture; project verification pending.'})));
+  await service.write(game.id,[{path:'index.html',content:'<!doctype html><title>Orbit Guard</title><canvas id="game"></canvas>'}]);
   const initial=await service.publish(game.id);assert.equal(initial.game.status,'published');assert.equal(initial.warnings.length,2);
   await service.interact(game.id,'play');
   await service.write(game.id,[{path:'assets/cover.svg',content:'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"/>'}]);
@@ -723,7 +947,7 @@ test('metadata tool persists safe owned fields and locale merges, preserves coun
   const tool=gameTools.find(t=>t.name==='openmotion_game_update_meta')!;validateInput(tool.inputSchema,patch);
   assert.throws(()=>validateInput(tool.inputSchema,{...patch,i18n:{'zh-CN':{unknown:'bad'}}}));
   const updated:any=await dispatchGameTool(tool.name,patch,workspace);assert.equal(updated.title,patch.title);assert.equal(updated.plays,1);
-  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
+  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg?updatedAt=${encodeURIComponent(updated.updatedAt)}`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
   const stored=JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8'));assert.equal(stored.cover,'assets/cover.svg');assert.equal(stored.rawPrompt,brief.prompt);
   await service.publish(game.id);
   const translated=await dispatchGameTool('motion_game_update_meta',{id:game.id,i18n:{'zh-CN':{controls:'触控移动'},en:{title:'Orbit Guard'}}},workspace) as any;
@@ -739,7 +963,8 @@ test('metadata tool persists safe owned fields and locale merges, preserves coun
   await assert.rejects(service.updateMeta(game.id,{cover:'assets/link.svg'}),/Symlink/);
   const template=path.join(service.templates,'metadata-template');await mkdir(template,{recursive:true});await writeFile(path.join(template,'game.json'),JSON.stringify(game));
   await assert.rejects(service.updateMeta('metadata-template',{title:'No write'}),/not found/);
-  const long=await service.create({...brief,prompt:'Long original brief '.repeat(10)});assert.equal((await service.publish(long.game.id)).warnings.filter(w=>!w.includes('design/')).length,2);
+  const long=await service.create({...brief,prompt:'Long original brief '.repeat(10)});
+  assert.ok((await service.publish(long.game.id)).warnings.some(w => w.includes('title still matches the raw prompt')));
 }));
 
 test('new metadata tool is registered consistently in shared phase-one and legacy lists',async()=>{
@@ -949,6 +1174,62 @@ test('server headless capture/playtest use isolated clients and canvas-only outp
   }catch(error){if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}throw error;}
 }));
 
+test('a cloud revision copy loads its /motion-api playUrl in the headless browser (OPEND-6533)',async t=>{
+  if(!await browserExecutable().catch(()=>undefined)){t.skip('Local Chrome is unavailable; no browser download attempted');return;}
+  const previousMode=runtimeEnv.raw('deploymentMode');
+  runtimeEnv.set('deploymentMode','cloud');
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-cloud-capture-'));
+  const sources:Record<string,string>={
+    'index.html':'<!doctype html><canvas id="game" width="1280" height="720"></canvas><script src="./client.js"></script>',
+    'client.js':"const c=document.querySelector('canvas'),x=c.getContext('2d');window.__omGame={getState:()=>({running:true})};(function f(){x.fillStyle='#246';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fbbf24';x.fillRect(240,180,320,240);requestAnimationFrame(f);})();",
+  };
+  const gameId='cloud-capture';
+  const now=new Date().toISOString();
+  const metadata={id:gameId,title:'Cloud capture',description:'',genre:'casual',orientation:'landscape',multiplayer:false,maxPlayers:1,status:'ready',cover:null,playUrl:`/api/games/${gameId}/play/index.html`,source:'mine',remixOf:null,controls:'',createdAt:now,updatedAt:now};
+  let copy:Awaited<ReturnType<typeof copyGameRevision>>|undefined;
+  try{
+    copy=await copyGameRevision({gameId,metadata,files:Object.keys(sources).map(file=>({path:file})),tmpDir:tmp,read:async relative=>Buffer.from(sources[relative])});
+    assert.match((await copy.service.get(gameId)).playUrl,/^\/motion-api\/games\//,'cloud cards point playUrl at /motion-api');
+    const cover=await copy.service.captureCover(gameId,{delayMs:300});
+    assert.deepEqual(gameCoverDimensions(await readFile(cover.screenshotPath),'.png'),{width:1280,height:720});
+    assert.equal(cover.diagnostics.failedRequests.length,0,JSON.stringify(cover.diagnostics.failedRequests));
+  }catch(error){if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}throw error;}
+  finally{
+    await copy?.dispose();
+    runtimeEnv.set('deploymentMode',previousMode);
+    await rm(tmp,{recursive:true,force:true});
+  }
+});
+
+test('a DOM game without canvas or #game records its trailer clips in the headless browser (OPEND-6533)',async t=>{
+  if(!await browserExecutable().catch(()=>undefined)){t.skip('Local Chrome is unavailable; no browser download attempted');return;}
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-dom-trailer-'));
+  // The page check and the trailer cover accept a visible #app, #root, main or svg root; recording must accept it too.
+  const sources:Record<string,string>={
+    'index.html':'<!doctype html><style>body{margin:0;background:#123}main{position:relative;width:100vw;height:100vh}#star{position:absolute;width:80px;height:80px;background:#fbbf24}</style><main><div id="star"></div><p>Score <span id="score">0</span></p></main><script src="./client.js"></script>',
+    'client.js':"const star=document.getElementById('star');let x=0;window.__omGame={getState:()=>({running:true})};setInterval(()=>{x=(x+12)%600;star.style.left=x+'px';star.style.top=(100+x/3)+'px';},50);",
+  };
+  const gameId='dom-trailer';
+  const now=new Date().toISOString();
+  const metadata={id:gameId,title:'DOM trailer',description:'',genre:'casual',orientation:'landscape',multiplayer:false,maxPlayers:1,status:'ready',cover:null,playUrl:`/api/games/${gameId}/play/index.html`,source:'mine',remixOf:null,controls:'',createdAt:now,updatedAt:now};
+  let copy:Awaited<ReturnType<typeof copyGameRevision>>|undefined;
+  try{
+    copy=await copyGameRevision({gameId,metadata,files:Object.keys(sources).map(file=>({path:file})),tmpDir:tmp,read:async relative=>Buffer.from(sources[relative])});
+    const runId=randomUUID();
+    const recorded=await copy.service.recordTrailerClips(gameId,runId);
+    assert.deepEqual(recorded.clips,[1,2,3].map(index=>`trailer/clips/${runId}-${index}.mp4`));
+    for(const clip of recorded.clips)assert((await stat(path.join(recorded.root,clip))).size>0,clip);
+  }catch(error){
+    if(/ffmpeg is unavailable/i.test(String(error))){t.skip('Local ffmpeg is unavailable');return;}
+    if(/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))){t.skip('Sandbox blocks local Chrome or loopback: '+String(error).slice(0,300));return;}
+    throw error;
+  }
+  finally{
+    await copy?.dispose();
+    await rm(tmp,{recursive:true,force:true});
+  }
+});
+
 test('procedural enemy geometry and instanced eyes build from the actual client source without WebGL',async()=>{
   const THREE=await import(new URL('vendor/three.module.min.js',kitRoot).href);
   const {mergeGeometries}=await import(new URL('vendor/BufferGeometryUtils.js',kitRoot).href);
@@ -1046,8 +1327,9 @@ test('continuous zero-motion/no-fire input remains an idle loss rather than an a
 }));
 
 import { inspectProject, pluginRoot as trailerRuntimeRoot } from '../hyperframes.ts';
-import { gameTrailerComposition, trailerTransition } from '../game-projects.ts';
+import { copyGameRevision, gameTrailerComposition, trailerTransition } from '../game-projects.ts';
 import type { GameCard, GameTrailer } from '../shared/game-contract.ts';
+import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../src/contracts/game-media.ts';
 
 async function waitTrailer(service:GameProjects,id:string) {
   const deadline=Date.now()+5000;
@@ -1090,6 +1372,20 @@ test('trailer composition is deterministic, localized, editable native HTML and 
   assert.throws(()=>gameTrailerComposition(game,[],'assets/cover.png'),/2–3/);
 });
 
+test('a kept trailer file is served with no-store for browsers and CDNs (OPEND-6533)',async t=>fixture(async(_,workspace)=>{
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates')),{game}=await service.create(brief);
+  await service.status(game.id,'ready');await service.startTrailer(game.id);assert.equal((await waitTrailer(service,game.id)).status,'ready');
+  const server=createServer((req,res)=>{void gameHttp(req,res,new URL(req.url!,'http://localhost'),workspace,input);});
+  if(!await listen(t,server))return;
+  t.after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+  const port=(server.address() as any).port;
+  // A private draft's trailer must not be kept by a shared cache and replayed to people who cannot open the game.
+  const served=await httpCall(port,'GET',`/api/games/${game.id}/play/trailer/trailer.mp4`);
+  assert.equal(served.status,200);assert.equal(served.body,'test-only rendered bytes');
+  assert.equal(served.headers['cache-control'],'no-store');
+  assert.equal(served.headers['cdn-cache-control'],'no-store');assert.equal(served.headers['cloudflare-cdn-cache-control'],'no-store');
+}));
+
 test('persistent trailer state machine, active coalescing, restart and catalog projection use the GameTrailer contract',()=>fixture(async(_,workspace)=>{
   const service=new StubTrailerProjects(workspace,path.join(workspace,'templates')),{game}=await service.create(brief);
   await assert.rejects(service.startTrailer(game.id),/ready or published/);await service.status(game.id,'ready');
@@ -1120,6 +1416,225 @@ test('live trailer owners in another service process are coalesced and private o
   await writeFile(path.join(service.root,game.id,'trailer/job.json'),JSON.stringify(stored));
   const result=await service.startTrailer(game.id);assert.equal(result.status,'recording');assert.equal((result as any).ownerPid,undefined);assert.equal((result as any).runId,undefined);assert.deepEqual(service.stages,[]);
   assert.equal(JSON.parse(await readFile(path.join(service.root,game.id,'trailer/job.json'),'utf8')).runId,'another-service');
+}));
+
+/** Trailer and media stores shared by two servers, as PostgreSQL and Shelf are in the cloud (OPEND-6399). */
+function sharedTrailerStores(){
+  const trailers=new Map<string,StoredGameTrailer>(),media=new Map<string,Buffer>(),alive=new Set<string>();
+  const trailerStore:GameTrailerStore={
+    read:async gameId=>trailers.get(gameId)??null,
+    begin:async(gameId,trailer)=>{const current=trailers.get(gameId);if(current&&['recording','composing','rendering'].includes(current.status)&&alive.has(current.runId))return current;trailers.set(gameId,trailer);return trailer;},
+    save:async(gameId,trailer)=>{trailers.set(gameId,trailer);},
+    replace:async(gameId,expected,next)=>{const current=trailers.get(gameId);if(current?.runId!==expected.runId||current.updatedAt!==expected.updatedAt)return false;trailers.set(gameId,next);return true;},
+    ownerAlive:async(_gameId,trailer)=>alive.has(trailer.runId),
+    keepAlive:(_gameId,runId)=>{alive.add(runId);return()=>alive.delete(runId);},
+    remove:async gameId=>{trailers.delete(gameId);},
+  };
+  const mediaStore:GameMediaStore={
+    keep:async(gameId,name,file)=>{media.set(`${gameId}/${name}`,await readFile(file));},
+    read:async(gameId,name)=>media.get(`${gameId}/${name}`)??null,
+    remove:async(gameId,which)=>{for(const key of [...media.keys()])if(key.startsWith(`${gameId}/`)&&(!which||which(key.slice(gameId.length+1))))media.delete(key);},
+  };
+  return {trailers,media,alive,trailerStore,mediaStore};
+}
+
+test('with a trailer runner, the run is handed off instead of recorded here, and status reads move it on (OPEND-6533)',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const started:Array<{gameId:string;publicId:string;mode:string;files:string[]}>=[],advanced:string[]=[];let failStart=false;
+  service.setTrailerRunner({
+    start:async run=>{if(failStart)throw Error('queue down');started.push({gameId:run.gameId,publicId:run.publicId,mode:run.mode,files:(await readdir(run.gameDir)).sort()});},
+    advance:async(gameId,job)=>{advanced.push(job.status);const next={...job,status:'rendering' as const,exportJobId:'export-1',claimedAt:new Date().toISOString(),retrying:{step:'rendering',since:new Date().toISOString()}};await shared.trailerStore.save(gameId,next);return next;},
+  });
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  const start=await service.startTrailer(game.id,{mode:'playable_fail_close'});
+  assert.equal(start.status,'recording');assert.deepEqual(service.stages,[],'nothing is recorded in this process');
+  assert.equal(started.length,1);assert.equal(started[0].mode,'playable_fail_close');assert(started[0].files.includes('game.json'),'the runner gets the game folder');
+  const status=await service.trailer(game.id);assert.equal(status.status,'rendering');assert.deepEqual(advanced,['recording']);
+  for(const field of ['exportJobId','claimedAt','retrying'])assert.equal((status as any)[field],undefined,`${field} stays private`);assert.equal(shared.trailers.get(game.id)?.exportJobId,'export-1');
+  // A run the runner could not take fails at once, with the reason.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,status:'failed'});failStart=true;
+  const failed=await service.startTrailer(game.id);assert.equal(failed.status,'failed');assert.match(failed.error!,/^Recording failed: queue down/);
+}));
+
+test('cloud trailers are recorded in the trailer store and their files kept in the media store, so another server serves them',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  let release!:()=>void;service.hold=new Promise(resolve=>release=resolve);
+  await service.startTrailer(game.id);assert.equal(shared.alive.size,1,'the running server marks its run alive');
+  release();service.hold=undefined;const finished=await waitTrailer(service,game.id);assert.equal(finished.status,'ready');
+  assert.equal(shared.alive.size,0,'a finished run is no longer marked');
+  assert.equal(shared.trailers.get(game.id)?.status,'ready');
+  await assert.rejects(readFile(path.join(service.root,game.id,'trailer/job.json')),{code:'ENOENT'},'no job file is written beside the game');
+  assert.deepEqual([...shared.media.keys()].sort(),[...finished.clips!.map(url=>`${game.id}/${url.slice(`/api/games/${game.id}/play/`.length)}`),`${game.id}/trailer/trailer.mp4`].sort());
+  // A second run replaces the first run's clips.
+  const firstClips=[...shared.media.keys()].filter(key=>key.includes('/trailer/clips/'));
+  await service.startTrailer(game.id);const again=await waitTrailer(service,game.id);assert.equal(again.status,'ready');
+  const clips=[...shared.media.keys()].filter(key=>key.includes('/trailer/clips/'));
+  assert.equal(clips.length,3);assert(clips.every(key=>!firstClips.includes(key)),'earlier clips are removed');
+  // Another server whose disk never held the trailer serves the same state and video.
+  await rm(path.join(service.root,game.id,'trailer'),{recursive:true,force:true});
+  const other=new GameProjects(workspace);other.setTrailerStore(shared.trailerStore);other.setMediaStore(shared.mediaStore);
+  assert.equal((await other.trailer(game.id)).status,'ready');
+  assert.equal((await other.staticFile(game.id,'trailer/trailer.mp4')).data.toString(),'test-only rendered bytes');
+  await assert.rejects(other.staticFile(game.id,'trailer/missing.mp4'),/not found/);
+  // A run whose server stopped is reported as interrupted by the next reader.
+  shared.trailers.set(game.id,{...shared.trailers.get(game.id)!,runId:'stopped-server',status:'rendering'});
+  const recovered=await other.trailer(game.id);assert.equal(recovered.status,'failed');assert.match(recovered.error!,/service restart/);
+  await other.delete(game.id);assert.equal(shared.trailers.has(game.id),false);assert.equal(shared.media.size,0,'deleting the game removes its kept files');
+}));
+
+test('a Shelf-bound game records a trailer on a server whose disk never held its files (OPEND-6399)',()=>fixture(async(_,workspace)=>{
+  const projectId='trailer-shelf-project';
+  // Records where the cover would be read from, and what that copy holds at that moment.
+  class CopyAwareTrailerProjects extends StubTrailerProjects {
+    composed:{gameDir?:string;entry?:Buffer}[]=[];
+    protected override async composeTrailer(game:GameCard,root:string,clips:string[],onProject:(id:string)=>Promise<void>,options:{gameDir?:string}={}) {
+      this.composed.push({gameDir:options.gameDir,entry:options.gameDir?await readFile(path.join(options.gameDir,'index.html')):undefined});
+      return super.composeTrailer(game,root,clips,onProject);
+    }
+  }
+  const service=new CopyAwareTrailerProjects(workspace,path.join(workspace,'templates'),legacyKits);
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const shared=sharedTrailerStores();service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create({...brief,requestId:'trailer-shelf'});await service.status(game.id,'ready');
+  const dir=path.join(service.root,game.id);
+  // The delivered files: those of the same brief built on a local disk.
+  const plain=new GameProjects(path.join(workspace,'plain'),path.join(workspace,'templates'),legacyKits);
+  const local=path.join(plain.root,(await plain.create(brief)).game.id);
+  const committed=new Map<string,Buffer>();
+  for(const relative of (await readdir(local,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.relative(local,path.join(entry.parentPath,entry.name)).split(path.sep).join('/')))
+    if(relative!=='game.json'&&!relative.startsWith('.'))committed.set(relative,await readFile(path.join(local,relative)));
+  assert(committed.has('index.html'),'the fixture game has an entry page');
+  const reads:(string|undefined)[]=[];
+  service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    const bytes=committed.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
+    async id=>{assert.equal(id,projectId);return {revision:'delivered',files:[...committed].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
+  // This server holds none of the game's files, only its metadata (kept in PostgreSQL in the cloud).
+  const serverFiles=async()=>(await readdir(dir).catch(()=>[] as string[])).filter(name=>name!=='game.json'&&!name.startsWith('.')).sort();
+  assert.deepEqual(await serverFiles(),[]);
+  await service.startTrailer(game.id);let job=await waitTrailer(service,game.id);
+  assert.equal(job.status,'ready',job.error);
+  assert(reads.length>0&&reads.every(revision=>revision==='delivered'),'every file is read at the listed revision');
+  const [first]=service.composed;
+  assert(first.gameDir&&!first.gameDir.startsWith(dir),'the cover is read from the revision copy');
+  assert.deepEqual(first.entry,committed.get('index.html'));
+  await assert.rejects(readdir(first.gameDir!),{code:'ENOENT'},'the revision copy is removed after the run');
+  assert.deepEqual(await serverFiles(),['trailer'],'the game files are not kept in the server folder');
+  // A file left in the server folder by an earlier revision does not take part in validation.
+  await writeFile(path.join(dir,'stale.js'),'fetch("https://tracker.invalid/collect")');
+  await service.startTrailer(game.id);job=await waitTrailer(service,game.id);
+  assert.equal(job.status,'ready',job.error);
+}));
+
+test('a Shelf-bound game is validated against a Shelf revision and becomes ready only when that revision passes (OPEND-6782)',()=>fixture(async(_,workspace)=>{
+  const projectId='validate-shelf-project';
+  const service=new GameProjects(workspace,path.join(workspace,'templates'),legacyKits);
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const {game}=await service.create({...brief,requestId:'validate-shelf'});
+  assert.equal(game.status,'draft');
+  // Each revision holds the files of the same brief built on a local disk, edited so it is no longer the starter kit.
+  const plain=new GameProjects(path.join(workspace,'plain'),path.join(workspace,'templates'),legacyKits);
+  const local=path.join(plain.root,(await plain.create(brief)).game.id);
+  const starter=new Map<string,Buffer>();
+  for(const relative of (await readdir(local,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.relative(local,path.join(entry.parentPath,entry.name)).split(path.sep).join('/')))
+    if(relative!=='game.json'&&!relative.startsWith('.'))starter.set(relative,await readFile(path.join(local,relative)));
+  const entry=starter.get('index.html')!.toString();
+  const revisions=new Map<string,Map<string,Buffer>>([
+    ['legacy-blank',new Map([['index.html',Buffer.from(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game draft</title><canvas id="game" width="800" height="600"></canvas><script>const c=document.querySelector('canvas'),g=c.getContext('2d');function draw(t){g.clearRect(0,0,c.width,c.height);g.fillRect(200+100*Math.sin(t/1000),250,30,30);requestAnimationFrame(draw)}requestAnimationFrame(draw);</script></html>`)]])],
+    ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
+    ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
+    ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
+    ['case-clash',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- clash --></html>'))],['INDEX.html',Buffer.from(entry)]])],
+  ]);
+  let latest='broken',readFails=false;
+  const reads:(string|undefined)[]=[];
+  service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    if(readFails)throw Object.assign(new Error('Shelf is unavailable'),{status:503});
+    const bytes=revisions.get(revision!)?.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
+    async(id,revision)=>{assert.equal(id,projectId);const name=revision??latest;
+      return {revision:name,files:[...revisions.get(name)!].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
+  // The server folder holds only the game's metadata, so its files are read from the revision.
+  assert.deepEqual((await readdir(path.join(service.root,game.id))).filter(name=>!name.startsWith('.')),['game.json']);
+  assert.equal((await service.validate(game.id,{revision:'passing'})).passed,true);
+  assert(reads.length>0&&reads.every(revision=>revision==='passing'),'every file is read at the requested revision');
+  assert.equal((await service.promoteIfValid(game.id, 'legacy-blank')).status, 'draft');
+  assert.equal((await service.validate(game.id)).passed,false,'without a revision the latest one is validated');
+  // A delivery of failing files leaves the game unready; one that passes makes it ready.
+  await service.recordShelfDelivery(game.id,'digest-broken',true,'broken');
+  assert.equal((await service.get(game.id)).status,'draft');
+  assert.equal((await service.promoteIfValid(game.id,'broken')).status,'draft');
+  // Files that cannot be read are not failing files: the error reaches the caller so it can check them again.
+  readFails=true;
+  await assert.rejects(service.promoteIfValid(game.id,'passing'),{status:503});
+  assert.equal((await service.get(game.id)).status,'draft');
+  readFails=false;
+  // Files Shelf holds in a form a game cannot use fail the check instead of looking unreadable, so nothing retries them.
+  assert.equal((await service.promoteIfValid(game.id,'case-clash')).status,'draft');
+  // Files without an entry replace the delivered revision: it is not validated in their place.
+  await service.recordShelfDelivery(game.id,'digest-no-entry',false,'no-entry');
+  assert.equal((await service.get(game.id)).deliveredShelfRevision,undefined);
+  // Only the revision that was delivered last becomes ready.
+  await service.recordShelfDelivery(game.id,'digest-passing',true,'passing');
+  assert.equal((await service.promoteIfValid(game.id,'earlier')).status,'draft','a passing revision older than the delivery is not promoted');
+  assert.equal((await service.promoteIfValid(game.id,'passing')).status,'ready');
+}));
+
+test('a revision copy that fails to read a file leaves nothing behind and stops reading (OPEND-6399)',async()=>{
+  const tmp=await mkdtemp(path.join(tmpdir(),'game-copy-failure-'));
+  try{
+    const files=Array.from({length:40},(_,i)=>({path:`assets/part-${i}.bin`}));
+    let reads=0;
+    await assert.rejects(copyGameRevision({gameId:'copy-failure',metadata:{id:'copy-failure'},files,tmpDir:tmp,read:async relative=>{
+      reads++;await new Promise(resolve=>setTimeout(resolve,relative.endsWith('-0.bin')?0:5));
+      if(relative.endsWith('-0.bin'))throw new Error('Shelf is unavailable');return Buffer.from(relative);
+    }}),/Shelf is unavailable/);
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.deepEqual(await readdir(tmp),[],'the copy is removed and nothing writes into it afterwards');
+    assert(reads<=8,`reading stops after the failure (${reads} reads)`);
+  }finally{await rm(tmp,{recursive:true,force:true});}
+});
+
+test('playtest screenshots are served from the media store',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores(),service=new GameProjects(workspace);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);
+  shared.media.set(`${game.id}/playtests/shot-1.png`,Buffer.from('png bytes'));
+  const file=await service.playtestDiagnosticFile(game.id,'shot-1.png');assert.equal(file.data.toString(),'png bytes');assert.equal(file.mime,'image/png');
+  assert.equal((await service.staticFile(game.id,'assets/playtests/shot-1.png')).data.toString(),'png bytes');
+  await assert.rejects(service.playtestDiagnosticFile(game.id,'missing.png'),/not found/);
+  await assert.rejects(service.playtestDiagnosticFile(game.id,'../escape.png'),/Unsafe game file path/);
+}));
+
+test('a playtest keeps the screenshots it wrote in the media store, and a failed copy does not fail the playtest',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores(),service=new GameProjects(workspace);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);
+  const dir=service.playtestDiagnosticsDir(game.id);await mkdir(path.join(dir,'burst'),{recursive:true});
+  for(const name of ['shot.png','burst/frame-1.webp','sheet.jpg'])await writeFile(path.join(dir,name),name);
+  const outside=path.join(workspace,'outside.png');await writeFile(outside,'outside');
+  const keep=(clients:unknown[])=>(service as unknown as {keepPlaytestFiles(id:string,clients:unknown[]):Promise<void>}).keepPlaytestFiles(game.id,clients);
+  await keep([{screenshotPath:path.join(dir,'shot.png'),screenshots:[{path:path.join(dir,'burst/frame-1.webp')},{path:outside}],contactSheetPath:path.join(dir,'sheet.jpg')},{}]);
+  assert.deepEqual([...shared.media.keys()].sort(),[`${game.id}/playtests/burst/frame-1.webp`,`${game.id}/playtests/sheet.jpg`,`${game.id}/playtests/shot.png`],'files outside the playtest folder are not kept');
+  shared.mediaStore.keep=async()=>{throw new Error('Shelf project is full');};
+  await writeFile(path.join(dir,'late.png'),'late');
+  await keep([{screenshotPath:path.join(dir,'late.png')}]);
+  assert.equal((await service.playtestDiagnosticFile(game.id,'late.png')).data.toString(),'late','this server still serves a screenshot it could not keep');
+}));
+
+test('a trailer run another server replaced keeps none of its files',()=>fixture(async(_,workspace)=>{
+  const shared=sharedTrailerStores();
+  const service=new StubTrailerProjects(workspace,path.join(workspace,'templates'));service.setTrailerStore(shared.trailerStore);service.setMediaStore(shared.mediaStore);
+  const {game}=await service.create(brief);await service.status(game.id,'ready');
+  let release!:()=>void;service.hold=new Promise(resolve=>release=resolve);
+  await service.startTrailer(game.id);
+  // Another server took over the game's trailer while this run was stalled.
+  const replaced={...shared.trailers.get(game.id)!,runId:'other-server'};shared.trailers.set(game.id,replaced);
+  shared.media.set(`${game.id}/trailer/clips/other-server-1.mp4`,Buffer.from('their clip'));
+  release();service.hold=undefined;
+  for(let i=0;i<200&&shared.alive.size;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(shared.alive.size,0,'the replaced run ended');
+  assert.deepEqual([...shared.media.keys()],[`${game.id}/trailer/clips/other-server-1.mp4`],'it neither kept files nor removed the other run\'s clips');
+  assert.equal(shared.trailers.get(game.id)?.runId,'other-server');
 }));
 
 test('template trailer jobs use a writable workspace overlay without modifying the bundled game',()=>fixture(async(_,workspace)=>{
@@ -1155,7 +1670,7 @@ test('trailer HTTP and MCP status/start adapters use the shared domain service',
   const service=gameProjectsFor(workspace),{game}=await service.create(brief),tool=gameTools.find(t=>t.name==='openmotion_game_trailer')!;
   validateInput(tool.inputSchema,{id:game.id,action:'start'});assert.throws(()=>validateInput(tool.inputSchema,{id:game.id,action:'merge'}));
   await assert.rejects(dispatchGameTool(tool.name,{id:game.id,action:'start'},workspace),/ready or published/);
-  async function call(method:string,url:string){const req=Readable.from([]) as any;req.method=method;let status=0,body='';const res={writeHead(code:number){status=code;},end(value:any){body=String(value??'');}} as any;await gameHttp(req,res,new URL(url,'http://localhost'),workspace,async()=>({}));return {status,body};}
+  async function call(method:string,url:string){const req=Readable.from([]) as any;req.method=method;req.headers={};let status=0,body='';const res={writeHead(code:number){status=code;},end(value:any){body=String(value??'');}} as any;await gameHttp(req,res,new URL(url,'http://localhost'),workspace,async()=>({}));return {status,body};}
   assert.equal((await call('POST',`/api/games/${game.id}/trailer`)).status,409);assert.equal((await call('GET',`/motion-api/games/${game.id}/trailer`)).status,404);
   await mkdir(path.join(service.root,game.id,'trailer'),{recursive:true});await writeFile(path.join(service.root,game.id,'trailer/job.json'),JSON.stringify({runId:'fixture',status:'failed',error:'Fixture',updatedAt:new Date().toISOString()}));
   assert.equal(JSON.parse((await call('GET',`/api/games/${game.id}/trailer`)).body).error,'Fixture');assert.equal((await dispatchGameTool(tool.name,{id:game.id,action:'status'},workspace) as GameTrailer).status,'failed');
@@ -1291,9 +1806,11 @@ test('HTML and SVG have one opaque-origin sandbox CSP with local asset and room 
     assert.match(csp,/(?:^|;)\s*form-action 'none'(?:;|$)/);
     assert.doesNotMatch(csp,/allow-same-origin/);assert.equal(csp.match(/sandbox/g).length,1);
     assert.match(csp,/blob: data:|data: blob:/);assert(csp.includes(`ws://localhost:4321${prefix}/${game.id}/rooms/`));
-    assert.match(csp,/script-src [^;]*data:[^;]*blob:/);
-    assert.match(csp,/style-src [^;]*data:[^;]*blob:/);
-    assert.match(csp,/worker-src 'none'/);
+    for (const directive of ['script-src', 'style-src']) {
+      const sources = csp.split('; ').find((value: string) => value.startsWith(directive))?.split(' ');
+      assert.equal(sources?.includes('data:'), file === 'index.html');
+      assert.equal(sources?.includes('blob:'), file === 'index.html');
+    }
     assert.equal(headers['Access-Control-Allow-Origin'],'*');
   }
 }));
@@ -1302,10 +1819,23 @@ test('both bundled starter logic modules simulate and inert determinism examples
   const service=new GameProjects(workspace,path.join(workspace,'templates'));
   for(const multiplayer of [false,true]){
     const {game}=await service.create({...brief,multiplayer,genre:'shooter'});
+    if (!multiplayer) await installLegacyArcade(service, game.id);
     const run=await service.simulate(game.id,{players:1,scripts:'idle',maxTicks:3});assert.equal(run.result.tick,3);
   }
   new GameRuntime(starterLogic+'\n// Math.random Date.now require import\nconst examples=["Math.random()",`Date.now()`,/require/];','examples');
-  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require/);
+  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require.*ctx\.random\(\)/);
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport default { meta };','reject-default'),
+    /cannot use export default.*meta, setup, validateAction, applyAction, isGameOver, viewFor/,
+  );
+  assert.throws(
+    ()=>new GameRuntime('export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };','reject-missing'),
+    /Missing logic exports: setup, validateAction, applyAction, isGameOver, viewFor \(required named exports: meta, setup, validateAction, applyAction, isGameOver, viewFor\)/,
+  );
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport * from "./other.js";','reject-reexport'),
+    /Re-exports are unavailable in logic\.js/,
+  );
 }));
 
 test('empty continuation floods, unfinished messages and oversized receive buffers disconnect',t=>fixture(async(_,workspace)=>{
@@ -1320,9 +1850,10 @@ test('empty continuation floods, unfinished messages and oversized receive buffe
   }finally{t.mock.timers.reset();close();for(const socket of sockets)socket.destroy();}
 }));
 
-test('default arcade playtest starts gameplay and passes movement when Chrome and loopback are available',async t=>fixture(async(_,workspace)=>{
+test('legacy arcade playtest starts gameplay and passes movement when Chrome and loopback are available',async t=>fixture(async(_,workspace)=>{
   const service=new GameProjects(workspace,path.join(workspace,'templates'));gameProjectsFor(workspace).kits=service.kits;
   const {game}=await service.create(brief);
+  await installLegacyArcade(service, game.id);
   try{
     const run=await service.playtest(game.id);const movement=run.clients[0].assertions.find(a=>a.name==='scriptedMovement');
     assert(movement,JSON.stringify(run.clients[0].assertions));assert.equal(movement.passed,true,JSON.stringify(run.clients[0]));
@@ -1344,8 +1875,9 @@ test('isolated startup uses the visible start control or start hook before obser
   }
 });
 
-test('default arcade input uses its horizontal keyboard controls for both press and release',()=>fixture(async(_,workspace)=>{
+test('legacy arcade input uses its horizontal keyboard controls for both press and release',()=>fixture(async(_,workspace)=>{
   const service=new GameProjects(workspace,path.join(workspace,'templates')),{game}=await service.create(brief);
+  await installLegacyArcade(service, game.id);
   let scripts:any;
   (service as any).runBrowser=async(_id:string,_clients:number,inputs:any)=>{scripts=inputs;return {clients:[]};};
   await service.playtest(game.id);
@@ -1388,11 +1920,11 @@ test('catalog reports an unreadable game folder instead of failing, and a failed
   // A kit that cannot be copied (here a symlink, which project files never follow) aborts create and removes its folder.
   const kits=await mkdtemp(path.join(tmpdir(),'openmotion-broken-kits-'));
   try {
-    await mkdir(path.join(kits,'arcade-2d'));
-    await writeFile(path.join(kits,'arcade-2d','index.html'),'<!doctype html>'); await writeFile(path.join(kits,'arcade-2d','logic.js'),starterLogic);
-    await symlink(path.join(kits,'arcade-2d','logic.js'),path.join(kits,'arcade-2d','linked.js'));
+    await mkdir(path.join(kits,'vendor'));
+    await writeFile(path.join(kits,'vendor','source.js'),'export const value = 1;');
+    await symlink(path.join(kits,'vendor','source.js'),path.join(kits,'vendor','linked.js'));
     const broken=new GameProjects(workspace,service.templates,kits);
-    await assert.rejects(broken.create(brief));
+    await assert.rejects(broken.create({...brief,style:'3d',runtimeKits:['three-3d']}));
     assert.deepEqual((await service.catalog()).games.map(card=>card.id),[game.id]);
     assert.equal((await service.catalog()).issues?.length,2);
   } finally { await rm(kits,{recursive:true,force:true}); }
@@ -1401,13 +1933,16 @@ test('catalog reports an unreadable game folder instead of failing, and a failed
 test('single-player games run the bounded logic.js smoke check before publication',()=>fixture(async(_,workspace)=>{
   const service=new GameProjects(workspace,path.join(workspace,'templates'),path.resolve('templates/game-kits'));
   const { game }=await service.create(brief);
-  assert.equal(JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8')).kit,'arcade-2d');
-  assert.equal((await service.validate(game.id)).passed,true);
-  await service.write(game.id,[{path:'logic.js',content:'export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };\nexport function setup( {'}]);
+  assert.equal((await service.detail(game.id)).hasLogicModule, false);
+  await service.write(game.id, [
+    {path:'index.html',content:'<script type="module" src="./client.js"></script>'},
+    {path:'client.js',content:'import "./logic.js";'},
+    {path:'logic.js',content:'export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };\nexport function setup( {'},
+  ]);
   const broken=await service.validate(game.id);
   assert.equal(broken.passed,false); assert(broken.diagnostics.some(item=>item.path==='logic.js'));
   await service.status(game.id,'ready'); await assert.rejects(service.publish(game.id),/validation failed/);
-  // The kit client imports logic.js, so deleting it is reported rather than treated as optional.
+  // The entry imports logic.js, so deleting it is reported.
   await rm(path.join(service.root,game.id,'logic.js'));
   assert((await service.validate(game.id)).diagnostics.some(item=>item.path==='logic.js'));
 }));
@@ -1630,13 +2165,16 @@ test('built-in published template remixes keep a clean title and emit dual-path 
   assert.match(ownRemix.agentInstruction,/Use the OpenDesign Game Studio workflow to remix game/);
 }));
 
-test('3D briefs auto-infer style "3d" and scaffold vendored Three.js unless negated or overridden',()=>fixture(async(_,workspace)=>{
+test('3D briefs auto-infer style "3d" metadata without implicit vendor scaffolding unless runtimeKits opts in',()=>fixture(async(_,workspace)=>{
   const {service}=await fakeKits(workspace);
   for (const prompt of ['雨夜古刹 3D 第三人称武侠 Boss 战', '三维机甲格斗竞技场', 'Three.js desert rally racer', 'Volcano 3D survival runner', 'Piano 3D rhythm stage', 'no 3ds Max, use Three.js']) {
     const {game}=await service.create({prompt,genre:'casual',style:null,setting:null,multiplayer:false});
     assert.equal(game.style,'3d',prompt);
-    assert.equal((await service.read(game.id,'vendor/three.module.min.js')).content,'// local three',prompt);
+    await assert.rejects(service.read(game.id,'vendor/three.module.min.js'),/ENOENT/,prompt);
   }
+  const optedIn=await service.create({prompt:'Three.js desert rally racer',genre:'racing',style:'3d',setting:null,multiplayer:false,runtimeKits:['three-3d']});
+  assert.equal(optedIn.game.style,'3d');
+  assert.equal((await service.read(optedIn.game.id,'vendor/three.module.min.js')).content,'// local three');
   for (const negatedPrompt of [
     '不要3D，做2D像素横版闯关',
     '不要用3D，做一个2D平台跳跃游戏',
@@ -1703,7 +2241,7 @@ test('injected viewport guard replays resize for late async listeners after a 0x
   function createSandbox(initialW:number,initialH:number){
     let innerWidth=initialW;
     let innerHeight=initialH;
-    const listeners=new Map<string,Set<Function>>();
+    const events=new EventTarget();
     const rafQueue:Function[]=[];
     let roCallback:Function|null=null;
     const win:any={
@@ -1715,23 +2253,16 @@ test('injected viewport guard replays resize for late async listeners after a 0x
           get clientHeight(){return innerHeight;},
         },
       },
-      Event:class FakeEvent{type:string;constructor(type:string){this.type=type;}},
+      Event,
       ResizeObserver:class FakeRO{
         constructor(cb:Function){roCallback=cb;}
         observe(){}
         disconnect(){}
       },
       requestAnimationFrame(cb:Function){rafQueue.push(cb);return rafQueue.length;},
-      addEventListener(type:string,fn:Function){
-        let set=listeners.get(type);
-        if(!set){set=new Set();listeners.set(type,set);}
-        set.add(fn);
-      },
-      removeEventListener(type:string,fn:Function){listeners.get(type)?.delete(fn);},
-      dispatchEvent(ev:{type:string}){
-        for(const fn of [...(listeners.get(ev.type)??[])])fn(ev);
-        return true;
-      },
+      addEventListener:events.addEventListener.bind(events),
+      removeEventListener:events.removeEventListener.bind(events),
+      dispatchEvent:events.dispatchEvent.bind(events),
     };
     win.window=win;
     runInNewContext(guardSource,win);
@@ -1766,6 +2297,13 @@ test('injected viewport guard replays resize for late async listeners after a 0x
   normalBoot.win.addEventListener('resize',()=>{normalCalls++;});
   normalBoot.flushRaf();
   assert.equal(normalCalls,0);
+
+  // A split pane can briefly collapse while a game is already playing.
+  normalBoot.setSize(0,0);
+  normalBoot.flushRaf();
+  assert.equal(normalCalls,0);
+  normalBoot.setSize(800,600);
+  assert.ok(normalCalls>0);
 
   // Case 3: ResizeObserver 0x0 -> non-zero transition (e.g. hidden -> visible) replays resize even without native resize event.
   const roRecovery=createSandbox(0,0);
@@ -2351,6 +2889,38 @@ test('shareStats follows web-publish store selection/key rules and is stripped o
   assert.deepEqual(legacyStats, { status: 'published', plays: 0, uniquePlayers: 0 });
 }));
 
+test('channel exports read only the selected Shelf revision and isolate port files from the web game', () => fixture(async (service, workspace) => {
+  const projectId = 'channel-test-project';
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const { game } = await service.create({ ...brief, requestId: 'channel-export' });
+  const port = 'openpaas-minigame/main.js';
+  const committed = new Map([
+    ['index.html', Buffer.from('<title>Committed game</title>')],
+    [port, Buffer.from("require('./openpaas-ads-bridge.js'); sud.createCanvas();")],
+    ['openpaas-minigame/mock-runtime.js', Buffer.from('mock only')],
+    ['wechat-minigame/game.js', Buffer.from('separate port')],
+  ]);
+  const reads: string[] = [];
+  let listings = 0;
+  service.setShelfRemixWriter(undefined, async (id, file, revision) => {
+    assert.equal(id, projectId);
+    assert.equal(revision, `revision-${listings}`);
+    reads.push(file);
+    return committed.get(file)!;
+  }, async id => {
+    assert.equal(id, projectId);
+    return { revision: `revision-${++listings}`, files: [...committed].map(([path, bytes]) => ({ path, bytes: bytes.length })) };
+  });
+  const sud = readProjectZip((await service.exportChannel(game.id, { format: 'openpaas' })).data);
+  assert.deepEqual(sud.get('main.js'), committed.get(port));
+  assert.deepEqual(reads.splice(0), [port]);
+  const web = readProjectZip((await service.exportZip(game.id)).data);
+  assert.deepEqual(web.get('index.html'), committed.get('index.html'));
+  assert.equal(web.has(port), false);
+  assert.deepEqual(reads, ['index.html']);
+  assert.equal(listings, 2);
+}));
+
 test('startGameBrowserPage supports legacy __omGame.state() hooks cleanly', async () => {
   let phase = 'ready';
   const legacyHook = {
@@ -2585,12 +3155,12 @@ test('GET /api/games/external-feed and /motion-api/games/external-feed serve ver
   }
 }));
 
-test('external feed negative-caches an unreachable OPENGAME_EXTERNAL_FEED_URL and serves the local snapshot immediately', async () => {
+test('external feed negative-caches an unreachable configured feed and serves the local snapshot immediately', async () => {
   const remoteUrl = 'https://external-feed.invalid/feed.json';
-  const previousUrl = process.env.OPENGAME_EXTERNAL_FEED_URL;
+  const previousUrl = runtimeEnv.raw('externalFeedUrl');
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
-  process.env.OPENGAME_EXTERNAL_FEED_URL = remoteUrl;
+  runtimeEnv.set('externalFeedUrl', remoteUrl);
   globalThis.fetch = (async () => {
     fetchCalls += 1;
     throw new Error('remote feed unreachable');
@@ -2607,37 +3177,116 @@ test('external feed negative-caches an unreachable OPENGAME_EXTERNAL_FEED_URL an
     assert.ok(Date.now() - startedAt < 1000, 'the local snapshot is served without waiting on the remote timeout');
   } finally {
     globalThis.fetch = originalFetch;
-    if (previousUrl === undefined) delete process.env.OPENGAME_EXTERNAL_FEED_URL;
-    else process.env.OPENGAME_EXTERNAL_FEED_URL = previousUrl;
+    runtimeEnv.set('externalFeedUrl', previousUrl);
+  }
+});
+
+test('external cover cache uses true LRU eviction and purges expired entries on lookup and failed re-fetch', async () => {
+  assert.equal(EXTERNAL_COVER_MAX_ENTRIES, 64);
+  assert.equal(EXTERNAL_COVER_MAX_BYTES, 512 * 1024);
+
+  const cache = new BoundedExternalCoverCache(3, 1000);
+  const entry = (label: string) => ({ data: Buffer.from(label), contentType: 'image/png' });
+  cache.set('a', entry('A'), 100);
+  cache.set('b', entry('B'), 110);
+  cache.set('c', entry('C'), 120);
+
+  // Accessing 'a' refreshes its recency so 'b' becomes the least recently used entry.
+  assert.equal(cache.get('a', 200)?.data.toString(), 'A');
+  cache.set('d', entry('D'), 210);
+  assert.equal(cache.has('a'), true);
+  assert.equal(cache.has('b'), false);
+  assert.equal(cache.has('c'), true);
+  assert.equal(cache.has('d'), true);
+
+  // Lookup past TTL immediately deletes the expired entry instead of leaving a dead buffer behind.
+  assert.equal(cache.get('a', 1200), null);
+  assert.equal(cache.has('a'), false);
+  assert.equal(cache.size, 2);
+
+  // Capacity insertion reclaims expired entries before evicting fresh entries.
+  cache.set('fresh', entry('F'), 1150);
+  cache.set('new', entry('N'), 1500); // 'c' (exp 1120) and 'd' (exp 1210) are expired; 'fresh' (exp 2150) survives.
+  assert.equal(cache.has('fresh'), true);
+  assert.equal(cache.has('new'), true);
+  assert.equal(cache.has('c'), false);
+  assert.equal(cache.has('d'), false);
+
+  // End-to-end loadExternalPlayableCover: cached hit avoids fetch, expired lookup purges and re-fetches,
+  // and a failed upstream re-fetch does not preserve the stale expired entry.
+  const feed = await loadExternalPlayableFeed();
+  const sample = feed.games.find((g, idx) => idx > 0 && typeof g.coverUrl === 'string' && g.coverUrl) ?? feed.games.find(g => g.coverUrl);
+  assert.ok(sample);
+
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  let now = originalNow();
+  let fetchCount = 0;
+  let shouldFail = false;
+  const pngA = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+  const pngB = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x02]);
+  Date.now = () => now;
+  globalThis.fetch = (async () => {
+    fetchCount += 1;
+    if (shouldFail) return new Response('unavailable', { status: 503 });
+    const payload = fetchCount === 1 ? pngA : pngB;
+    return new Response(payload, {
+      status: 200,
+      headers: { 'content-type': 'image/png', 'content-length': String(payload.length) },
+    });
+  }) as typeof fetch;
+  try {
+    const first = await loadExternalPlayableCover(sample.id);
+    assert.deepEqual(first?.data, pngA);
+    assert.equal(fetchCount, 1);
+
+    const hit = await loadExternalPlayableCover(sample.id);
+    assert.deepEqual(hit?.data, pngA);
+    assert.equal(fetchCount, 1);
+
+    // Advance past 6h TTL; upstream fails -> returns null and deletes stale expired entry.
+    now += EXTERNAL_COVER_CACHE_TTL_MS + 1;
+    shouldFail = true;
+    assert.equal(await loadExternalPlayableCover(sample.id), null);
+    assert.equal(fetchCount, 2);
+
+    // Upstream recovers -> next call fetches fresh payload cleanly.
+    shouldFail = false;
+    const recovered = await loadExternalPlayableCover(sample.id);
+    assert.deepEqual(recovered?.data, pngB);
+    assert.equal(fetchCount, 3);
+  } finally {
+    Date.now = originalNow;
+    globalThis.fetch = originalFetch;
   }
 });
 
 test('GET /api/games/market-trends and /api/games/trend-board serve validated cached feeds preserving all 11 snake_case tag axes', () => fixture(async (_, workspace) => {
-  const prevBoardUrl = process.env.OPENGAME_TREND_BOARD_URL;
-  const prevTrendsUrl = process.env.OPENGAME_MARKET_TRENDS_URL;
-  const prevOffline = process.env.OPENGAME_FEEDS_OFFLINE;
+  const prevBoardUrl = runtimeEnv.get('trendBoardUrl');
+  const prevTrendsUrl = runtimeEnv.get('marketTrendsUrl');
+  const prevOffline = runtimeEnv.get('feedsOffline');
   const originalFetch = globalThis.fetch;
 
   try {
     // Automated test runtime defaults to local-only unless explicitly configured.
-    delete process.env.OPENGAME_TREND_BOARD_URL;
-    delete process.env.OPENGAME_MARKET_TRENDS_URL;
-    delete process.env.OPENGAME_FEEDS_OFFLINE;
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
+    runtimeEnv.set('trendBoardUrl', undefined);
+    runtimeEnv.set('marketTrendsUrl', undefined);
+    runtimeEnv.set('feedsOffline', undefined);
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
 
     // Explicit env override works, while offline flag and private/non-HTTPS URLs are rejected.
-    process.env.OPENGAME_TREND_BOARD_URL = 'https://feeds.example.com/trend-board.json';
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), 'https://feeds.example.com/trend-board.json');
-    process.env.OPENGAME_FEEDS_OFFLINE = '1';
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
-    delete process.env.OPENGAME_FEEDS_OFFLINE;
-    process.env.OPENGAME_TREND_BOARD_URL = 'off';
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
-    process.env.OPENGAME_TREND_BOARD_URL = 'https://127.0.0.1/private.json';
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
-    process.env.OPENGAME_TREND_BOARD_URL = 'https://localhost./private.json';
-    assert.equal(resolveRemoteFeedUrl('OPENGAME_TREND_BOARD_URL', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
-    delete process.env.OPENGAME_TREND_BOARD_URL;
+    runtimeEnv.set('trendBoardUrl', 'https://feeds.example.com/trend-board.json');
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), 'https://feeds.example.com/trend-board.json');
+    runtimeEnv.set('feedsOffline', '1');
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
+    runtimeEnv.set('feedsOffline', undefined);
+    runtimeEnv.set('trendBoardUrl', 'off');
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
+    runtimeEnv.set('trendBoardUrl', 'https://127.0.0.1/private.json');
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
+    runtimeEnv.set('trendBoardUrl', 'https://localhost./private.json');
+    assert.equal(resolveRemoteFeedUrl('trendBoardUrl', 'https://releases.open-design.ai/open-game/feeds/game-trend-board.json'), '');
+    runtimeEnv.set('trendBoardUrl', undefined);
 
     // Market trends serves the local bundled snapshot without network calls in test mode.
     let mtStatus = 0;
@@ -2657,7 +3306,7 @@ test('GET /api/games/market-trends and /api/games/trend-board serve validated ca
     assert.ok(await loadMarketTrendsFeed());
 
     // Live trend board fetches remote feed, drops blocked items, preserves all 11 tag axes including snake_case keys, and caches results.
-    process.env.OPENGAME_TREND_BOARD_URL = 'https://feeds.example.com/live-trend-board.json';
+    runtimeEnv.set('trendBoardUrl', 'https://feeds.example.com/live-trend-board.json');
     let boardFetchCalls = 0;
     globalThis.fetch = (async (_input: any, init: any) => {
       boardFetchCalls += 1;
@@ -2738,7 +3387,7 @@ test('GET /api/games/market-trends and /api/games/trend-board serve validated ca
     assert.equal(boardFetchCalls, 1);
 
     // Unreachable trend-board URL negative-caches cleanly and returns an empty catalog.
-    process.env.OPENGAME_TREND_BOARD_URL = 'https://trend-board-down.invalid/live.json';
+    runtimeEnv.set('trendBoardUrl', 'https://trend-board-down.invalid/live.json');
     let failCalls = 0;
     globalThis.fetch = (async () => {
       failCalls += 1;
@@ -2751,12 +3400,12 @@ test('GET /api/games/market-trends and /api/games/trend-board serve validated ca
     assert.deepEqual(failedSecond.items, []);
   } finally {
     globalThis.fetch = originalFetch;
-    if (prevBoardUrl === undefined) delete process.env.OPENGAME_TREND_BOARD_URL;
-    else process.env.OPENGAME_TREND_BOARD_URL = prevBoardUrl;
-    if (prevTrendsUrl === undefined) delete process.env.OPENGAME_MARKET_TRENDS_URL;
-    else process.env.OPENGAME_MARKET_TRENDS_URL = prevTrendsUrl;
-    if (prevOffline === undefined) delete process.env.OPENGAME_FEEDS_OFFLINE;
-    else process.env.OPENGAME_FEEDS_OFFLINE = prevOffline;
+    if (prevBoardUrl === undefined) runtimeEnv.set('trendBoardUrl', undefined);
+    else runtimeEnv.set('trendBoardUrl', prevBoardUrl);
+    if (prevTrendsUrl === undefined) runtimeEnv.set('marketTrendsUrl', undefined);
+    else runtimeEnv.set('marketTrendsUrl', prevTrendsUrl);
+    if (prevOffline === undefined) runtimeEnv.set('feedsOffline', undefined);
+    else runtimeEnv.set('feedsOffline', prevOffline);
   }
 }));
 
@@ -2960,4 +3609,112 @@ test('re-confirming the current status keeps updatedAt, a real status change mov
   await new Promise(resolve => setTimeout(resolve, 5));
   const building = await service.status(game.id, 'building');
   assert.notEqual(building.updatedAt, ready.updatedAt);
+}));
+
+test('gameHttp returns sandboxed opengame:startup failure HTML instead of raw JSON when game is missing for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  let status = 0;
+  let headers: Record<string, string> = {};
+  let body = '';
+  const handled = await gameHttp(
+    { method: 'GET', headers: {} } as any,
+    {
+      writeHead(code: number, values: Record<string, string>) {
+        status = code;
+        headers = values;
+      },
+      end(chunk: unknown) {
+        body = String(chunk ?? '');
+      },
+    } as any,
+    new URL('/motion-api/games/nonexistent-game-id/play/index.html?gameStartup=1', 'http://localhost'),
+    workspace,
+    async () => ({}),
+  );
+  assert.equal(handled, true);
+  assert.equal(status, 404);
+  assert.match(headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!body.includes('"Game not found"'));
+}));
+
+test('gameHttp keeps an invalid revision request inside the sandboxed startup shell for gameStartup=1 (OPEND-6589, OPEND-6569)', () => fixture(async (service, workspace) => {
+  const request = async (path: string) => {
+    let status = 0;
+    let headers: Record<string, string> = {};
+    let body = '';
+    const handled = await gameHttp(
+      { method: 'GET', headers: {} } as any,
+      {
+        writeHead(code: number, values: Record<string, string>) {
+          status = code;
+          headers = values;
+        },
+        end(chunk: unknown) {
+          body = String(chunk ?? '');
+        },
+      } as any,
+      new URL(path, 'http://localhost'),
+      workspace,
+      async () => ({}),
+    );
+    return { handled, status, headers, body };
+  };
+
+  const { game } = await service.create(brief);
+  await service.write(game.id, [{ path: 'index.html', content: '<!doctype html><html><body><canvas id="GameCanvas"></canvas></body></html>' }]);
+  const invalidRevision = 'r'.repeat(200);
+
+  // Revision pinning (OPEND-6569) must not surface raw JSON inside the Studio startup iframe.
+  const startup = await request(`/motion-api/games/${game.id}/play/index.html?gameStartup=1&revision=${invalidRevision}`);
+  assert.equal(startup.handled, true);
+  assert.equal(startup.status, 400);
+  assert.match(startup.headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(startup.body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!startup.body.includes('Invalid revision parameter'));
+
+  // Non-entry requests keep the existing JSON contract.
+  const plain = await request(`/motion-api/games/${game.id}/play/index.html?revision=${invalidRevision}`);
+  assert.equal(plain.handled, true);
+  assert.equal(plain.status, 400);
+  assert.match(plain.headers['Content-Type'] ?? '', /application\/json/i);
+  assert.equal(JSON.parse(plain.body).error, 'Invalid revision parameter');
+}));
+
+test('gameHttp keeps invalid templatePublicationId inside the sandboxed startup shell for gameStartup=1 (OPEND-6589)', () => fixture(async (_service, workspace) => {
+  const request = async (path: string) => {
+    let status = 0;
+    let headers: Record<string, string> = {};
+    let body = '';
+    const handled = await gameHttp(
+      { method: 'GET', headers: {} } as any,
+      {
+        writeHead(code: number, values: Record<string, string>) {
+          status = code;
+          headers = values;
+        },
+        end(chunk: unknown) {
+          body = String(chunk ?? '');
+        },
+      } as any,
+      new URL(path, 'http://localhost'),
+      workspace,
+      async () => ({}),
+    );
+    return { handled, status, headers, body };
+  };
+
+  // An invalid publication on the Studio entry must fail through the sandboxed startup HTML, not raw JSON.
+  const startup = await request('/motion-api/games/any-game-id/play/index.html?gameStartup=1&templatePublicationId=not-a-publication');
+  assert.equal(startup.handled, true);
+  assert.equal(startup.status, 400);
+  assert.match(startup.headers['Content-Type'] ?? '', /text\/html/i);
+  assert.ok(startup.body.includes("type:'opengame:startup',state:'failed'"));
+  assert.ok(!startup.body.includes('Invalid templatePublicationId'));
+
+  // Non-entry requests keep the existing JSON contract.
+  const plain = await request('/motion-api/games/any-game-id/play/index.html?templatePublicationId=not-a-publication');
+  assert.equal(plain.handled, true);
+  assert.equal(plain.status, 400);
+  assert.match(plain.headers['Content-Type'] ?? '', /application\/json/i);
+  assert.equal(JSON.parse(plain.body).error, 'Invalid templatePublicationId');
 }));

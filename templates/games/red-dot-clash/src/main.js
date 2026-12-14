@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PLAYER } from './config.js';
 import { clamp, Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -238,3 +239,4 @@ renderer.resize();
 syncScreen();
 renderer.draw(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('red-dot-clash');

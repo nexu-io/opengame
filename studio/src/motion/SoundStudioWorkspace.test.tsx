@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryAsset } from '../../../shared/asset-library';
@@ -9,10 +9,17 @@ import { findMediaStudio } from '../../../shared/studio-catalog';
 import { I18nProvider, translate } from '../i18n/I18n';
 import { languages } from '../i18n/messages';
 import soundStudioUi from '../i18n/sound-studio-ui.json';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { resetAccountSummaryCacheForTest } from './AccountSettings';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
+import { subscribeEntitlementModal } from './entitlementModalBus';
 import type { AssetDraft } from './AssetComposer';
 import type { useAssetBrowser } from './AssetBrowser';
 import { studioDestination } from './creativeStudios';
-import type { StudioCreation } from './CreativeWorkspace';
+import { CreativeWorkspace, type StudioCreation } from './CreativeWorkspace';
+import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
+import { useMediaCatalog } from './useMediaCatalog';
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import {
@@ -42,9 +49,17 @@ const chromeMocks = vi.hoisted(() => ({
   openSubscriptionSettings: vi.fn(),
 }));
 
+const startAccountLogin = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('./accountLogin', async importOriginal => ({
+  ...await importOriginal<typeof import('./accountLogin')>(),
+  startAccountLogin,
+}));
+
 vi.mock('./assetClient', () => ({
   assetRequest: assetRequestMock,
 }));
+
+vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: vi.fn() }));
 
 vi.mock('./WorkspaceFrame', () => ({
   useWorkspaceChrome: () => chromeMocks,
@@ -140,6 +155,7 @@ function makeBrowser(assets: LibraryAsset[]): ReturnType<typeof useAssetBrowser>
     setAudioKind: undefined as unknown as ReturnType<typeof useAssetBrowser>['setAudioKind'],
     query: '',
     setQuery: vi.fn(),
+    submitQuery: vi.fn(),
     source: 'all',
     setSource: vi.fn(),
     sort: 'newest',
@@ -197,6 +213,16 @@ describe('sound domain helpers', () => {
     expect(togglePromptTag('warm intro, soft piano', 'soft piano')).toBe('warm intro');
     expect(togglePromptTag('电影感', '轻柔钢琴', true)).toBe('电影感，轻柔钢琴');
     expect(togglePromptTag('电影感，轻柔钢琴', '轻柔钢琴', true)).toBe('电影感');
+  });
+
+  it.each([
+    ['instrumental, no vocals', '. ', 'Soft piano.'],
+    ['instrumental, no vocals', '?! ', 'Soft piano!'],
+    ['instrumental, no vocals', '\n', 'Soft piano.\nKeep the beat.'],
+    ['纯音乐、无人声', '。', '轻松背景。'],
+    ['纯音乐、无人声', '！？', '轻松背景！'],
+  ])('removes a leading tag and its separator from %s%s%s', (tag, separator, remainder) => {
+    expect(togglePromptTag(tag + separator + remainder, tag)).toBe(remainder);
   });
 
   it('estimates speaking time for Latin and CJK text while accounting for speed', () => {
@@ -317,6 +343,8 @@ describe('SoundStudioWorkspace', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+    setCloudFeatureOverridesForTest(null);
+    setCachedCloudDisklessMode(null);
     playSpy.mockRestore();
     pauseSpy.mockRestore();
     vi.restoreAllMocks();
@@ -329,6 +357,8 @@ describe('SoundStudioWorkspace', () => {
       assets?: LibraryAsset[];
       jobs?: GenerationJob[];
       initialPrompt?: string;
+      initialParameters?: Record<string, unknown>;
+      locale?: 'en' | 'zh-CN';
       source?: 'all' | 'generated' | 'upload';
       query?: string;
       page?: number;
@@ -338,7 +368,12 @@ describe('SoundStudioWorkspace', () => {
       onCreated?: (job: GenerationJob) => void;
     } = {},
   ) {
-    let currentDraft: AssetDraft = { modality: 'audio', prompt: options.initialPrompt ?? '', references: [] };
+    let currentDraft: AssetDraft = {
+      modality: 'audio',
+      prompt: options.initialPrompt ?? '',
+      ...(options.initialParameters ? { parameters: options.initialParameters } : {}),
+      references: [],
+    };
     let currentJobs: GenerationJob[] = options.jobs ?? [];
     let currentBrowser = {
       ...makeBrowser(options.assets ?? []),
@@ -356,7 +391,7 @@ describe('SoundStudioWorkspace', () => {
     const onCreated = options.onCreated ?? vi.fn();
 
     const renderTree = (activeFlag = options.active ?? true) => (
-      <I18nProvider>
+      <I18nProvider initialLocale={options.locale}>
         <SoundStudioWorkspace
           active={activeFlag}
           studio={studio}
@@ -399,7 +434,10 @@ describe('SoundStudioWorkspace', () => {
       onCancelJob,
       onNotify,
       onCreated,
-      updateState: async (next: { assets?: LibraryAsset[]; jobs?: GenerationJob[] }) => {
+      updateState: async (next: { assets?: LibraryAsset[]; jobs?: GenerationJob[]; query?: string; source?: string; page?: number }) => {
+        if (next.query !== undefined) currentBrowser.query = next.query;
+        if (next.source !== undefined) currentBrowser.source = next.source;
+        if (next.page !== undefined) currentBrowser.page = next.page;
         if (next.assets !== undefined) {
           currentBrowser = {
             ...currentBrowser,
@@ -609,6 +647,67 @@ describe('SoundStudioWorkspace', () => {
     }
   });
 
+  it.each([
+    { tab: 'music', model: accountMusic, prompt: 'A 15-second electronic track', parameters: { duration: 15 } },
+    { tab: 'speech', model: elevenSpeech, prompt: 'Welcome to OpenMotion', parameters: { voice: 'JBFqnCBsd6RMkjVDRZzb' } },
+  ] as const)('recreates the selected audio version from details in the $tab composer', async ({ tab, model, prompt, parameters }) => {
+    const studio = makeStudio('music', accountMusic.id);
+    vi.mocked(useMediaCatalog).mockReturnValue(studio.catalog);
+    const asset = makeAsset('recreate-detail', {}, { audioKind: tab, model: model.id, prompt, parameters, waveform: [0.5, 0.8] });
+    asset.versions.push({ ...asset.versions[0], id: 'v2', audioKind: 'music', model: accountMusic.id, prompt: 'Current version', parameters: { duration: 60 } });
+    asset.currentVersionId = 'v2';
+    const createJob = assetRequestMock.getMockImplementation()!;
+    assetRequestMock.mockImplementation(async input => {
+      if (input.action === 'list') return { assets: [asset], total: 1, nextOffset: null };
+      if (input.action === 'get') return { asset };
+      if (input.action === 'jobs') return { jobs: [] };
+      return createJob(input);
+    });
+
+    function Workspace() {
+      const [destination, setDestination] = useState(studio.destination);
+      const drafts = useRef(new Map<string, AssetDraft>());
+      return <CreativeWorkspace active destination={destination} drafts={drafts} visit={0} hasProject={false} skill={null}
+        onNavigate={setDestination} onOpenStudio={setDestination} onExplore={vi.fn()} onCollection={vi.fn()} />;
+    }
+
+    try {
+      await act(async () => root.render(<I18nProvider><Workspace /></I18nProvider>));
+      const openDetails = () => host.querySelector<HTMLButtonElement>('.om-sound-track-row button[aria-label="Asset details"]');
+      await act(async () => vi.waitFor(() => expect(openDetails()).not.toBeNull()));
+      const composer = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Asset prompt"]')!;
+      const durationButton = (value: string) => [...host.querySelectorAll<HTMLButtonElement>('.om-sound-pill')].find(button => button.textContent === value);
+      await act(async () => {
+        const input = composer();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Unrelated music draft');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        durationButton('30s')!.click();
+      });
+      expect(composer().value).toBe('Unrelated music draft');
+      expect(durationButton('30s')?.getAttribute('aria-pressed')).toBe('true');
+
+      await act(async () => openDetails()!.click());
+      const detail = host.querySelector('.om-asset-workspace')!;
+      expect(detail.querySelector('.om-asset-provenance p')?.textContent).toBe('Current version');
+      await act(async () => [...detail.querySelectorAll<HTMLButtonElement>('.om-asset-version')].find(button => button.querySelector('strong')?.textContent === 'V1')!.click());
+      expect(detail.querySelector('.om-asset-provenance p')?.textContent).toBe(prompt);
+      await act(async () => [...detail.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Recreate')!.click());
+
+      expect(host.querySelector('.om-asset-workspace')).toBeNull();
+      expect(composer().value).toBe(prompt);
+      if (tab === 'music') expect(durationButton('15s')?.getAttribute('aria-pressed')).toBe('true');
+      const generate = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+      expect(generate.textContent).toContain(tab === 'music' ? 'Generate music' : 'Generate speech');
+      await act(async () => generate.click());
+      expect(assetRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'generate', prompt, model: model.id, parameters: expect.objectContaining(parameters),
+      }));
+    } finally {
+      clearPersistedStudioDraft('sound/music');
+      clearPersistedStudioDraft('sound/speech');
+    }
+  });
+
   it('filters audio tracks by domain, copies asset refs, reuses cross-tab settings, and hides empty starters when populated', async () => {
     const musicAsset = makeAsset('music-1', { name: 'Sunrise Score' }, { model: accountMusic.id, prompt: 'Warm piano sunrise' });
     const sfxAsset = makeAsset('sfx-1', { name: 'UI Click' }, { model: falSfx.id, prompt: 'Crisp glass tap', parameters: { duration_seconds: 2, loop: true } });
@@ -780,7 +879,7 @@ describe('SoundStudioWorkspace', () => {
     expect(getDraft().prompt).toBe('Welcome to OpenMotion Studio.');
 
     // Parent pushes the accepted running job into the unified stream.
-    await updateState({ jobs: [runningJob] });
+    await updateState({ jobs: [runningJob], query: '', source: 'all', page: 0 });
     const genRow = host.querySelector('.om-sound-generating-row')!;
     expect(genRow).not.toBeNull();
     expect(genRow.querySelector('.om-sound-row-spinner')).not.toBeNull();
@@ -802,16 +901,19 @@ describe('SoundStudioWorkspace', () => {
     await act(async () => { cancelBtn.click(); });
     expect(onCancelJob).toHaveBeenCalledWith(runningJob);
 
-    // Job finishes before library list refreshes -> row remains in place (no blank gap), Cancel hides.
+    // Completion without a saved output still shows a saving row, with Cancel hidden.
     const completedJob: GenerationJob = {
       ...runningJob,
       state: 'completed',
       updatedAt: now + 2000,
       libraryAssets: [{ assetId: 'speech-new', versionId: 'v1' }],
     };
-    await updateState({ jobs: [completedJob] });
+    await updateState({ jobs: [{ ...completedJob, libraryAssets: [] }] });
     expect(host.querySelector('.om-sound-generating-row')).not.toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>('.om-sound-generating-row button')].some(b => b.textContent === 'Cancel')).toBe(false);
+    await updateState({ jobs: [completedJob], query: 'missing', assets: [] });
+    expect(host.querySelector('.om-sound-generating-row')).toBeNull();
+    expect(host.textContent).toContain('No matching assets');
 
     // Library refreshes with saved track -> generating row disappears cleanly (0 duplicates) and playable row shows New badge.
     const newAsset = makeAsset(
@@ -824,7 +926,7 @@ describe('SoundStudioWorkspace', () => {
         parameters: { voice: '21m00Tcm4TlvDq8ikWAM' },
       },
     );
-    await updateState({ jobs: [completedJob], assets: [newAsset] });
+    await updateState({ jobs: [completedJob], assets: [newAsset], query: '' });
     expect(host.querySelector('.om-sound-generating-row')).toBeNull();
     const rows = host.querySelectorAll('.om-sound-track-row');
     expect(rows).toHaveLength(1);
@@ -877,7 +979,10 @@ describe('SoundStudioWorkspace', () => {
       error: 'Provider rate limit exceeded',
       updatedAt: now + 3000,
     };
-    await updateState({ jobs: [oldFailedJob, failedJob] });
+    await updateState({ jobs: [oldFailedJob, failedJob], assets: [], query: 'unrelated' });
+    expect(host.querySelector('.om-sound-failed-row')).toBeNull();
+    expect(host.textContent).toContain('No matching assets');
+    await updateState({ query: 'THUNDER' });
 
     expect(host.querySelector('.om-sound-generating-row')).toBeNull();
     const failedRow = host.querySelector('.om-sound-failed-row')!;
@@ -913,6 +1018,10 @@ describe('SoundStudioWorkspace', () => {
 
       // No dead/disabled left composer form.
       expect(host.querySelector('.om-sound-composer')).toBeNull();
+      // Narrow screens (<800px) must keep the stage visible on Soon tabs even when mobileView defaults to "create".
+      const rootEl = host.querySelector<HTMLElement>('.om-sound-studio')!;
+      expect(rootEl.dataset.soonTab).toBe('true');
+      expect(rootEl.dataset.mobileView).toBe('library');
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
@@ -923,6 +1032,11 @@ describe('SoundStudioWorkspace', () => {
       await act(async () => { pivotBtn.click(); });
       expect(studio.selectSoundTab).toHaveBeenCalledWith(tab.pivotTab);
     }
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, './soundStudio.css'), 'utf8');
+    expect(css).toContain('.om-sound-studio[data-mobile-view="create"]:not([data-soon-tab="true"]) .om-sound-stage');
   });
 
   it('hides redundant Advanced JSON panels for built-in audio models and keeps Custom voice ID inline inside the Voice card', async () => {
@@ -1146,10 +1260,9 @@ describe('SoundStudioWorkspace', () => {
     const cachedModel = { ...sourceModel, id, provider: provider.id };
     chromeMocks.openSubscriptionSettings.mockClear();
     for (const models of [[], [cachedModel]]) {
-      studio.catalog.catalog = { models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
+      studio.catalog.catalog = { mode: 'opendesign', models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
-      const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Signed in; multimodal generation requires OpenDesign Plus or above');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
@@ -1158,11 +1271,9 @@ describe('SoundStudioWorkspace', () => {
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
-        gate.querySelector('button')!.click();
       });
     }
     expect(assetRequestMock).not.toHaveBeenCalled();
-    expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(2);
   });
 
   it.each(['plus', 'local', 'guest'] as const)('keeps the Sound Studio model and its %s behavior', async plan => {
@@ -1174,7 +1285,9 @@ describe('SoundStudioWorkspace', () => {
     };
     const model = { ...accountMusic, id: 'opendesign:' + accountMusic.modelId, provider: provider.id };
     const studio = makeStudio('music', model.id, []);
+    studio.guestPreview = plan === 'guest';
     studio.catalog.catalog = {
+      mode: plan === 'local' ? undefined : 'opendesign',
       models: [model], status: { providers: [provider], routes: {}, capabilities: [], agents: [] },
     };
     await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
@@ -1191,101 +1304,625 @@ describe('SoundStudioWorkspace', () => {
     }
   });
 
-  it('blocks unentitled Sound Studio submissions, validates 3–300s music and sends the SFX capability with a 450-character limit', async () => {
-    // 1. Free/Go account with mediaEntitlement === 'not-included' shows the upgrade gate and disables Generate.
-    const gatedStudio = makeStudio('music', null, ['account']);
-    gatedStudio.catalog.catalog = {
-      models: [sunoMusic, accountMusic],
-      status: {
-        providers: [
-          { id: 'account', label: 'OpenDesign', available: true, mediaEntitlement: 'not-included', plan: 'free', hasBalance: false },
-          { id: 'atlascloud', label: 'AtlasCloud', available: false },
-        ],
-        routes: { audio: accountMusic.id },
-      },
-    };
-    await renderSound(gatedStudio, { assets: [], initialPrompt: 'Warm lo-fi piano loop' });
-    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('needs setup before generating');
-    const submitBtn = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
-    expect(submitBtn.disabled).toBe(true);
-    await act(async () => { submitBtn.click(); });
-    const promptBox = host.querySelector<HTMLTextAreaElement>('textarea')!;
-    await act(async () => {
-      promptBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
-    });
-    expect(assetRequestMock).not.toHaveBeenCalled();
-
-    // 2. ElevenLabs music duration input is bounded to 3..300s and keeps in-range presets.
-    const musicStudio = makeStudio('music', accountMusic.id, ['account']);
-    await renderSound(musicStudio, { assets: [], initialPrompt: 'Ambient synth pad' });
-    const durationInput = host.querySelector<HTMLInputElement>('input[type="number"][aria-label="Custom duration (seconds)"]')!;
-    expect(durationInput.min).toBe('3');
-    expect(durationInput.max).toBe('300');
-    const presetLabels = [...host.querySelectorAll<HTMLButtonElement>('.om-sound-duration-row .om-sound-pill')].map(btn => btn.textContent?.trim());
-    expect(presetLabels).toEqual(['Auto', '15s', '30s', '60s']);
-    for (const seconds of ['2', '301']) {
+  it('signs in directly from the SFX generate shortcut and keeps the cue for auto-submit', async () => {
+    setCachedCloudDisklessMode(true);
+    const studio = makeStudio('sfx', falSfx.id);
+    studio.guestPreview = true;
+    const modal = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(modal);
+    const prompt = 'A crisp glass tap';
+    startAccountLogin.mockClear();
+    try {
+      await renderSound(studio, { initialPrompt: prompt });
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(durationInput, seconds);
-        durationInput.dispatchEvent(new Event('input', { bubbles: true }));
+        host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
       });
-      await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
+      expect(startAccountLogin).toHaveBeenCalledExactlyOnceWith({
+        hookId: 'studio_generate', entryId: expect.any(String), studioId: 'sound', modality: 'audio', workType: 'none',
+      });
+      expect(modal).not.toHaveBeenCalled();
+      expect(assetRequestMock).not.toHaveBeenCalled();
+      expect(readPersistedStudioDrafts()['sound/sfx']?.prompt).toBe(prompt);
+      expect(hasPendingGuestStudioAutoSubmit('sound/sfx')).toBe(true);
+    } finally {
+      unsubscribe();
+      clearGuestStudioAutoSubmit('sound/sfx');
+      clearPersistedStudioDraft('sound/sfx');
+      startAccountLogin.mockClear();
     }
-    expect(assetRequestMock).not.toHaveBeenCalled();
+  });
 
-    // 3. SFX enforces 450-char max prompt length and attaches capabilityId: 'sound-effects' for supported models.
-    const accountSfx: Model = withOptions({
-      id: 'account:elevenlabs-sound-v3',
-      provider: 'account',
-      modelId: 'elevenlabs-sound-v3',
-      label: 'ElevenLabs Sound Effects',
-      modality: 'audio',
+  it('honors hosted audio entitlement ahead of the cached account summary and guest fallback', async () => {
+    setCachedCloudDisklessMode(true);
+    let signedIn = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(
+      signedIn ? { state: 'signed-in', plan: 'free' } : { state: 'signed-out' },
+    ));
+    const modal = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(modal);
+    const model = { ...accountMusic, id: 'opendesign:' + accountMusic.modelId, provider: 'opendesign' };
+    const studio = makeStudio('music', model.id, []);
+    const setCatalog = (mediaEntitlement: 'included' | 'not-included', failed = false) => {
+      studio.catalog = { ...studio.catalog, failed, catalog: {
+        mode: 'opendesign',
+        models: [model],
+        status: { routes: {}, capabilities: [], agents: [], providers: [{
+          id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true,
+          credentialSource: 'environment', verification: 'verified',
+          available: mediaEntitlement === 'included', mediaEntitlement,
+        }] },
+      } };
+    };
+    const options = { assets: [], initialPrompt: 'A short audio clip' };
+    const submit = () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    try {
+      setCatalog('not-included');
+      await renderSound(studio, options);
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
+      expect(submit().disabled).toBe(true);
+      await act(async () => {
+        submit().click();
+        host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+      });
+      expect(modal).not.toHaveBeenCalled();
+      expect(assetRequestMock).not.toHaveBeenCalled();
+
+      setCatalog('not-included', true);
+      await renderSound(studio, options);
+      expect(host.textContent).toContain('Retry loading models');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
+
+      setCatalog('included');
+      await renderSound(studio, options);
+      expect(submit().disabled).toBe(false);
+      await act(async () => submit().click());
+      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }));
+      expect(modal).not.toHaveBeenCalled();
+
+      signedIn = false;
+      await act(async () => {
+        resetAccountSummaryCacheForTest();
+        window.dispatchEvent(new Event('motion:account-changed'));
+      });
+      setCatalog('not-included');
+      await renderSound(studio, options);
+      expect(host.textContent).toContain('Sign in with OpenDesign to continue.');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
+      expect(host.textContent).not.toContain('This task’s model is unavailable');
+      const guideSignIn = host.querySelector<HTMLButtonElement>('[data-guest-model-guide="true"] button')!;
+      await act(async () => guideSignIn.click());
+      expect(modal).toHaveBeenCalledExactlyOnceWith({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        entryId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+      });
+      expect(startAccountLogin).not.toHaveBeenCalled();
+
+      modal.mockClear();
+      await act(async () => submit().click());
+      expect(startAccountLogin).toHaveBeenCalledExactlyOnceWith({
+        hookId: 'studio_generate', entryId: expect.any(String), studioId: 'sound', modality: 'audio', workType: 'none',
+      });
+      expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(true);
+      expect(modal).not.toHaveBeenCalled();
+      expect(assetRequestMock).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      sessionStorage.clear();
+      startAccountLogin.mockClear();
+      await act(async () => resetAccountSummaryCacheForTest());
+    }
+  });
+
+  it('signs in a known cloud guest directly in Sound Studio before account resolves, disarms on guest back-navigation, and auto-submits once signed in', async () => {
+    setCachedCloudDisklessMode(true);
+    resetAccountSummaryCacheForTest();
+    setCloudAuthHint('guest');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+    const modal = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(modal);
+    const prompt = 'Warm vinyl lo-fi loop';
+    const studio = makeStudio('music', accountMusic.id);
+    studio.guestPreview = false;
+    startAccountLogin.mockClear();
+    try {
+      await renderSound(studio, { assets: [], initialPrompt: prompt });
+      const submitButton = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+      expect(submitButton.disabled).toBe(false);
+      await act(async () => submitButton.click());
+      expect(startAccountLogin).toHaveBeenCalledExactlyOnceWith({
+        hookId: 'studio_generate', entryId: expect.any(String), studioId: 'sound', modality: 'audio', workType: 'none',
+      });
+      expect(submitButton.disabled).toBe(true);
+      expect(modal).not.toHaveBeenCalled();
+      expect(assetRequestMock).not.toHaveBeenCalled();
+      expect(readPersistedStudioDrafts()['sound/music']?.prompt).toBe(prompt);
+      expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(true);
+
+      // Simulating Browser Back as a fresh guest mount keeps the draft but disarms auto-submit so an unrelated sign-in does not generate.
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await renderSound(studio, { assets: [], initialPrompt: prompt });
+      expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(false);
+      expect(readPersistedStudioDrafts()['sound/music']?.prompt).toBe(prompt);
+
+      // Clicking Generate again and returning signed in after full unmount/remount auto-submits once.
+      startAccountLogin.mockClear();
+      await act(async () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      expect(startAccountLogin).toHaveBeenCalledOnce();
+      expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(true);
+
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      fetchSpy.mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus' }));
+      resetAccountSummaryCacheForTest();
+      setCloudAuthHint('authenticated');
+      const restoredPrompt = readPersistedStudioDrafts<AssetDraft>()['sound/music']?.prompt ?? '';
+      await renderSound(studio, { assets: [], initialPrompt: restoredPrompt });
+      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        action: 'generate',
+        modality: 'audio',
+        prompt,
+        model: accountMusic.id,
+      }));
+      expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      unsubscribe();
+      clearGuestStudioAutoSubmit('sound/music');
+      clearPersistedStudioDraft('sound/music');
+      startAccountLogin.mockClear();
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+      await act(async () => resetAccountSummaryCacheForTest());
+    }
+  });
+
+  it('preserves a non-default speech voice when the model catalog arrives after mount during login auto-submit', async () => {
+    setCachedCloudDisklessMode(true);
+    resetAccountSummaryCacheForTest();
+    setCloudAuthHint('authenticated');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus' }));
+    const voiceField = elevenSpeech.generationOptions?.fields.find(field => field.key === 'voice');
+    const nonDefaultVoice = voiceField?.choices?.find(choice => choice.value !== voiceField.default)?.value ?? voiceField?.choices?.[1]?.value;
+    expect(nonDefaultVoice).toBeTruthy();
+    const prompt = 'Welcome to OpenGame audio studio.';
+    const { armGuestStudioAutoSubmit } = await import('./authRecoveryStore');
+    const pendingStudio = makeStudio('speech', elevenSpeech.id);
+    pendingStudio.catalog = { catalog: undefined, failed: false, retry: vi.fn() };
+    armGuestStudioAutoSubmit('sound/speech');
+    try {
+      const rendered = await renderSound(pendingStudio, {
+        assets: [],
+        initialPrompt: prompt,
+        initialParameters: { voice: nonDefaultVoice },
+      });
+      expect(assetRequestMock).not.toHaveBeenCalled();
+
+      const loadedStudio = makeStudio('speech', elevenSpeech.id);
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <SoundStudioWorkspace
+              active
+              studio={loadedStudio}
+              draft={rendered.getDraft()}
+              setDraft={vi.fn()}
+              browser={makeBrowser([])}
+              jobs={[]}
+              uploading={false}
+              updatingAssets={new Set()}
+              mobileView="create"
+              setMobileView={vi.fn()}
+              onUploadClick={vi.fn()}
+              onDropFiles={vi.fn()}
+              onOpenAsset={vi.fn()}
+              onTrashAsset={vi.fn(async () => true)}
+              onCancelJob={vi.fn()}
+              onRetrySave={vi.fn(async () => {})}
+              onResumeJob={vi.fn(async () => {})}
+              onCreated={vi.fn()}
+              onError={vi.fn()}
+              onNotify={vi.fn()}
+              onDownload={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        action: 'generate',
+        modality: 'audio',
+        prompt,
+        model: elevenSpeech.id,
+        parameters: expect.objectContaining({ voice: nonDefaultVoice }),
+      }));
+      expect(hasPendingGuestStudioAutoSubmit('sound/speech')).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      clearGuestStudioAutoSubmit('sound/speech');
+      clearPersistedStudioDraft('sound/speech');
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+      await act(async () => resetAccountSummaryCacheForTest());
+    }
+  });
+
+  it.each(['cloud-entitled', 'account-entitled', 'local-key', 'account-locked'] as const)(
+    'honors the runnable model and shows at most one upgrade gate for %s with a Go account',
+    async scenario => {
+      setCachedCloudDisklessMode(true);
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'go' }));
+      const modal = vi.fn();
+      const unsubscribe = subscribeEntitlementModal(modal);
+      const accountRoute = scenario.startsWith('account-');
+      const providerId = accountRoute ? 'account' : 'opendesign';
+      const model = { ...accountMusic, id: providerId + ':' + accountMusic.modelId, provider: providerId };
+      const studio = makeStudio('music', model.id, []);
+      studio.catalog.catalog = {
+        mode: scenario === 'cloud-entitled' ? 'opendesign' : undefined,
+        models: [model],
+        status: { routes: {}, capabilities: [], agents: [], providers: [{
+          id: providerId, label: 'OpenDesign', enabled: true, configured: true, available: true, verification: 'verified',
+          credentialSource: scenario === 'cloud-entitled' ? 'environment' : accountRoute ? 'account' : 'stored',
+          mediaEntitlement: scenario === 'local-key' ? undefined : 'not-included',
+          entitledModelIds: scenario.endsWith('-entitled') ? [model.id] : undefined,
+        }] },
+      };
+      try {
+        await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
+        expect(host.querySelector('.om-entitlement-gate')).toBeNull();
+        const locked = scenario === 'account-locked';
+        expect(host.querySelectorAll('[data-testid="sound-studio-free-gate"]')).toHaveLength(0);
+        const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+        expect(submit.disabled).toBe(locked);
+        await act(async () => submit.click());
+        expect(modal).not.toHaveBeenCalled();
+        if (locked) expect(assetRequestMock).not.toHaveBeenCalled();
+        else expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }));
+      } finally {
+        unsubscribe();
+        await act(async () => resetAccountSummaryCacheForTest());
+      }
+    },
+  );
+
+  it('shows Cloud upgrade guidance instead of legacy BYOK/fal setup when the unified gateway has zero models', async () => {
+    const soundStudio = findMediaStudio('sound')!;
+    const emptyCloudStudio: StudioCreation = {
+      destination: studioDestination(soundStudio, 'music', null),
+      soundTab: 'music',
+      catalog: {
+        catalog: {
+          models: [],
+          status: {
+            consoleUrl: 'https://console.example.test',
+            providers: [
+              {
+                id: 'opendesign',
+                label: 'OpenDesign',
+                enabled: true,
+                configured: true,
+                available: false,
+                credentialSource: 'environment',
+                verification: 'verified',
+                reason: 'No media models are currently available for this OpenDesign workspace. Upgrade your plan or sync models.',
+              },
+            ],
+            agents: [],
+            routes: {},
+            capabilities: [],
+          },
+          mode: 'opendesign',
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+    };
+
+    chromeMocks.openSubscriptionSettings.mockClear();
+    await renderSound(emptyCloudStudio, { assets: [] });
+
+    const notice = host.querySelector('[data-empty-models="true"]');
+    expect(notice).not.toBeNull();
+    expect(host.textContent).not.toContain('Configure a sound-effects provider');
+    expect(host.textContent).not.toContain('Configure a provider or sign in');
+    const upgradeLink = notice?.querySelector<HTMLAnchorElement>('a');
+    expect(upgradeLink?.textContent).toContain('Upgrade to Plus');
+    const url = new URL(upgradeLink!.href);
+    expect(url.origin + url.pathname).toBe('https://console.example.test/dashboard');
+    expect(url.searchParams.get('od_entry_source')).toBe('openmotion_manage_subscription');
+    const checkPlanBtn = [...notice!.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.trim() === 'Check account & plan')!;
+    await act(async () => { checkPlanBtn.click(); });
+    expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+  });
+
+  it('hides the Model gateway and Model providers setup actions in cloud empty states when modelProviders is disabled (OPEND-6658)', async () => {
+    const soundStudio = findMediaStudio('sound')!;
+    const emptyUnifiedStudio: StudioCreation = {
+      destination: studioDestination(soundStudio, 'music', null),
+      soundTab: 'music',
+      catalog: {
+        catalog: {
+          models: [],
+          status: {
+            providers: [
+              {
+                id: 'opendesign',
+                label: 'OpenDesign',
+                enabled: true,
+                configured: true,
+                available: true,
+                credentialSource: 'environment',
+                verification: 'verified',
+                mediaEntitlement: 'included',
+              },
+            ],
+            agents: [],
+            routes: {},
+            capabilities: [],
+          },
+          mode: 'opendesign',
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+    };
+    const buttonLabels = () => [...host.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '');
+
+    await renderSound(emptyUnifiedStudio, { assets: [] });
+    expect(host.textContent).toContain('No models available');
+    expect(buttonLabels()).toContain('Model gateway');
+
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    await renderSound(emptyUnifiedStudio, { assets: [] });
+    expect(host.textContent).toContain('No models available');
+    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model providers');
+
+    // The BYOK setup notice keeps its guidance but drops the provider settings entry.
+    await renderSound(makeStudio('music', null, [], []), { assets: [] });
+    expect(host.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(buttonLabels()).not.toContain('Model providers');
+    expect(buttonLabels()).not.toContain('Model gateway');
+  });
+
+  it('shows low-balance composer warning and failed-row Top up balance action without Check original task', async () => {
+    const soundStudio = findMediaStudio('sound')!;
+    const musicModel = {
+      id: 'opendesign:elevenlabs-music-v2',
+      provider: 'opendesign',
+      modelId: 'elevenlabs-music-v2',
+      label: 'Eleven Music v2',
+      modality: 'audio' as const,
       mode: 'text-to-audio',
+      source: 'live' as const,
+    };
+    const zeroBalanceStudio: StudioCreation = {
+      destination: studioDestination(soundStudio, 'music', null),
+      soundTab: 'music',
+      catalog: {
+        catalog: {
+          models: [musicModel],
+          status: {
+            consoleUrl: 'https://console.example.test',
+            providers: [
+              {
+                id: 'opendesign',
+                label: 'OpenDesign',
+                enabled: true,
+                configured: true,
+                available: true,
+                credentialSource: 'environment',
+                verification: 'verified',
+                reason: 'Unified OpenDesign platform gateway',
+                mediaEntitlement: 'included',
+                plan: 'max',
+                hasBalance: false,
+              },
+            ],
+            agents: [],
+            routes: { audio: musicModel.id },
+            capabilities: [],
+          },
+          mode: 'opendesign',
+        },
+        failed: false,
+        retry: vi.fn(),
+      },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+    };
+    const runningJob: GenerationJob = {
+      id: 'job-sound-balance-1',
+      state: 'running',
+      phase: 'generating',
+      modality: 'audio',
+      prompt: 'Warm acoustic guitar loop',
+      model: musicModel,
+      parameters: {},
+      requestHash: 'hash-1',
+      remoteId: 'mit_sound_001',
+      assets: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const failedBalanceJob: GenerationJob = {
+      ...runningJob,
+      state: 'failed',
+      phase: 'failed',
+      remoteTerminal: true,
+      errorCode: 'insufficient_balance',
+      error: 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
+      result: { error: { code: 'insufficient_balance', outcomeUnknown: false } },
+      updatedAt: Date.now() + 2000,
+    };
+
+    chromeMocks.openSubscriptionSettings.mockClear();
+    const { updateState } = await renderSound(zeroBalanceStudio, { assets: [], jobs: [runningJob] });
+    await updateState({ jobs: [failedBalanceJob] });
+
+    expect(host.querySelector('[data-balance-warning="true"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Check original task');
+    const failedRow = host.querySelector('.om-sound-failed-row')!;
+    expect(failedRow).not.toBeNull();
+    expect(failedRow.textContent).toContain('Your OpenDesign balance is too low');
+    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up credits'))!;
+    expect(topUpBtn).toBeTruthy();
+    closeMonetizationGate();
+    await act(async () => { topUpBtn.click(); });
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      modality: 'audio',
+    });
+    closeMonetizationGate();
+  });
+
+  it.each([
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
+    ['rate_limited', 'Too many requests to OpenDesign.', undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
+  ] as const)('shows the audio failure and the recovery action for %s', async (code, message, label) => {
+    const job: GenerationJob = {
+      id: 'failed-audio', state: 'failed', phase: 'failed', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(), errorCode: code, error: message,
+    };
+    const { updateState } = await renderSound(makeStudio('music'), {
+      jobs: [{ ...job, state: 'running', phase: 'generating', errorCode: undefined, error: undefined }],
+    });
+    await updateState({ jobs: [job] });
+    const row = host.querySelector('.om-sound-failed-row')!;
+    expect(row.querySelector('.om-sound-row-title')?.textContent).toBe(message);
+    const action = row.querySelector<HTMLButtonElement>('[data-monetization-gate]');
+    expect(action?.textContent).toBe(label);
+    if (code === 'billing_past_due') {
+      await act(async () => action?.click());
+      expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledOnce();
+    }
+  });
+
+  it.each([
+    ['insufficient_balance', 'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.', /余额不足/, '去充值'],
+    ['quota_exceeded', 'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.', /套餐额度已用完/, '升级套餐'],
+    ['billing_past_due', 'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.', /账单已逾期/, '查看账单'],
+    ['rate_limited', 'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.', /过于频繁/, undefined],
+    ['upstream_timeout', 'The OpenDesign media request timed out.', /请求超时/, undefined],
+  ] as const)('localizes the audio failure and recovery action for %s in Chinese', async (errorCode, error, localized, action) => {
+    const job: GenerationJob = {
+      id: 'localized-audio-failure', state: 'running', phase: 'generating', modality: 'audio', prompt: 'Test music',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'audio-error',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const { updateState } = await renderSound(makeStudio('music'), { jobs: [job], locale: 'zh-CN' });
+    await updateState({ jobs: [{ ...job, state: 'failed', phase: 'failed', errorCode, error }] });
+    const row = host.querySelector('.om-sound-failed-row');
+    expect(row?.querySelector('.om-sound-row-title')?.textContent).toMatch(localized);
+    expect(row?.querySelector('[data-monetization-gate]')?.textContent).toBe(action);
+  });
+
+  it('hides Custom voice ID in Cloud P1 mode for speech models, sanitizes recreated custom voices, and restores when re-enabled', async () => {
+    setCachedCloudDisklessMode(true);
+    const cloudEleven: Model = withOptions({
+      id: 'opendesign:elevenlabs-v3',
+      provider: 'opendesign',
+      modelId: 'elevenlabs-v3',
+      label: 'Eleven v3',
+      modality: 'audio',
+      mode: 'text-to-speech',
       source: 'live',
     });
-    const sfxStudio = makeStudio('sfx', accountSfx.id, ['account'], [accountSfx]);
-    await renderSound(sfxStudio, { assets: [] });
-    const sfxTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
-    expect(sfxTextarea.maxLength).toBeGreaterThan(450);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(sfxTextarea, 'x'.repeat(451));
-      sfxTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const cloudByteplus: Model = withOptions({
+      id: 'opendesign:byteplus-tts-2',
+      provider: 'opendesign',
+      modelId: 'byteplus-tts-2',
+      label: 'BytePlus TTS 2.0',
+      modality: 'audio',
+      mode: 'text-to-speech',
+      source: 'live',
     });
-    expect(host.textContent).toContain('451 / 450');
-    expect(host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
-    await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
-    expect(assetRequestMock).not.toHaveBeenCalled();
+    const cloudSpeechStudio = (modelId: string): StudioCreation => ({
+      destination: studioDestination(findMediaStudio('sound')!, 'speech', modelId),
+      soundTab: 'speech',
+      draftKey: `sound/speech/${modelId}`,
+      selectSoundTab: vi.fn(),
+      catalog: {
+        catalog: {
+          models: [cloudEleven, cloudByteplus],
+          status: {
+            providers: [
+              { id: 'opendesign', label: 'OpenDesign', available: true, configured: true, enabled: true, source: 'none', mode: 'opendesign' },
+            ],
+            routes: { audio: cloudEleven.id },
+          },
+        },
+        failed: false,
+        retry: vi.fn(),
+      } as StudioCreation['catalog'],
+      remember: vi.fn(),
+      reuseInScene: vi.fn(),
+      chooseModel: vi.fn(),
+    });
 
-    await renderSound(sfxStudio, { assets: [], initialPrompt: 'Crisp sci-fi shield activation whoosh' });
+    // 1. Eleven v3 hides the Custom voice ID button/input in zh-CN while preserving preset voice selection.
+    const legacyCustomTrack = makeAsset(
+      'speech-custom-1',
+      { name: 'Legacy custom VO' },
+      { model: cloudEleven.id, prompt: 'Recreate me cleanly.', parameters: { voice: 'custom_speaker_42', speed: 1.1 } },
+    );
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
+    await renderSound(cloudSpeechStudio(cloudEleven.id), {
+      assets: [legacyCustomTrack],
+      initialPrompt: 'Cloud speech check.',
+      initialParameters: { voice: 'custom_speaker_42' },
+      locale: 'zh-CN',
+    });
+    expect(host.querySelector('.om-sound-custom-voice-toggle')).toBeNull();
+    expect(host.querySelector('.om-sound-custom-voice-box')).toBeNull();
+    expect(host.querySelector('input[aria-label="自定义音色 ID"]')).toBeNull();
+    expect(host.textContent).not.toContain('自定义音色');
+
+    // Stale custom voice falls back cleanly to the model default preset (Rachel) on display and submit.
+    const voiceCards = [...host.querySelectorAll<HTMLButtonElement>('.om-sound-voice-select')];
+    expect(voiceCards.length).toBeGreaterThanOrEqual(4);
+    expect(voiceCards[0]?.getAttribute('aria-pressed')).toBe('true');
+
     await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
     expect(assetRequestMock).toHaveBeenCalledWith(expect.objectContaining({
       action: 'generate',
-      model: accountSfx.id,
-      capabilityId: 'sound-effects',
+      model: cloudEleven.id,
+      parameters: expect.objectContaining({ voice: '21m00Tcm4TlvDq8ikWAM' }),
     }));
-  });
 
-  it('routes Sound effect landing templates to the sfx tab instead of music', async () => {
-    const { AudioStudioLanding } = await import('./AudioStudioLanding');
-    const onPrompt = vi.fn();
-    const destination = studioDestination(findMediaStudio('sound')!, 'music');
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <AudioStudioLanding
-            destination={destination}
-            active
-            onPrompt={onPrompt}
-            onCreate={vi.fn()}
-          />
-        </I18nProvider>,
-      );
-    });
-    const sfxCard = [...host.querySelectorAll('.om-audio-card')]
-      .find(card => card.textContent?.includes('Sound effect'))!;
-    expect(sfxCard).not.toBeNull();
-    const useBtn = [...sfxCard.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Use prompt'))!;
-    await act(async () => { useBtn.click(); });
-    expect(onPrompt).toHaveBeenCalledWith(expect.any(String), 'sfx');
+    // 2. Recreating a historical custom-voice track keeps custom voice hidden and preserves other valid params (speed).
+    assetRequestMock.mockClear();
+    const recreateBtn = host.querySelector<HTMLButtonElement>(`.om-sound-track-row button[aria-label="${translate('zh-CN', 'Recreate')}"]`)!;
+    await act(async () => { recreateBtn.click(); });
+    expect(host.querySelector('.om-sound-custom-voice-toggle')).toBeNull();
+    expect(host.querySelector('.om-sound-custom-voice-box')).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
+    expect(assetRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'generate',
+      model: cloudEleven.id,
+      prompt: 'Recreate me cleanly.',
+      parameters: expect.objectContaining({ voice: '21m00Tcm4TlvDq8ikWAM', speed: 1.1 }),
+    }));
+
+    // 3. BytePlus TTS 2.0 also hides Custom voice ID while keeping Vivi selectable.
+    await renderSound(cloudSpeechStudio(cloudByteplus.id), { assets: [], initialPrompt: '你好世界', locale: 'zh-CN' });
+    expect(host.querySelector('.om-sound-custom-voice-toggle')).toBeNull();
+    expect(host.querySelector('.om-sound-custom-voice-box')).toBeNull();
+    expect(host.textContent).toContain('Vivi');
+
+    // 4. Re-enabling the Cloud feature flag restores the inline Custom voice ID entry.
+    setCloudFeatureOverridesForTest({ customVoiceId: true });
+    await renderSound(cloudSpeechStudio(cloudEleven.id), { assets: [], initialPrompt: 'Restore check.', locale: 'en' });
+    expect(host.querySelector('.om-sound-custom-voice-toggle')).not.toBeNull();
   });
 });

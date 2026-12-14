@@ -313,7 +313,7 @@ describe('BriefStep', () => {
         'brief-autosave',
         'update_brief',
         expect.objectContaining({
-          brief: expect.objectContaining({ productName: 'Holiday Weekender Tote', promoCode: 'BF40' }),
+          brief: expect.objectContaining({ productName: 'Holiday Weekender Tote', promoCode: 'SAVE40' }),
         }),
       );
 

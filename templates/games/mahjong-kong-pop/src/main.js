@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, SUITS, TABLE } from './config.js';
 import { MahjongGame, runSelfTests } from './game.js';
 import { Renderer, hitTile } from './renderer.js';
@@ -293,3 +294,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('mahjong-kong-pop');

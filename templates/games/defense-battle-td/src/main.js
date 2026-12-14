@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, HEROES, RULES, STAGES, TOWERS } from './config.js';
 import { DefenseGame, STAGE_MAPS, atDistance, towerStats } from './game.js';
 import { Battlefield, drawAbilityIcon, drawCrest, drawTower } from './renderer.js';
@@ -22,7 +23,7 @@ let modalAction = 'resume';
 
 function loadProgress() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const data = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return { best: data?.best ?? {}, muted: data?.muted === true };
   } catch {
     return { best: {}, muted: false };
@@ -30,7 +31,7 @@ function loadProgress() {
 }
 
 function saveProgress() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch { /* Storage is optional in embedded previews. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch { /* Storage is optional in embedded previews. */ }
 }
 
 window.__omGame = {
@@ -460,3 +461,4 @@ function frame(clock) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('defense-battle-td');

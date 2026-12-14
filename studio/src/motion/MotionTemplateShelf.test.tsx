@@ -22,22 +22,115 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-test('Motion templates offer a TOP 100 brands category with one work per brand', async () => {
+test('Motion templates offer a TOP 100 brands series grid that opens BrandStoriesDialog', async () => {
   await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active /></I18nProvider>));
   const pills = [...host.querySelectorAll<HTMLButtonElement>('.om-filter-pill')];
   expect(pills.map(pill => pill.getAttribute('aria-label')).slice(0, 2)).toEqual(['All', 'TOP 100 brands']);
-  expect(host.textContent).toContain('4 templates');
+  expect(pills[0].querySelector('.om-filter-pill-count')?.textContent).toBe('4');
+  expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('4 templates');
 
   await act(async () => pills[1]!.click());
   expect(pills[1]!.getAttribute('aria-pressed')).toBe('true');
   expect(send).toHaveBeenCalledWith('ui_click', expect.objectContaining({ element: 'category_select', filter_group: 'brand', option_id: 'top-100-brands' }));
+  expect(pills[0].querySelector('.om-filter-pill-count')?.textContent).toBe('4');
+  expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('2 brands · 3 works');
+  const seriesCards = [...host.querySelectorAll<HTMLButtonElement>('[data-series-id]')];
+  expect(seriesCards).toHaveLength(2);
+  expect(seriesCards.map(card => card.textContent).join(' ')).toContain('Acme');
+  expect(seriesCards.map(card => card.textContent).join(' ')).toContain('Beta');
+  expect(seriesCards.map(card => card.textContent).join(' ')).not.toContain('plain');
+
+  await act(async () => seriesCards[0]!.querySelector('button')!.click());
+  const dialog = document.querySelector('dialog');
+  expect(dialog).not.toBeNull();
+  const compareBtn = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Compare'));
+  expect(compareBtn).toBeDefined();
+  await act(async () => compareBtn!.click());
+  const comparedIds = [...host.querySelectorAll('[data-template-id]')].map(node => node.getAttribute('data-template-id'));
+  expect(comparedIds).not.toContain('a1');
+  expect(comparedIds).not.toContain('a2');
+  expect(comparedIds).toContain('b1');
+});
+
+test('Motion templates expand filtered results in place on View all when maxItems is set', async () => {
+  const original = [...catalog];
+  try {
+    catalog.splice(0, catalog.length, ...Array.from({ length: 12 }, (_, index) => template(`match-${index}`, 'Acme')));
+    await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active maxItems={4} /></I18nProvider>));
+    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Acme');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('[data-template-id]')).toHaveLength(4);
+    const viewAll = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('View all'));
+    expect(viewAll).toBeDefined();
+    await act(async () => viewAll!.click());
+    expect(host.querySelectorAll('[data-template-id]')).toHaveLength(12);
+  } finally {
+    catalog.splice(0, catalog.length, ...original);
+  }
+});
+
+test('Motion templates expand compared results in place on View all without restoring the excluded brand', async () => {
+  const original = [...catalog];
+  try {
+    catalog.splice(
+      0,
+      catalog.length,
+      template('acme-1', 'Acme'),
+      ...Array.from({ length: 6 }, (_, index) => template(`other-${index}`, `Brand ${index}`)),
+    );
+    await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active maxItems={4} /></I18nProvider>));
+    const pills = [...host.querySelectorAll<HTMLButtonElement>('.om-filter-pill')];
+    await act(async () => pills[1]!.click());
+    const acmeCard = [...host.querySelectorAll<HTMLElement>('[data-series-id]')].find(card => card.textContent?.includes('Acme'))!;
+    await act(async () => acmeCard.querySelector('button')!.click());
+    const dialog = document.querySelector('dialog')!;
+    const compareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Compare'))!;
+    await act(async () => compareBtn.click());
+    expect(host.querySelectorAll('[data-template-id]')).toHaveLength(4);
+    const viewAll = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('View all'))!;
+    await act(async () => viewAll.click());
+    const ids = [...host.querySelectorAll('[data-template-id]')].map(node => node.getAttribute('data-template-id'));
+    expect(ids).toHaveLength(6);
+    expect(ids).not.toContain('acme-1');
+  } finally {
+    catalog.splice(0, catalog.length, ...original);
+  }
+});
+
+test('Motion templates support live search, sort, and zero-result recovery', async () => {
+  await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active /></I18nProvider>));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]');
+  expect(input).not.toBeNull();
+
+  const setInput = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  await setInput('Acme');
   expect(host.textContent).toContain('2 templates');
-  const titles = [...host.querySelectorAll('.om-gallery-card:not([data-new-project]) h3, .om-gallery-card:not([data-new-project]) strong')].map(node => node.textContent);
-  expect(titles.join(' ')).not.toContain('plain');
+  const matchedIds = [...host.querySelectorAll('[data-template-id]')].map(node => node.getAttribute('data-template-id'));
+  expect(matchedIds).toEqual(['a1', 'a2']);
+
+  await setInput('zzznomatch999');
+  expect(host.querySelector('[data-search-recovery]')).not.toBeNull();
+  const clearBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-search-recovery] button')].find(btn => btn.textContent?.includes('Clear search'));
+  expect(clearBtn).toBeDefined();
+  await act(async () => clearBtn!.click());
+  expect(input!.value).toBe('');
+  expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('4 templates');
 });
 
 test('Motion templates load the next batch when the shelf end scrolls into view, without a More button', async () => {

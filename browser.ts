@@ -16,6 +16,7 @@ import {
   type BrowserScreenshotResult,
   type WebPageState,
 } from './shared/browser.ts';
+import { runtimeEnv } from './shared/runtime-env.ts';
 
 /** Plugins resolve browser dependencies from their managed runtime, not the read-only checkout. */
 export async function browserAutomation(runtimeRoot: string) {
@@ -87,7 +88,7 @@ export function browserExecutableCandidates(
       ]
       : [];
   const raw = [
-    env.MOTION_BROWSER_PATH,
+    runtimeEnv.with(env).get('browserPath'),
     env.HYPERFRAMES_BROWSER_PATH,
     ...platformCandidates,
     ...winCandidates,
@@ -104,7 +105,7 @@ export async function browserExecutable(options: BrowserExecutableOptions = {}) 
     if (await probe(candidate)) return candidate;
   }
   throw Object.assign(
-    new Error('GAME_BROWSER_UNAVAILABLE: Local Chrome, Chromium, or Microsoft Edge was not found. Install a Chromium-based browser or set MOTION_BROWSER_PATH.'),
+    new Error('GAME_BROWSER_UNAVAILABLE: Local Chrome, Chromium, or Microsoft Edge was not found. Install a Chromium-based browser or set APP_BROWSER_PATH.'),
     { code: 'GAME_BROWSER_UNAVAILABLE', applied: false },
   );
 }

@@ -566,7 +566,7 @@ npm run build:studio
 npm start
 ```
 
-Open **http://localhost:4173**. Choose **Templates → Ready to edit**, open **Product Promo**, and use **Connect Agent** for your preferred client. Keep projects and credentials outside the checkout; `MOTION_DATA_DIR` selects the workspace.
+Open **http://localhost:4173**. Choose **Templates → Ready to edit**, open **Product Promo**, and use **Connect Agent** for your preferred client. Keep projects and credentials outside the checkout; `APP_DATA_DIR` selects the workspace.
 
 <a id="agent-setup"></a>
 
@@ -637,7 +637,7 @@ This copies instructions; it does not install the runtime or register MCP. Keep 
     "openmotion": {
       "command": "/absolute/path/to/node",
       "args": ["--experimental-strip-types", "/absolute/openmotion/mcp.ts"],
-      "env": { "MOTION_DATA_DIR": "/absolute/openmotion-data" }
+      "env": { "APP_DATA_DIR": "/absolute/openmotion-data" }
     }
   }
 }

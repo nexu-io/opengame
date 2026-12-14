@@ -13,6 +13,8 @@ import { Select } from '../ui/Select';
 import { ChoiceTiles } from '../ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { trackV2ElementClicked } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract';
 
 /** A clipboard handoff only; editing and rendering stay with the public MCP operations. */
 export function PlatformExportPanel({ onClose }: { onClose: () => void }) {
@@ -115,8 +117,27 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
           : !info ? <div role="status" aria-label={t('Loading settings…')}><Skeleton className="h-8 w-full" /></div>
             : <p className="text-step-11 leading-relaxed text-text-3">{t('Paste into your Agent to create and export this version.')}</p>}
       </div>
-      <Button variant="primary" size="lg" loading={copying} disabled={!info || !available} icon={<RemixIcon name="file-copy-line" size={16} />} onClick={() => void copy()}>{t(copying ? 'Saving…' : 'Copy for Agent')}</Button>
-      <Button variant="ghost" size="sm" className="self-center" onClick={() => { onClose(); openConnections('platform_export'); }}>{t('Connection help')}<RemixIcon name="arrow-right-up-line" size={12} /></Button>
+      <Button variant="primary" size="lg" loading={copying} disabled={!info || !available} icon={<RemixIcon name="file-copy-line" size={16} />} onClick={() => {
+        const workId = sanitizeV2EntityId(projectId ?? undefined);
+        trackV2ElementClicked({
+          page: 'studio',
+          area: 'modal',
+          element: 'copy_instruction',
+          ...(workId ? { work_id: workId } : {}),
+          option_value: sanitizeSnakeEnum(target) ?? 'other',
+        }, { studio: 'motion' });
+        void copy();
+      }}>{t(copying ? 'Saving…' : 'Copy for Agent')}</Button>
+      <Button variant="ghost" size="sm" className="self-center" onClick={() => {
+        trackV2ElementClicked({
+          page: 'studio',
+          area: 'modal',
+          element: 'cta_secondary',
+          option_value: 'platform_export_help',
+        }, { studio: 'motion' });
+        onClose();
+        openConnections('platform_export');
+      }}>{t('Connection help')}<RemixIcon name="arrow-right-up-line" size={12} /></Button>
     </div>
     <StudioToastViewport {...toast} />
   </div>;

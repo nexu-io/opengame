@@ -1,11 +1,14 @@
 // What a Community post must carry to be served and shown. One rule for the Studio server (which drops anything else
 // from the feed it serves) and for Studio (which checks again before showing a list), so the two never disagree.
+import { COMMUNITY_REACTION_IDS } from './game-community-presets.ts';
+import { isSafePublicHttpsUrl } from './trend-board-feed.ts';
 
 export const COMMUNITY_FEED_TYPE_IDS = ['earnings', 'platform', 'howto', 'trend'] as const;
 export const COMMUNITY_SOURCE_TYPE_IDS = ['primary', 'official', 'reported'] as const;
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isHttpsUrl = (value: unknown): value is string => typeof value === 'string' && /^https:\/\/\S+$/.test(value) && isSafePublicHttpsUrl(value);
 
 /** A calendar date written YYYY-MM-DD that exists (2026-02-30 does not). */
 export function isCommunityDate(value: unknown): value is string {
@@ -24,7 +27,7 @@ export function isValidCommunityItem(item: unknown): boolean {
   const title = item.title, summary = item.summary;
   return text(item.id)
     && (COMMUNITY_FEED_TYPE_IDS as readonly string[]).includes(item.type as string)
-    && typeof item.sourceUrl === 'string' && /^https:\/\/\S+$/.test(item.sourceUrl)
+    && isHttpsUrl(item.sourceUrl)
     && isCommunityDate(item.publishedAt)
     && item.verified === true
     && object(title) && text(title.en) && text(title['zh-CN'])
@@ -34,9 +37,10 @@ export function isValidCommunityItem(item: unknown): boolean {
     && text(item.gamePlatform) && text(item.region);
 }
 
-const isHttpsUrl = (value: unknown): value is string => typeof value === 'string' && /^https:\/\/\S+$/.test(value);
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(entry => typeof entry === 'string');
-const isNullableCount = (value: unknown): boolean => value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value));
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const isNullableCount = (value: unknown): boolean => value == null || isCount(value);
+const reactionIds = new Set<string>(COMMUNITY_REACTION_IDS);
 
 /**
  * Strip malformed optional fields from a validated Community post so unexpected remote payloads never crash
@@ -84,18 +88,25 @@ export function sanitizeCommunityItem<T extends object>(item: T): T {
       ensureCopy().tags = record.tags.filter((entry): entry is string => typeof entry === 'string');
     }
   }
-  for (const field of ['sourceAvatar', 'topicId', 'genre'] as const) {
+  for (const field of ['topicId', 'genre', 'lang', 'signal'] as const) {
     if (record[field] !== undefined && record[field] !== null && typeof record[field] !== 'string') {
       delete ensureCopy()[field];
     }
   }
-  if (record.addedAt !== undefined && typeof record.addedAt !== 'string') {
+  if (typeof record.topicId === 'string' && Object.hasOwn(Object.prototype, record.topicId)) delete ensureCopy().topicId;
+  if (record.sourceAvatar != null && !isHttpsUrl(record.sourceAvatar)) delete ensureCopy().sourceAvatar;
+  if (record.selfReported !== undefined && typeof record.selfReported !== 'boolean') delete ensureCopy().selfReported;
+  if (record.addedAt !== undefined && !isCommunityDate(record.addedAt)) {
     delete ensureCopy().addedAt;
   }
-  if (record.presetLikes !== undefined && record.presetLikes !== null && (typeof record.presetLikes !== 'number' || !Number.isFinite(record.presetLikes))) {
+  if (!isNullableCount(record.presetLikes)) {
     delete ensureCopy().presetLikes;
   }
-  if (record.presetReactions !== undefined && record.presetReactions !== null && !object(record.presetReactions)) {
+  if (object(record.presetReactions)) {
+    const entries = Object.entries(record.presetReactions);
+    const valid = entries.filter(([id, count]) => reactionIds.has(id) && isCount(count));
+    if (valid.length !== entries.length) ensureCopy().presetReactions = Object.fromEntries(valid);
+  } else if (record.presetReactions != null) {
     delete ensureCopy().presetReactions;
   }
   return (copy ?? item) as T;

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD_SIZE as SIZE, BOOSTERS, CROPS, SOIL, STAGES } from './config.js';
 import { Game, selfTests } from './game.js';
 import { Renderer, goalIcon } from './renderer.js';
@@ -22,7 +23,7 @@ let calloutUntil = 0;
 
 function readPreferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return { muted: saved?.muted === true, best: Array.isArray(saved?.best) ? saved.best : [] };
   } catch {
     return { muted: false, best: [] };
@@ -31,7 +32,7 @@ function readPreferences() {
 
 function savePreferences() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences));
   } catch {
     // An embedded player can have storage disabled.
   }
@@ -334,3 +335,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('farm-match-harvest');

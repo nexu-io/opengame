@@ -86,22 +86,15 @@ function resolveCanonicalPath(candidate: string): string | undefined {
 
 function compilePathMatchers(extraPaths: Array<string | undefined>): RegExp[] {
   const unique = new Set<string>();
+  const normalized: string[] = [];
   for (const raw of [os.homedir(), ...extraPaths]) {
     const trimmed = raw?.trim();
-    if (!trimmed || trimmed.length <= 1) continue;
-    addPathVariants(unique, trimmed);
-    // Node's ESM loader canonicalizes symlinks (such as macOS /var -> /private/var)
-    // before formatting file:// URLs in Error.stack, so register the canonical path too.
-    const canonical = resolveCanonicalPath(trimmed);
-    if (canonical && canonical !== trimmed) {
-      addPathVariants(unique, canonical);
-    }
+    if (!trimmed || trimmed.length <= 1 || unique.has(trimmed)) continue;
+    unique.add(trimmed);
+    normalized.push(trimmed);
   }
-  // Match more specific (longer) paths before parent prefixes such as os.homedir()
-  // so custom directories nested under the home directory are fully redacted.
-  return [...unique]
-    .sort((a, b) => b.length - a.length)
-    .map(value => new RegExp(escapeRegex(value), 'gi'));
+  normalized.sort((a, b) => b.length - a.length);
+  return normalized.map(value => new RegExp(escapeRegex(value), 'gi'));
 }
 
 function redactWithMatchers(text: string, pathMatchers: readonly RegExp[]): string {
@@ -310,12 +303,19 @@ export class DesktopLogger {
     return text.length > maxChars ? text.slice(text.length - maxChars) : text;
   }
 
-  markSessionStarted(info: { version: string; platform: string; arch: string }): void {
+  markSessionStarted(info: { version: string; platform: string; arch: string }): {
+    previousExitUnclean: boolean;
+    previousVersion?: string;
+  } {
     const sessionFile = path.join(this.logDir, 'session-state.json');
+    let previousExitUnclean = false;
+    let previousVersion: string | undefined;
     if (existsSync(sessionFile)) {
       try {
         const prev = JSON.parse(readFileSync(sessionFile, 'utf8'));
         if (prev?.active === true) {
+          previousExitUnclean = true;
+          previousVersion = typeof prev.version === 'string' ? prev.version : undefined;
           this.writeCrashMarker('unclean-previous-exit', {
             previousSessionStartedAt: prev.startedAt,
             previousVersion: prev.version,
@@ -341,6 +341,7 @@ export class DesktopLogger {
       ),
       'utf8',
     );
+    return { previousExitUnclean, ...(previousVersion ? { previousVersion } : {}) };
   }
 
   markSessionEnded(reason = 'normal-exit'): void {

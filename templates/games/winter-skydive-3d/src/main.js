@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FLIGHT, STAGES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -22,14 +23,14 @@ const byNumber = new Intl.NumberFormat('en-US');
 
 let profile = { best: {}, sound: true };
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
   if (saved?.best && typeof saved.best === 'object') profile.best = saved.best;
   if (typeof saved?.sound === 'boolean') profile.sound = saved.sound;
 } catch { /* Storage can be unavailable in embedded previews. */ }
 
 const audio = createAudio(profile.sound);
 const persist = () => {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(profile)); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(profile)); }
   catch { /* The current session can still track scores. */ }
 };
 let renderer;
@@ -248,3 +249,4 @@ function animate(at) {
   requestAnimationFrame(animate);
 }
 if (renderer) requestAnimationFrame(animate);
+bootstrapGameSdk('winter-skydive-3d');

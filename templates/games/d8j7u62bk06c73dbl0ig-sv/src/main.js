@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { STAGES, STABILITY, STORAGE_SLOT, PHASES, clamp } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Gallery } from './renderer.js';
@@ -16,7 +17,7 @@ const audio = createAudio();
 const number = value => String(value).padStart(2, '0');
 
 let saved;
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)); } catch {}
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); } catch {}
 let best = Number.isFinite(saved?.best) ? Math.max(0, saved.best) : 0;
 let muted = saved?.muted === true;
 let submitted = 0;
@@ -28,7 +29,7 @@ let imageRequest = 0;
 let lastDisplay = '';
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted })); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ best, muted })); } catch {}
 }
 
 async function submitScore() {
@@ -274,3 +275,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('d8j7u62bk06c73dbl0ig-sv');

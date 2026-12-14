@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -258,3 +259,4 @@ function frame(now) {
 refreshPhase();
 renderer.draw(0, state, focused);
 requestAnimationFrame(frame);
+bootstrapGameSdk('word-spot-meme');

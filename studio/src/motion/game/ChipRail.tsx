@@ -48,7 +48,7 @@ export function ChipRail({ className, trackRef, children, ...rest }: ChipRailPro
   const page = (direction: 1 | -1) => {
     const el = ownRef.current;
     if (!el || typeof el.scrollBy !== 'function') return;
-    el.scrollBy({ left: direction * Math.max(160, el.clientWidth * 0.7), behavior: 'smooth' });
+    el.scrollBy({ left: direction * Math.max(160, el.clientWidth * 0.7) });
   };
 
   return (

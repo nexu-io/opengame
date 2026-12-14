@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD, COLORS, LEVELS, STORAGE_SLOT } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -6,13 +7,13 @@ import { PopAudio } from './audio.js';
 const byId = (id) => document.getElementById(id);
 const game = new Game();
 let saved = {};
-try { saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) ?? {}; } catch {}
+try { saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) ?? {}; } catch {}
 const progress = {
   muted: saved.muted === true,
   best: Array.isArray(saved.best) ? saved.best : [],
 };
 const save = () => {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch {}
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(progress)); } catch {}
 };
 const audio = new PopAudio(progress.muted);
 const canvas = byId('scene');
@@ -285,3 +286,4 @@ try {
   titleScreen.hidden = true;
   sound.hidden = true;
 }
+bootstrapGameSdk('crazy-ball-bubble3d');

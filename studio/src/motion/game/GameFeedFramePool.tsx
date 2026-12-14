@@ -1,3 +1,5 @@
+import { getPrivateCacheEpoch } from '../swrCache';
+import { getCachedCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
 import {
   useCallback,
   useEffect,
@@ -16,11 +18,16 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { warmExternalGameOrigins } from './externalPlayableGames';
 import { postGameAudioState, type GameAudioPref } from './gameAudioPref';
+import { trackV2WorkLoadFinished } from '../trackingV2';
+import { generateRandomUuid } from '../../../../tracking/v2/contract.ts';
 import {
   coverUrl,
   fetchGameLoadStatus,
   genreCovers,
+  gameTrialPath,
   getCachedGameFrameUrl,
+  publicTrialFrameOptions,
+  invalidateGamePreviewOriginCache,
   isIsolatedGameFrame,
   resetGameLoad,
   resolveGameFrameUrl,
@@ -50,6 +57,7 @@ export interface GameFeedFramePoolProps {
   audioPref: GameAudioPref;
   reloadEpochById: Record<string, number>;
   viewportOverride?: 'desktop' | 'tablet' | 'mobile';
+  loadScene?: 'gallery' | 'random_trial' | 'studio_preview';
   activeIframeRef: MutableRefObject<HTMLIFrameElement | null>;
   bridgeToken?: string;
   onActiveFrameLoad?: () => void;
@@ -76,8 +84,8 @@ function buildSlotRawUrl(game: GameCard, reloadEpoch: number, startMuted: boolea
   if (game.external?.url) return game.external.url;
   const rev = encodeURIComponent(game.updatedAt || String(reloadEpoch));
   const mutedParam = startMuted ? '&audioStartMuted=1' : '';
-  const bridgeParam = bridgeToken ? `&omBridge=${encodeURIComponent(bridgeToken)}` : '';
-  return `/motion-api/games/${encodeURIComponent(game.id)}/play/index.html?rev=${rev}&r=${reloadEpoch}&gameStartup=1&omViewportGuard=1&audioBridge=1${mutedParam}${bridgeParam}`;
+  const path = gameTrialPath(game.id, game.templatePublicationId);
+  return `${path}${game.templatePublicationId ? '&' : '?'}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${rev}&r=${reloadEpoch}&gameStartup=1&omViewportGuard=1&audioBridge=1${mutedParam}`;
 }
 
 function resolveSlotOrientation(
@@ -222,6 +230,7 @@ interface GameFeedWarmSlotProps {
   audioPref: GameAudioPref;
   reloadEpoch: number;
   viewportOverride?: 'desktop' | 'tablet' | 'mobile';
+  loadScene?: 'gallery' | 'random_trial' | 'studio_preview';
   activeIframeRef: MutableRefObject<HTMLIFrameElement | null>;
   bridgeToken?: string;
   onActiveFrameLoad?: () => void;
@@ -240,6 +249,7 @@ function GameFeedWarmSlot({
   audioPref,
   reloadEpoch,
   viewportOverride,
+  loadScene,
   activeIframeRef,
   bridgeToken,
   onActiveFrameLoad,
@@ -264,30 +274,46 @@ function GameFeedWarmSlot({
     [bridgeToken, effectiveReloadEpoch, game],
   );
 
+  const publicOptions = publicTrialFrameOptions(game);
+  const kind = publicOptions?.kind;
+  const cacheVersion = publicOptions?.cacheVersion;
+  const publication = publicOptions?.templatePublicationId;
   const isLocalServiceGame = !game.external;
-  const [resolvedUrl, setResolvedUrl] = useState<string>(() => {
-    if (!isLocalServiceGame) return rawUrl;
-    return getCachedGameFrameUrl(game.id, rawUrl) ?? '';
-  });
+  // Published Prism files are already materialized. Archive status and reset address the latest game by ID.
+  const usesArchiveLoader = isLocalServiceGame && !publication;
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = game.source === 'mine' ? accountEpoch : 0;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = game.source === 'mine' && cloudGuest;
+  const [resolvedFrame, setResolvedFrame] = useState(() => ({
+    epoch: privatePreviewEpoch,
+    url: !isLocalServiceGame ? rawUrl : getCachedGameFrameUrl(game.id, rawUrl, undefined, kind, publication, cacheVersion) ?? '',
+  }));
+  const resolvedUrl = !privatePreviewBlocked && resolvedFrame.epoch === privatePreviewEpoch ? resolvedFrame.url : '';
 
   useEffect(() => {
+    if (privatePreviewBlocked) return;
     if (!isLocalServiceGame) {
-      setResolvedUrl(rawUrl);
+      setResolvedFrame({ url: rawUrl, epoch: privatePreviewEpoch });
       return;
     }
-    const cached = getCachedGameFrameUrl(game.id, rawUrl);
+    const cached = getCachedGameFrameUrl(game.id, rawUrl, undefined, kind, publication, cacheVersion);
     if (cached) {
-      setResolvedUrl(cached);
+      setResolvedFrame({ url: cached, epoch: privatePreviewEpoch });
       return;
     }
     let live = true;
-    void resolveGameFrameUrl(game.id, rawUrl).then(url => {
-      if (live) setResolvedUrl(url);
+    void resolveGameFrameUrl(game.id, rawUrl, { kind, templatePublicationId: publication, cacheVersion }).then(url => {
+      if (live) setResolvedFrame({ url, epoch: privatePreviewEpoch });
+    }).catch(error => {
+      // A public trial whose initial request was retired can be resolved again
+      // under the new account without retaining a previously signed URL.
+      if (live && error?.name === 'AbortError' && game.source !== 'mine' && accountEpoch !== getPrivateCacheEpoch()) setRetrySeq(value => value + 1);
     });
     return () => {
       live = false;
     };
-  }, [game.id, isLocalServiceGame, rawUrl]);
+  }, [game.id, game.source, isLocalServiceGame, rawUrl, kind, publication, cacheVersion, privatePreviewEpoch, privatePreviewBlocked]);
 
   const sandbox = game.external
     ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups'
@@ -319,12 +345,6 @@ function GameFeedWarmSlot({
     bytes: -1,
     at: 0,
   });
-  const loadedIdentityRef = useRef<string | null>(null);
-  loadedIdentityRef.current = loadedIdentity;
-  const frameIdentityRef = useRef<string>(frameIdentity);
-  frameIdentityRef.current = frameIdentity;
-  const downloadAdvancingRef = useRef(false);
-
   const activeLoadStatus = loadStatusState?.attempt === attemptIdentity ? loadStatusState.data : null;
   const elapsedMs = elapsedState.attempt === attemptIdentity ? elapsedState.ms : 0;
   const startupState = startup?.frame === frameIdentity ? startup.state : undefined;
@@ -344,7 +364,6 @@ function GameFeedWarmSlot({
     activeLoadStatus?.phase === 'downloading'
     && byteProgressRef.current.attempt === attemptIdentity
     && (Date.now() - byteProgressRef.current.at) < DOWNLOAD_STALL_GAP_MS;
-  downloadAdvancingRef.current = downloadAdvancing;
   const effectiveStalled = stalled && !downloadAdvancing;
   const posterDismissed =
     frameLoaded
@@ -433,14 +452,102 @@ function GameFeedWarmSlot({
     onLoadedChange?.(game.id, frameLoaded);
   }, [frameLoaded, game.id, onLoadedChange]);
 
+  const v2LoadStateRef = useRef<{
+    attempt: string;
+    loadId: string;
+    startedAt: number;
+    settled: boolean;
+    workId: string;
+    loadScene: 'gallery' | 'random_trial' | 'studio_preview';
+    isOwnerView: boolean;
+  } | null>(null);
+
   useEffect(() => {
     if (!isActive) return;
+    const resolvedScene: 'gallery' | 'random_trial' | 'studio_preview' =
+      loadScene ?? (game.source === 'mine' ? 'studio_preview' : 'gallery');
+    const state = {
+      attempt: attemptIdentity,
+      loadId: generateRandomUuid(),
+      startedAt: Date.now(),
+      settled: false,
+      workId: game.id,
+      loadScene: resolvedScene,
+      isOwnerView: game.source === 'mine',
+    };
+    v2LoadStateRef.current = state;
+    return () => {
+      if (!state.settled) {
+        state.settled = true;
+        trackV2WorkLoadFinished(
+          {
+            load_id: state.loadId,
+            work_id: state.workId,
+            load_scene: state.loadScene,
+            is_owner_view: state.isOwnerView,
+            outcome: 'cancelled',
+            duration_ms: Math.max(0, Date.now() - state.startedAt),
+          },
+          { studio: 'game', workType: 'game', traceId: state.loadId },
+        );
+      }
+      if (v2LoadStateRef.current === state) {
+        v2LoadStateRef.current = null;
+      }
+    };
+  }, [attemptIdentity, game.id, game.source, isActive, loadScene]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const loadState = v2LoadStateRef.current;
     if (frameLoaded) {
       onPlayOutcome?.(game, 'success', attemptIdentity);
+      if (loadState && loadState.attempt === attemptIdentity && !loadState.settled) {
+        loadState.settled = true;
+        trackV2WorkLoadFinished(
+          {
+            load_id: loadState.loadId,
+            work_id: loadState.workId,
+            load_scene: loadState.loadScene,
+            is_owner_view: loadState.isOwnerView,
+            outcome: 'success',
+            duration_ms: Math.max(0, Date.now() - loadState.startedAt),
+          },
+          { studio: 'game', workType: 'game', traceId: loadState.loadId },
+        );
+      }
     } else if (isFailed) {
       onPlayOutcome?.(game, 'failure', attemptIdentity);
+      if (loadState && loadState.attempt === attemptIdentity && !loadState.settled) {
+        loadState.settled = true;
+        const failureCode =
+          activeLoadStatus?.phase === 'failed'
+            ? ('network_error' as const)
+            : stalled
+              ? ('timeout' as const)
+              : ('runtime_error' as const);
+        const failureCategory =
+          failureCode === 'network_error'
+            ? ('upstream' as const)
+            : failureCode === 'timeout'
+              ? ('infra' as const)
+              : ('product' as const);
+        trackV2WorkLoadFinished(
+          {
+            load_id: loadState.loadId,
+            work_id: loadState.workId,
+            load_scene: loadState.loadScene,
+            is_owner_view: loadState.isOwnerView,
+            outcome: 'failure',
+            failure_code: failureCode,
+            failure_category: failureCategory,
+            duration_ms: Math.max(0, Date.now() - loadState.startedAt),
+          },
+          { studio: 'game', workType: 'game', traceId: loadState.loadId },
+        );
+      }
     }
-  }, [attemptIdentity, frameLoaded, game, isActive, isFailed, onPlayOutcome]);
+  }, [activeLoadStatus?.phase, attemptIdentity, frameLoaded, game, isActive, isFailed, onPlayOutcome, stalled]);
 
   useEffect(() => {
     onDownloadBusyChange?.(game.id, isDownloadingBundle);
@@ -456,10 +563,24 @@ function GameFeedWarmSlot({
     };
   }, [backgroundLoading, game.id, onBackgroundLoadingChange]);
 
+  const expectedOrigin = useMemo(() => {
+    if (!resolvedUrl || !isIsolatedGameFrame(resolvedUrl)) return null;
+    try {
+      return new URL(resolvedUrl, window.location.href).origin;
+    } catch {
+      return null;
+    }
+  }, [resolvedUrl]);
+
   useEffect(() => {
     if (!hasSource || game.external) return;
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown; state?: unknown } | null;
       if (data?.type !== 'opengame:startup') return;
       if (data.state === 'loading' || data.state === 'ready' || data.state === 'failed') {
@@ -468,25 +589,19 @@ function GameFeedWarmSlot({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [frameIdentity, game.external, hasSource]);
+  }, [expectedOrigin, frameIdentity, game.external, hasSource]);
 
   useEffect(() => {
-    if (!isActive || !isLocalServiceGame || frameLoaded || isFailed) return;
+    if (!isActive || !usesArchiveLoader || frameLoaded || isFailed) return;
     let cancelled = false;
     const startedAt = Date.now();
     byteProgressRef.current = { attempt: attemptIdentity, serverAttempt: -1, bytes: -1, at: startedAt };
 
-    let interval: number | undefined;
-    const stopPolling = () => {
-      if (interval !== undefined) {
-        window.clearInterval(interval);
-        interval = undefined;
-      }
-    };
-
-    const poll = () => {
-      void fetchGameLoadStatus(game.id).then(status => {
-        if (cancelled || !status) return;
+    let timer: number | undefined;
+    const poll = async () => {
+      const status = await fetchGameLoadStatus(game.id);
+      if (cancelled) return;
+      if (status) {
         const now = Date.now();
         if (
           byteProgressRef.current.attempt !== attemptIdentity
@@ -501,22 +616,18 @@ function GameFeedWarmSlot({
           };
         }
         setLoadStatusState({ attempt: attemptIdentity, data: status });
-        // Once the template archive is on disk (or failed), stop polling /load-status while the engine boots.
-        if (status.phase === 'cached' || status.phase === 'ready' || status.phase === 'failed') {
-          stopPolling();
-        }
-      });
+        if (status.phase === 'cached' || status.phase === 'ready' || status.phase === 'failed') return;
+      }
+      timer = window.setTimeout(poll, LOAD_STATUS_POLL_MS);
     };
 
-    const initialTimer = retrySeq > 0 ? window.setTimeout(poll, 80) : undefined;
-    if (retrySeq === 0) poll();
-    interval = window.setInterval(poll, LOAD_STATUS_POLL_MS);
+    if (retrySeq > 0) timer = window.setTimeout(poll, 80);
+    else void poll();
     return () => {
       cancelled = true;
-      if (initialTimer !== undefined) window.clearTimeout(initialTimer);
-      stopPolling();
+      window.clearTimeout(timer);
     };
-  }, [attemptIdentity, frameLoaded, game.id, isActive, isFailed, isLocalServiceGame, retrySeq]);
+  }, [attemptIdentity, frameLoaded, game.id, isActive, isFailed, usesArchiveLoader, retrySeq]);
 
   useEffect(() => {
     if (!isActive || frameLoaded || isFailed) return;
@@ -528,11 +639,6 @@ function GameFeedWarmSlot({
     const skipTimer = window.setTimeout(() => {
       setQuickSkipAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
     }, QUICK_SKIP_DELAY_MS);
-    const reducedMotion =
-      typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const fadeOutMs = reducedMotion ? 0 : POSTER_FADE_OUT_MS;
     const phaseTimer = window.setTimeout(() => {
       if (game.external) {
         setRevealTimedOutAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
@@ -540,21 +646,9 @@ function GameFeedWarmSlot({
         setSlowHintAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
       }
     }, game.external ? EXTERNAL_REVEAL_TIMEOUT_MS : LOCAL_SLOW_HINT_MS);
-    const externalFadeEndTimer = game.external
-      ? window.setTimeout(() => {
-          setPosterUnmountedAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
-        }, EXTERNAL_REVEAL_TIMEOUT_MS + fadeOutMs)
-      : undefined;
     const stalledTimer = window.setTimeout(() => {
       setStalledAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
     }, STALLED_ESCALATION_MS);
-    const localStalledFadeEndTimer = !game.external
-      ? window.setTimeout(() => {
-          if (loadedIdentityRef.current === frameIdentityRef.current && !downloadAdvancingRef.current) {
-            setPosterUnmountedAttempt(prev => (prev === attemptIdentity ? prev : attemptIdentity));
-          }
-        }, STALLED_ESCALATION_MS + fadeOutMs)
-      : undefined;
     const ticker = window.setInterval(() => {
       setElapsedState({ attempt: attemptIdentity, ms: Math.max(0, Date.now() - startedAt) });
     }, PROGRESS_TICK_MS);
@@ -562,9 +656,7 @@ function GameFeedWarmSlot({
       window.clearTimeout(progressTimer);
       window.clearTimeout(skipTimer);
       window.clearTimeout(phaseTimer);
-      if (externalFadeEndTimer !== undefined) window.clearTimeout(externalFadeEndTimer);
       window.clearTimeout(stalledTimer);
-      if (localStalledFadeEndTimer !== undefined) window.clearTimeout(localStalledFadeEndTimer);
       window.clearInterval(ticker);
     };
   }, [attemptIdentity, frameLoaded, game.external, isActive, isFailed]);
@@ -589,14 +681,15 @@ function GameFeedWarmSlot({
     setShowProgressAttempt(null);
     setDismissedSlowBarAttempt(null);
     setLoadStatusState(null);
-    if (isLocalServiceGame) {
+    if (isLocalServiceGame) invalidateGamePreviewOriginCache(game.id);
+    if (usesArchiveLoader) {
       void resetGameLoad(game.id).finally(() => {
         setRetrySeq(v => v + 1);
       });
       return;
     }
     setRetrySeq(v => v + 1);
-  }, [game.id, isLocalServiceGame]);
+  }, [game.id, isLocalServiceGame, usesArchiveLoader]);
 
   // Sync audio state: muted when warm in background, live user preference when active.
   const effectiveAudio: GameAudioPref = useMemo(
@@ -605,20 +698,25 @@ function GameFeedWarmSlot({
   );
 
   useEffect(() => {
-    postGameAudioState(iframeRef.current, effectiveAudio);
-  }, [effectiveAudio, frameIdentity]);
+    postGameAudioState(iframeRef.current, effectiveAudio, expectedOrigin);
+  }, [effectiveAudio, expectedOrigin, frameIdentity]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin) return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown } | null;
       if (data?.type === 'vela:game-audio-ready' || data?.type === 'om:audio-guard-ready') {
-        postGameAudioState(iframeRef.current, effectiveAudio);
+        postGameAudioState(iframeRef.current, effectiveAudio, expectedOrigin);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [effectiveAudio]);
+  }, [effectiveAudio, expectedOrigin]);
 
   // Point parent's activeIframeRef at the active slot and transfer keyboard focus on promotion.
   useEffect(() => {
@@ -627,7 +725,7 @@ function GameFeedWarmSlot({
       return;
     }
     activeIframeRef.current = iframeRef.current;
-    postGameAudioState(iframeRef.current, audioPref);
+    postGameAudioState(iframeRef.current, audioPref, expectedOrigin);
     if (!wasActiveRef.current) {
       wasActiveRef.current = true;
       onActiveFrameLoadRef.current?.();
@@ -724,11 +822,12 @@ function GameFeedWarmSlot({
           tabIndex={isActive ? 0 : -1}
           {...(sourceReady && hasSource ? { src: resolvedUrl } : {})}
           sandbox={sandbox}
+          referrerPolicy="no-referrer"
           allow="fullscreen; gamepad; autoplay; clipboard-write"
           onLoad={() => {
             if (!sourceReady) return;
             setLoadedIdentity(frameIdentity);
-            postGameAudioState(iframeRef.current, isActive ? audioPref : { muted: true, volume: 0 });
+            postGameAudioState(iframeRef.current, isActive ? audioPref : { muted: true, volume: 0 }, expectedOrigin);
             if (isActive) onActiveFrameLoad?.();
           }}
           onError={() => {
@@ -864,6 +963,7 @@ export function GameFeedFramePool({
   audioPref,
   reloadEpochById,
   viewportOverride,
+  loadScene,
   activeIframeRef,
   bridgeToken,
   onActiveFrameLoad,
@@ -1029,13 +1129,14 @@ export function GameFeedFramePool({
     <>
       {slots.map(slot => (
         <GameFeedWarmSlot
-          key={slot.game.id}
+          key={`${slot.game.id}:${slot.game.templatePublicationId ?? ''}`}
           game={slot.game}
           isActive={slot.role === 'active'}
           transitionDirection={transitionDirection}
           audioPref={audioPref}
           reloadEpoch={reloadEpochById[slot.game.id] ?? 0}
           viewportOverride={viewportOverride}
+          loadScene={loadScene}
           activeIframeRef={activeIframeRef}
           bridgeToken={bridgeToken}
           onActiveFrameLoad={slot.role === 'active' ? onActiveFrameLoad : undefined}

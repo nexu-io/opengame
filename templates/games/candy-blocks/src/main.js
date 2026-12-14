@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RULES, STAGES } from './config.js';
 import { CandyGame, runSelfTests } from './game.js';
 import { CandyRenderer } from './renderer.js';
@@ -31,7 +32,7 @@ const outcomes = {
 
 const game = new CandyGame();
 let muted = false;
-try { muted = localStorage.getItem(STORAGE_SLOT) === 'off'; } catch { /* Storage is optional. */ }
+try { muted = sdkStorage.getItem(STORAGE_SLOT) === 'off'; } catch { /* Storage is optional. */ }
 const audio = new CandyAudio(muted);
 let renderer;
 let pointer = null;
@@ -297,7 +298,7 @@ byId('outcome-menu').addEventListener('click', () => sendAction('title'));
 sound.addEventListener('click', () => {
   audio.setMuted(!audio.muted);
   syncSound();
-  try { localStorage.setItem(STORAGE_SLOT, audio.muted ? 'off' : 'on'); } catch { /* Storage is optional. */ }
+  try { sdkStorage.setItem(STORAGE_SLOT, audio.muted ? 'off' : 'on'); } catch { /* Storage is optional. */ }
 });
 
 function frame(now) {
@@ -330,3 +331,4 @@ document.addEventListener('visibilitychange', () => { lastFrame = undefined; });
 syncSound();
 syncView();
 requestAnimationFrame(frame);
+bootstrapGameSdk('candy-blocks');

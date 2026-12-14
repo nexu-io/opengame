@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FAMILIES, FAMILY_IDS, GRID, HEIGHT, LEVELS, MAX_FRAME, STORAGE_SLOT, WIDTH } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { cellAt, createRenderer, paintTile } from './renderer.js';
@@ -20,7 +21,7 @@ let completed = loadProgress();
 
 function loadProgress() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const stored = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     return new Set(Array.isArray(stored) ? stored.filter(i => Number.isInteger(i) && LEVELS[i]) : []);
   } catch {
     return new Set();
@@ -30,7 +31,7 @@ function loadProgress() {
 function saveProgress() {
   completed.add(game.state.level);
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify([...completed]));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify([...completed]));
   } catch {
     // The game remains playable when embedded storage is unavailable.
   }
@@ -269,3 +270,4 @@ renderer.resize();
 refresh();
 renderer.draw(game.state,null,0,-1);
 requestAnimationFrame(frame);
+bootstrapGameSdk('merge-dream-home');

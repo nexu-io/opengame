@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
 import { studioOrigin } from "../../config.ts";
+import { RuntimeEnv } from "../../../../shared/runtime-env.ts";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { registerOpenMotionTemplateCards } from "./templateRecommendationCards.ts";
@@ -36,10 +37,7 @@ export async function apply(ctx: HostContext, config: Config) {
   const executable = config.node || process.execPath;
   const env = {
     ...process.env,
-    MOTION_DATA_DIR: data,
-    ...(config.templateSource
-      ? { MOTION_TEMPLATE_SOURCE: config.templateSource }
-      : {}),
+    ...RuntimeEnv.childEnv({ dataDir: data, templateSource: config.templateSource || undefined }),
   };
   const { stdout } = await execute(
     executable,
@@ -55,12 +53,7 @@ export async function apply(ctx: HostContext, config: Config) {
     command: executable,
     args: ["--experimental-strip-types", path.join(root, "mcp.ts")],
     cwd: root,
-    env: {
-      MOTION_DATA_DIR: data,
-      ...(config.templateSource
-        ? { MOTION_TEMPLATE_SOURCE: config.templateSource }
-        : {}),
-    },
+    env: RuntimeEnv.childEnv({ dataDir: data, templateSource: config.templateSource || undefined }),
     failOnStartupError: true,
     toolCallTimeoutMs: 180_000,
   });

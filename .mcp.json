@@ -12,17 +12,17 @@
         "OPENDESIGN_MCP_KERNEL": "v2"
       },
       "env_vars": [
-        "MOTION_DATA_DIR",
+        "APP_DATA_DIR",
         "PORT",
         "FFMPEG_PATH",
         "FFPROBE_PATH",
         "HYPERFRAMES_FFMPEG_PATH",
         "HYPERFRAMES_FFPROBE_PATH",
         "HYPERFRAMES_BROWSER_PATH",
-        "MOTION_TEMPLATE_ENV",
-        "MOTION_TEMPLATE_SOURCE",
-        "MOTION_TEMPLATE_RESOURCE_ID",
-        "MOTION_TEMPLATE_LOCALE"
+        "APP_TEMPLATE_ENV",
+        "APP_TEMPLATE_SOURCE",
+        "APP_TEMPLATE_RESOURCE_ID",
+        "APP_TEMPLATE_LOCALE"
       ]
     }
   }

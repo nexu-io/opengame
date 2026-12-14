@@ -6,7 +6,12 @@ import {
   type WebPublishStatusResponse,
   type WebPublishTargetKind,
 } from '../../../shared/web-publish';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { normalizeWebPublicationRecord, normalizeWebPublishList, normalizeWebPublishStatus } from './webPublishStats';
+
+export function supportsHostedWebPublish(targetKind: WebPublishTargetKind): boolean {
+  return targetKind === 'game' || targetKind === 'motion' || targetKind === 'design';
+}
 
 export class WebPublishApiError extends Error {
   readonly code: string;
@@ -34,6 +39,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
+      credentials: 'same-origin',
       ...init,
       headers: {
         ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
@@ -43,7 +49,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new WebPublishApiError(
       'NETWORK_ERROR',
-      'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
+      getCachedCloudDisklessMode() === true
+        ? 'Could not reach the cloud service. Check your connection and try again.'
+        : 'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
       0,
     );
   }
@@ -80,7 +88,7 @@ export const webPublishClient = {
   getStatus: (
     targetKind: WebPublishTargetKind,
     targetId: string,
-    options?: { filePath?: string; refresh?: boolean; sourcePath?: string; embedUrl?: string; title?: string },
+    options?: { filePath?: string; refresh?: boolean; sourcePath?: string; embedUrl?: string; title?: string; revision?: string },
   ) => {
     const query = new URLSearchParams();
     if (options?.filePath) query.set('filePath', options.filePath);
@@ -88,6 +96,7 @@ export const webPublishClient = {
     if (options?.sourcePath) query.set('sourcePath', options.sourcePath);
     if (options?.embedUrl) query.set('embedUrl', options.embedUrl);
     if (options?.title) query.set('title', options.title);
+    if (options?.revision) query.set('revision', options.revision);
     const suffix = query.toString();
     const base = webPublishRoutes.target(targetKind, targetId);
     return requestJson<WebPublishStatusResponse>(suffix ? `${base}?${suffix}` : base).then(normalizeWebPublishStatus);
@@ -100,6 +109,8 @@ export const webPublishClient = {
       filePath?: string;
       workspaceId?: string;
       deployMode?: WebPublishMode;
+      revision?: string;
+      pinRevision?: boolean;
       name?: string;
       sourcePath?: string;
       embedUrl?: string;

@@ -11,6 +11,7 @@
  */
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+import { rebaseCssUrls } from './game-publish-bundler.ts';
 import {
   buildPlaygamaBridgeConfig,
   buildPlaygamaOpenGameBridgeScript,
@@ -484,17 +485,15 @@ function inlineBinaryReferences(
   let out = text;
   for (const [relPath, buf] of fileMap.entries()) {
     if (/\.(?:html?|css|m?js|cjs)$/i.test(relPath)) continue;
-    const candidates = [`./${relPath}`, relPath, `/${relPath}`];
-    if (!candidates.some(c => out.includes(c))) continue;
+    if (!out.includes(relPath)) continue;
+    const escaped = relPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const reference = new RegExp(`(?<![\\w./:%-])(?:\\./|/)?${escaped}(?![\\w./%-])`, 'g');
+    if (!reference.test(out)) continue;
     options.referencedOut.add(relPath);
     const replacement = options.inlineAssets
       ? `data:${mimeFor(relPath)};base64,${buf.toString('base64')}`
       : `./${options.asciiMap?.get(relPath) ?? relPath}`;
-    for (const candidate of candidates) {
-      if (out.includes(candidate)) {
-        out = out.split(candidate).join(replacement);
-      }
-    }
+    out = out.replace(reference, () => replacement);
   }
   return out;
 }
@@ -582,7 +581,7 @@ async function compilePlayableHtml(
     if (!rel.includes('stylesheet') || !href) continue;
     const local = resolveLocalPath('index.html', href);
     if (!local || !fileMap.has(local)) continue;
-    let css = fileMap.get(local)!.toString('utf8');
+    let css = rebaseCssUrls(fileMap.get(local)!.toString('utf8'), local, 'index.html');
     if (esbuild) {
       try {
         const res = await esbuild.transform(css, { loader: 'css', minify: true, logLevel: 'silent' });

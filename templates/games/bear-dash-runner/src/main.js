@@ -2,6 +2,19 @@ import { ITEMS, RUN, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { ForestAudio } from './audio.js';
 import { Renderer } from './renderer.js';
+import {
+  canOfferReviveAd,
+  initSdk,
+  loadSave,
+  showReviveAd,
+  showStageClearAd,
+  signalReady,
+  submitScore,
+  syncGameplayLifecycle,
+  trackReviveAdShown,
+  vibrate,
+  writeSave,
+} from './sdk.js';
 
 const byId = id => document.getElementById(id);
 const canvas = byId('trail');
@@ -9,6 +22,8 @@ const game = new Game();
 const audio = new ForestAudio();
 const renderer = new Renderer(canvas);
 const storageKey = 'bear-dash-runner-v2';
+const rewardReviveBtn = byId('reward-revive');
+const adHint = byId('ad-hint');
 const scoreFormat = new Intl.NumberFormat('en-US');
 const effects = Object.keys(game.boosts).map(key => {
   const node = document.createElement('span');
@@ -20,20 +35,32 @@ const effects = Object.keys(game.boosts).map(key => {
 const heartSlots = Array.from({ length: RUN.health }, () => document.createElement('i'));
 byId('hearts').replaceChildren(...heartSlots);
 
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey));
-  game.best = Number.isFinite(saved?.best) ? Math.max(0, saved.best) : 0;
-  audio.muted = Boolean(saved?.muted);
-} catch {
-  // Settings remain usable in sandboxed previews without storage.
+let userToggledMute = false;
+let hostAudioEnabled = true;
+let hostPaused = false;
+let adInFlight = false;
+let roundId = 0;
+let reviveUsed = false;
+
+function applyAudioPolicy() {
+  audio.setHostMuted(!hostAudioEnabled || adInFlight);
+}
+
+function hydrateSettings() {
+  loadSave(storageKey, null).then(saved => {
+    if (!saved || typeof saved !== 'object') return;
+    if (Number.isFinite(saved.best)) {
+      game.best = Math.max(game.best, Math.max(0, saved.best));
+    }
+    if (!userToggledMute && typeof saved.muted === 'boolean') {
+      audio.setMuted(saved.muted);
+      syncAudio();
+    }
+  });
 }
 
 function saveSettings() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({ best: game.best, muted: audio.muted }));
-  } catch {
-    // The session still keeps its best score and sound preference.
-  }
+  void writeSave(storageKey, { best: game.best, muted: audio.muted });
 }
 
 function setText(node, value) {
@@ -88,16 +115,27 @@ function syncState() {
   const playing = game.state === 'playing';
   const paused = game.state === 'paused';
   const victory = game.state === 'victory';
+  syncGameplayLifecycle(playing);
   byId('title').hidden = !title;
   byId('hud').hidden = title;
   byId('pause').hidden = !playing;
   byId('overlay').hidden = title || playing;
+  adHint.hidden = true;
+  adHint.textContent = '';
   if (title || playing) {
+    rewardReviveBtn.hidden = true;
     if (hadButtonFocus && title) byId('play').focus({ preventScroll: true });
     return;
   }
   gesture = undefined;
-  if (!paused) saveSettings();
+  if (!paused) {
+    saveSettings();
+    if (game.score > 0) submitScore(game.score);
+  }
+  const offerRevive = game.state === 'gameover' && !reviveUsed && canOfferReviveAd();
+  rewardReviveBtn.hidden = !offerRevive;
+  rewardReviveBtn.disabled = false;
+  if (offerRevive) trackReviveAdShown();
   const stats = game.stats();
   setText(byId('overlay-title'), paused ? 'Taking a breather?' : victory ? 'Trail cleared!' : 'Run over');
   setText(byId('overlay-detail'), paused ? 'Pick up right where you left off.'
@@ -113,6 +151,7 @@ function syncState() {
 
 function sendAction(action) {
   if (action === 'mute') {
+    userToggledMute = true;
     audio.setMuted(!audio.muted);
     syncAudio();
     saveSettings();
@@ -124,6 +163,10 @@ function sendAction(action) {
   }
   const accepted = game.action(action);
   if (accepted) {
+    if (action === 'start' || action === 'restart' || action === 'next_level') {
+      roundId += 1;
+      reviveUsed = false;
+    }
     syncSelection();
     syncState();
     syncHud();
@@ -158,8 +201,49 @@ byId('pause').addEventListener('click', () => sendAction('pause'));
 byId('mute').addEventListener('click', () => sendAction('mute'));
 byId('retry').addEventListener('click', () => sendAction('restart'));
 byId('home').addEventListener('click', () => sendAction('title'));
-byId('continue').addEventListener('click', () => sendAction(
-  game.state === 'paused' ? 'resume' : game.state === 'victory' ? 'next_level' : 'restart'));
+byId('continue').addEventListener('click', async () => {
+  if (adInFlight) return;
+  const action = game.state === 'paused' ? 'resume' : game.state === 'victory' ? 'next_level' : 'restart';
+  if (action === 'next_level') {
+    adInFlight = true;
+    applyAudioPolicy();
+    try {
+      await showStageClearAd({ onPause: () => {}, onResume: () => {} });
+    } finally {
+      adInFlight = false;
+      applyAudioPolicy();
+    }
+  }
+  sendAction(action);
+});
+rewardReviveBtn.addEventListener('click', async () => {
+  if (adInFlight || game.state !== 'gameover' || reviveUsed) return;
+  audio.unlock();
+  adInFlight = true;
+  rewardReviveBtn.disabled = true;
+  adHint.hidden = true;
+  applyAudioPolicy();
+  const activeRound = roundId;
+  try {
+    const res = await showReviveAd({ onPause: () => {}, onResume: () => {} });
+    if (res.rewarded === true && roundId === activeRound && game.state === 'gameover') {
+      reviveUsed = true;
+      game.revive();
+      accumulator = 0;
+      syncState();
+      syncHud();
+    } else if (res.status === 'unavailable' || res.status === 'error') {
+      adHint.textContent = 'No ad available right now. Tap Try again to restart.';
+      adHint.hidden = false;
+      rewardReviveBtn.disabled = false;
+    } else {
+      rewardReviveBtn.disabled = false;
+    }
+  } finally {
+    adInFlight = false;
+    applyAudioPolicy();
+  }
+});
 
 window.addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -211,6 +295,22 @@ renderer.resize();
 syncSelection();
 syncAudio();
 syncState();
+hydrateSettings();
+void initSdk({
+  onAudioChange(enabled) {
+    hostAudioEnabled = enabled;
+    applyAudioPolicy();
+  },
+  onPauseChange(paused) {
+    hostPaused = paused;
+    if (paused && game.state === 'playing') sendAction('pause');
+  },
+  onAdPause() {
+    if (game.state === 'playing') sendAction('pause');
+  },
+  onAdResume() {},
+});
+signalReady();
 
 let lastTime = performance.now();
 let accumulator = 0;
@@ -224,7 +324,7 @@ function frame(now) {
     gesture.acted = true;
     sendAction('drop');
   }
-  if (game.state === 'playing') {
+  if (!hostPaused && !adInFlight && game.state === 'playing') {
     accumulator += dt;
     while (accumulator >= stepSize && game.state === 'playing') {
       game.step(stepSize);
@@ -237,9 +337,10 @@ function frame(now) {
   for (const event of game.events.splice(0)) {
     renderer.effects(event);
     audio.play(event.kind);
+    if (event.kind === 'hit' || event.kind === 'smash') vibrate('light');
   }
-  if (game.state !== 'paused') renderer.advance(dt);
-  audio.tick(game.state === 'playing', game.boosts.rush > 0);
+  if (game.state !== 'paused' && !hostPaused && !adInFlight) renderer.advance(dt);
+  audio.tick(!hostPaused && !adInFlight && game.state === 'playing', game.boosts.rush > 0);
   syncState();
   if (game.state !== 'title' && now - hudTime >= 70) {
     syncHud();

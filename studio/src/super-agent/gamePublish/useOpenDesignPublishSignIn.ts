@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
+import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/trackingV2';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import { useI18n } from '../../i18n/I18n';
 import { useAccountSummary } from '../../motion/AccountSettings';
@@ -26,23 +28,30 @@ export function useOpenDesignPublishSignIn(
   const [signingIn, setSigningIn] = useState(false);
   const pendingPublishRef = useRef(false);
   const prevStateRef = useRef<AccountSummary['state'] | undefined>(undefined);
-  const gateReportedRef = useRef(false);
+  const gateEntryRef = useRef<{ hookId: EntitlementHookId; artifactId: string; entryId: string } | null>(null);
 
   const signedIn = account?.state === 'signed-in';
   const authorizing = account?.state === 'authorizing';
 
   useEffect(() => {
-    if (!surfaceVisible || !account || signedIn || authorizing) {
-      gateReportedRef.current = false;
+    if (!surfaceVisible || signedIn) {
+      gateEntryRef.current = null;
       return;
     }
-    if (gateReportedRef.current) return;
-    gateReportedRef.current = true;
+    if (!account || authorizing) return;
+    if (gateEntryRef.current?.hookId === hookId && gateEntryRef.current.artifactId === artifactId) return;
+    const entryId = newTrackingId();
+    gateEntryRef.current = { hookId, artifactId, entryId };
     reportEntitlementGateView('creative_studio', hookId, {
       publish_target: 'game',
       studio_id: 'game',
+      entry_id: entryId,
     });
-  }, [surfaceVisible, account, signedIn, authorizing, hookId]);
+    trackV2ElementViewed({
+      page: 'studio', area: 'entitlement_gate', element: 'gate',
+      hook_id: normalizeHookId(hookId), entry_id: entryId,
+    }, { studio: 'game', workType: 'game', viewKey: entryId });
+  }, [surfaceVisible, account, signedIn, authorizing, hookId, artifactId]);
 
   useEffect(() => {
     if (prevStateRef.current !== 'signed-in' && signedIn && pendingPublishRef.current) {
@@ -57,7 +66,12 @@ export function useOpenDesignPublishSignIn(
   }, [account?.state, authorizing, signedIn, artifactId]);
 
   async function startSignIn() {
-    const entryId = newTrackingId();
+    const gateEntry = gateEntryRef.current;
+    const entryId = gateEntry?.hookId === hookId && gateEntry.artifactId === artifactId ? gateEntry.entryId : newTrackingId();
+    trackV2ElementClicked({
+      page: 'studio', area: 'entitlement_gate', element: 'sign_in',
+      hook_id: normalizeHookId(hookId), entry_id: entryId,
+    }, { studio: 'game', workType: 'game' });
     reportEntitlementGateClick('creative_studio', 'start_sign_in', hookId, {
       studio_id: 'game',
       publish_target: 'game',

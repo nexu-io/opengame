@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PHYSICS, PIECES, stageNumber } from './config.js';
 import { BowlGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -264,3 +265,4 @@ refreshQueue();
 refreshPhase(false);
 renderer.draw(game, 0, 0, false);
 requestAnimationFrame(frame);
+bootstrapGameSdk('stay-in-the-bowl');

@@ -1,3 +1,4 @@
+import { installLegacyArcade } from './legacy-arcade-fixture.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -352,6 +353,7 @@ test('detail/validate report hasLogicModule and simulate/locateCard emit structu
     const created = await service.create({ prompt: 'Simple single-player canvas dodge game', multiplayer: false });
     const id = created.game.id;
 
+    await installLegacyArcade(service, id);
     // Solo modular ESM game leaving the untouched starter logic.js unused must report hasLogicModule=false in BOTH detail() and validate()
     await service.write(id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./main.js"></script>' },
@@ -524,13 +526,13 @@ test('end-to-end stdio MCP propagates structured GAME_* codes, invalid_field tel
       cwd: pluginRoot,
       env: {
         ...process.env,
-        MOTION_DATA_DIR: store.directory,
-        OPENMOTION_TELEMETRY: '1',
+        APP_DATA_DIR: store.directory,
+        APP_TELEMETRY: '1',
         DO_NOT_TRACK: '0',
-        OPENMOTION_TRACKING_ENV: 'test',
-        OPENMOTION_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
-        OPENMOTION_POSTHOG_HOST: `http://127.0.0.1:${address.port}`,
-        OPENMOTION_POSTHOG_KEY: 'phc_test',
+        APP_TRACKING_ENV: 'test',
+        APP_TRACKING_TEST_RUN_ID: crypto.randomUUID(),
+        APP_POSTHOG_HOST: `http://127.0.0.1:${address.port}`,
+        APP_POSTHOG_KEY: 'phc_test',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -771,7 +773,8 @@ test('openmotion_game_get lists catalog when id is omitted and resolves case-ins
     assert.equal(lantern.id, 'community-lanternfall');
     assert.equal(lantern.source, 'community');
     assert.deepEqual(lantern.files, []);
-    assert.match(lantern.readOnlyNote ?? '', /openmotion_game_create/);
+    assert.match(lantern.readOnlyNote ?? '', /create a new owned draft/i);
+    assert.doesNotMatch(lantern.readOnlyNote ?? '', /\bopendesign_\w+/);
 
     const upperLantern = await dispatchGameTool('openmotion_game_get', { id: 'LANTERNFALL' }, workspace) as { id: string; source: string };
     assert.equal(upperLantern.id, 'community-lanternfall');
@@ -1270,7 +1273,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
       const expectedCoverUrl = `/api/games/${created.id}/play/assets/cover.png`;
       const originalBytes = await readFile(coverFile);
       assert.deepEqual(gameCoverDimensions(originalBytes, '.png'), { width: 1280, height: 720 });
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
 
       // 1. Blank re-capture throws GAME_BLANK_SCREEN while leaving the original valid cover and game.json untouched.
@@ -1291,7 +1294,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
         },
       );
       assert.equal(Buffer.compare(await readFile(coverFile), originalBytes), 0);
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
       const assetsAfterBlank = await readdir(path.dirname(coverFile));
       assert.deepEqual(assetsAfterBlank.filter(name => name.startsWith('.cover-capture-')), []);
@@ -1307,7 +1310,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
         },
       );
       assert.equal(Buffer.compare(await readFile(coverFile), originalBytes), 0);
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
       const assetsAfterSize = await readdir(path.dirname(coverFile));
       assert.deepEqual(assetsAfterSize.filter(name => name.startsWith('.cover-capture-')), []);
@@ -1336,13 +1339,13 @@ test('orientation changes in updateMeta and remix clear incompatible stored cove
       { path: 'assets/cover-landscape.svg', content: landscapeSvg },
     ]);
     await service.updateMeta(portrait.id, { cover: 'assets/cover-portrait.svg' });
-    assert.equal((await service.get(portrait.id)).cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg`);
+    { const card = await service.get(portrait.id); assert.equal(card.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
 
     // 1. Remixing with the same orientation preserves the valid portrait cover.
     const sameOrientationRemix = await service.remix(portrait.id, { orientation: 'portrait' });
     assert.equal(
       sameOrientationRemix.game.cover,
-      `/api/games/${sameOrientationRemix.game.id}/play/assets/cover-portrait.svg`,
+      `/api/games/${sameOrientationRemix.game.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(sameOrientationRemix.game.updatedAt)}`,
     );
 
     // 2. Remixing a portrait game into landscape clears the incompatible 720x1280 cover.
@@ -1361,6 +1364,6 @@ test('orientation changes in updateMeta and remix clear incompatible stored cove
       cover: 'assets/cover-portrait.svg',
     });
     assert.equal(updatedWithCover.orientation, 'portrait');
-    assert.equal(updatedWithCover.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg`);
+    assert.equal(updatedWithCover.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(updatedWithCover.updatedAt)}`);
   });
 });

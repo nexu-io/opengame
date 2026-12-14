@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PHYSICS, UPGRADES } from './config.js';
 import { createGame, railBetween, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -275,3 +276,4 @@ function frame(now) {
 updateHud();
 new ResizeObserver(measure).observe(cabinet);
 requestAnimationFrame(frame);
+bootstrapGameSdk('3ix3eq7jt7nfxngibmkhvh-sv');

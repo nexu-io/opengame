@@ -1,11 +1,16 @@
 export class RaceAudio {
   constructor() {
     this.muted = false;
+    this.hostMuted = false;
     this.context = null;
   }
 
+  get effectiveMuted() {
+    return this.muted || this.hostMuted;
+  }
+
   unlock() {
-    if (this.muted) return;
+    if (this.effectiveMuted) return;
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio) return;
     if (!this.context) {
@@ -39,9 +44,20 @@ export class RaceAudio {
     if (this.context.state !== 'running') this.context.resume().catch(() => {});
   }
 
+  syncGain() {
+    if (this.context && this.master) {
+      this.master.gain.setTargetAtTime(this.effectiveMuted ? 0 : 0.56, this.context.currentTime, 0.02);
+    }
+  }
+
   setMuted(muted) {
-    this.muted = muted;
-    if (this.context) this.master.gain.setTargetAtTime(muted ? 0 : 0.56, this.context.currentTime, 0.02);
+    this.muted = Boolean(muted);
+    this.syncGain();
+  }
+
+  setHostMuted(muted) {
+    this.hostMuted = Boolean(muted);
+    this.syncGain();
   }
 
   update(game) {
@@ -49,7 +65,7 @@ export class RaceAudio {
     const now = this.context.currentTime;
     const driving = game.phase === 'playing';
     const rev = 44 + game.level * 2.5 + (game.elapsed % 2.2) * 13;
-    this.engine.gain.setTargetAtTime(driving && !this.muted ? 0.046 : 0, now, 0.05);
+    this.engine.gain.setTargetAtTime(driving && !this.effectiveMuted ? 0.046 : 0, now, 0.05);
     if (driving) {
       this.motors[0].frequency.setTargetAtTime(rev, now, 0.055);
       this.motors[1].frequency.setTargetAtTime(rev * 1.53, now, 0.065);
@@ -99,7 +115,7 @@ export class RaceAudio {
   }
 
   react({ type, side, combo }) {
-    if (this.muted || !this.context) return;
+    if (this.effectiveMuted || !this.context) return;
     if (this.context.state !== 'running' && type !== 'start') return;
     switch (type) {
       case 'start':

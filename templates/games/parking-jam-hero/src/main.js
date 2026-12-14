@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { ParkingGame, runSelfTests } from './game.js';
 import { ParkingRenderer } from './renderer.js';
@@ -118,7 +119,7 @@ function toggleSound() {
   sound.setMuted(!sound.muted);
   text(ui.sound, sound.muted ? 'Sound on' : 'Mute');
   ui.sound.setAttribute('aria-pressed', String(!sound.muted));
-  try { localStorage.setItem(SOUND_SLOT, String(!sound.muted)); } catch { /* Embedded storage can be unavailable. */ }
+  try { sdkStorage.setItem(SOUND_SLOT, String(!sound.muted)); } catch { /* Embedded storage can be unavailable. */ }
 }
 
 function down(event) {
@@ -170,7 +171,7 @@ function init() {
 
   ui.bumpers.replaceChildren(...Array.from({ length: RULES.maxStrikes }, () => document.createElement('i')));
   ui.stage.replaceChildren(...LEVELS.map((level, i) => new Option(`${format(i + 1)}  ${level.name}`, i + 1)));
-  try { sound.muted = localStorage.getItem(SOUND_SLOT) !== 'true'; } catch { /* Embedded storage can be unavailable. */ }
+  try { sound.muted = sdkStorage.getItem(SOUND_SLOT) !== 'true'; } catch { /* Embedded storage can be unavailable. */ }
   text(ui.sound, sound.muted ? 'Sound on' : 'Mute');
   ui.sound.setAttribute('aria-pressed', String(!sound.muted));
   ui.sound.addEventListener('click', toggleSound);
@@ -215,3 +216,4 @@ function init() {
 }
 
 init();
+bootstrapGameSdk('parking-jam-hero');

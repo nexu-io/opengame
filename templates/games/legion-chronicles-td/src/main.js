@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FRONT, HEIGHT, LANES, MODES, RULES, STAGES, UNITS, WIDTH, laneX } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer, drawGlyph } from './renderer.js';
@@ -218,3 +219,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('legion-chronicles-td');

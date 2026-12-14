@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { CLUBS, LEVELS, RIVALS, SHOTS, SWING, WORLD } from './config.js';
 import { GolfGame, clamp, distance, medal, shotPoint, terrain } from './game.js';
 import { GolfRenderer } from './renderer.js';
@@ -452,3 +453,4 @@ function frame(now) {
 refreshScreen();
 renderer.render(game, 0);
 requestAnimationFrame(frame);
+bootstrapGameSdk('vice-beach-golf-club');

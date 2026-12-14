@@ -28,26 +28,26 @@ import { startServer } from '../server.ts';
 import { AGENT_RUNTIMES_API, AGENT_SERVICE_PROTOCOL } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 
 const execFileAsync = promisify(execFile);
 
 test('deployment policy & host helpers control local-direct availability and public hosts', () => {
   assert.equal(deploymentMode({}), 'local');
   assert.equal(isLocalDirectEnabled({}), true);
-  assert.equal(deploymentMode({ MOTION_DEPLOYMENT_MODE: 'cloud' }), 'cloud');
-  assert.equal(isLocalDirectEnabled({ MOTION_DEPLOYMENT_MODE: 'cloud' }), false);
-  assert.equal(isLocalDirectEnabled({ MOTION_DEPLOYMENT_MODE: 'hybrid', MOTION_DISABLE_LOCAL_DIRECT: '1' }), false);
+  assert.equal(deploymentMode({ APP_DEPLOYMENT_MODE: 'cloud' }), 'cloud');
+  assert.equal(isLocalDirectEnabled({ APP_DEPLOYMENT_MODE: 'cloud' }), false);
+  assert.equal(isLocalDirectEnabled({ APP_DEPLOYMENT_MODE: 'hybrid', APP_DISABLE_LOCAL_DIRECT: '1' }), false);
 
   assert.equal(resolvePublicOrigin('http://127.0.0.1:4173', {}), 'http://127.0.0.1:4173');
   assert.equal(
-    resolvePublicOrigin('http://127.0.0.1:4173', { MOTION_PUBLIC_ORIGIN: 'https://studio.example.com/path' }),
+    resolvePublicOrigin('http://127.0.0.1:4173', { APP_PUBLIC_ORIGIN: 'https://studio.example.com/path' }),
     'https://studio.example.com',
   );
 
   const hosts = allowedHosts({
-    MOTION_ALLOWED_HOSTS: 'cloud.example.com, internal.example.com:8443',
-    MOTION_PUBLIC_ORIGIN: 'https://app.example.com',
+    APP_ALLOWED_HOSTS: 'cloud.example.com, internal.example.com:8443',
+    APP_PUBLIC_ORIGIN: 'https://app.example.com',
   });
   assert.ok(hosts.has('localhost'));
   assert.ok(hosts.has('127.0.0.1'));
@@ -57,7 +57,7 @@ test('deployment policy & host helpers control local-direct availability and pub
 
   assert.equal(isHostAllowed('127.0.0.1:4173', {}), true);
   assert.equal(isHostAllowed('evil.example.com', {}), false);
-  assert.equal(isHostAllowed('cloud.example.com:443', { MOTION_ALLOWED_HOSTS: 'cloud.example.com' }), true);
+  assert.equal(isHostAllowed('cloud.example.com:443', { APP_ALLOWED_HOSTS: 'cloud.example.com' }), true);
 });
 
 test('standalone bridge script passes node --check, embeds all 29 Agents, and install.sh validates inputs', async () => {
@@ -81,7 +81,7 @@ test('standalone bridge script passes node --check, embeds all 29 Agents, and in
     token: sampleBridgeValue,
   });
   assert.match(installScript, /^#!\/usr\/bin\/env bash/);
-  assert.match(installScript, /https:\/\/app\.example\.com\/motion-api\/agent-runtimes\/bridge\/script/);
+  assert.match(installScript, /https:\/\/app\.example\.com\/cloud-api\/agent-runtimes\/bridge\/script/);
 
   assert.throws(() => renderBridgeInstallShellScript({
     serverUrl: 'https://app.example.com',
@@ -255,14 +255,10 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      const body = await poll.json() as any;
-      finalChat = body.conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      chat => chat.state === 'idle' || chat.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
@@ -438,14 +434,10 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 240; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`);
-      const body = await poll.json() as any;
-      finalChat = body.conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.threadId, 'remote-thread-9');
@@ -532,12 +524,7 @@ test('successful generic CLI Super Agent turns transition to idle instead of can
       origin: 'http://127.0.0.1:4173',
       phase1: () => ({ call: async () => ({}) }) as any,
     });
-    let snap = await service.get(chat.id);
-    for (let i = 0; i < 80; i++) {
-      snap = await service.get(chat.id);
-      if (snap.state !== 'running') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const snap = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
     assert.equal(snap.state, 'idle');
     assert.ok(snap.messages.some(m => m.role === 'assistant' && m.text.includes('Generic CLI reply ok')));
   } finally {
@@ -553,7 +540,7 @@ test('Windows PowerShell bridge installer and LocalAgentDirectory warmup work ac
     token: sampleToken,
   });
   assert.match(psScript, /\$ErrorActionPreference = 'Stop'/);
-  assert.match(psScript, /https:\/\/cloud\.example\.com\/motion-api\/agent-runtimes\/bridge\/script/);
+  assert.match(psScript, /https:\/\/cloud\.example\.com\/cloud-api\/agent-runtimes\/bridge\/script/);
   assert.throws(() => renderBridgeInstallPowerShellScript({ serverUrl: 'https://cloud.example.com', token: 'bad;echo' }));
 
   const inspected: string[] = [];
@@ -708,13 +695,10 @@ test('local bridge forwards Coding workingDir and validates it on the bridge mac
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      finalChat = (await poll.json() as any).conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(capturedCwd, await (await import('node:fs/promises')).realpath(workDir));

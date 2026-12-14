@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { SIZE, STAGES } from './config.js';
 import { ChamberGame, col, inside, row, runSelfTests } from './game.js';
 import { ChamberRenderer } from './renderer.js';
@@ -250,3 +251,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('escape-match');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, RUN, STAGES } from './config.js';
 import { Game, clamp } from './game.js';
 import { Renderer } from './renderer.js';
@@ -29,7 +30,7 @@ let bestAtStart = preferences.best;
 
 function readPreferences() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
     return {
       best: Number.isSafeInteger(saved.best) ? Math.max(0, saved.best) : 0,
       level: Number.isInteger(saved.level) ? clamp(saved.level, 0, STAGES.length - 1) : 0,
@@ -41,7 +42,7 @@ function readPreferences() {
 }
 
 function persist() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences)); } catch {
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(preferences)); } catch {
     // Runs still work when sandboxed or private storage is unavailable.
   }
 }
@@ -407,3 +408,4 @@ function loop(time) {
 }
 
 requestAnimationFrame(loop);
+bootstrapGameSdk('cant-catch-me-run');

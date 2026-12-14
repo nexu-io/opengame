@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { STAGES, TUNING } from './config.js';
 import { TowerGame, runSelfTests } from './game.js';
 import { TowerRenderer } from './renderer.js';
@@ -27,7 +28,7 @@ window.__omGame = {
 };
 
 try {
-  best = Math.max(0, Number(localStorage.getItem(STORAGE_SLOT)) || 0);
+  best = Math.max(0, Number(sdkStorage.getItem(STORAGE_SLOT)) || 0);
 } catch {
   // Storage can be unavailable in embedded previews.
 }
@@ -93,7 +94,7 @@ function sendAction(action) {
     audio.play(game.phase === 'victory' ? 'victory' : accepted.type, game.streak);
     if (game.score > best) {
       best = game.score;
-      try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch {}
+      try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch {}
     }
     if (accepted.points) {
       const popup = document.createElement('span');
@@ -167,3 +168,4 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('tower-stack-3d');

@@ -48,10 +48,28 @@ export async function assetHttp(req: IncomingMessage, res: ServerResponse, url: 
     } finally { await rm(filename, { force: true }).catch(() => {}); }
     return true;
   }
-  const media = url.pathname.match(/^\/api\/assets\/([^/]+)\/versions\/([^/]+)\/(?:file|media)$/);
+  const media = url.pathname.match(/^\/api\/assets\/([^/]+)\/versions\/([^/]+)\/(?:file|media|thumbnail)$/);
   if (!media || !['GET', 'HEAD'].includes(req.method ?? '')) return false;
   if (!libraryId(media[1]) || !libraryId(media[2])) throw new Error('ASSET_VERSION_UNAVAILABLE');
   const { filename, version } = await library.resolve({ assetId: media[1], versionId: media[2] }, true);
+  const etag = `"sha256:${version.sha256}"`;
+  const isDownload = url.searchParams.has('download');
+  const ifNoneMatch = typeof req.headers['if-none-match'] === 'string' ? req.headers['if-none-match'] : undefined;
+  const matchesEtag = Boolean(
+    ifNoneMatch && (
+      ifNoneMatch.trim() === '*'
+      || ifNoneMatch.split(',').some(tag => tag.trim().replace(/^W\//, '') === etag)
+    ),
+  );
+  if (req.method === 'GET' && !req.headers.range && !isDownload && matchesEtag) {
+    res.writeHead(304, {
+      'Access-Control-Allow-Origin': '*',
+      ETag: etag,
+      'Cache-Control': 'private, no-cache',
+    });
+    res.end();
+    return true;
+  }
   const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
@@ -69,8 +87,9 @@ export async function assetHttp(req: IncomingMessage, res: ServerResponse, url: 
     const downloadName = title?.trim() ? mediaFilename(title, path.extname(version.filename)) : version.filename;
     const plainDownloadName = /^[\x20-\x7e]+$/.test(downloadName) ? downloadName : version.filename;
     res.writeHead(status, { 'Access-Control-Allow-Origin': '*', 'Content-Type': version.mimeType, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
+      ETag: etag, 'Cache-Control': isDownload ? 'private, no-store' : 'private, no-cache',
       'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
-      ...(url.searchParams.has('download') ? { 'Content-Disposition': attachmentDisposition(downloadName, plainDownloadName) } : {}) });
+      ...(isDownload ? { 'Content-Disposition': attachmentDisposition(downloadName, plainDownloadName) } : {}) });
     if (req.method === 'HEAD') res.end();
     else await pipeline(file.createReadStream({ start, end, autoClose: false }), res);
   } finally { await file.close(); }

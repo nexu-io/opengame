@@ -12,7 +12,7 @@
  * in `checks`, `gaps`, `screenshots`, and store-text.txt so the conversation Agent captures them.
  */
 import { prioritizeGameScreenshotPaths } from '../../../../shared/playtest-screenshots';
-import { formatBytes, zipStore, type GamePackageCheck, type GamePackageResult } from './gamePackage';
+import { gameReader, formatBytes, zipStore, type GamePackageCheck, type GamePackageResult } from './gamePackage';
 
 export const TAPTAP_ICON_SIZE = 512;
 export const TAPTAP_PROMO = { width: 1920, height: 1080 } as const;
@@ -60,6 +60,9 @@ export interface TaptapStoreArtResult extends GamePackageResult {
 }
 
 export interface TaptapStoreArtInput {
+  revision?: string;
+  coverPath?: string;
+  fromInventory?: boolean;
   gameId: string;
   /** Title shown in the Studio; the game's own metadata wins when it has one. */
   gameTitle: string;
@@ -263,14 +266,6 @@ async function underLimit(make: (quality: number) => Promise<Blob>): Promise<Blo
   return blob;
 }
 
-function resolveGameAssetUrl(raw: string, base: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith('/')) return trimmed.replace(/^\/api\//, '/motion-api/');
-  return `${base}/play/${trimmed.replace(/^\.\//, '')}`;
-}
-
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -294,48 +289,24 @@ type CollectedScreenshots = {
 };
 
 async function collectTapTapScreenshots(options: {
-  base: string;
+  reader: ReturnType<typeof gameReader>;
+  paths: readonly string[];
   orientation?: 'portrait' | 'landscape';
-  fetchImpl: typeof fetch;
   decode: (blob: Blob) => Promise<ImageBitmap>;
   rasterize: Rasterize;
 }): Promise<CollectedScreenshots> {
-  // Detach from `options` so native `window.fetch` never receives `this === options` (Illegal invocation in browsers).
-  const { fetchImpl, decode, rasterize } = options;
-  const candidateUrls: string[] = [];
-  const seenUrls = new Set<string>();
-  const pushUrl = (raw: string | undefined | null) => {
-    if (!raw) return;
-    const resolved = resolveGameAssetUrl(raw, options.base);
-    if (!resolved || seenUrls.has(resolved)) return;
-    seenUrls.add(resolved);
-    candidateUrls.push(resolved);
-  };
-
-  try {
-    const filesRes = await fetchImpl(`${options.base}/files`, { cache: 'no-store' });
-    if (filesRes.ok) {
-      const body = await filesRes.json() as { files?: Array<{ path?: unknown }> };
-      const filePaths = (body.files ?? [])
-        .map(file => (typeof file?.path === 'string' ? file.path : ''))
-        .filter(Boolean);
-      for (const relPath of prioritizeGameScreenshotPaths(filePaths, TAPTAP_SCREENSHOT_COUNT)) {
-        pushUrl(relPath);
-      }
-    }
-  } catch { /* ignore /files fetch errors and report missing screenshots */ }
-
+  const { reader, decode, rasterize } = options;
+  const candidates = prioritizeGameScreenshotPaths(options.paths, TAPTAP_SCREENSHOT_COUNT);
   let expectedOrientation = options.orientation;
   const seenRawBuffers: Uint8Array[] = [];
   const seenPackedBuffers: Uint8Array[] = [];
   const packed: Array<{ name: string; data: Uint8Array }> = [];
 
-  for (const url of candidateUrls.slice(0, 15)) {
+  for (const path of candidates.slice(0, 15)) {
     if (packed.length >= TAPTAP_SCREENSHOT_COUNT) break;
     let bitmap: ImageBitmap | undefined;
     try {
-      const res = await fetchImpl(url, { cache: 'no-store' });
-      if (!res.ok) continue;
+      const res = await reader.readFile(path);
       const blob = await res.blob();
       const rawBytes = new Uint8Array(await blob.arrayBuffer());
       if (rawBytes.length === 0 || seenRawBuffers.some(prev => bytesEqual(prev, rawBytes))) continue;
@@ -353,7 +324,7 @@ async function collectTapTapScreenshots(options: {
         else continue;
       }
 
-      const fmt = detectImageFormat(res.headers.get('content-type'), blob.type, url);
+      const fmt = detectImageFormat(res.headers.get('content-type'), blob.type, path);
       let finalBytes: Uint8Array;
       let ext: 'png' | 'jpg';
       if ((fmt === 'png' || fmt === 'jpeg') && rawBytes.length <= TAPTAP_IMAGE_LIMIT_BYTES) {
@@ -411,6 +382,27 @@ function storeText(
   ].join('\n\n') + '\n';
 }
 
+async function revisionCover(
+  gameId: string,
+  reader: ReturnType<typeof gameReader>,
+  files: Array<{ path: string }>,
+  coverPath?: string,
+) {
+  // Metadata may name a relative asset or use the game's same-origin play route.
+  const play = new URL('/motion-api/games/' + encodeURIComponent(gameId) + '/play/', location.origin);
+  const ref = (coverPath || '').replace(/^\/(?:cloud-)?api\//, '/motion-api/');
+  const candidate = URL.canParse(ref, play) ? new URL(ref, play) : undefined;
+  const cover = files.find(({ path }) => path === coverPath)
+    ?? files.find(({ path }) => {
+      const encoded = path.split('/').map(encodeURIComponent).join('/');
+      return candidate?.origin === play.origin && candidate.pathname === play.pathname + encoded;
+    })
+    ?? files.find(file => file.path === 'assets/cover.png')
+    ?? files.find(file => /^(?:assets\/)?cover\.(?:png|jpe?g|webp)$/i.test(file.path));
+  if (!cover) throw new Error('No game cover in this revision. Add assets/cover.png and select the updated revision.');
+  return { blob: await (await reader.readFile(cover.path)).blob(), path: cover.path };
+}
+
 /** Builds the TapTap store art zip: icon, 16:9 image with game name, available screenshots, and store text. */
 export async function buildTaptapStoreArt(input: TaptapStoreArtInput): Promise<TaptapStoreArtResult> {
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -429,8 +421,8 @@ export async function buildTaptapStoreArt(input: TaptapStoreArtInput): Promise<T
     i18n?: Record<string, { title?: string; description?: string }>;
   } = {};
   try {
-    const res = await fetchImpl(base, { cache: 'no-store' });
-    if (res.ok) card = await res.json();
+    const res = !input.fromInventory && await fetchImpl(base, { cache: 'no-store' });
+    if (res && res.ok) card = await res.json();
   } catch { /* fall back to the Studio title and the default cover path */ }
   const text = pickGameText(card, input.locale, input.gameTitle);
   const declaredOrientation = input.orientation ?? card.orientation;
@@ -439,10 +431,21 @@ export async function buildTaptapStoreArt(input: TaptapStoreArtInput): Promise<T
   const coverUrl = usesCardCover
     ? (card.cover!.startsWith('/') ? card.cover!.replace(/^\/api\//, '/motion-api/') : `${base}/play/${card.cover}`)
     : `${base}/play/assets/cover.png`;
-  const coverIsBoxArt = usesCardCover && isKnownBoxArtCover(card);
-  const coverRes = await fetchImpl(coverUrl, { cache: 'no-store' });
-  if (!coverRes.ok) throw new Error('The game has no cover yet; capture one first');
-  const cover = await decode(await coverRes.blob());
+  let coverIsBoxArt = usesCardCover && isKnownBoxArtCover(card);
+  const reader = gameReader(input.gameId, input.revision, fetchImpl);
+  const pinned = Boolean(input.fromInventory || input.revision);
+  const inventory = pinned ? await reader.inventory() : await reader.inventory().catch(() => []);
+  let coverBlob: Blob;
+  if (pinned) {
+    const selectedCover = await revisionCover(input.gameId, reader, inventory, input.coverPath ?? card.cover ?? undefined);
+    coverBlob = selectedCover.blob;
+    coverIsBoxArt = isKnownBoxArtCover({ ...card, cover: selectedCover.path });
+  } else {
+    const response = await fetchImpl(coverUrl, { cache: 'no-store' });
+    if (!response.ok) throw new Error('The game has no cover yet; capture one first');
+    coverBlob = await response.blob();
+  }
+  const cover = await decode(coverBlob);
 
   const promoTitle = text.title.trim();
   const promoSourceWidth = cover.width;
@@ -456,9 +459,9 @@ export async function buildTaptapStoreArt(input: TaptapStoreArtInput): Promise<T
     icon = await rasterize(cover, TAPTAP_ICON_SIZE, TAPTAP_ICON_SIZE, 'image/png');
     edge = await (input.iconEdges ?? canvasIconEdges)(icon).catch((): IconEdge => 'art');
     collected = await collectTapTapScreenshots({
-      base,
+      reader,
+      paths: inventory.map(file => file.path),
       orientation: declaredOrientation,
-      fetchImpl,
       decode,
       rasterize,
     });

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES, stageNumber } from './config.js';
 import { StackingGame, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -190,3 +191,4 @@ backdrop.src = './assets/bg.jpg';
 
 updateHUD();
 requestAnimationFrame(frame);
+bootstrapGameSdk('zbb7d7euyz16ul82kjaral-sv');

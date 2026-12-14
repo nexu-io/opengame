@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buttonSizes, buttonVariants } from "open-design-ui/button";
 import { isTypingTarget } from "../utils/typingTarget";
 import { shouldIgnorePlaybackShortcutTarget } from "../player/lib/playbackShortcuts";
+import { setMotionBridgeGenerating } from "../motion/superAgentMotionBridge";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,7 +20,7 @@ const editHistory = {
   undoLabel: undefined as string | undefined,
   redoLabel: undefined as string | undefined,
 };
-const renderQueue = { isRendering: false, ffmpegMissing: false };
+const renderQueue = { isRendering: false, exportBusy: false, ffmpegMissing: false };
 
 vi.mock("../contexts/StudioContext", () => ({
   useStudioShellContext: () => ({
@@ -54,6 +55,7 @@ beforeEach(() => {
   editHistory.undoLabel = undefined;
   editHistory.redoLabel = undefined;
   renderQueue.isRendering = false;
+  renderQueue.exportBusy = false;
 });
 
 afterEach(() => {
@@ -118,6 +120,31 @@ it("renders Export as the shared primary Button at the medium size", () => {
     buttonVariants.primary,
     buttonSizes.md,
   );
+});
+
+it("keeps Export available while another export only locks the editor (OPEND-6731)", () => {
+  renderQueue.isRendering = true;
+  renderQueue.exportBusy = false;
+  const host = mount();
+  const exportButton = query(host, '[data-testid="header-export"]') as HTMLButtonElement;
+  expect(exportButton.disabled).toBe(false);
+  expect(exportButton.textContent).toContain("Export");
+});
+
+it("disables Export while a new export cannot start", () => {
+  renderQueue.exportBusy = true;
+  const host = mount();
+  expect((query(host, '[data-testid="header-export"]') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("disables Export while Super Agent is generating the Motion project", () => {
+  setMotionBridgeGenerating(true);
+  try {
+    const host = mount();
+    expect((query(host, '[data-testid="header-export"]') as HTMLButtonElement).disabled).toBe(true);
+  } finally {
+    setMotionBridgeGenerating(false);
+  }
 });
 
 it("no longer renders Undo or Redo in the header", () => {

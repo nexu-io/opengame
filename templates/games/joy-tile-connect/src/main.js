@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ICONS, LEVELS, MODES, RULES } from './config.js';
 import { createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -16,7 +17,7 @@ const modeButtons = [...document.querySelectorAll('[data-mode]')];
 
 let saved = {};
 try {
-  saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
 } catch {
   // Storage is optional in embedded browsers.
 }
@@ -33,7 +34,7 @@ let focusBeforePause;
 
 function store() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, wins }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, wins }));
   } catch {
     // Play and progress still work for the current session.
   }
@@ -273,3 +274,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('joy-tile-connect');

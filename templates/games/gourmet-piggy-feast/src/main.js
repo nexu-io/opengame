@@ -1,5 +1,6 @@
 'use strict';
 
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 (() => {
   const elements = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
   const renderer = new FeastRenderer(elements.field);
@@ -16,7 +17,7 @@
 
   function readMedals() {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '[]');
+      const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '[]');
       return new Set(saved.filter(level => Number.isInteger(level) && level >= 0 && level < Festival.levels.length));
     }
     catch { return new Set(); }
@@ -30,7 +31,7 @@
     }
     if (event.phase === 'victory') {
       medals.add(game.level);
-      try { localStorage.setItem(STORAGE_SLOT, JSON.stringify([...medals])); }
+      try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify([...medals])); }
       catch { /* Medals are still available during this session. */ }
     }
     if (event.phase === 'victory' || event.phase === 'gameover') audio.play(event.phase);
@@ -256,3 +257,4 @@
   }
   requestAnimationFrame(frame);
 })();
+bootstrapGameSdk('gourmet-piggy-feast');

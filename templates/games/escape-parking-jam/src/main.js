@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { BOARD, GRID, LEVELS, MAX_DT, STORAGE_SLOT } from './config.js';
 import { createGame, minimumMoves, motionRange } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -24,7 +25,7 @@ let muted = false;
 let records = {};
 
 try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT) || '{}');
+  const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT) || '{}');
   muted = saved?.muted === true;
   if (saved?.records && typeof saved.records === 'object') records = saved.records;
 } catch {
@@ -33,7 +34,7 @@ try {
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, records }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ muted, records }));
   } catch {
     // The current run remains playable without storage.
   }
@@ -423,3 +424,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('escape-parking-jam');

@@ -595,6 +595,41 @@ export function runBadRuntime() {
   assert.equal(safeCommentReport.passed, true, JSON.stringify(safeCommentReport.checks.filter(c => !c.passed), null, 2));
   assert.equal(safeCommentReport.checks.find(c => c.id === 'platform-review-readiness')?.passed, true);
 
+  // 8e. Strictly non-entity HUD toggle icons (mute, lock, replay, check/cross) must not false-positive raw-emoji-sprite-slop,
+  // while trophy/medal emojis used as board tiles/sprites MUST still fail.
+  const uiGlyphOnlyDir = path.join(sandbox, 'ui-glyph-controls-only');
+  await createCleanProject(uiGlyphOnlyDir);
+  await writeFile(
+    path.join(uiGlyphOnlyDir, 'src/hud.js'),
+    'export const CONTROLS = { mute: "🔇", sound: "🔊", lock: "🔒", retry: "🔁", ok: "✅", close: "❌" };\n',
+    'utf8',
+  );
+  const uiGlyphReport = await auditOriginalRemake({
+    targetDir: uiGlyphOnlyDir,
+    includeTemplates: false,
+    triage: true,
+    disableImageDHash: true,
+  });
+  const uiGlyphPlatform = uiGlyphReport.checks.find(c => c.id === 'platform-review-readiness');
+  assert.equal(uiGlyphPlatform?.passed, true, 'Standard HUD toggle symbols should not trip raw-emoji-sprite-slop');
+
+  const medalTileDir = path.join(sandbox, 'medal-emoji-tiles');
+  await createCleanProject(medalTileDir);
+  await writeFile(
+    path.join(medalTileDir, 'src/board.js'),
+    'export const TILES = ["🏆", "🥇", "🥈", "🥉"];\nexport function draw(ctx) { TILES.forEach((t, i) => ctx.fillText(t, i * 32, 32)); }\n',
+    'utf8',
+  );
+  const medalTileReport = await auditOriginalRemake({
+    targetDir: medalTileDir,
+    includeTemplates: false,
+    triage: true,
+    disableImageDHash: true,
+  });
+  const medalTilePlatform = medalTileReport.checks.find(c => c.id === 'platform-review-readiness');
+  assert.equal(medalTilePlatform?.passed, false, 'Trophy/medal emojis used as tiles must still trigger raw-emoji-sprite-slop');
+  assert.ok(medalTilePlatform?.findings.some(f => f.rule === 'raw-emoji-sprite-slop'));
+
   // Verify --refresh-hashes updates declared entry sha256 cleanly and does NOT approve undeclared files
   await writeFile(path.join(commentOnlyDir, 'src/main.js'), safeCommentJs + 'export const v = 2;\n', 'utf8');
   const refreshRun = spawnSync(process.execPath, [auditScript, commentOnlyDir, '--no-templates', '--refresh-hashes'], { encoding: 'utf8' });

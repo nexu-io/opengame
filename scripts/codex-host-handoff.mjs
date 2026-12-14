@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { sameWorkspaceDirectory } from './check-installed-mcp.mjs';
 import { selectOnboardingTemplateIds } from '../shared/onboarding-templates.ts';
 import { welcomeMarkdown } from '../mcp-ui/template-recommendations/i18n.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 
 const presentationTool = 'opendesign_show_templates';
 const legacyPresentationTool = 'openmotion_show_template_recommendations';
@@ -69,8 +70,9 @@ async function hostClient({ codex, socketPath, timeoutMs, env }) {
 
 export async function prepareCodexHostHandoff(options = {}) {
   const env = options.env ?? process.env;
+  const productEnv = runtimeEnv.with(env);
   const threadId = options.threadId ?? env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID;
-  const language = options.language ?? env.OPENMOTION_ONBOARDING_LANGUAGE ?? 'en';
+  const language = options.language ?? productEnv.get('onboardingLanguage') ?? 'en';
   const presentation = { tool: presentationTool, arguments: {
     templateIds: options.templateIds ?? selectOnboardingTemplateIds(), onboarding: !options.welcomeDelivered,
     language: languages.includes(language) ? language : 'en',
@@ -90,7 +92,7 @@ export async function prepareCodexHostHandoff(options = {}) {
   let request = options.request;
   try {
     if (!request) {
-      const socketPath = options.socketPath ?? env.OPENMOTION_CODEX_SOCKET
+      const socketPath = options.socketPath ?? productEnv.get('codexSocket')
         ?? path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'app-server-control/app-server-control.sock');
       if (!path.isAbsolute(socketPath)) return required('HOST_CONTROL_UNAVAILABLE');
       try { client = await hostClient({ codex: options.codex ?? env.CODEX_APP_RUNTIME_CLI_PATH ?? 'codex', socketPath, timeoutMs: options.timeoutMs ?? 10_000, env }); }

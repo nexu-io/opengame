@@ -138,10 +138,10 @@ test('host identity uses declared clients, preserves unknown and scopes all hand
   assert.deepEqual(identifyHost({ name: 'Cherry Studio', version: '1.2.0' }), {
     host_agent: 'other', host_agent_source: 'mcp_client_info', mcp_client_name: 'cherry-studio', mcp_client_version: '1.2.0',
   });
-  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { OPENMOTION_HOST_AGENT: 'workbuddy' }), {
+  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { APP_HOST_AGENT: 'workbuddy' }), {
     host_agent: 'workbuddy', host_agent_source: 'launch_environment', mcp_client_name: 'openmotion-cli', mcp_client_version: '1',
   });
-  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { OPENMOTION_HOST_AGENT: 'cursor-agent' }), {
+  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { APP_HOST_AGENT: 'cursor-agent' }), {
     host_agent: 'cursor', host_agent_source: 'launch_environment', mcp_client_name: 'openmotion-cli', mcp_client_version: '1',
   });
   assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { CODEX_THREAD_ID: 'PRIVATE' }), {
@@ -150,7 +150,7 @@ test('host identity uses declared clients, preserves unknown and scopes all hand
   assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, {}), {
     host_agent: 'other', host_agent_source: 'mcp_client_info', mcp_client_name: 'openmotion-cli', mcp_client_version: '1',
   });
-  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { OPENMOTION_HOST_AGENT: 'custom-unlisted-agent' }), {
+  assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { APP_HOST_AGENT: 'custom-unlisted-agent' }), {
     host_agent: 'other', host_agent_source: 'mcp_client_info', mcp_client_name: 'openmotion-cli', mcp_client_version: '1',
   });
   // Unrecognized ad-hoc scripts, OpenGame placeholders, and CLI bridges inherit the host launch environment while preserving mcp_client_name.
@@ -179,7 +179,7 @@ test('host identity uses declared clients, preserves unknown and scopes all hand
     assert.notEqual(direct.host_agent, 'unknown', agent.id);
     assert.equal(direct.host_agent_source, 'mcp_client_info', agent.id);
     assert(validHostContext(direct), agent.id);
-    const bridged = identifyHost({ name: 'openmotion-cli', version: '1' }, { OPENMOTION_HOST_AGENT: agent.id });
+    const bridged = identifyHost({ name: 'openmotion-cli', version: '1' }, { APP_HOST_AGENT: agent.id });
     assert.equal(bridged.host_agent, direct.host_agent, agent.id);
     assert.equal(bridged.host_agent_source, 'launch_environment', agent.id);
     assert.equal(bridged.mcp_client_name, 'openmotion-cli', agent.id);

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { Runner, stages } from './game.js';
 import { Renderer } from './renderer.js';
@@ -31,7 +32,7 @@ const heartNodes = Array.from({ length: RULES.lives }, () => {
 
 let records = {};
 try {
-  const saved = JSON.parse(localStorage.getItem(RECORD_SLOT));
+  const saved = JSON.parse(sdkStorage.getItem(RECORD_SLOT));
   if (saved && typeof saved === 'object') records = saved;
 } catch {
   // Storage is optional in sandboxed game previews.
@@ -56,7 +57,7 @@ function showPhase() {
   if (!paused && points > best) {
     records[game.stage] = record = points;
     try {
-      localStorage.setItem(RECORD_SLOT, JSON.stringify(records));
+      sdkStorage.setItem(RECORD_SLOT, JSON.stringify(records));
     } catch {
       // Keep the record in memory if storage is unavailable.
     }
@@ -262,3 +263,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('corgi-dash-run');

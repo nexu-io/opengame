@@ -16,8 +16,8 @@ services:
     ports: !reset []
     environment:
       PORT: '4173'
-      MOTION_HEADLESS: '1'
-      OPENGAME_FEEDS_OFFLINE: '1'
+      APP_HEADLESS: '1'
+      APP_FEEDS_OFFLINE: '1'
       DO_NOT_TRACK: '1'
 YAML
 cat > "$scratch/stock-seccomp.yml" <<'YAML'

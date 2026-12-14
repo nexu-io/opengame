@@ -26,10 +26,10 @@
 .om-gf-container[data-fallback-fullscreen="true"] {
   container-type: normal;
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 9999;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   background: var(--motion-bg);
 }
 
@@ -48,9 +48,9 @@
 
 .om-gf-shell:fullscreen {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   background: var(--motion-bg);
 }
 
@@ -73,7 +73,7 @@
 
 .om-gf-viewport:fullscreen {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   background: var(--motion-bg);
 }
 
@@ -134,6 +134,7 @@
   position: absolute;
   inset: 0;
   margin: auto;
+  box-sizing: border-box;
   border-radius: var(--motion-radius-xl);
   border: 1px solid var(--motion-border-subtle);
   background: var(--motion-canvas);
@@ -160,12 +161,6 @@
 }
 
 @container om-gf-stage (max-width: 439px) {
-  .om-gf-frame-card[data-orientation="portrait"] {
-    width: calc(100cqw - var(--om-gf-pad) * 2);
-    height: calc(100cqh - var(--om-gf-pad) * 2);
-    border-radius: var(--motion-radius-lg);
-  }
-
   .om-gf-slow-bar {
     width: calc(100% - 16px);
     max-width: calc(100% - 16px);
@@ -1675,7 +1670,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 16px;
+    height: var(--motion-space-8);
     z-index: 5;
     touch-action: none;
   }
@@ -1816,6 +1811,9 @@
 /* Ultra-narrow screens (< 380px): collapse dock pill captions cleanly */
 @container om-game-feed (max-width: 379px) {
   .om-gf-rail {
+    height: auto;
+    min-height: 58px;
+    flex-wrap: wrap;
     padding: 8px 8px 6px;
     gap: 6px;
   }

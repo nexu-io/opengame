@@ -64,7 +64,7 @@ test('foreign entries and a stale lock over a runtime bundle never authorize ove
 test('custom profiles, unsupported hosts and explicit skip do not write global Skills', async t => {
   const options = await fixture(t);
   for (const variant of [{ env: { CODEX_HOME: '/custom/profile' } }, { host: 'claude', env: { CLAUDE_CONFIG_DIR: '/custom/profile' } },
-    { host: 'deepseek' }, { env: { OPENMOTION_SKIP_PUBLIC_SKILL: '1' } }]) {
+    { host: 'deepseek' }, { env: { APP_SKIP_PUBLIC_SKILL: '1' } }]) {
     assert.equal((await installPublicSkill({ ...options, ...variant })).status, 'skipped');
   }
   assert.equal(options.calls.length, 0);
@@ -94,7 +94,7 @@ test('the CLI runs through a symlinked checkout instead of silently succeeding',
   const checkout = path.join(options.homeDirectory, 'checkout');
   await symlink(fileURLToPath(new URL('../', import.meta.url)), checkout, 'junction');
   const result = spawnSync(process.execPath, [path.join(checkout, 'scripts/install-public-skill.ts'), 'codex'], {
-    env: { ...process.env, OPENMOTION_SKIP_PUBLIC_SKILL: '1' }, encoding: 'utf8',
+    env: { ...process.env, APP_SKIP_PUBLIC_SKILL: '1' }, encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { status: 'skipped', reason: 'disabled' });

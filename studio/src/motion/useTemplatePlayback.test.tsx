@@ -3,8 +3,7 @@ import { act, memo, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SCROLL_SETTLE_MS } from '../utils/scrollActivity';
-import { skillPreviewSnapshot } from './skillCatalog';
-import { clearSkillPreviewCache, useSkillPreview } from './useSkillPreview';
+import { clearSkillPreviewCache, skillPreviewSnapshot, useSkillPreview } from './useSkillPreview';
 import {
   useTemplatePlaybackActive,
   useTemplatePlaybackStore,

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { RULES, STAGES } from './config.js';
 import { createGame, isBoosting, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -55,7 +56,7 @@ window.__omGame = {
 };
 
 try {
-  records = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  records = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
   if (typeof records !== 'object' || Array.isArray(records)) records = {};
 } catch {
   // Scores still work with storage disabled.
@@ -97,7 +98,7 @@ function saveScore(state) {
   if (state.score <= bestScore(state)) return;
   records[state.level] = state.score;
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(records));
   } catch {
     // The current session keeps its best score.
   }
@@ -255,3 +256,4 @@ function frame(now) {
 }
 updateUI();
 requestAnimationFrame(frame);
+bootstrapGameSdk('wheel-master');

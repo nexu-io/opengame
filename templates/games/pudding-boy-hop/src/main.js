@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { FIELD, LEVELS, PHYSICS, clamp } from './config.js';
 import { advance, createGame, runSelfTests } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -34,7 +35,7 @@ let paintedScore = -1;
 const held = new Set();
 
 try {
-  best = Math.max(0, Number(localStorage.getItem(STORAGE_SLOT)) || 0);
+  best = Math.max(0, Number(sdkStorage.getItem(STORAGE_SLOT)) || 0);
 } catch {
   // The game also runs when embedded storage is unavailable.
 }
@@ -265,7 +266,7 @@ function frameLoop(now) {
     game.events.length = 0;
     if (game.score > best) {
       best = game.score;
-      try { localStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage can be blocked. */ }
+      try { sdkStorage.setItem(STORAGE_SLOT, String(best)); } catch { /* Storage can be blocked. */ }
     }
     if (game.phase !== 'playing') {
       resetInput();
@@ -278,3 +279,4 @@ function frameLoop(now) {
   requestAnimationFrame(frameLoop);
 }
 requestAnimationFrame(frameLoop);
+bootstrapGameSdk('pudding-boy-hop');

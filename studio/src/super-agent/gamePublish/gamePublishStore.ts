@@ -8,10 +8,17 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
-import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
+import { buildHostedChannelPackage, buildPlatformPackage, buildPlayablePackage, buildTaptapPackage, gamePackageFetch, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
+import { getCopySyncedVersion, hasUnsavedRemixChanges, remixEditRevision, resolveRemixOutputRevision } from '../../motion/game/remixSaveQueue';
 import { buildTaptapStoreArt } from './taptapStoreArt';
 import { webPublishErrorKind } from '../../components/webPublishClient';
-import { flushPendingRemixSaves, hasPendingRemixSaves } from '../../motion/game/gameSkins';
+import { gamePlayUrl, gamePublishPath, selectedGameRevision, taptapPublishInstructions } from '../../../../shared/taptap-publish';
+import {
+  complianceReasonGuidance,
+  complianceReasonLabelKeys,
+  filterKnownComplianceReasons,
+  isChinaStoreComplianceReason,
+} from '../../../../shared/game-audit-summary';
 import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import {
@@ -26,10 +33,11 @@ import { playableNetwork, type PlayableNetworkId } from './playableNetworks';
 import { publishAccountAttribution } from '../../motion/pageTracking';
 import { newTrackingId, send } from '../../motion/reporting';
 import { queueSuperAgentHandoff } from '../../motion/superAgentHandoff';
-import type { SuperAgentArtifact } from '../../../../shared/super-agent';
+import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { isHostedPackageTarget, type HostedPackageTarget, type SuperAgentArtifact, type SuperAgentChat, type SuperAgentResourceAttachment } from '../../../../shared/super-agent';
 import { startBackgroundSuperAgentTask } from '../backgroundSuperAgentTask';
 import { deleteSuperAgentChat, getSuperAgentChat, SILENT_PUBLISH_CHAT_PREFIX, stopSuperAgentChat, trackSilentPublishChat } from '../superAgentClient';
-import { wechatClient, wechatSizeIssue, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
+import { wechatClient, wechatSizeIssue, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
 import { readLocale, translate } from '../../i18n/I18n';
 import wechatPortGuide from '../../../../skills/openmotion-game/references/wechat-minigame-port.md?raw';
 import openpaasPortGuide from '../../../../skills/openmotion-game/references/openpaas-runtime3-port.md?raw';
@@ -48,6 +56,7 @@ export interface GamePublishPackageState {
   state: 'building' | 'adapting' | 'ready' | 'failed';
   target: GamePackageTarget;
   result?: GamePackageResult;
+  remixVersion?: string;
   error?: string;
   /** True once silent background Agent adaptation has run for this build attempt. */
   autoFixAttempted?: boolean;
@@ -66,7 +75,7 @@ export interface WechatPortFailure {
 }
 
 export interface GamePublishWechatState {
-  /** What the local service last reported. */
+  /** What the publish service last reported. The Agent's openmotion_game_wechat calls update the same record, so the panel never guesses. */
   status?: WechatPublishStatus;
   /** Saved AppIDs already present on this machine (~/.config/opendesign-wechat/). */
   savedAppIds?: string[];
@@ -97,11 +106,13 @@ export function wechatPortComplete(status: WechatPublishStatus | undefined, size
 
 export interface GamePublishSession {
   artifactId: string;
+  coverPath?: string;
   chatId: string | null;
   /** The game as the preview shows it (see GamePublishOpenInput.artifact). */
   artifact?: Partial<SuperAgentArtifact>;
   gameId: string;
   gameTitle: string;
+  revision?: string;
   orientation?: 'portrait' | 'landscape';
   /** Share target for the OpenDesign link; missing when the game cannot be shared. */
   link?: GamePublishLinkTarget;
@@ -156,6 +167,27 @@ function update(artifactId: string, patch: Partial<GamePublishSession>) {
   if (!current) return;
   sessions.set(artifactId, { ...current, ...patch });
   emit();
+}
+
+function publishGameAttachment(session: GamePublishSession, versionId: string | undefined,
+  publishTarget?: HostedPackageTarget, publishAction?: SuperAgentResourceAttachment['publishAction']) {
+  return { kind: 'game-project' as const, id: session.gameId, title: session.gameTitle, ...(versionId ? { versionId } : {}),
+    ...(publishTarget ? { publishTarget, publishAction } : {}) };
+}
+
+function hostedPublishArtifact(session: GamePublishSession, revision?: string): Partial<SuperAgentArtifact> {
+  const { gameId, artifact, orientation } = session;
+  const preview = gamePlayUrl(gameId, artifact?.url);
+  let url = gamePublishPath(gameId, 'play/index.html', revision);
+  if (preview && !preview.pathname.includes('/~t/') && !preview.searchParams.has('gpt')) {
+    if (revision && selectedGameRevision(gameId, preview.href) !== revision) preview.searchParams.set('revision', revision);
+    url = preview.pathname + preview.search + preview.hash;
+  }
+  return {
+    ...artifact, id: session.artifactId, projectId: gameId, kind: 'game-project', title: session.gameTitle,
+    revision: artifact?.revision ?? revision, url, previewUrl: undefined, downloadUrl: undefined,
+    ...(orientation ? { scenario: orientation } : {}),
+  };
 }
 
 function stepInProgress(session: GamePublishSession): boolean {
@@ -402,7 +434,10 @@ function buildXiaohongshuSkillInstructions(
   } = {},
 ): string {
   const origin = typeof location === 'undefined' ? '' : location.origin;
-  const exportUrl = `${origin}/motion-api/games/${encodeURIComponent(session.gameId)}/export?bundle=es2017`;
+  const query = new URLSearchParams({ bundle: 'es2017' });
+  const revision = remixEditRevision(session.gameId, session.revision);
+  if (revision) query.set('revision', revision);
+  const exportUrl = `${origin}${gamePublishPath(session.gameId, 'export')}?${query}`;
   const lines: string[] = [
     options.interactive
       ? `The user asked for help while publishing “${session.gameTitle}” (game ID ${session.gameId}) to Xiaohongshu Mini Tool (${options.stepTitle ?? 'Builder Hub'}).`
@@ -461,26 +496,32 @@ function enterStep(
   }
 }
 
-export interface GamePublishOpenInput {
-  artifactId: string; chatId: string | null; gameId: string; gameTitle: string; orientation?: 'portrait' | 'landscape'; link?: GamePublishLinkTarget;
-  /** The game as the preview shows it; a handoff from a standalone preview starts a conversation that already holds it. */
-  artifact?: Partial<SuperAgentArtifact>;
-}
+export type GamePublishOpenInput = Pick<GamePublishSession,
+  'artifactId' | 'artifact' | 'chatId' | 'gameId' | 'gameTitle' | 'revision' | 'orientation' | 'coverPath' | 'link'
+>;
 
 export interface GamePublishChooseOptions { signedIn?: boolean; deferLink?: boolean; network?: PlayableNetworkId }
 
 export const gamePublishActions = {
   open(input: GamePublishOpenInput) {
+    const revision = input.revision ?? input.link?.revision;
     const existing = sessions.get(input.artifactId);
     if (existing) {
       // A checkpoint result (steps still to go) stays; a final result goes back to the list.
       const view: GamePublishView = existing.view === 'result' && !stepInProgress(existing) ? 'list' : existing.view === 'list' && stepInProgress(existing) ? 'step' : existing.view;
-      update(input.artifactId, { open: true, view: existing.platformId === 'wechat' && view !== 'list' ? 'step' : view, chatId: input.chatId ?? existing.chatId, link: input.link ?? existing.link, artifact: input.artifact ?? existing.artifact });
+      const newPackageRevision = existing.revision !== revision;
+      if (newPackageRevision) platformRuns.set(input.artifactId, (platformRuns.get(input.artifactId) ?? 0) + 1);
+      update(input.artifactId, {
+        ...input, chatId: input.chatId ?? existing.chatId, artifact: input.artifact ?? existing.artifact, open: true, revision, link: input.link ?? existing.link,
+        view: existing.platformId === 'wechat' && view !== 'list' ? 'step' : view,
+        ...(newPackageRevision ? { package: undefined, status: WAITING } : {}),
+      });
       if (existing.platformId === 'wechat' && existing.wechat) gamePublishActions.watchWechat(input.artifactId);
       return;
     }
     sessions.set(input.artifactId, {
       ...input,
+      revision,
       open: true,
       view: 'list',
       stepIndex: 0,
@@ -610,6 +651,10 @@ export const gamePublishActions = {
     if (latest.linkToo && !latest.linkUrl && !latest.linkPublishing && options?.signedIn !== false && !options?.deferLink) {
       void gamePublishActions.publishLink(artifactId);
     }
+    if (platform.id === 'taptap' && getCachedCloudDisklessMode()) {
+      gamePublishActions.startHostedTaptapAgent(artifactId);
+      return;
+    }
     if (platform.id === 'wechat') {
       gamePublishActions.startWechat(artifactId);
       return;
@@ -666,20 +711,46 @@ export const gamePublishActions = {
       ...(changed ? { package: undefined, maxStepIndex: Math.min(session.maxStepIndex, session.stepIndex) } : {}),
     });
   },
+  async startHostedTaptapAgent(artifactId: string) {
+    const session = sessions.get(artifactId);
+    if (!session) return;
+    const { gameId, gameTitle, orientation, chatId } = session;
+    const run = platformRuns.get(artifactId);
+    let revision: string | undefined;
+    try {
+      revision = hasUnsavedRemixChanges(gameId) ? await resolveRemixOutputRevision(gameId, session.revision)
+        : remixEditRevision(gameId, session.revision);
+    } catch (error) {
+      if (platformRuns.get(artifactId) === run) update(artifactId, {
+        package: { state: 'failed', target: 'taptap', error: error instanceof Error ? error.message : String(error) },
+      });
+      return;
+    }
+    if (platformRuns.get(artifactId) !== run) return;
+    queueSuperAgentHandoff({
+      prompt: say('Publish “{title}” to TapTap', { title: gameTitle }),
+      hiddenInstructions: taptapPublishInstructions(gameId, location.origin, revision, orientation),
+      attachments: [{ kind: 'game-project', id: gameId, title: gameTitle, publishTarget: 'taptap',
+        ...(revision ? { versionId: revision } : {}) }],
+      mode: 'game', title: gameTitle, newChat: !chatId, autoSend: true,
+      ...(chatId ? { existingChatId: chatId } : { initialArtifact: hostedPublishArtifact(session, revision) }),
+    });
+  },
   /**
    * Builds the current step's real package (full multi-file directory + Deflate compression).
    * When blocking errors occur on the first attempt, silently triggers a background Agent adaptation
    * without exposing manual fix buttons or polluting the user's conversation, then rebuilds once.
    */
-  async buildPackage(artifactId: string, options?: { allowAutoFix?: boolean }): Promise<void> {
+  async buildPackage(artifactId: string, options?: { allowAutoFix?: boolean; repairRevision?: string } | 'taptap' | 'taptap-store'): Promise<GamePackageResult | undefined> {
     const session = sessions.get(artifactId);
     const platform = sessionPublishPlatform(session);
     const step = platform?.steps[session?.stepIndex ?? 0];
-    if (!session || !platform || !step?.packageTarget) return;
+    const manualTarget = typeof options === 'string' && platform?.id === 'taptap' ? options : undefined;
+    const target = manualTarget ?? step?.packageTarget;
+    if (!session || !platform || !target) return;
     if (session.package?.state === 'building' || session.package?.state === 'adapting') return;
-    const target = step.packageTarget;
     // Store art is built from the cover and metadata; changing game files cannot fix its checks.
-    const allowAutoFix = target !== 'taptap-store' && (options?.allowAutoFix ?? true);
+    const allowAutoFix = target !== 'taptap-store' && !manualTarget && (typeof options !== 'object' || options.allowAutoFix !== false);
     const run = platformRuns.get(artifactId);
     const isCurrent = () => platformRuns.get(artifactId) === run;
     update(artifactId, {
@@ -690,6 +761,8 @@ export const gamePublishActions = {
     const slug = gameSlug(session.gameTitle, session.gameId);
     const runAutoAdapt = async (
       failureItems: string[],
+      checkLabels: string[],
+      revision: string | undefined,
       fallbackPatch: { package: GamePublishPackageState; status: GamePublishStatus },
     ) => {
       if (!allowAutoFix || !failureItems.length) {
@@ -721,7 +794,10 @@ export const gamePublishActions = {
         const started = await startBackgroundSuperAgentTask({
           title: `${SILENT_PUBLISH_CHAT_PREFIX}adapt:${session.gameId}`,
           prompt: say('Fix packaging issues for “{title}” ({name})', { title: session.gameTitle, name: targetName }),
-          hiddenInstructions,
+          ...(getCachedCloudDisklessMode() ? {
+            attachments: [{ ...publishGameAttachment(session, revision, isHostedPackageTarget(target) ? target : undefined, 'fix'),
+              ...(isHostedPackageTarget(target) ? { publishChecks: checkLabels } : {}) }],
+          } : { hiddenInstructions }),
           mode: 'game',
         });
         if (!isCurrent()) {
@@ -754,13 +830,22 @@ export const gamePublishActions = {
         autoFixCleanups.set(artifactId, () => cleanup(true));
 
         let polls = 0;
-        const finishAndRebuild = (stopRunning: boolean) => {
+        const finishAndRebuild = (stopRunning: boolean, conversation?: SuperAgentChat) => {
           if (settled) return;
           settled = true;
           cleanup(stopRunning);
           if (!isCurrent()) return;
+          let repairRevision: string | undefined;
+          if (getCachedCloudDisklessMode() && isHostedPackageTarget(target)) {
+            const repair = conversation?.remote?.packageRepair;
+            if (conversation?.state !== 'idle' || !repair || repair.gameId !== session.gameId || repair.target !== target || repair.sourceRevision !== revision) {
+              update(artifactId, fallbackPatch);
+              return;
+            }
+            repairRevision = repair.revision;
+          }
           update(artifactId, { package: undefined, status: WAITING });
-          void gamePublishActions.buildPackage(artifactId, { allowAutoFix: false });
+          void gamePublishActions.buildPackage(artifactId, { allowAutoFix: false, repairRevision });
         };
 
         const checkState = async () => {
@@ -773,7 +858,7 @@ export const gamePublishActions = {
               timer = setTimeout(() => void checkState(), AUTO_FIX_POLL_MS);
               return;
             }
-            finishAndRebuild(conversation.state === 'running' || conversation.state === 'waiting');
+            finishAndRebuild(conversation.state === 'running' || conversation.state === 'waiting', conversation);
           } catch {
             if (cancelled || settled || !isCurrent()) return;
             if (polls < 3) {
@@ -793,7 +878,7 @@ export const gamePublishActions = {
           }, maxPolls * AUTO_FIX_POLL_MS);
           timer = setTimeout(() => void checkState(), AUTO_FIX_POLL_MS);
         } else {
-          finishAndRebuild(started.chat.state === 'waiting');
+          finishAndRebuild(started.chat.state === 'waiting', started.chat);
         }
       } catch {
         if (!isCurrent()) return;
@@ -802,32 +887,60 @@ export const gamePublishActions = {
     };
 
     try {
-      if (hasPendingRemixSaves(session.gameId)) {
-        await flushPendingRemixSaves(session.gameId);
-      }
-      const result = target === 'playable'
-        ? await buildPlayablePackage(session.gameId, {
-          networkName: session.picked ?? '',
-          slug,
+      const revision = (typeof options === 'object' && options.repairRevision) || await resolveRemixOutputRevision(session.gameId, session.revision);
+      if (!isCurrent()) return;
+      const remixVersion = getCopySyncedVersion(session.gameId);
+      const fetchFiles = gamePackageFetch(session.gameId, revision);
+      let result: GamePackageResult;
+      if (getCachedCloudDisklessMode() && ['playable', 'douyin'].includes(target)) {
+        const params = new URLSearchParams({ format: target === 'douyin' ? 'douyin_minigame' : target });
+        if (revision) params.set('revision', revision);
+        if (session.orientation) params.set('orientation', session.orientation);
+        if (target === 'playable') {
+          const network = playableNetwork(session.network ?? session.picked);
+          if (!network) throw new Error('Unknown ad network');
+          params.set('network', network.id);
+          if (session.inputs['iOS App Store link']) params.set('ios', session.inputs['iOS App Store link']);
+          if (session.inputs['Google Play link']) params.set('android', session.inputs['Google Play link']);
+        }
+        result = await buildHostedChannelPackage(session.gameId, params);
+      } else if (manualTarget === 'taptap') {
+        result = await buildTaptapPackage(session.gameId, slug, revision);
+      } else if (target === 'playable') {
+        result = await buildPlayablePackage(session.gameId, {
+          networkName: session.picked ?? '', slug,
           ios: session.inputs['iOS App Store link']?.trim(),
           android: session.inputs['Google Play link']?.trim(),
+          orientation: session.orientation, buttonText: 'Download',
+        }, fetchFiles);
+      } else if (target === 'taptap-store') {
+        result = await buildTaptapStoreArt({
+          gameId: session.gameId, gameTitle: session.gameTitle, orientation: session.orientation,
+          locale: readLocale(), slug, revision, coverPath: session.coverPath,
+          fromInventory: Boolean(manualTarget),
+        });
+      } else {
+        result = await buildPlatformPackage(session.gameId, target, slug, fetchFiles, {
           orientation: session.orientation,
-          buttonText: 'Download',
-        })
-        : target === 'taptap-store'
-          ? await buildTaptapStoreArt({ gameId: session.gameId, gameTitle: session.gameTitle, orientation: session.orientation, locale: readLocale(), slug })
-          : await buildPlatformPackage(session.gameId, target, slug, fetch, {
-            orientation: session.orientation,
-            ...(target === 'openpaas'
+          ...(target === 'openpaas'
+            ? {
+              openpaasUnits: {
+                defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
+                defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
+                defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
+              },
+            }
+            : target === 'douyin-minigame'
               ? {
-                openpaasUnits: {
+                minigameUnits: {
                   defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
                   defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
                   defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
                 },
               }
               : {}),
-          });
+        });
+      }
       if (!isCurrent()) return;
       const failedChecks = result.checks.filter(check => check.tone === 'fail');
       if (failedChecks.length > 0) {
@@ -835,13 +948,14 @@ export const gamePublishActions = {
           const detail = `${say(check.label)}: ${say(check.value, check.vars)}`;
           return check.fix ? `${detail} (${say(check.fix, check.fixVars)})` : detail;
         });
-        await runAutoAdapt(failureItems, {
-          package: { state: 'ready', target, result, autoFixAttempted: true },
+        await runAutoAdapt(failureItems, failedChecks.map(check => check.label), revision, {
+          package: { state: 'ready', target, result, remixVersion, autoFixAttempted: true },
           status: { tone: 'error', key: '{count} check(s) failed', vars: { count: failedChecks.length } },
         });
         return;
       }
-      update(artifactId, { package: { state: 'ready', target, result, autoFixAttempted: !allowAutoFix }, status: WAITING });
+      update(artifactId, { package: { state: 'ready', target, result, remixVersion, autoFixAttempted: !allowAutoFix }, status: WAITING });
+      return result;
     } catch (error) {
       if (!isCurrent()) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -850,6 +964,22 @@ export const gamePublishActions = {
         status: { tone: 'error', key: 'Could not build the package' },
       });
     }
+  },
+  async packageForDownload(artifactId: string): Promise<GamePackageResult | undefined> {
+    const session = sessions.get(artifactId);
+    const pkg = session?.package;
+    if (!session || pkg?.state !== 'ready') return;
+    try {
+      await resolveRemixOutputRevision(session.gameId, session.revision);
+    } catch (error) {
+      if (sessions.get(artifactId)?.package === pkg) update(artifactId, {
+        package: { state: 'failed', target: pkg.target, error: error instanceof Error ? error.message : String(error) },
+      });
+      return;
+    }
+    if (sessions.get(artifactId)?.package !== pkg) return;
+    if (pkg.remixVersion === getCopySyncedVersion(session.gameId)) return pkg.result;
+    return gamePublishActions.buildPackage(artifactId);
   },
   /** Navigates to any unlocked step (preserving progress, inputs, and clean built packages). */
   editStep(artifactId: string, stepIndex: number) {
@@ -909,12 +1039,13 @@ export const gamePublishActions = {
    * TapTap and confirming once more (the handoff queue reports no delivery result).
    */
   startTaptapAgent(artifactId: string) {
+    if (getCachedCloudDisklessMode()) return gamePublishActions.startHostedTaptapAgent(artifactId);
     const session = sessions.get(artifactId);
     if (!session) return;
     const slug = gameSlug(session.gameTitle, session.gameId);
     const folder = taptapFolderName(slug);
     const origin = typeof location === 'undefined' ? '' : location.origin;
-    const gameUrl = `${origin}/motion-api/games/${encodeURIComponent(session.gameId)}`;
+    const gameUrl = (resource: string) => origin + gamePublishPath(session.gameId, resource, session.revision);
     const assetReqPrefix = `taptap-${session.gameId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 60) || 'game'}`;
     const orientation = session.orientation === 'landscape' ? '0 (landscape)' : session.orientation === 'portrait' ? '1 (portrait)' : 'unknown: ask the user or check the game';
     const landscapeShots = 'one opendesign_verify(studio="game", verifier="playtest") whose script captures 3 clearly different moments (1280 × 720 each, under 2 MB)';
@@ -928,11 +1059,11 @@ export const gamePublishActions = {
         'Choosing TapTap is the user\'s request to publish there: if taptap-cli is missing, install the official @taptap/cli automatically without asking, then check `taptap-cli auth status --offline --json` early.',
         'Fresh-link ordering & detached poller (CRITICAL): if not signed in yet, FINISH ALL LOCAL PREP FIRST (download export via HTTP GET never HEAD, build the H5 zip, run `taptap-cli materials +inspect`, shoot 3 screenshots, build 512 icon + titled 16:9 promo, generate & verify the ≥15 s gameplay video) — and ONLY AT THE VERY END, right before handing the turn to the user, run `taptap-cli auth login --no-wait --json` so the 5-minute OAuth link is 100% fresh (never generate a 5-minute link before rendering video!). Save `{device_code, expires_at_unix, interval_seconds}` and NEVER block a shell tool call waiting 5 minutes (timeout kills the poller!): either start `--device-code` truly detached (`detached: true, stdio: \'ignore\'; child.unref()`) or ask the user to reply "已授权" and run one quick `--device-code` / `auth status --json` when they reply. When sharing `verification_url`, include a 1-line tip: open in Chrome/Safari and scan with the logged-in mobile TapTap App (if OAuth sign-in fails, sign in at https://developer.taptap.cn/ first, then reopen a fresh link).',
         `Single-Checkpoint Zero-Interruption Rule (CRITICAL): do NOT pause midway during local preparation to ask scope or AI store-visual questions! Finish ALL local deliverables FIRST (${slug}-taptap.zip, \`taptap-cli materials +inspect\`, 3 real gameplay frames, 512 icon, titled 16:9 cover, ≥15 s gameplay video, plus the read-only image provider inspect), and ONLY THEN send one single consolidated checkpoint message containing: (a) the fresh 5-minute verification_url (when not already signed in), (b) the 1-line scope confirmation, and (c) the concise optional designed-screenshot offer (stating that simply confirming/authorizing proceeds immediately with the real frames and titled cover without another round-trip!).`,
-        `Build the H5 package yourself: download ${gameUrl}/export via HTTP GET only (never HEAD / curl --head), unzip it into a folder named ${folder}, delete the export's offline-play helpers (serve.mjs, Start-Mac.command, Start-Windows.bat, PLAY-README.txt) only when the game's own file list (GET ${gameUrl}/files) does not contain them, and zip that folder as ${slug}-taptap.zip so the zip root holds only ${folder}/ with index.html directly inside. Screen orientation for the upload: ${orientation}. If the export answers 413 (the game is over 64 MiB), stop: tell the user the game is too large to package and suggest compressing large images, audio or 3D models first. Do not build a package from the raw game files instead, because it would miss library assets and keep local Studio URLs.`,
-        `For a user-facing preview, use the existing game card or the Studio play URL at ${gameUrl}/play/. If you use a temporary server to test the exported ZIP, keep that address out of the reply and report the test result instead.`,
-        `Store art: build a 512 × 512 icon and a 1920 × 1080 16:9 key-art image from the game cover (${gameUrl}/play/assets/cover.png or the cover listed by opendesign_project_read(action="get", studio="game", projectId=...)), showing only the game name cleanly with no extra slogans — never use a raw gameplay screenshot or screenshot collage as the 16:9 key art (when the cover is already titled box art such as cover.webp, keep it without drawing a duplicate title over it and verify it shows the current game name cleanly, or generate dedicated 16:9 key art distinct from the 1:1 icon); the description comes from the game metadata (zh-CN first). Note the panel's store-art ZIP also handles promo-1920x1080.jpg title rendering and packs any existing valid screenshots; if you cannot render images locally, ask the user to download the store art from the publish panel and tell you where it is.`,
+        `Build the H5 package yourself: download ${gameUrl('export')} via HTTP GET only (never HEAD / curl --head), unzip it into a folder named ${folder}, delete the export's offline-play helpers (serve.mjs, Start-Mac.command, Start-Windows.bat, PLAY-README.txt) only when the game's own file list (GET ${gameUrl('files')}) does not contain them, and zip that folder as ${slug}-taptap.zip so the zip root holds only ${folder}/ with index.html directly inside. Screen orientation for the upload: ${orientation}. If the export answers 413 (the game is over 64 MiB), stop: tell the user the game is too large to package and suggest compressing large images, audio or 3D models first. Do not build a package from the raw game files instead, because it would miss library assets and keep local Studio URLs.`,
+        `For a user-facing preview, use the existing game card or the Studio play URL at ${gameUrl('play/')}. If you use a temporary server to test the exported ZIP, keep that address out of the reply and report the test result instead.`,
+        `Store art: build a 512 × 512 icon and a 1920 × 1080 16:9 key-art image from the game cover (${gameUrl('play/assets/cover.png')} or the cover listed by opendesign_project_read(action="get", studio="game", projectId=...)), showing only the game name cleanly with no extra slogans — never use a raw gameplay screenshot or screenshot collage as the 16:9 key art (when the cover is already titled box art such as cover.webp, keep it without drawing a duplicate title over it and verify it shows the current game name cleanly, or generate dedicated 16:9 key art distinct from the 1:1 icon); the description comes from the game metadata (zh-CN first). Note the panel's store-art ZIP also handles promo-1920x1080.jpg title rendering and packs any existing valid screenshots; if you cannot render images locally, ask the user to download the store art from the publish panel and tell you where it is.`,
         `Gameplay screenshots: TapTap needs at least 3 different ones. Take them yourself without waiting to be asked, as the reference's "Gameplay screenshots" section says: ${session.orientation === 'portrait' ? portraitShots : session.orientation === 'landscape' ? landscapeShots : `check the orientation first; landscape: ${landscapeShots}; portrait: ${portraitShots}`}. These real frames are the fallback and the source of the designed screenshots below; upload the final 3 with the other store images and fill the screenshots field.`,
-        `Gameplay video (≥ 15 s): when players can download or play the game, TapTap requires a ≥ 15 s gameplay video (MP4/MOV, 15 s–30 min, short side ≥ 540 px). Unless the user already supplied a compliant video, ensure the game is ready/published and passes opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), then start opendesign_studio_action(studio="game", action="trailer", projectId="${session.gameId}", params={subAction:"start"}) and poll params={subAction:"status"} until ready (${gameUrl}/play/trailer/trailer.mp4). Download it into the CLI working directory, verify duration ≥ 15 s and short side ≥ 540 px matching the game's orientation, upload with taptap-cli upload-video <file> --app-id <appId> --dev-id <devId> --scene gameplay_demo_video --dry-run / --yes, save the numeric videoId into gameplay_demo_video via app save-changes, and read assets-upload back. If trailer generation fails or the output fails duration/resolution checks, report the exact failure and guide the user to record a ≥ 15 s MP4/MOV manually and upload it via upload-video or the TapTap console.`,
+        `Gameplay video (≥ 15 s): when players can download or play the game, TapTap requires a ≥ 15 s gameplay video (MP4/MOV, 15 s–30 min, short side ≥ 540 px). Unless the user already supplied a compliant video, ensure the game is ready/published and passes opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), then start opendesign_studio_action(studio="game", action="trailer", projectId="${session.gameId}", params={subAction:"start"}) and poll params={subAction:"status"} until ready (${gameUrl('play/trailer/trailer.mp4')}). Download it into the CLI working directory, verify duration ≥ 15 s and short side ≥ 540 px matching the game's orientation, upload with taptap-cli upload-video <file> --app-id <appId> --dev-id <devId> --scene gameplay_demo_video --dry-run / --yes, save the numeric videoId into gameplay_demo_video via app save-changes, and read assets-upload back. If trailer generation fails or the output fails duration/resolution checks, report the exact failure and guide the user to record a ≥ 15 s MP4/MOV manually and upload it via upload-video or the TapTap console.`,
         'Store visuals: in the same message where you agree the scope, recommend image generation to turn the real frames into designed store screenshots with a short selling-point caption each, plus a 16:9 key art image, as the reference\'s "Designed store screenshots with image generation" section says. Check opendesign_discover(target="providers", modality="image") first, then offer only the ways that are usable now and let the user pick (for TapTap store visuals this overrides the media Skill\'s rule of choosing the provider yourself): their own Agent (local Codex image generation, or your own image tool) on their own subscription, or OpenDesign image generation; when OpenDesign is not usable yet, still mention it with its Plus note. If only one way is usable and OpenDesign is entitled, name it in the spend question instead of asking which, as the reference\'s step 2 says. Follow TapTap\'s rules there: the unaltered real frame covers at least 50% of every screenshot, no scenes the game does not have, at most 2 pure promotional images. If the user picks OpenDesign and the account cannot generate images yet (Free, Go or signed out), say it needs OpenDesign Plus and open the sign-in/upgrade card with opendesign_present(target="workspace_surface", surface="providers", entry=...). Ask for spend approval before generating. If the user declines, publish with the raw frames.',
         'Agree the scope once (new game name and category, or the existing app ID), then dry-run and run each write without asking again. Never handle the user\'s codes or tokens, never accept TapTap agreements, never answer qualification facts and never submit for review for the user. Finish by reporting what TapTap returned and what is still missing, exactly as analyze-status returns it.',
         `For TapTap image delivery, resolve the single taptap-store-images directory to real absolute local file paths (never relative paths) and call opendesign_asset_write(action="import", sourcePath="<absolute-path-to-taptap-store-images>/<file>", requestId="<stable-per-file-id>") for each available final: screenshot-1, screenshot-2, screenshot-3 (PNG or JPEG) and promo-1920x1080.jpg — passing a distinct stable ASCII requestId per file matching /^[\\w-]{1,100}$/ (e.g. "${assetReqPrefix}-screenshot-1", "${assetReqPrefix}-screenshot-2", "${assetReqPrefix}-screenshot-3", "${assetReqPrefix}-promo"; reuse a requestId only on an identical retry of the same file). Show only the final image cards and report any missing slots. Keep input frames, intermediate renders, the upload icon and any retries out of the final reply. Do not make a collage or overview image.`,
@@ -951,12 +1082,25 @@ export const gamePublishActions = {
    * CrazyGames: hands CrazyGames SDK v3 integration, build adaptation, and grounded English
    * submission prep (stopping before legal attestation and Submit for review) to the Agent.
    */
-  startCrazyGamesAgent(artifactId: string, options?: { focus?: 'publish' | 'sdk' }) {
+  async startCrazyGamesAgent(artifactId: string, options?: { focus?: 'publish' | 'sdk' }) {
     const session = sessions.get(artifactId);
     if (!session) return;
     const slug = gameSlug(session.gameTitle, session.gameId);
     const origin = typeof location === 'undefined' ? '' : location.origin;
-    const gameUrl = `${origin}/motion-api/games/${encodeURIComponent(session.gameId)}`;
+    const run = platformRuns.get(artifactId);
+    let revision = remixEditRevision(session.gameId, session.revision);
+    if (getCachedCloudDisklessMode() && hasUnsavedRemixChanges(session.gameId)) {
+      try {
+        revision = await resolveRemixOutputRevision(session.gameId, session.revision);
+      } catch (error) {
+        if (platformRuns.get(artifactId) === run) update(artifactId, {
+          package: { state: 'failed', target: 'crazygames', error: error instanceof Error ? error.message : String(error) },
+        });
+        return;
+      }
+      if (platformRuns.get(artifactId) !== run) return;
+    }
+    const exportUrl = origin + gamePublishPath(session.gameId, 'export', revision);
     const orientation = session.orientation ?? 'unknown (inspect project metadata or canvas)';
     const checks = session.package?.result?.checks ?? [];
     const checkSummary = checks.map(check => `- ${say(check.label)} [${check.tone}]: ${say(check.value, check.vars)}`);
@@ -966,7 +1110,7 @@ export const gamePublishActions = {
     update(artifactId, { status: { tone: 'running', key: 'The Agent is guiding you in the conversation' } });
     queueSuperAgentHandoff({
       prompt,
-      hiddenInstructions: [
+      hiddenInstructions: getCachedCloudDisklessMode() ? undefined : [
         `The user requested CrazyGames publishing assistance for “${session.gameTitle}” (game ID ${session.gameId}, orientation: ${orientation}).`,
         'Read the CrazyGames publishing & SDK v3 guide first via opendesign://workflow/game/crazygames (opendesign_catalog(kind="workflows", action="get", id="game/crazygames")).',
         `1. Inspect the project via opendesign_project_read(action="get", studio="game", projectId="${session.gameId}") and opendesign_file_read(studio="game", projectId="${session.gameId}", path=...) on index.html and primary JS entries.`,
@@ -974,7 +1118,7 @@ export const gamePublishActions = {
           ? ['- The user explicitly invoked CrazyGames SDK v3 / Full Launch integration (note: every new CrazyGames title must pass Basic Launch first where "Ads are not allowed in basic launch"; confirm whether this game already passed Basic Launch before enabling live ad calls, then wire or verify SDK v3 + cgSdk.js cleanly).']
           : ['- Official 2-Stage Launch Rule (Basic Launch FIRST for new games): every new CrazyGames title MUST pass Basic Launch first (7–21 day soft launch test; no SDK required, "Ads are not allowed in basic launch", pure HTML5 unzipped folder <= 50 MB, zero external ads or external logins). Default to the fast Basic Launch path unless the user explicitly asks for Full Launch / SDK v3 monetization or is upgrading past Basic Launch.']),
         '- When integrating CrazyGames SDK v3 for Full Launch, add https://sdk.crazygames.com/crazygames-sdk-v3.js and wire window.CrazyGames.SDK defensively: await SDK.init(), SDK.game.loadingStart()/loadingStop(), gameplayStart()/gameplayStop(), SDK.game.settings.muteAudio + addSettingsChangeListener (portal mute overrides in-game toggles), and requestAd("midgame"|"rewarded", { adStarted, adFinished, adError }) callbacks pausing gameplay and muting audio during ads, with graceful fallback when environment === "disabled" or AdBlock is active.',
-        `- Keep all paths relative (no leading-slash /assets/... paths and zero unresolved /motion-api/... URLs), keep <= 1,500 files and <= 50 MB Basic (<= 64 MiB via Studio ${gameUrl}/export; CrazyGames Full Launch accepts up to 250 MB total externally with <= 50 MB initial load), edit via opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), verify via opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"|"playtest"), and restore status via opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready").`,
+        `- Keep all paths relative (no leading-slash /assets/... paths and zero unresolved /motion-api/... URLs), keep <= 1,500 files and <= 50 MB Basic (<= 64 MiB via Studio ${exportUrl}; CrazyGames Full Launch accepts up to 250 MB total externally with <= 50 MB initial load), edit via opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), verify via opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"|"playtest"), and restore status via opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready").`,
         ...(checkSummary.length ? ['Current CrazyGames package inspection results:', ...checkSummary] : []),
         `2. Deliver a grounded English submission kit for ${slug}-crazygames.zip: concise English Title (<= 35 chars matching in-game title), Description, Tags, Controls, Step 3 media specs (covers: 1920 × 1080 16:9, 800 × 1200 2:3, 800 × 800 1:1; preview videos: 16:9 + 2:3 1080p, 15–20 s max, <= 50 MB, muted/zero audio, no black bars/cursor/"Play Now", opening frame matching static cover), and the 3-line "Before you submit" 6-checkbox guide.`,
         '3. Remind the user of live developer.crazygames.com/submit rules: unzip the downloaded ZIP first (/submit rejects .zip archives and requires an unzipped folder with index.html at root), fill Game name and pick Game engine = HTML5 BEFORE setting save-progress radios or checkboxes, click Play briefly in Step 2 QA preview so First gameplay start turns Yes (automatic), and review QA Results & submit personally. Never ask for passwords/tokens and never claim unverified portal actions.',
@@ -983,7 +1127,11 @@ export const gamePublishActions = {
       newChat: !session.chatId,
       autoSend: true,
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
-      ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
+      ...(!session.chatId && (getCachedCloudDisklessMode() || session.artifact) ? {
+        initialArtifact: getCachedCloudDisklessMode() ? hostedPublishArtifact(session, revision) : { ...session.artifact, id: session.artifactId },
+        title: session.gameTitle,
+      } : {}),
+      ...(getCachedCloudDisklessMode() ? { attachments: [publishGameAttachment(session, revision, 'crazygames', options?.focus === 'sdk' ? 'sdk' : 'guide')] } : {}),
     });
   },
   /** On-demand Agent help for a manual console step when the user explicitly requests assistance. */
@@ -1018,6 +1166,10 @@ export const gamePublishActions = {
         step: say(step.title),
       }),
       hiddenInstructions,
+      ...(getCachedCloudDisklessMode() ? {
+        attachments: [publishGameAttachment(session, remixEditRevision(session.gameId, session.revision))],
+        ...(!session.chatId ? { initialArtifact: hostedPublishArtifact(session, remixEditRevision(session.gameId, session.revision)), title: session.gameTitle } : {}),
+      } : {}),
       mode: 'game',
       newChat: !session.chatId,
       autoSend: true,
@@ -1025,32 +1177,88 @@ export const gamePublishActions = {
     });
   },
   /** Trigger Clean-Room Original Remake (red) or surgical store compliance patch (yellow) in Super Agent. */
-  requestComplianceUpgrade(
+  async requestComplianceUpgrade(
     artifactId: string,
     mode: 'template-risk' | 'needs-compliance',
-    options: { chinaStore?: boolean; reasons?: string[] } = {},
+    options: { chinaStore?: boolean; reasons?: string[]; revision?: string } = {},
   ) {
     const session = sessions.get(artifactId);
     if (!session) return;
     const isTemplateRisk = mode === 'template-risk';
-    const chinaStore = Boolean(options.chinaStore);
-    const reasonText = options.reasons?.length ? ` Detected audit reasons: ${options.reasons.join(', ')}.` : '';
+    const reasons = filterKnownComplianceReasons(options.reasons);
+    const hasChinaReason = reasons.some(isChinaStoreComplianceReason);
+    const hasTechnicalReason = reasons.some(reason => !isChinaStoreComplianceReason(reason));
+    const chinaStore = Boolean(options.chinaStore) || hasChinaReason;
+    const reasonText = reasons.length ? ` Detected audit reasons: ${reasons.join(', ')}.` : '';
+    const reasonGuidanceLines = reasons
+      .map(reason => {
+        const guidance = complianceReasonGuidance(reason);
+        return guidance ? `- ${reason}: ${guidance}` : null;
+      })
+      .filter((line): line is string => Boolean(line));
+    const itemSeparator = readLocale() === 'zh-CN' ? '、' : ', ';
+    const itemLabels = complianceReasonLabelKeys(reasons, 4).map(key => say(key));
+    const itemsText = itemLabels.join(itemSeparator);
+    const prompt = isTemplateRisk
+      ? (itemsText
+        ? say('Upgrade “{title}” to a store-ready original remake ({items})', { title: session.gameTitle, items: itemsText })
+        : say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }))
+      : hasChinaReason && !hasTechnicalReason
+        ? (itemsText
+          ? say('Add China store compliance elements to “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+          : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }))
+        : hasTechnicalReason && !hasChinaReason
+          ? (itemsText
+            ? say('Fix store technical issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : say('Fix store technical issues in “{title}”', { title: session.gameTitle }))
+          : itemsText
+            ? say('Fix store compliance issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : chinaStore
+              ? say('Add China store compliance elements to “{title}”', { title: session.gameTitle })
+              : say('Fix store technical issues in “{title}”', { title: session.gameTitle });
+    // In cloud mode, Pilot drops client hiddenInstructions; carry structured compliance metadata on the attachment
+    // so gateway/cloud/pilot/input.ts builds allowlisted server-side Skill & verification instructions.
+    if (getCachedCloudDisklessMode()) {
+      const revision = options.revision ?? remixEditRevision(session.gameId, session.revision);
+      const attachment: SuperAgentResourceAttachment = {
+        kind: 'game-project',
+        id: session.gameId,
+        title: session.gameTitle,
+        ...(revision ? { versionId: revision } : {}),
+        publishTarget: 'compliance',
+        publishAction: isTemplateRisk ? 'remake' : 'fix',
+        ...(reasons.length ? { publishChecks: reasons } : {}),
+        ...(chinaStore ? { publishChinaStore: true } : {}),
+      };
+      queueSuperAgentHandoff({
+        prompt,
+        mode: 'game',
+        newChat: !session.chatId,
+        autoSend: true,
+        attachments: [attachment],
+        ...(session.chatId
+          ? { existingChatId: session.chatId, openExistingChat: true }
+          : { initialArtifact: hostedPublishArtifact(session, revision), title: session.gameTitle }),
+      });
+      return;
+    }
     queueSuperAgentHandoff({
-      prompt: isTemplateRisk
-        ? say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle })
-        : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }),
+      prompt,
       hiddenInstructions: isTemplateRisk
         ? [
           `The user clicked "Upgrade to original" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
+          ...reasonGuidanceLines,
           'Read opendesign://workflow/game/remake (or opendesign_catalog(kind="workflows", action="get", id="game/remake")).',
-          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, and verify via server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) (do NOT run shell scripts; write provenance.json using returned fileDigests and COMMERCIAL_AUDIT.md via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...])).`,
-          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by writing the full playable game, running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance") and opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
+          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, capture the cover first via opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), call server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) to obtain fileDigests and write provenance.json via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...]), then re-run compliance verification until passed is true and write that passing markdownReport to COMMERCIAL_AUDIT.md.`,
+          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance"), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
           'State clearly that automated checks are technical pre-submission aids rather than legal advice.',
         ].join('\n')
         : [
           `The user clicked "Auto-fix" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
-          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues (e.g. visible opening 健康游戏忠告 + exact 48 characters, clickable CADPA 8+/12+/16+ badge & modal, Simplified Chinese UI, <= 4 MB budget, removing eval/stub placeholders).`,
-          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}), and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
+          ...reasonGuidanceLines,
+          `First call opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) to inspect the exact failing rules, file paths, and details before editing.`,
+          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues.`,
+          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) until passed is true with zero remaining reasons, and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
         ].join('\n'),
       mode: 'game',
       newChat: !session.chatId,
@@ -1072,6 +1280,15 @@ export const gamePublishActions = {
       status: WAITING,
     });
     gamePublishActions.watchWechat(artifactId);
+    if (getCachedCloudDisklessMode()) {
+      queueSuperAgentHandoff({
+        prompt: say('Read openmotion://workflow/game/wechat and call openmotion_game_wechat with my game ID and action=status. Guide me through the current step. I will select the upload key in Studio. Ask before uploading a version and check Development versions after an uncertain upload.'),
+        mode: 'game', autoSend: true, newChat: !session.chatId,
+        attachments: [{ kind: 'game-project', id: session.gameId, title: session.gameTitle }],
+        ...(session.chatId ? { existingChatId: session.chatId } : { initialArtifact: session.artifact, title: session.gameTitle }),
+      });
+      return;
+    }
     void wechatClient.listCredentials().then(({ saved }) => {
       if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'wechat') return;
       patchWechat(artifactId, { savedAppIds: saved.map(item => item.appid) });
@@ -1439,13 +1656,13 @@ export const gamePublishActions = {
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
     });
   },
-  async createWechatPreview(artifactId: string): Promise<boolean> {
+  async createWechatPreview(artifactId: string, adUnits?: WechatAdUnitsInput): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'preview', actionError: undefined });
     try {
-      const status = await wechatClient.preview(session.gameId);
+      const status = await wechatClient.preview(session.gameId, adUnits);
       if (platformRuns.get(artifactId) !== run) return false;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: undefined, error: undefined });
       return Boolean(status.preview);
@@ -1456,13 +1673,24 @@ export const gamePublishActions = {
       return false;
     }
   },
-  async uploadWechatVersion(artifactId: string, version: string, desc: string, confirmMissing?: boolean): Promise<boolean> {
+  async uploadWechatVersion(
+    artifactId: string,
+    version: string,
+    desc: string,
+    confirmMissing?: boolean,
+    adUnits?: WechatAdUnitsInput,
+  ): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'upload', actionError: undefined });
     try {
-      const status = await wechatClient.upload(session.gameId, { version, desc, ...(confirmMissing ? { confirmMissing } : {}) });
+      const status = await wechatClient.upload(session.gameId, {
+        version,
+        desc,
+        ...(confirmMissing ? { confirmMissing } : {}),
+        ...(adUnits ?? {}),
+      });
       if (platformRuns.get(artifactId) !== run) return false;
       const failedMsg = status.upload?.state === 'failed' ? status.upload.error : undefined;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: failedMsg, error: undefined });
@@ -1528,7 +1756,7 @@ export const gamePublishActions = {
     const problem = step.pick && !session.picked
       ? 'Choose one first.'
       : step.fields
-        ? (platform.id === 'openpaas' ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
+        ? ((platform.id === 'openpaas' || platform.id === 'douyin-minigame') ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
         : step.kind === 'package' && session.package?.state !== 'ready' ? 'The package is not ready yet.'
           : step.kind === 'link' && !session.linkUrl ? 'Publish the OpenDesign link first.'
             : undefined;

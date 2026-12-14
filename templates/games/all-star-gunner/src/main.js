@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, GUNS, RULES, STAGES } from './config.js';
 import { advance, buy, canMerge, createGame, mergeFirstPair, move, priceFor, runSelfTests } from './game.js';
 import { createAudio } from './audio.js';
@@ -322,3 +323,4 @@ new ResizeObserver(resize).observe(canvas);
 resize();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('all-star-gunner');

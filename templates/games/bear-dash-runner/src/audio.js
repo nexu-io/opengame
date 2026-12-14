@@ -28,12 +28,17 @@ const TUNE = [
 export class ForestAudio {
   constructor() {
     this.muted = false;
+    this.hostMuted = false;
     this.nextBeat = 0;
     this.note = 0;
   }
 
+  get effectiveMuted() {
+    return this.muted || this.hostMuted;
+  }
+
   unlock() {
-    if (this.muted) return;
+    if (this.effectiveMuted) return;
     if (!this.context) {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext) return;
@@ -49,10 +54,19 @@ export class ForestAudio {
     if (this.context.state === 'suspended') this.context.resume().catch(() => {});
   }
 
+  syncGain() {
+    if (this.master) this.master.gain.setTargetAtTime(this.effectiveMuted ? 0 : 0.34, this.context.currentTime, 0.035);
+    if (!this.effectiveMuted) this.unlock();
+  }
+
   setMuted(muted) {
-    this.muted = muted;
-    if (this.master) this.master.gain.setTargetAtTime(muted ? 0 : 0.34, this.context.currentTime, 0.035);
-    if (!muted) this.unlock();
+    this.muted = Boolean(muted);
+    this.syncGain();
+  }
+
+  setHostMuted(muted) {
+    this.hostMuted = Boolean(muted);
+    this.syncGain();
   }
 
   tone(voice, frequency, time, duration, volume) {
@@ -79,14 +93,14 @@ export class ForestAudio {
 
   play(kind) {
     const cue = CUES[kind];
-    if (this.muted || !cue || this.context?.state !== 'running') return;
+    if (this.effectiveMuted || !cue || this.context?.state !== 'running') return;
     const [voice, notes, spacing, duration] = cue;
     const start = this.context.currentTime + 0.007;
     notes.forEach((note, i) => this.tone(voice, note, start + spacing * i, duration, kind === 'land' ? 0.05 : 0.29));
   }
 
   tick(playing, rushing) {
-    if (this.muted || !playing || this.context?.state !== 'running') return;
+    if (this.effectiveMuted || !playing || this.context?.state !== 'running') return;
     const now = this.context.currentTime;
     if (now + 0.025 < this.nextBeat) return;
     const [frequency, beats] = TUNE[this.note % TUNE.length];

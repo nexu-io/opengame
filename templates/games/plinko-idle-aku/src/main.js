@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { ACHIEVEMENTS, BOARD, SIMULATION, STAGES, STORAGE_SLOT, UPGRADES } from './config.js';
 import { clamp, createProfile, PlinkoGame } from './game.js';
 import { PlinkoRenderer } from './renderer.js';
@@ -17,7 +18,7 @@ const phases = { title: 'ready', playing: 'playing', paused: 'paused', victory: 
 const stageNumber = i => String(i + 1).padStart(2, '0');
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_SLOT)); }
+  try { return JSON.parse(sdkStorage.getItem(STORAGE_SLOT)); }
   catch { return null; }
 }
 
@@ -32,7 +33,7 @@ let previousTime;
 let lastHud = '';
 
 function save() {
-  try { localStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, sound: audio.enabled })); }
+  try { sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ profile: game.profile, sound: audio.enabled })); }
   catch { /* Play continues when browser storage is unavailable. */ }
 }
 
@@ -428,3 +429,4 @@ function frame(now) {
 updateSound();
 refreshHud(true);
 requestAnimationFrame(frame);
+bootstrapGameSdk('plinko-idle-aku');

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, MODES, MONSTERS, RULES } from './config.js';
 import { ArcadeGame, runSelfTests } from './game.js';
 import { ArcadeRenderer } from './renderer.js';
@@ -31,14 +32,14 @@ let lastPhase = '';
 
 let saved = {};
 try {
-  saved = JSON.parse(localStorage.getItem(STORAGE_SLOT)) || {};
+  saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT)) || {};
 } catch {}
 const records = saved.records && typeof saved.records === 'object' ? saved.records : {};
 audio.setMuted(saved.muted === true);
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, muted: audio.muted }));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify({ records, muted: audio.muted }));
   } catch {}
 }
 
@@ -364,3 +365,4 @@ function frame(now) {
 soundLabel();
 sync();
 requestAnimationFrame(frame);
+bootstrapGameSdk('monster-match-mega');

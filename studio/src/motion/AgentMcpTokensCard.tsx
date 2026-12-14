@@ -112,7 +112,7 @@ export function AgentMcpTokensCard({
         </div>
         <a
           className="om-text-link"
-          href="https://github.com/nexu-io/opengame/blob/main/docs/mcp-phase1-tools.md#provision-tokens-for-an-authenticated-gateway"
+          href="https://github.com/nexu-io/opengame/blob/cloud/main/docs/mcp-phase1-tools.md#provision-tokens-for-an-authenticated-gateway"
           target="_blank"
           rel="noreferrer"
         >

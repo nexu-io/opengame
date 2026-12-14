@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, MAT, RULES, VIEW } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -248,3 +249,4 @@ window.addEventListener('resize', fit);
 fit();
 view.draw(game, 0);
 requestAnimationFrame(loop);
+bootstrapGameSdk('paper-cut-master');

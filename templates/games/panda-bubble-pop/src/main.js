@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, LEVELS, PALETTE } from './config.js';
 import { angleTo, BubbleGame, trace } from './game.js';
 import { Renderer } from './renderer.js';
@@ -292,3 +293,4 @@ function runSelfTests() {
       before === JSON.stringify([getState(), getStats()]), 'Only playing simulation advances the tick; the bridge reads live state.'),
   };
 }
+bootstrapGameSdk('panda-bubble-pop');

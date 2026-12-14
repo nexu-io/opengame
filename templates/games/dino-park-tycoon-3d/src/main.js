@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createRun, objective, selfTests, stepRun } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -324,3 +325,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+bootstrapGameSdk('dino-park-tycoon-3d');

@@ -1,26 +1,38 @@
 // @vitest-environment happy-dom
+import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
-import { AccountSettings, fetchAccountSummary } from './AccountSettings';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
+import { openPlansDialogWith } from './upgradeRouting';
+import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { trackMotion } from './tracking';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { setPrivateSwrIdentity } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: () => true }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
 afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); });
 
 const activation = 'https://open-design.ai/activate?code=TEST-123';
 async function open(account: Partial<AccountSummary>, locale: Locale = 'en', section: 'account' | 'subscription' = 'account') {
+  if (root) {
+    act(() => root!.unmount());
+    root = undefined;
+  }
   hooks.account = { consoleUrl: 'https://open-design.ai/cloud', ...account };
   hooks.request.mockImplementation(async () => hooks.account);
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
@@ -30,6 +42,29 @@ async function open(account: Partial<AccountSummary>, locale: Locale = 'en', sec
 const button = (container: HTMLElement, label: string) => [...container.querySelectorAll<HTMLElement>('.om-settings-actions :is(button, a)')].find(item => item.textContent === label);
 const actions = (container: HTMLElement) => [...container.querySelectorAll('.om-settings-actions :is(button, a)')].map(item => item.textContent);
 const uuid = /^[0-9a-f-]{36}$/;
+
+it('opens hosted sign-in from the Account offer with its referring entry and current settings URL', async () => {
+  const originalUrl = window.location.href;
+  const returnTo = '/settings/account?entry=provider#models';
+  const entryId = crypto.randomUUID();
+  window.history.replaceState(null, '', returnTo);
+  setCachedCloudDisklessMode(true);
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    const page = await open({ state: 'signed-out' });
+    setPendingAttribution('sign_in', 'studio_generate', entryId);
+    await act(async () => button(page, 'Sign in now')!.click());
+    expect(assign).toHaveBeenCalledTimes(1);
+    const login = new URL(String(assign.mock.calls[0]?.[0]), window.location.origin);
+    expect(login.pathname).toBe('/auth/login');
+    expect(Object.fromEntries(login.searchParams)).toEqual({ returnTo, surface: 'cloud_web', hook_id: 'onboarding_signin', entry_id: entryId });
+    expect(hooks.request.mock.calls.every(([, method]) => method !== 'POST')).toBe(true);
+  } finally {
+    assign.mockRestore();
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
 
 it('leaves the activation page to the browser and leads with the link only when the browser did not open', async () => {
   let page = await open({ state: 'authorizing', authorizationUrl: activation, userCode: 'TEST-123', browserOpened: true });
@@ -248,13 +283,13 @@ it.each(['free', 'go'])('offers an upgrade above the connected account for the %
 it.each(['account', 'subscription'] as const)('shows the localized sign-in offer on the %s page', async section => {
   const page = await open({ state: 'signed-out' }, 'zh-CN', section);
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('登录后精选模型7天无限用');
-  expect(guide.querySelector('h2 span')?.textContent).toBe('7天无限用');
-  expect(guide.querySelector('h2 + span')?.textContent).toBe('年度 Pro / Max 专享');
+  expect(guide.querySelector('h2')?.textContent).toBe('登录享 10 款旗舰最高 365 天无限生成');
+  expect(guide.querySelector('h2 span')?.textContent).toBe('最高 365 天无限生成');
+  expect(guide.querySelector('h2 + span')?.textContent).toBe('年终特惠 · 低至 4 折');
   expect(actions(guide)).toEqual(['立即登录']);
-  expect(guide.querySelector('p')?.textContent).toBe('GPT Image 2.0｜Nano Banana 2｜Seedream 5.0｜Seedream 5.5');
+  expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜Magi-2｜Seedream 5.5｜Seedream 5.0');
   expect([...guide.querySelectorAll('p [data-brand="true"]')].map(icon => icon.getAttribute('data-provider')))
-    .toEqual(['openai', 'nano-banana', 'bytedance', 'bytedance']);
+    .toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(page.querySelectorAll('.om-account-metrics .om-card')).toHaveLength(section === 'subscription' ? 2 : 0);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();
@@ -263,8 +298,8 @@ it.each(['account', 'subscription'] as const)('shows the localized sign-in offer
 it('starts login from the signed-out subscription offer and switches to upgrade after Free sign-in', async () => {
   const page = await open({ state: 'signed-out' }, 'en', 'subscription');
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('Sign in for 7 days of unlimited use on select models');
-  expect(guide.querySelector('h2 + span')?.textContent).toBe('Annual Pro & Max');
+  expect(guide.querySelector('h2')?.textContent).toBe('Sign in for up to 365 days unlimited on 10 flagships');
+  expect(guide.querySelector('h2 + span')?.textContent).toBe('Year-End · Up to 60% Off');
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(actions(guide)).toEqual(['Sign in now']);
   expect(page.querySelectorAll('.om-account-metrics .om-card')).toHaveLength(2);
@@ -310,8 +345,8 @@ it('remembers the upgrade when an Agent media request opened the page signed out
 it.each(['account', 'subscription'] as const)('shows the localized seven-day upgrade offer on the %s page', async section => {
   const page = await open({ state: 'signed-in', plan: 'free' }, 'zh-CN', section);
   const guide = page.querySelector<HTMLElement>('[data-guide="upgrade"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('精选模型7天无限用');
-  expect(guide.querySelector('h2 span')?.textContent).toBe('7天无限用');
+  expect(guide.querySelector('h2')?.textContent).toBe('10 款旗舰最高 365 天无限生成');
+  expect(guide.querySelector('h2 span')?.textContent).toBe('最高 365 天无限生成');
   expect(actions(guide)).toEqual(['立即升级']);
 });
 
@@ -319,16 +354,16 @@ it('offers Free and Go accounts an upgrade through the registered entry source, 
   for (const plan of ['free', 'go']) {
     const page = await open({ state: 'signed-in', user: { email: 'ada@example.test' }, plan, balance: '0.00' }, 'en', 'subscription');
     const guide = page.querySelector<HTMLElement>('[data-guide="upgrade"]')!;
-    expect(guide.querySelector('h2')?.textContent).toBe('7 days of unlimited use on select models');
-    expect(guide.querySelector('h2 + span')?.textContent).toBe('Annual Pro & Max');
-    expect(guide.querySelector('p')?.textContent).toBe('GPT Image 2.0｜Nano Banana 2｜Seedream 5.0｜Seedream 5.5');
+    expect(guide.querySelector('h2')?.textContent).toBe('up to 365 days unlimited on 10 flagships');
+    expect(guide.querySelector('h2 + span')?.textContent).toBe('Year-End · Up to 60% Off');
+    expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜Magi-2｜Seedream 5.5｜Seedream 5.0');
     const modelIcons = guide.querySelectorAll('p [data-brand="true"]');
-    expect([...modelIcons].map(icon => icon.getAttribute('data-provider'))).toEqual(['openai', 'nano-banana', 'bytedance', 'bytedance']);
+    expect([...modelIcons].map(icon => icon.getAttribute('data-provider'))).toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
     expect(guide.textContent).not.toContain('Current plan');
     expect(page.querySelector('.om-account-metrics')?.textContent).toContain(plan === 'free' ? 'Free plan' : 'go');
     expect(actions(guide)).toEqual(['Upgrade to Plus']);
     expect([...guide.querySelectorAll('li')].map(item => item.textContent)).toEqual([
-      'Go Max annual from $100/mo', 'Claude / GPT up to 20% off',
+      'Go from $7/mo', 'Pro / Max / Ultra up to 60% off',
     ]);
     const manage = page.querySelector('.om-settings-section .om-button');
     if (plan === 'go') expect(manage?.textContent).toBe('Manage subscription');
@@ -440,6 +475,102 @@ it('coalesces simultaneous cold-start settings/account reads without caching set
   await stalePending;
 });
 
+it('coalesces overlapping and short-window automatic hosted billing refreshes while explicit refreshes bypass', async () => {
+  vi.useFakeTimers();
+  resetAccountSummaryCacheForTest();
+  const summary = { authenticated: true, user: { id: 'test-user' }, billing: { plan: 'free' } };
+  let complete!: (value: typeof summary) => void;
+  try {
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    const first = readHostedAccountSummary(true, true);
+    const second = readHostedAccountSummary(true, true);
+    const ordinary = readHostedAccountSummary(false, true);
+    expect(hooks.request).toHaveBeenCalledTimes(1);
+    hooks.request.mockResolvedValueOnce(summary);
+    expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(2);
+    complete(summary);
+    expect((await first).state).toBe('signed-in');
+    expect((await second).state).toBe('signed-in');
+    expect((await ordinary).state).toBe('signed-in');
+    // Still within the short automatic billing freshness window: reuses the settled read.
+    expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(2);
+    // After the window expires, automatic billing refresh fetches again.
+    vi.advanceTimersByTime(10_000);
+    hooks.request.mockResolvedValueOnce(summary);
+    expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+    expect(hooks.request).toHaveBeenCalledTimes(3);
+  } finally {
+    resetAccountSummaryCacheForTest();
+    vi.useRealTimers();
+  }
+});
+
+it('publishes one verified cold account read to all consumers without refetching on its own identity event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const accounts: Array<ReturnType<typeof useAccountSummary>['account']> = [];
+  const Subscriber = ({ index }: { index: number }) => {
+    accounts[index] = useAccountSummary().account;
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  const announce = vi.fn();
+  window.addEventListener('motion:account-changed', announce);
+  try {
+    hooks.request.mockResolvedValue({ authenticated: true, user: { id: 'fresh-session' }, activeWorkspace: { id: 'workspace' }, billing: { plan: 'free' } });
+    await act(async () => root!.render(<><Subscriber index={0} /><Subscriber index={1} /></>));
+    expect(accounts.map(account => account?.userId)).toEqual(['fresh-session', 'fresh-session']);
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener('motion:account-changed', announce);
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('does not publish an automatic billing read from before an account-change event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  let model!: ReturnType<typeof useAccountSummary>;
+  const Subscriber = () => { model = useAccountSummary({ eager: false }); return null; };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    await act(async () => root!.render(<Subscriber />));
+    const previous = { authenticated: true, user: { id: 'previous' }, billing: { plan: 'free' } };
+    const next = { authenticated: true, user: { id: 'next' }, billing: { plan: 'go' } };
+    let complete!: (value: typeof previous) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = model.refresh(true, true); });
+    hooks.request.mockResolvedValue(next);
+    await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+    expect(model.account?.userId).toBe('next');
+    const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length;
+    const before = billingReads();
+    const fresh = await readHostedAccountSummary(true, true);
+    expect(fresh.userId).toBe('next');
+    expect(billingReads()).toBe(before + 1);
+    await act(async () => { complete(previous); await pending; });
+    expect(model.account?.userId).toBe('next');
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
+});
+
 it('clears remembered template attribution on sign-out and cross-account identity switches while preserving guest-to-sign-in attribution', async () => {
   try {
     // 1) Guest browses a template, then signs in -> remembered template survives into post-sign-in upgrade
@@ -467,5 +598,729 @@ it('clears remembered template attribution on sign-out and cross-account identit
     expect(readActiveTemplateAttribution()).toBeNull();
   } finally {
     clearActiveTemplateAttribution();
+  }
+});
+
+it('signs out via /auth/logout in cloud mode on /settings/account without calling local settings/account/logout', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  );
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    const page = await open({
+      state: 'signed-in',
+      user: { name: 'Ada', email: 'ada@example.test' },
+      plan: 'plus',
+    }, 'en', 'account');
+    hooks.request.mockClear();
+
+    await act(async () => {
+      button(page, 'Sign out')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({
+      method: 'POST',
+      credentials: 'same-origin',
+    }));
+    expect(hooks.request).not.toHaveBeenCalledWith('settings/account/logout', expect.anything(), expect.anything());
+    expect(document.body.textContent).not.toContain('Action not completed');
+    expect(document.body.textContent).not.toContain('Could not sign out');
+    expect(page.textContent).toContain('Sign in now');
+    expect(vi.mocked(notifyProvidersChanged)).toHaveBeenCalled();
+    await act(async () => button(page, 'Sign in now')!.click());
+    expect(assign).toHaveBeenCalledTimes(1);
+    const login = new URL(String(assign.mock.calls[0]?.[0]), window.location.origin);
+    expect(login.searchParams.get('prompt')).toBe('login');
+
+    // Failed /auth/logout surfaces the localized sign-out error instead of silently succeeding.
+    resetAccountSummaryCacheForTest();
+    act(() => root?.unmount()); document.body.innerHTML = '';
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'failed' }), { status: 500 }));
+    const retryPage = await open({
+      state: 'signed-in',
+      user: { name: 'Ada', email: 'ada@example.test' },
+      plan: 'plus',
+    }, 'zh-CN', 'account');
+    await act(async () => {
+      button(retryPage, '退出登录')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('无法退出登录');
+    expect(retryPage.textContent).toContain('退出登录');
+  } finally {
+    assign.mockRestore();
+    fetchSpy.mockRestore();
+    resetOdSilentSignInAfterSignIn();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDialogWith in cloud web mode', async () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '/explore?od_campaign_id=qa_camp_02&utm_source=qa_test&tracking_context=22222222-2222-2222-2222-222222222222');
+  captureLandingAttribution();
+  window.history.replaceState(null, '', '/settings/subscription');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const openedTab = { opener: window as Window | null };
+  const openSpy = vi.spyOn(window, 'open').mockReturnValue(openedTab as unknown as Window);
+  try {
+    hooks.account = {
+      authenticated: true,
+      authMode: 'oidc',
+      consoleUrl: 'https://open-design.ai',
+      user: { id: 'u-1', appUserId: 'usr_app_42', email: 'ada@example.test', displayName: 'Ada' },
+      billing: { plan: 'plus', balanceUsd: 12 },
+    };
+    hooks.request.mockImplementation(async () => hooks.account);
+    const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <AccountSettings subscription openProviders={() => {}} />
+      </I18nProvider>,
+    ));
+    hooks.request.mockClear();
+
+    const manage = [...container.querySelectorAll<HTMLButtonElement>('.om-settings-section button.om-button')]
+      .find(item => item.textContent === '管理订阅')!;
+    expect(manage).toBeDefined();
+
+    await act(async () => manage.click());
+
+    expect(hooks.request).not.toHaveBeenCalledWith('settings/account/subscription', expect.anything(), expect.anything());
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const openedUrl = new URL(String(openSpy.mock.calls[0][0]));
+    expect(openedUrl.pathname).toBe('/auth/upgrade-handoff');
+    expect(openedUrl.searchParams.get('targetPath')).toBe('/dashboard');
+    expect(openedUrl.searchParams.get('billing')).toBe('plan');
+    expect(openedUrl.searchParams.get('requireAuth')).toBe('1');
+    expect(openedUrl.searchParams.get('expectedAppUserId')).toBe('usr_app_42');
+    expect(openedUrl.searchParams.get('od_entry_source')).toBe('settings_subscription');
+    expect(openedUrl.searchParams.get('od_campaign_id')).toBe('qa_camp_02');
+    expect(openedUrl.searchParams.get('utm_source')).toBe('qa_test');
+    expect(openedUrl.searchParams.get('tracking_context')).toBe('22222222-2222-2222-2222-222222222222');
+    expect(openedTab.opener).toBeNull();
+    expect(document.body.textContent).not.toContain('无法打开浏览器，请重试。');
+
+    // Popup-blocked browser falls back to an inline link instead of an error toast.
+    openSpy.mockReturnValueOnce(null);
+    await act(async () => manage.click());
+    const fallbackLink = container.querySelector<HTMLAnchorElement>('.om-settings-section > a.om-button');
+    expect(fallbackLink).not.toBeNull();
+    expect(new URL(fallbackLink!.href).pathname).toBe('/auth/upgrade-handoff');
+    expect(document.body.textContent).not.toContain('无法打开浏览器，请重试。');
+
+    // openPlansDialogWith also avoids local settings/account/subscription in cloud mode,
+    // and rejects on popup block so callers can fall back cleanly.
+    openSpy.mockClear();
+    openSpy.mockReturnValueOnce(openedTab as unknown as Window);
+    await openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' });
+    expect(hooks.request).not.toHaveBeenCalledWith('settings/account/subscription', expect.anything(), expect.anything());
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(new URL(String(openSpy.mock.calls[0][0])).pathname).toBe('/auth/upgrade-handoff');
+
+    openSpy.mockReturnValueOnce(null);
+    await expect(
+      openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' }),
+    ).rejects.toThrow('Popup blocked');
+  } finally {
+    sessionStorage.clear();
+    window.history.replaceState(null, '', originalUrl);
+    openSpy.mockRestore();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('gives the Account upgrade card one v2 click with the same template and entry as hosted checkout', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const openSpy = vi.spyOn(window, 'open').mockReturnValue({ opener: window } as Window);
+  const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    sent.push(...JSON.parse(String(init?.body)).events);
+    return Response.json({ ok: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+    appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  try {
+    const page = await open({ state: 'signed-in', plan: 'free', authMode: 'oidc' });
+    rememberActiveTemplateAttribution({ templateId: 'motion-demo' });
+    const upgrade = [...page.querySelectorAll('button')].find(item => item.textContent === 'Upgrade to Plus');
+    expect(upgrade).toBeDefined();
+    await act(async () => upgrade!.click());
+    await flushTrackingV2();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const checkout = new URL(String(openSpy.mock.calls[0]?.[0])).searchParams;
+    expect(checkout.get('template_id')).toBe('motion-demo');
+    expect(checkout.get('entry_id')).toMatch(uuid);
+    expect(sent.filter(event => event.event_name === 'element_clicked').map(event => event.properties)).toMatchObject([
+      { page: 'account', area: 'offer_card', element: 'view_plans', nav_target: 'pricing', template_id: 'motion-demo', hook_id: checkout.get('hook_id'), entry_id: checkout.get('entry_id') },
+    ]);
+  } finally {
+    openSpy.mockRestore();
+    clearActiveTemplateAttribution();
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    resetTrackingV2ForTests();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shares the exact entry_id between SignInGuide and UpgradeGuide element_viewed and their CTA clicks', async () => {
+  const { AccountStatus, UpgradeGuide, useAccountSignIn } = await import('./AccountSettings');
+  setCachedCloudDisklessMode(false);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Array<{ event_name: string; properties: Record<string, unknown> }> };
+    if (Array.isArray(body.events)) sent.push(...body.events);
+    return Response.json({ ok: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+    appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const localRoot = createRoot(host);
+  try {
+    // 1. SignInGuide rendered by default AccountStatus shares entry_id with login CTA click
+    hooks.request.mockResolvedValue({ state: 'signed-out', connections: [] });
+    const SignInHarness = () => {
+      const { action, busy } = useAccountSignIn('account', () => {});
+      return <AccountStatus account={{ state: 'signed-out', connections: [] }} busy={busy} action={action} showToast={() => {}} />;
+    };
+    await act(async () => localRoot.render(<SignInHarness />));
+    hooks.request.mockResolvedValueOnce({ state: 'authorizing', connections: [] });
+    const signInBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Sign in with OpenDesign'));
+    expect(signInBtn).toBeDefined();
+    await act(async () => signInBtn!.click());
+    await flushTrackingV2();
+
+    const loginCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/login');
+    expect(loginCall).toBeDefined();
+    const loginAttr = loginCall?.[2] as { hookId: string; entryId: string };
+    expect(loginAttr.hookId).toBe('settings_signin');
+    expect(loginAttr.entryId).toMatch(uuid);
+    expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'settings_signin').map(e => e.properties)).toMatchObject([
+      { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: loginAttr.entryId },
+    ]);
+    expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in').map(e => e.properties)).toMatchObject([
+      { page: 'account', area: 'entitlement_gate', element: 'sign_in', hook_id: 'settings_signin', entry_id: loginAttr.entryId },
+    ]);
+
+    // 2. UpgradeGuide shares entry_id with view_plans click & subscription POST
+    sent.length = 0;
+    const UpgradeHarness = () => {
+      const { subscription } = useAccountSignIn('account', () => {});
+      return <UpgradeGuide plan="free" subscription={subscription} />;
+    };
+    hooks.request.mockResolvedValue({ state: 'signed-in', plan: 'free', connections: [] });
+    await act(async () => localRoot.render(<UpgradeHarness />));
+    hooks.request.mockResolvedValueOnce({ url: 'https://open-design.ai/pricing', opened: true });
+    const upgradeBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Upgrade to Plus'));
+    expect(upgradeBtn).toBeDefined();
+    await act(async () => upgradeBtn!.click());
+    await flushTrackingV2();
+
+    const subCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/subscription');
+    expect(subCall).toBeDefined();
+    const subAttr = subCall?.[2] as { hookId: string; entryId: string };
+    expect(subAttr.hookId).toBe('settings_subscription');
+    expect(subAttr.entryId).toMatch(uuid);
+    expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'workspace_upgrade').map(e => e.properties)).toMatchObject([
+      { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: subAttr.entryId },
+    ]);
+    expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
+      { page: 'account', area: 'entitlement_gate', element: 'view_plans', hook_id: 'workspace_upgrade', entry_id: subAttr.entryId },
+    ]);
+
+    // 3. Remounting SignInGuide / UpgradeGuide in the same visit reuses the previously emitted entry_id on click
+    sent.length = 0;
+    hooks.request.mockClear();
+    act(() => localRoot.unmount());
+    const remountRoot = createRoot(host);
+    try {
+      hooks.request.mockResolvedValue({ state: 'signed-out', connections: [] });
+      await act(async () => remountRoot.render(<SignInHarness />));
+      hooks.request.mockResolvedValueOnce({ state: 'authorizing', connections: [] });
+      const remountedSignIn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Sign in with OpenDesign'));
+      await act(async () => remountedSignIn!.click());
+      await flushTrackingV2();
+      const remountLoginCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/login');
+      expect((remountLoginCall?.[2] as { entryId: string }).entryId).toBe(loginAttr.entryId);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'settings_signin')).toHaveLength(0);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'sign_in', hook_id: 'settings_signin', entry_id: loginAttr.entryId },
+      ]);
+
+      sent.length = 0;
+      hooks.request.mockClear();
+      hooks.request.mockResolvedValue({ state: 'signed-in', plan: 'free', connections: [] });
+      await act(async () => remountRoot.render(<UpgradeHarness />));
+      hooks.request.mockResolvedValueOnce({ url: 'https://open-design.ai/pricing', opened: true });
+      const remountedUpgrade = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Upgrade to Plus'));
+      await act(async () => remountedUpgrade!.click());
+      await flushTrackingV2();
+      const remountSubCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/subscription');
+      expect((remountSubCall?.[2] as { entryId: string }).entryId).toBe(subAttr.entryId);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'workspace_upgrade')).toHaveLength(0);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'view_plans', hook_id: 'workspace_upgrade', entry_id: subAttr.entryId },
+      ]);
+    } finally {
+      act(() => remountRoot.unmount());
+    }
+
+    // 4. Emitting A earlier in the visit, then setting pending attribution B and remounting emits B's gate view and keeps click paired to B
+    const { setPendingAttribution } = await import('./entitlementAttribution');
+    sent.length = 0;
+    hooks.request.mockClear();
+    const pendingSignInB = '11111111-1111-4111-8111-111111111111';
+    const pendingSubB = '22222222-2222-4222-8222-222222222222';
+    setPendingAttribution('sign_in', 'studio_generate', pendingSignInB);
+    const pendingRoot = createRoot(host);
+    try {
+      hooks.request.mockResolvedValue({ state: 'signed-out', connections: [] });
+      await act(async () => pendingRoot.render(<SignInHarness />));
+      hooks.request.mockResolvedValueOnce({ state: 'authorizing', connections: [] });
+      const pendingSignInBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Sign in with OpenDesign'));
+      await act(async () => pendingSignInBtn!.click());
+      await flushTrackingV2();
+      const pendingLoginCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/login');
+      expect((pendingLoginCall?.[2] as { entryId: string }).entryId).toBe(pendingSignInB);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'settings_signin').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin', entry_id: pendingSignInB },
+      ]);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'sign_in').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: pendingSignInB },
+      ]);
+
+      sent.length = 0;
+      hooks.request.mockClear();
+      setPendingAttribution('subscription', 'model_hub_upgrade', pendingSubB);
+      hooks.request.mockResolvedValue({ state: 'signed-in', plan: 'free', connections: [] });
+      await act(async () => pendingRoot.render(<UpgradeHarness />));
+      hooks.request.mockResolvedValueOnce({ url: 'https://open-design.ai/pricing', opened: true });
+      const pendingUpgradeBtn = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Upgrade to Plus'));
+      await act(async () => pendingUpgradeBtn!.click());
+      await flushTrackingV2();
+      const pendingSubCall = hooks.request.mock.calls.find(call => call[0] === 'settings/account/subscription');
+      expect((pendingSubCall?.[2] as { entryId: string }).entryId).toBe(pendingSubB);
+      expect(sent.filter(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'workspace_upgrade').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade', entry_id: pendingSubB },
+      ]);
+      expect(sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'view_plans').map(e => e.properties)).toMatchObject([
+        { page: 'account', area: 'entitlement_gate', element: 'view_plans', hook_id: 'plan_tier_gate', entry_id: pendingSubB },
+      ]);
+    } finally {
+      act(() => pendingRoot.unmount());
+    }
+  } finally {
+    act(() => localRoot.unmount());
+    host.remove();
+    hooks.request.mockReset();
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    resetTrackingV2ForTests();
+    sessionStorage.clear();
+    vi.stubGlobal('fetch', origFetch);
+  }
+});
+
+it('deduplicates SubscriptionGuide views across Account/Subscription switches, pairs fast (<1000ms) and repeat v2 clicks, and supports fresh pendingEntryId (OPEND-6953)', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) { this.callback([{ target, isIntersecting: true, intersectionRatio: 0.5 }]); }
+    disconnect() {}
+  });
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  sessionStorage.clear();
+  const openSpy = vi.spyOn(window, 'open').mockReturnValue({ opener: window } as Window);
+  const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
+    if (Array.isArray(body.events)) sent.push(...body.events);
+    return Response.json({ ok: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+    appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+  try {
+    // 1. Account section: wait 1000ms for IO impression -> paired click -> repeat click reuses same entry_id
+    const accountPage = await open({ state: 'signed-in', plan: 'free', authMode: 'oidc' }, 'en', 'account');
+    act(() => vi.advanceTimersByTime(1000));
+    const accountUpgrade = [...accountPage.querySelectorAll('button')].find(item => item.textContent === 'Upgrade to Plus')!;
+    await act(async () => accountUpgrade.click());
+    await act(async () => accountUpgrade.click());
+    await flushTrackingV2();
+
+    const views1 = sent.filter(e => e.event_name === 'element_viewed' && e.properties.area === 'offer_card');
+    const clicks1 = sent.filter(e => e.event_name === 'element_clicked' && e.properties.area === 'offer_card');
+    expect(views1).toHaveLength(1);
+    expect(views1[0]!.properties).toMatchObject({
+      page: 'account', area: 'offer_card', element: 'card', hook_id: 'workspace_upgrade', entry_id: expect.stringMatching(uuid),
+    });
+    const firstEntryId = String(views1[0]!.properties.entry_id);
+    expect(clicks1).toHaveLength(2);
+    for (const click of clicks1) {
+      expect(click.properties).toMatchObject({
+        page: 'account', area: 'offer_card', element: 'view_plans', nav_target: 'pricing',
+        hook_id: 'workspace_upgrade', entry_id: firstEntryId,
+      });
+    }
+
+    // 2. Switch to Subscription section (new OfferVisit): fast-click at <1000ms before IO settles reuses visit's entry_id, and later IO emits 0 duplicate views
+    sent.length = 0;
+    const subPage = await open({ state: 'signed-in', plan: 'free', authMode: 'oidc' }, 'en', 'subscription');
+    const subUpgrade = [...subPage.querySelectorAll('button')].find(item => item.textContent === 'Upgrade to Plus')!;
+    await act(async () => subUpgrade.click());
+    act(() => vi.advanceTimersByTime(1000));
+    await flushTrackingV2();
+
+    expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(0);
+    expect(sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties)).toEqual([
+      expect.objectContaining({
+        page: 'account', area: 'offer_card', element: 'view_plans', nav_target: 'pricing',
+        hook_id: 'workspace_upgrade', entry_id: firstEntryId,
+      }),
+    ]);
+
+    // 3. Arriving with a fresh pendingEntryId emits a new paired view + click
+    sent.length = 0;
+    const freshPendingEntryId = '33333333-3333-4333-8333-333333333333';
+    setPendingAttribution('subscription', 'studio_free_gate', freshPendingEntryId);
+    const pendingPage = await open({ state: 'signed-in', plan: 'free', authMode: 'oidc' }, 'en', 'account');
+    act(() => vi.advanceTimersByTime(1000));
+    const pendingUpgrade = [...pendingPage.querySelectorAll('button')].find(item => item.textContent === 'Upgrade to Plus')!;
+    await act(async () => pendingUpgrade.click());
+    await flushTrackingV2();
+
+    expect(sent.filter(e => e.event_name === 'element_viewed').map(e => e.properties)).toEqual([
+      expect.objectContaining({
+        page: 'account', area: 'offer_card', element: 'card', hook_id: 'workspace_upgrade', entry_id: freshPendingEntryId,
+      }),
+    ]);
+    expect(sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties)).toEqual([
+      expect.objectContaining({
+        page: 'account', area: 'offer_card', element: 'view_plans', nav_target: 'pricing',
+        hook_id: 'free_limit_gate', entry_id: freshPendingEntryId,
+      }),
+    ]);
+
+    // 4. Standalone Subscription actions (manage_subscription, refresh_billing) emit page='account'
+    sent.length = 0;
+    const plusSubPage = await open({ state: 'signed-in', plan: 'plus', balance: '10.00', authMode: 'oidc' }, 'en', 'subscription');
+    const manageBtn = [...plusSubPage.querySelectorAll('button')].find(item => item.textContent === 'Manage subscription')!;
+    const refreshBtn = plusSubPage.querySelector<HTMLButtonElement>('button[aria-label="Refresh account"]')!;
+    await act(async () => manageBtn.click());
+    await act(async () => refreshBtn.click());
+    await flushTrackingV2();
+
+    expect(sent.filter(e => e.event_name === 'element_clicked').map(e => e.properties)).toEqual([
+      expect.objectContaining({ page: 'account', area: 'account', element: 'manage_subscription' }),
+      expect.objectContaining({ page: 'account', area: 'account', element: 'refresh_billing' }),
+    ]);
+
+    // 5. Cold fast-click (<1000ms before IO settles) on SubscriptionGuide sign-in card shares entry_id with subsequent IO view
+    sent.length = 0;
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    try {
+      const guestPage = await open({ state: 'signed-out', authMode: 'oidc' }, 'en', 'account');
+      const signInNow = [...guestPage.querySelectorAll('button')].find(item => item.textContent === 'Sign in now')!;
+      await act(async () => signInNow.click());
+      act(() => vi.advanceTimersByTime(1000));
+      await flushTrackingV2();
+
+      const signInClick = sent.filter(e => e.event_name === 'element_clicked' && e.properties.area === 'offer_card');
+      const signInView = sent.filter(e => e.event_name === 'element_viewed' && e.properties.area === 'offer_card');
+      expect(signInClick).toHaveLength(1);
+      expect(signInView).toHaveLength(1);
+      expect(signInClick[0]!.properties).toMatchObject({
+        page: 'account', area: 'offer_card', element: 'sign_in', hook_id: 'settings_signin', entry_id: expect.stringMatching(uuid),
+      });
+      expect(signInView[0]!.properties).toMatchObject({
+        page: 'account', area: 'offer_card', element: 'card', hook_id: 'settings_signin', entry_id: signInClick[0]!.properties.entry_id,
+      });
+    } finally {
+      assign.mockRestore();
+    }
+  } finally {
+    openSpy.mockRestore();
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    resetTrackingV2ForTests();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('throttles sequential automatic account/summary and refresh=true reads across lazy mounts while explicit refreshes still bypass (OPEND-6709)', async () => {
+  vi.useFakeTimers();
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const summary = {
+    authenticated: true,
+    user: { id: 'plus-user', email: 'plus@example.test' },
+    activeWorkspace: { id: 'ws-1', slug: 'ws-1', name: 'Personal', role: 'owner' },
+    billing: { plan: 'plus', balanceUsd: 12.5 },
+  };
+  hooks.request.mockResolvedValue(summary);
+
+  let latestRefresh!: ReturnType<typeof useAccountSummary>['refresh'];
+  const EagerConsumer = () => {
+    const { refresh } = useAccountSummary();
+    latestRefresh = refresh;
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    // 1) Initial mount fires 1 account/summary read.
+    await act(async () => root!.render(<EagerConsumer />));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+
+    // 2) A lazy-loaded route/nav component mounts shortly after: must reuse fresh summary instead of refetching.
+    await act(async () => root!.render(<><EagerConsumer /><EagerConsumer /></>));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+
+    // 3) Multiple automatic billing refreshes (e.g. header mount + focus + visibilitychange) within the throttle window coalesce to 1 call.
+    await act(async () => { await latestRefresh(true, true); });
+    await act(async () => { await latestRefresh(true, true); });
+    await act(async () => { await latestRefresh(true, true); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(1);
+
+    // 4) Explicit non-coalesced refresh (checkout / Settings retry) always bypasses the throttle window.
+    await act(async () => { await latestRefresh(true, false); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(2);
+
+    // 5) Once the throttle window expires, automatic billing refresh fetches again.
+    vi.advanceTimersByTime(11_000);
+    await act(async () => { await latestRefresh(true, true); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true')).toHaveLength(3);
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    vi.useRealTimers();
+  }
+});
+
+it('fetches agent-runtimes only once on cold cloud load when account identity hydrates from null, while refetching on real account changes (OPEND-6709)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  resetAgentRuntimesCacheForTest();
+  setPrivateSwrIdentity(null);
+  hooks.request.mockImplementation(async (route: string) => {
+    if (route === 'agent-runtimes') {
+      return {
+        deploymentMode: 'cloud',
+        defaultRuntimeId: 'pilot',
+        runtimes: [{ id: 'pilot', kind: 'cloud', label: 'Cloud', status: 'online', agents: [] }],
+      };
+    }
+    return {
+      authenticated: true,
+      user: { id: 'signed-in-user', email: 'user@example.test' },
+      activeWorkspace: { id: 'ws-cold', slug: 'ws-cold', name: 'Personal', role: 'owner' },
+      billing: { plan: 'plus' },
+    };
+  });
+
+  const ColdAgentPage = () => {
+    useAccountSummary();
+    useAgentRuntimes();
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    await act(async () => root!.render(<ColdAgentPage />));
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(1);
+
+    // Explicit runtime change or external account switch must still trigger an immediate fresh fetch.
+    await act(async () => { notifyRuntimesChanged(); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(2);
+
+    await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'agent-runtimes')).toHaveLength(3);
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    resetAgentRuntimesCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('coalesces external motion:account-changed across multiple mounted hooks and prevents stale/unmounted cache leaks (OPEND-6709)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  resetAgentRuntimesCacheForTest();
+  setPrivateSwrIdentity(null);
+
+  const v1 = {
+    authenticated: true,
+    user: { id: 'user-a', email: 'a@example.test' },
+    activeWorkspace: { id: 'ws-a', slug: 'ws-a', name: 'A', role: 'owner' },
+    billing: { plan: 'free', balanceUsd: 0 },
+  };
+  const v2 = {
+    ...v1,
+    billing: { plan: 'plus', balanceUsd: 20 },
+  };
+  const models: Array<ReturnType<typeof useAccountSummary>> = [];
+  const Consumer = ({ index }: { index: number }) => {
+    models[index] = useAccountSummary();
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    hooks.request.mockResolvedValue(v1);
+    await act(async () => root!.render(<><Consumer index={0} /><Consumer index={1} /><Consumer index={2} /></>));
+    // Populate billing freshness with v1, then run an explicit non-coalesced summary read returning v2:
+    // a subsequent eager mount must never revert to older v1 billing cache.
+    await act(async () => { await models[0].refresh(true, true); });
+    hooks.request.mockResolvedValue(v2);
+    await act(async () => { await models[0].refresh(false, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => root!.render(<><Consumer index={0} /><Consumer index={1} /><Consumer index={2} /><Consumer index={3} /></>));
+    expect(models[3].account?.plan).toBe('plus');
+
+    // A slow pre-checkout coalesced read cannot overwrite a newer explicit checkout billing read.
+    let resolveSlow!: (value: typeof v1) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlow = resolve; }));
+    let slowPending!: Promise<unknown>;
+    await act(async () => {
+      // Force expiry of cache via external event, then start a slow coalesced read.
+      window.dispatchEvent(new Event('motion:account-changed'));
+      // All 4 mounted consumers must coalesce onto exactly 1 account/summary request per event.
+      expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(3);
+      slowPending = models[1].refresh(false, true);
+    });
+    hooks.request.mockResolvedValue(v2);
+    await act(async () => { await models[0].refresh(true, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlow(v1); await slowPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    // A slow coalesced summary cannot overwrite a newer coalesced billing refresh,
+    // and a slow explicit read cannot overwrite a newer explicit read.
+    let resolveSlowSummary!: (value: typeof v1) => void;
+    let resolveNewerBilling!: (value: typeof v2) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlowSummary = resolve; }));
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveNewerBilling = resolve; }));
+    let slowSummaryPending!: Promise<unknown>;
+    let newerBillingPending!: Promise<unknown>;
+    await act(async () => {
+      window.dispatchEvent(new Event('motion:account-changed'));
+      slowSummaryPending = models[1].refresh(false, true);
+      newerBillingPending = models[0].refresh(true, true);
+    });
+    await act(async () => { resolveNewerBilling(v2); await newerBillingPending; });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlowSummary(v1); await slowSummaryPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    let resolveSlowExplicit!: (value: typeof v1) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveSlowExplicit = resolve; }));
+    let slowExplicitPending!: Promise<unknown>;
+    await act(async () => { slowExplicitPending = models[1].refresh(true, false); });
+    hooks.request.mockResolvedValueOnce(v2);
+    await act(async () => { await models[0].refresh(true, false); });
+    expect(models[0].account?.plan).toBe('plus');
+    await act(async () => { resolveSlowExplicit(v1); await slowExplicitPending; });
+    expect(models[0].account?.plan).toBe('plus');
+
+    // An overlapping automatic billing refresh on tab return coalesces onto an in-flight
+    // explicit checkout refresh instead of superseding it or issuing a duplicate request.
+    const billingCallsBeforeOverlap = hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length;
+    let resolveCheckoutBilling!: (value: typeof v2) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { resolveCheckoutBilling = resolve; }));
+    let explicitCheckout!: Promise<Awaited<ReturnType<typeof models[0]['refresh']>>>;
+    let autoFocusBilling!: Promise<Awaited<ReturnType<typeof models[1]['refresh']>>>;
+    await act(async () => {
+      explicitCheckout = models[0].refresh(true, false);
+      autoFocusBilling = models[1].refresh(true, true);
+    });
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length).toBe(billingCallsBeforeOverlap + 1);
+    let explicitResult: Awaited<ReturnType<typeof models[0]['refresh']>>;
+    let autoResult: Awaited<ReturnType<typeof models[1]['refresh']>>;
+    await act(async () => {
+      resolveCheckoutBilling(v2);
+      [explicitResult, autoResult] = await Promise.all([explicitCheckout, autoFocusBilling]);
+    });
+    expect(explicitResult?.plan).toBe('plus');
+    expect(autoResult?.plan).toBe('plus');
+
+    // Unmounting the last useAgentRuntimes subscriber invalidates in-flight runtimes so User A's
+    // late response never leaks to User B's subsequent mount.
+    let resolveUserARuntimes!: (value: unknown) => void;
+    let runtimeCalls = 0;
+    hooks.request.mockImplementation((route: string) => {
+      if (route === 'agent-runtimes') {
+        runtimeCalls += 1;
+        if (runtimeCalls === 1) return new Promise(resolve => { resolveUserARuntimes = resolve; });
+        return Promise.resolve({
+          deploymentMode: 'cloud',
+          defaultRuntimeId: 'pilot',
+          runtimes: [{ id: 'user-b-bridge', kind: 'bridge', label: 'B', status: 'online', agents: [] }],
+        });
+      }
+      return Promise.resolve(v2);
+    });
+    let latestRuntimeIds: string[] = [];
+    const RuntimeOnly = () => {
+      const { data } = useAgentRuntimes();
+      latestRuntimeIds = data?.runtimes.map(r => r.id) ?? [];
+      return null;
+    };
+    await act(async () => root!.render(<RuntimeOnly />));
+    // Unmount while User A's request is still in-flight, then resolve it and mount User B.
+    act(() => root!.unmount());
+    resolveUserARuntimes({
+      deploymentMode: 'cloud',
+      defaultRuntimeId: 'pilot',
+      runtimes: [{ id: 'user-a-private-bridge', kind: 'bridge', label: 'A', status: 'online', agents: [] }],
+    });
+    await Promise.resolve();
+    root = createRoot(container);
+    await act(async () => root!.render(<RuntimeOnly />));
+    expect(runtimeCalls).toBe(2);
+    expect(latestRuntimeIds).toEqual(['user-b-bridge']);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    resetAgentRuntimesCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
   }
 });

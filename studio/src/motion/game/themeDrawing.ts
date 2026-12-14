@@ -4,6 +4,8 @@
 // consistent, and when the model takes references the first picture (the scene) steers the others.
 import { assetMediaUrl, type AssetReference } from '../../../../shared/asset-library';
 import { drawingParameters, drawPicture, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
+import { isCutOut } from '../../../../shared/game-contract';
+export { isCutOut, partFit } from '../../../../shared/game-contract';
 import type { ThemeAiPart } from './gameSkins';
 
 /** Shown to the player as the usual wait for a whole theme: three pictures, the last two side by side (45–157 s measured 2026-12-03). */
@@ -13,12 +15,6 @@ export const THEME_AI_SECONDS = 120;
 export function themeStyle(description: string) {
   return `Theme: "${description.trim()}". Style: flat 2D cartoon game art, bold dark outlines, bright saturated colours, soft cel shading, the same palette in every picture of this set.`;
 }
-
-/** True when a part is drawn as a cut-out on a transparent background. */
-export const isCutOut = (part: ThemeAiPart) => part.transparent ?? (part.role === 'hero' || part.role === 'prop');
-
-/** How the game fits a part into the original picture's frame (sent with `og-asset`). */
-export const partFit = (part: ThemeAiPart | undefined): 'cover' | 'contain' => part?.fit ?? (part && !isCutOut(part) ? 'cover' : 'contain');
 
 /** The size of the picture the game gets for a part. */
 export function partSize(part: ThemeAiPart) {

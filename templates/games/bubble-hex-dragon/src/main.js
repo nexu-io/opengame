@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { FIELD, STAGES } from './config.js';
 import { Game, runSelfTests } from './game.js';
 import { Renderer } from './renderer.js';
@@ -264,3 +265,4 @@ renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 syncHud();
 requestAnimationFrame(frame);
+bootstrapGameSdk('bubble-hex-dragon');

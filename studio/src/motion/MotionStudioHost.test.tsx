@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MotionEditorFrame, MotionStudioHost } from './MotionStudioHost';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { translate } from '../i18n/I18n';
 import englishReadme from '../../../README.md?raw';
@@ -15,6 +16,9 @@ import { trackMotion } from './tracking';
 import { AssetImportMenu } from './AssetLibraryImport';
 import { readFileSync } from 'node:fs';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
+import { WorkspaceFrame } from './WorkspaceFrame';
+import { recordBrowserDiagnostic } from './diagnostics';
+import type { ActiveAgentTurn } from './useWorkspace';
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(async () => ({ assets: [], total: 0, nextOffset: null })) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
@@ -33,12 +37,14 @@ beforeAll(() => Promise.all([preloadAllWorkspacePages(), import('./HomeTopNav')]
 
 const state = vi.hoisted(() => ({
   connectionError: '',
+  workspaceError: '',
+  clearWorkspaceError: vi.fn(),
   workspaceBusy: false,
-  renderQueue: { isRendering: false, ffmpegMissing: false },
+  renderQueue: { isRendering: false, ffmpegMissing: false, jobs: [] as unknown[] },
   writeBlockedReason: null as string | null,
   open: vi.fn(), export: vi.fn(), setTab: vi.fn(), setCollapsed: vi.fn(),
   undo: vi.fn(), redo: vi.fn(), create: vi.fn(), home: vi.fn(), rename: vi.fn(),
-  showToast: vi.fn(), status: { projectId: 'demo', historyRestoreError: null as { requestId: string; message: string } | null },
+  showToast: vi.fn(), status: { projectId: 'demo', activeAgentTurn: null as ActiveAgentTurn | null, historyRestoreError: null as { requestId: string; message: string } | null },
 }));
 vi.mock('./githubRepository', async importOriginal => ({ ...await importOriginal<typeof import('./githubRepository')>(), readRepositoryStars: vi.fn(async () => 9796) }));
 vi.mock('../contexts/StudioContext', () => ({ useStudioShellContext: () => ({
@@ -57,7 +63,7 @@ vi.mock('../utils/studioTelemetry', () => ({ trackStudioEvent: vi.fn() }));
 vi.mock('./MotionHistoryPanel', () => ({ MotionHistoryPanel: () => <div>History versions</div> }));
 vi.mock('./useWorkspace', () => ({ useWorkspace: () => ({
   status: state.status, projects: [{ id: 'demo', title: 'Demo' }, { id: 'second', title: 'Second' }],
-  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.connectionError, errorSource: 'connection', clearError: vi.fn(), open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
+  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.workspaceError || state.connectionError, errorSource: state.workspaceError ? 'operation' : 'connection', clearError: state.clearWorkspaceError, open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
 }) }));
 vi.mock('./ConnectionDialog', () => ({ ConnectionDialog: ({ open, section, busy, onOpen }: { open: boolean; section: string; busy: boolean; onOpen: (id: string) => void }) =>
   open ? <div role="dialog" aria-label="MCP connections" data-section={section}>
@@ -78,15 +84,29 @@ beforeEach(() => {
   // These shell assertions use Chinese labels independently of the browser's preferred language.
   localStorage.setItem('motion.studio.locale', 'zh-CN');
   state.connectionError = '';
+  state.workspaceError = '';
   state.workspaceBusy = false;
   state.renderQueue.isRendering = false;
+  state.renderQueue.jobs = [];
   state.writeBlockedReason = null;
-  state.status = { projectId: 'demo', historyRestoreError: null };
+  state.status = { projectId: 'demo', activeAgentTurn: null, historyRestoreError: null };
+  setCachedCloudDisklessMode(null);
+  document.head.querySelectorAll('meta[name="openmotion-runtime"]').forEach(el => el.remove());
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); layoutStyle?.remove(); layoutStyle = undefined; Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); history.replaceState(null, '', '/'); });
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  layoutStyle?.remove();
+  layoutStyle = undefined;
+  vi.unstubAllGlobals();
+  setCachedCloudDisklessMode(null);
+  document.head.querySelectorAll('meta[name="openmotion-runtime"]').forEach(el => el.remove());
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  history.replaceState(null, '', '/');
+});
 function HistoryOperationState({ busy }: { busy: boolean }) {
   const { setBusy } = useMotionHistoryOperation();
   React.useEffect(() => setBusy(busy), [busy, setBusy]);
@@ -96,6 +116,12 @@ function render(historyBusy = false, children?: React.ReactNode) {
   act(() => root.render(<MotionStudioHost><HistoryOperationState busy={historyBusy} /><MotionEditorFrame><StudioHeader captureFrameHref="/frame.png" captureFrameFilename="frame.png"
     handleCaptureFrameClick={vi.fn()} refreshCaptureFrameTime={vi.fn()} inspectorButtonActive={false}
     inspectorPanelActive={false} onExport={state.export} />{children}</MotionEditorFrame></MotionStudioHost>));
+}
+async function expectExportPanelReady() {
+  const dialog = document.querySelector('[data-testid="export-dialog"]');
+  expect(dialog).not.toBeNull();
+  await act(() => vi.dynamicImportSettled());
+  expect(dialog?.textContent).toContain('Export settings and jobs');
 }
 async function waitForMount(query: () => unknown, message: string, attempts = 150) {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -111,7 +137,7 @@ const button = (text: string) => [...container.querySelectorAll('button')].find(
 
 it('shows a restore failure once in its own project through the shared toast', () => {
   const message = 'VERSION_NOT_RESTORABLE: Historical files are missing, unreadable or corrupt: assets/music.wav';
-  state.status = { projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
+  state.status = { ...state.status, projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
   render();
   expect(state.showToast).not.toHaveBeenCalled();
   state.status = { ...state.status, projectId: 'demo' };
@@ -163,7 +189,7 @@ it('keeps project switching, templates, history actions and native export in the
   expect(state.setTab).not.toHaveBeenCalled();
   expect(state.setCollapsed).not.toHaveBeenCalled();
   expect(state.export).not.toHaveBeenCalled();
-  expect(document.querySelector('[data-testid="export-dialog"]')?.textContent).toContain('Export settings and jobs');
+  await expectExportPanelReady();
   act(() => document.querySelector<HTMLButtonElement>('[data-testid="export-dialog"] [aria-label="关闭"]')!.click());
   act(() => project.click());
   expect(state.open).toHaveBeenCalledWith('projects', 'second');
@@ -188,17 +214,49 @@ it('keeps the project title visible without a generic status while the workspace
   expect(container.querySelector('.motion-save-state')).toBeNull();
 });
 
-it('prevents project replacement during a native render', () => {
+it('prevents project replacement during a native render', async () => {
   state.renderQueue.isRendering = true;
   render();
   openSidebar();
   expect(document.querySelector<HTMLButtonElement>('.motion-session')!.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[aria-label="新建项目"]')!.disabled).toBe(true);
+  expect(container.querySelector<HTMLButtonElement>('.motion-project-agent-trigger')!.disabled).toBe(false);
   expect(container.querySelector<HTMLButtonElement>('[data-testid="header-export"]')!.disabled).toBe(false);
   act(() => container.querySelector<HTMLButtonElement>('[data-testid="header-export"]')!.click());
-  expect(document.querySelector('[data-testid="export-dialog"]')?.textContent).toContain('Export settings and jobs');
+  await expectExportPanelReady();
   expect(state.export).not.toHaveBeenCalled();
   expect(container.textContent).toContain('正在渲染…');
+});
+
+it.each([
+  { product: 'opengame', browserLocal: false },
+  { product: 'opengame', browserLocal: true },
+  { product: 'openmotion', browserLocal: false },
+  { product: 'openmotion', browserLocal: true },
+])('guards project switching and shows the available MCP action during $product cloud exports (browserLocal=$browserLocal)', ({ product, browserLocal }) => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', product);
+  setCachedCloudDisklessMode(true);
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+  state.renderQueue.isRendering = true;
+  state.renderQueue.jobs = [
+    { id: 'finished-browser-export', status: 'complete', browserLocal: true },
+    { id: 'active-export', status: 'rendering', browserLocal },
+  ];
+  render();
+  openSidebar();
+  const projectList = container.querySelector('.om-project-navigation')!;
+  expect(projectList.hasAttribute('inert')).toBe(false);
+  expect(projectList.querySelector<HTMLButtonElement>('.motion-session')!.disabled).toBe(browserLocal);
+  expect(projectList.querySelector<HTMLButtonElement>('[aria-label="新建项目"]')!.disabled).toBe(browserLocal);
+  expect(container.textContent).toContain('正在渲染…');
+  const mcpButton = container.querySelector<HTMLButtonElement>('.motion-studio-header button[aria-label="MCP"]');
+  if (product === 'opengame') {
+    expect(mcpButton).toBeNull();
+  } else {
+    expect(mcpButton?.disabled).toBe(false);
+    act(() => mcpButton!.click());
+    expect(mcpButton!.getAttribute('aria-expanded')).toBe('true');
+  }
 });
 
 it('prevents switching projects or issuing competing header undo while a version operation is running', () => {
@@ -485,17 +543,19 @@ it('saves empty project names as Untitled while Escape cancels edits', async () 
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  // The header sends the persisted title captured on focus so a stale rename is rejected.
+  const renameOptions = { expectedTitle: 'Demo', onConflict: expect.any(Function) };
   let input = edit();
   expect(container.querySelector('[aria-label="保存项目名称"]')).toBeNull();
   change(input, ' Updated project ');
   await act(async () => input.blur());
-  expect(state.rename).toHaveBeenCalledExactlyOnceWith('demo', 'Updated project');
+  expect(state.rename).toHaveBeenCalledExactlyOnceWith('demo', 'Updated project', expect.objectContaining(renameOptions));
   expect(container.querySelector('[aria-label="项目名称"]')).toBe(input);
   expect(input.value).toBe('Demo');
   input = edit();
   change(input, '   ');
   await act(async () => input.blur());
-  expect(state.rename).toHaveBeenLastCalledWith('demo', '未命名');
+  expect(state.rename).toHaveBeenLastCalledWith('demo', '未命名', expect.objectContaining(renameOptions));
   expect(state.rename).toHaveBeenCalledTimes(2);
   input = edit();
   change(input, 'Discard this');
@@ -506,21 +566,58 @@ it('saves empty project names as Untitled while Escape cancels edits', async () 
   input = edit();
   change(input, 'Enter saves');
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-  expect(state.rename).toHaveBeenLastCalledWith('demo', 'Enter saves');
+  expect(state.rename).toHaveBeenLastCalledWith('demo', 'Enter saves', expect.objectContaining(renameOptions));
   expect(state.rename).toHaveBeenCalledTimes(3);
   input = edit();
   change(input, '');
   expect(input.placeholder).toBe('未命名');
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-  expect(state.rename).toHaveBeenLastCalledWith('demo', '未命名');
+  expect(state.rename).toHaveBeenLastCalledWith('demo', '未命名', expect.objectContaining(renameOptions));
   expect(state.rename).toHaveBeenCalledTimes(4);
   expect(document.activeElement).not.toBe(input);
   expect(container.querySelector('[aria-label="项目名称"]')).toBe(input);
 });
 
-it('dismissing a write-blocking notice does not enable project creation', () => {
+it.each([
+  ['editing', '', 'Super Agent is updating this project. Editing is locked until the run finishes.', 'Super Agent 正在更新当前项目，运行结束前暂时无法编辑。'],
+  ['renaming', 'Super Agent is updating this project. Wait for the run to finish before renaming.', '', 'Super Agent 正在更新当前项目，请等待本轮运行结束后再重命名。'],
+])('shows a localized status without error diagnostics when Super Agent locks %s', (_operation, workspaceError, editorMessage, localizedMessage) => {
+  const waitForSaves = async () => {};
+  const renderAgentEditor = (message = editorMessage) => act(() => root.render(
+    <MotionStudioHost>
+      <WorkspaceFrame projectId="demo" waitForSaves={waitForSaves} message={message}>
+        <div>Editor</div>
+      </WorkspaceFrame>
+    </MotionStudioHost>,
+  ));
+  state.status = { ...state.status, activeAgentTurn: { chatId: 'chat-1', state: 'running' } };
+  state.workspaceError = workspaceError;
+  renderAgentEditor();
+  const workspace = container.querySelector('.motion-workspace-content')!;
+  const notice = workspace.querySelector('.motion-agent-lock-notice')!;
+  expect(notice.querySelector('[role="status"]')?.textContent).toBe(localizedMessage);
+  expect(workspace.querySelector('[role="alert"], .motion-error-notice, pre')).toBeNull();
+  expect([...notice.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toEqual([translate('zh-CN', 'Dismiss notice')]);
+  expect(vi.mocked(recordBrowserDiagnostic).mock.calls.some(([kind]) => kind === 'operation_error')).toBe(false);
+
+  if (workspaceError) {
+    act(() => notice.querySelector('button')!.click());
+    expect(state.clearWorkspaceError).toHaveBeenCalledOnce();
+  } else {
+    state.status = { ...state.status, activeAgentTurn: null };
+    renderAgentEditor('');
+  }
+  expect(workspace.querySelector('.motion-agent-lock-notice')).toBeNull();
+});
+
+it('keeps error details and the write guard for real write-blocking errors', () => {
   state.writeBlockedReason = 'Auto-save is paused. Check your connection.';
+  localStorage.setItem('motion.studio.locale', 'en');
   render();
+  const error = container.querySelector('.motion-error-notice')!;
+  expect(error.querySelector('[role="alert"]')).not.toBeNull();
+  expect(error.querySelector('button[aria-label="Error details"]')).not.toBeNull();
   const close = container.querySelector<HTMLButtonElement>('.motion-error-notice-close')!;
   expect(close).not.toBeNull();
   act(() => close.click());
@@ -642,6 +739,7 @@ it('renders non-overlapping desktop window controls while the app sidebar is exp
     initialChrome: chrome,
     getChromeState: vi.fn(async () => chrome),
     onChromeStateChange: vi.fn(() => () => {}),
+    subscribeMenuActions: vi.fn(() => () => {}),
     windowMinimize: minimize,
     windowToggleMaximize: toggleMaximize,
     windowClose: close,
@@ -689,6 +787,7 @@ it('reserves a non-overlapping titlebar strip on Windows desktop while the app s
     initialChrome: chrome,
     getChromeState: vi.fn(async () => chrome),
     onChromeStateChange: vi.fn(() => () => {}),
+    subscribeMenuActions: vi.fn(() => () => {}),
     windowMinimize: vi.fn(async () => {}),
     windowToggleMaximize: vi.fn(async () => {}),
     windowClose: vi.fn(async () => {}),

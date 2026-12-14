@@ -52,3 +52,21 @@ export async function copyRuntimeFixture(target: string) {
   }
   await symlink(path.join(pluginRoot, 'node_modules'), path.join(target, 'node_modules'), 'dir');
 }
+
+/**
+ * Poll `read` until `isReady` returns true or `timeoutMs` elapses.
+ * Prefer wall-clock deadlines over short fixed-iteration `setTimeout` loops, which flake under CI CPU contention.
+ */
+export async function pollUntil<T>(
+  read: () => T | Promise<T>,
+  isReady: (value: T) => boolean = Boolean,
+  { timeoutMs = 10_000, intervalMs = 20 }: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let value = await read();
+  while (!isReady(value) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, intervalMs));
+    value = await read();
+  }
+  return value;
+}

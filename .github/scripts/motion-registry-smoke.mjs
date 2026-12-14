@@ -19,7 +19,7 @@ export function consumerEnvironment(work, source = process.env) {
     npm_config_userconfig: path.join(work, 'user.npmrc'), npm_config_globalconfig: path.join(work, 'global.npmrc'),
     npm_config_registry: 'https://registry.npmjs.org/', npm_config_ignore_scripts: 'true',
     npm_config_fetch_retries: '3', npm_config_fetch_retry_mintimeout: '10000', npm_config_fetch_retry_maxtimeout: '30000',
-    OPENMOTION_TELEMETRY: '0', HYPERFRAMES_NO_TELEMETRY: '1' };
+    APP_TELEMETRY: '0', HYPERFRAMES_NO_TELEMETRY: '1' };
 }
 
 async function discover(transport, env, version, tools, templateCheck) {

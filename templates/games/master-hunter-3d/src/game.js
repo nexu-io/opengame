@@ -24,7 +24,7 @@ export function createGame() {
   function setup(phase) {
     const config = stage();
     Object.assign(state, {
-      phase, elapsed: 0, remaining: config.seconds, score: 0, hits: 0, shots: 0,
+      phase, elapsed: 0, bonusTime: 0, remaining: config.seconds, score: 0, hits: 0, shots: 0,
       combo: 0, bestCombo: 0, bullseyes: 0, cooldown: 0,
       targets: config.lanes.map((lane, index) => ({
         lane, z: RANGE.lanes[lane], radius: config.radius,
@@ -71,13 +71,23 @@ export function createGame() {
     return true;
   }
 
+  function extendTime(seconds = 15) {
+    if (state.phase !== 'gameover' || !(seconds > 0)) return false;
+    state.elapsed = Math.min(state.elapsed, stage().seconds + (state.bonusTime || 0));
+    state.bonusTime = (state.bonusTime || 0) + seconds;
+    state.remaining = Math.max(0, stage().seconds + state.bonusTime - state.elapsed);
+    state.cooldown = 0;
+    state.phase = 'playing';
+    return true;
+  }
+
   function update(dt) {
     const playing = state.phase === 'playing';
     if (!playing && state.phase !== 'title') return;
     state.elapsed += dt;
     if (playing) {
       state.tick++;
-      state.remaining = Math.max(0, stage().seconds - state.elapsed);
+      state.remaining = Math.max(0, stage().seconds + (state.bonusTime || 0) - state.elapsed);
       state.cooldown = Math.max(0, state.cooldown - dt);
       if (state.remaining === 0) state.phase = 'gameover';
     }
@@ -109,7 +119,7 @@ export function createGame() {
   }
 
   setup('title');
-  return { state, select, start, restart, next, pause, resume, update, fire, title: () => setup('title') };
+  return { state, select, start, restart, next, pause, resume, extendTime, update, fire, title: () => setup('title') };
 }
 
 export function runSelfTests() {

@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, RULES, WARDS } from './config.js';
 import { begin, createGame, dispatch, price, snapshot, stats, step } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -279,3 +280,4 @@ function frame(time) {
 }
 
 requestAnimationFrame(frame);
+bootstrapGameSdk('five-star-clinic');

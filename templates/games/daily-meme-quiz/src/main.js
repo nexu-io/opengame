@@ -1,3 +1,4 @@
+import { bootstrapGameSdk, sdkStorage } from './sdk.js';
 import { LEVELS, RULES } from './config.js';
 import { createGame } from './game.js';
 import { createRenderer } from './renderer.js';
@@ -13,7 +14,7 @@ const pad = value => String(value).padStart(2, '0');
 
 function readSave() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_SLOT));
+    const saved = JSON.parse(sdkStorage.getItem(STORAGE_SLOT));
     const best = Number.isSafeInteger(saved?.best) && saved.best > 0 ? saved.best : 0;
     return { best, mute: saved?.mute === true };
   } catch {
@@ -23,7 +24,7 @@ function readSave() {
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_SLOT, JSON.stringify(settings));
+    sdkStorage.setItem(STORAGE_SLOT, JSON.stringify(settings));
   } catch {
     // The entire game remains available when storage is disabled.
   }
@@ -370,3 +371,4 @@ syncSound();
 syncBest();
 syncScreen();
 requestAnimationFrame(frame);
+bootstrapGameSdk('daily-meme-quiz');

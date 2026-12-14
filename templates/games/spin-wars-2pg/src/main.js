@@ -1,3 +1,4 @@
+import { bootstrapGameSdk } from './sdk.js';
 import { LEVELS, PLAYERS, RULES, VIEW } from './config.js';
 import { Game } from './game.js';
 import { Renderer } from './renderer.js';
@@ -385,3 +386,4 @@ showPhase();
 renderer.resize();
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 requestAnimationFrame(frame);
+bootstrapGameSdk('spin-wars-2pg');

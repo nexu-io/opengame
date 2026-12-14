@@ -13,7 +13,7 @@ import { pluginRoot } from '../hyperframes.ts';
 
 const out = process.argv[2]; assert(out && path.isAbsolute(out), 'Pass an absolute evidence directory');
 await mkdir(out, { recursive: true });
-process.env.OPENMOTION_TELEMETRY = '0';
+process.env.APP_TELEMETRY = '0';
 await configureNativeEnvironment(pluginRoot);
 const data = await mkdtemp(path.join(tmpdir(), 'openmotion-platform-export-'));
 const client = new Client(data);
