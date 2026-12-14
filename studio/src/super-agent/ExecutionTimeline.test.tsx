@@ -2,13 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SuperAgentActionCard, SuperAgentChat } from '../../../shared/super-agent';
+import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentActionCard, type SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { workspacePageHref } from '../motion/workspacePageRouting';
-import { ExecutionTimeline } from './ExecutionTimeline';
+import { ApprovalCard, ExecutionTimeline } from './ExecutionTimeline';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
 
@@ -125,6 +125,65 @@ it.each(['An ordinary pause', 'A temporary network error'])('keeps Continue usab
   expect(paused?.textContent).toContain('Conversation paused');
   paused?.querySelector('button')?.click();
   expect(onContinue).toHaveBeenCalledOnce();
+});
+
+it('offers only single-operation decisions for a Pilot media approval', async () => {
+  const onApprove = vi.fn();
+  const approval = {
+    id: 'pilot-approval:one', kind: 'generation' as const, title: 'Generate image', detail: '',
+    target: 'test-model', estimatedCredits: 91, singleUse: true,
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const renderCard = async (sending: boolean, singleUse = true) => {
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ApprovalCard approval={{ ...approval, singleUse }} sending={sending} onApprove={onApprove} />
+      </I18nProvider>,
+    ));
+  };
+  await renderCard(false);
+  const buttons = () => Array.from(container!.querySelectorAll('button'));
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Decline']);
+  expect(container.textContent).toContain('Generate image');
+  expect(container.textContent).toContain('Estimated cost: 91 credits');
+  await act(async () => buttons()[0].click());
+  await act(async () => buttons()[1].click());
+  expect(onApprove.mock.calls).toEqual([[approval.id, true], [approval.id, false]]);
+  await renderCard(true);
+  expect(buttons().every(button => button.disabled)).toBe(true);
+  await renderCard(false, false);
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Always allow', 'Decline']);
+});
+
+it('shows the Pilot approval connection hint and individual terminal receipts', async () => {
+  const chat = chatWithCards([]);
+  chat.intent = 'game';
+  chat.state = 'running';
+  chat.messages = chat.messages.filter(message => message.role === 'user');
+  chat.turnActivity = { phase: 'tool', label: APPROVAL_CONNECTION_MESSAGE, startedAt: chat.createdAt, updatedAt: chat.updatedAt };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const renderChat = () => act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ExecutionTimeline chat={{ ...chat, messages: [...chat.messages] }} busy={chat.state === 'running'} sending={false}
+        onOpenArtifactId={vi.fn()} onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
+    </I18nProvider>,
+  ));
+  await renderChat();
+  expect(container.textContent).toContain(APPROVAL_CONNECTION_MESSAGE);
+  chat.state = 'idle';
+  chat.turnActivity = undefined;
+  for (let i = 0; i < 2; i++) {
+    const id = `pilot-approval:${i}`;
+    chat.messages.push({ id, role: 'tool', text: 'Paid media approved.', createdAt: chat.createdAt + i + 1,
+      toolEvent: { callId: id, tool: 'paid_media_approval', label: 'Paid media approval', status: 'completed',
+        summary: 'Paid media approved.', startedAt: chat.createdAt + i + 1, finishedAt: chat.createdAt + i + 1 } });
+  }
+  await renderChat();
+  expect([...container.querySelectorAll('[role="status"]')].filter(el => el.textContent === 'Paid media approved.')).toHaveLength(2);
 });
 
 it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
