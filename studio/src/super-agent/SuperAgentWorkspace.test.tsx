@@ -886,6 +886,32 @@ it('renders Super Agent empty home, opens Resource Picker, and applies selected 
   await flush();
 
   expect(document.querySelector('.om-sa-composer .om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+
+  // An inline mention stays in the user's paragraph while examples change below it.
+  const pick = async (label: string) => {
+    const button = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+      .find(item => item.textContent?.includes(label))!;
+    await act(async () => button.click());
+    await flush();
+  };
+  const editor = getComposerEditor();
+  await pick('Launch film');
+  expect(editor.querySelector('p:first-child .om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+  expect(editor.querySelector('p:last-of-type')?.textContent).toContain('product launch motion template');
+  await pick('Launch film');
+  expect(editor.querySelector('.om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
+  expect(editor.textContent).not.toContain('product launch motion template');
+  await pick('Launch film');
+  await typeInComposer(editor, ' Use the gold logo.');
+  const edited = editor.textContent;
+  expect(edited).toContain('Use the gold logo.');
+  await pick('Brand site');
+  expect(editor.textContent).toContain(edited);
+  expect(editor.querySelector('p:last-of-type')?.textContent).toContain('SaaS landing');
+  await pick('Brand site');
+  expect(editor.textContent).toBe(edited);
+  expect(container.querySelector('.om-sa-composer-chips')).toBeNull();
+  expect(editor.querySelector('.om-sa-inline-mention')?.textContent).toContain('Neon Arcade');
 });
 
 it('keeps background task status in one slot and shows a dot only for an unread result', async () => {
@@ -1172,7 +1198,7 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   expect(getComposerEditor(container).textContent).toBe(draft);
 });
 
-it('replaces the draft when using another video template prompt without attaching either template', async () => {
+it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith('/motion-api/template-catalog?')) {
@@ -1195,11 +1221,13 @@ it('replaces the draft when using another video template prompt without attachin
   await flush();
   const draft = getComposerEditor();
   const [first, second] = container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card');
+  await typeInComposer(draft, 'Keep my brand colors.');
   await act(async () => first.click());
+  expect(draft.querySelector('p:first-child')?.textContent).toBe('Keep my brand colors.');
   expect(draft.textContent).toMatch(/Reveal the product\.\s*Use soft light\./);
   for (let click = 0; click < 2; click++) {
     await act(async () => second.click());
-    expect(draft.textContent).toBe('Animate paper cutouts.');
+    expect([...draft.querySelectorAll('p')].map(p => p.textContent)).toEqual(['Keep my brand colors.', 'Animate paper cutouts.']);
     expect(container.querySelector('.om-sa-attachment-chip')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-card[aria-pressed]')).toBeNull();
   }
@@ -7448,8 +7476,82 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
     return json({});
   }) as any;
 
-  return { createdChats, turnBodies };
+  return { createdChats, turnBodies, designItems };
 }
+
+it('keeps one Design Studio template selected and uses only the latest pick on Send', async () => {
+  const { designItems, turnBodies } = setupDesignStudioMocks();
+  designItems.push(
+    { ...designItems[0], id: 'soft', title: 'Soft' },
+    { ...designItems[0], id: 'editorial', title: 'Editorial' },
+  );
+  const create = vi.spyOn(designClient, 'createProject').mockResolvedValue({
+    project: { id: 'site', scenario: 'prototype', title: 'Site', entry: 'index.html', revision: 'rev-1' },
+  } as Awaited<ReturnType<typeof designClient.createProject>>);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active chatId={null} requestedMode="design" requestedDesignModule="prototype"
+            onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+    const draft = getComposerEditor(container);
+    await typeInComposer(draft, 'Keep my logo.');
+    const pick = async (title: string) => {
+      const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+        .find(button => button.textContent?.includes(title))!;
+      await act(async () => card.click());
+      await flush();
+    };
+    const selected = () => container.querySelectorAll('.om-sa-showcase-card[aria-pressed="true"]');
+    const chips = () => [...container.querySelectorAll('.om-sa-attachment-chip')].map(chip => chip.textContent);
+    await pick('Fintech Interactive Landing');
+    await pick('Soft');
+    expect(selected()).toHaveLength(1);
+    expect(selected()[0].textContent).toContain('Soft');
+    expect(chips()).toEqual(['Soft']);
+    await pick('Soft');
+    expect(selected()).toHaveLength(0);
+    expect(chips()).toEqual([]);
+    await pick('Editorial');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
+    expect(selected()).toHaveLength(0);
+    await pick('Soft');
+    const mention = async (title: string) => {
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Attach workspace resources"]')!.click());
+      await flush();
+      const row = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mention-row')]
+        .find(button => button.textContent?.includes(title))!;
+      await act(async () => row.click());
+      await flush();
+    };
+    await mention('Product Hero Poster');
+    await mention('Fintech Interactive Landing');
+    expect(selected()).toHaveLength(1);
+    expect(selected()[0].textContent).toContain('Fintech Interactive Landing');
+    expect(draft.textContent).toContain('Fintech Interactive Landing');
+    await pick('Editorial');
+    expect(chips()).toEqual(['Editorial']);
+    expect(draft.textContent).toContain('Keep my logo.');
+    expect(draft.textContent).not.toContain('Fintech Interactive Landing');
+    expect(draft.querySelector('.om-sa-inline-mention')?.textContent).toContain('Product Hero Poster');
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await flush();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ templateId: 'editorial' }));
+    expect(turnBodies[0].attachments).toContainEqual(expect.objectContaining({ id: 'asset-poster-1' }));
+    expect(turnBodies[0].attachments.filter((item: { kind: string }) => item.kind === 'design-template'))
+      .toEqual([expect.objectContaining({ id: 'editorial' })]);
+  } finally {
+    create.mockRestore();
+  }
+});
 
 it('enters Design Studio from starter card with all 8 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
   setupDesignStudioMocks({ assetLoadFailures: 1 });
@@ -7514,6 +7616,25 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(footerControls.textContent).toContain('Options');
     expect(container.querySelector('.om-sa-mode-ideas[data-design-strip]')?.textContent).toContain('Try:');
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
+
+    const draft = getComposerEditor();
+    await typeInComposer(draft, 'Use the existing palette.');
+    const idea = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === label)!;
+    const firstIdea = idea('Cinematic product hero');
+    const secondIdea = idea('Editorial poster artwork');
+    await act(async () => firstIdea.click());
+    const firstPrompt = draft.querySelector('p:last-of-type')?.textContent;
+    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
+    expect(firstPrompt).not.toBe('Use the existing palette.');
+    await act(async () => secondIdea.click());
+    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
+    expect(draft.textContent).not.toContain(firstPrompt);
+    const secondPrompt = draft.querySelector('p:last-of-type')?.textContent;
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+    expect(draft.querySelector('p:first-child')?.textContent).toBe('Use the existing palette.');
+    expect(draft.querySelector('p:last-of-type')?.textContent).not.toBe(secondPrompt);
+    expect(secondIdea.hasAttribute('data-active')).toBe(false);
 
     const imageTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')];
     const brandTab = imageTabs.find(tab => tab.textContent?.startsWith('Brand Kits'))!;

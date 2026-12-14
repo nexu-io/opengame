@@ -1433,5 +1433,6 @@
   "A non-empty message is required.": "请输入非空消息。",
   "This message is too long for the cloud Agent. Shorten it and try again.": "消息过长，超出云端智能体限制，请精简后重试。",
   "The cloud Agent could not accept this message. Try again.": "云端智能体无法受理该消息，请重试。",
-  "The cloud Agent is not configured.": "云端智能体尚未配置。"
+  "The cloud Agent is not configured.": "云端智能体尚未配置。",
+  "Remove an attachment to make room for the template.": "附件已达上限，请移除一个附件后再使用模板。"
 }
