@@ -39,6 +39,9 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
+import { GameCapabilityMenu } from './GameCapabilityMenu';
+import { GameCapabilityNote } from './GameCapabilityNote';
+import { mockGameCapabilityReport } from './gameCapabilities';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
@@ -2691,6 +2694,23 @@ export function ConversationStream({
           />
             );
           })()}
+          {(() => {
+            // Capabilities the latest game in this conversation has, and the Agent's next suggestions.
+            // Shown only once the turn has settled; the creator confirms each addition.
+            const game = [...(activeArtifacts ?? [])].reverse().find(item => item.kind === 'game-project');
+            if (!game || displayChat.state === 'running' || displayChat.state === 'waiting') return null;
+            const gameId = game.projectId || game.id.replace(/^game:/, '');
+            const report = game.gameCapabilities ?? mockGameCapabilityReport(window.location.search, import.meta.env.DEV);
+            return (
+              <GameCapabilityNote
+                key={gameId}
+                gameId={gameId}
+                report={report}
+                busy={busy || sending}
+                onSend={prompt => (onSendGamePrompt ? onSendGamePrompt(game, prompt) : onSend(prompt, { followUpBehavior: 'queue' }))}
+              />
+            );
+          })()}
           {signInDialogAgent && (
             <AgentLaunchDialog
               choice={{ agent: signInDialogAgent.id, model: 'default' }}
@@ -3265,6 +3285,15 @@ export function ConversationStream({
                   <RemixIcon name="sparkling-line" size={14} />
                   <span>{t('Random inspiration')}</span>
                 </Button>
+              )}
+
+              {/* The mode clears after the first message, so existing game conversations count too. */}
+              {(activeMode?.id === 'game' || isGameStudioRoute || chat?.intent === 'game') && (
+                <GameCapabilityMenu
+                  draftText={text}
+                  disabled={loading || hasPendingApproval}
+                  onPick={prompt => composerRef.current?.appendPrompt(prompt)}
+                />
               )}
 
               {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
