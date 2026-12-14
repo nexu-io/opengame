@@ -253,16 +253,17 @@ it.each(['free', 'go'])('offers an upgrade above the connected account for the %
   expect(offer()).toBeNull();
 });
 
-it.each(['account', 'subscription'] as const)('shows the localized sign-in offer on the %s page', async section => {
+it.each(['account', 'subscription'] as const)('shows the localized sign-in perk on the %s page', async section => {
   const page = await open({ state: 'signed-out' }, 'zh-CN', section);
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('登录享 10 款旗舰最高 365 天无限生成');
-  expect(guide.querySelector('h2 span')?.textContent).toBe('最高 365 天无限生成');
-  expect(guide.querySelector('h2 + span')?.textContent).toBe('年终特惠 · 低至 4 折');
+  // Signed out: the sign-in perk (either-or), not the Year-End plan offer.
+  expect(guide.querySelector('h2')?.textContent).toBe('登录免费生成 100 张 Nano 图片或 10 条 HappyWan 视频');
+  expect(guide.querySelector('h2 span')).toBeNull();
+  expect(guide.querySelector('h2 + span')).toBeNull();
   expect(actions(guide)).toEqual(['立即登录']);
-  expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3｜Magi-2｜Seedream 5.5｜Seedream 5.0');
+  expect(guide.querySelector('p')?.textContent).toBe('Nano Banana 3 Lite｜HappyWan Lite');
   expect([...guide.querySelectorAll('p [data-brand="true"]')].map(icon => icon.getAttribute('data-provider')))
-    .toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
+    .toEqual(['nano-banana', 'happywan']);
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(page.querySelectorAll('.om-account-metrics .om-card')).toHaveLength(section === 'subscription' ? 2 : 0);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();
@@ -271,8 +272,8 @@ it.each(['account', 'subscription'] as const)('shows the localized sign-in offer
 it('starts login from the signed-out subscription offer and switches to upgrade after Free sign-in', async () => {
   const page = await open({ state: 'signed-out' }, 'en', 'subscription');
   const guide = page.querySelector<HTMLElement>('[data-guide="sign-in"]')!;
-  expect(guide.querySelector('h2')?.textContent).toBe('Sign in for up to 365 days unlimited on 10 flagships');
-  expect(guide.querySelector('h2 + span')?.textContent).toBe('Year-End · Up to 60% Off');
+  expect(guide.querySelector('h2')?.textContent).toBe('Sign in to generate 100 Nano images or 10 HappyWan videos free');
+  expect(guide.querySelector('h2 + span')).toBeNull();
   expect(guide.querySelector('ul, .om-account-offer')).toBeNull();
   expect(actions(guide)).toEqual(['Sign in now']);
   expect(page.querySelectorAll('.om-account-metrics .om-card')).toHaveLength(2);

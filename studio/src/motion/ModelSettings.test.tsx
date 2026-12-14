@@ -196,7 +196,7 @@ it('keeps the provider directory guidance and text models when the account summa
 });
 
 for (const [summary, heading, action] of [
-  [{ state: 'signed-out' }, 'Sign in to start multimodal generation', 'Sign in with OpenDesign'],
+  [{ state: 'signed-out' }, 'Sign in to generate 100 Nano images or 10 HappyWan videos free', 'Sign in with OpenDesign'],
   [{ state: 'signed-in', plan: 'go' }, 'Go', 'Upgrade to Plus'],
   [{ state: 'signed-in', plan: 'free' }, 'Free plan', 'Upgrade to Plus'],
 ] as const) it(`shows the account page ${heading} guide on the OpenDesign provider and keeps its models`, async () => {

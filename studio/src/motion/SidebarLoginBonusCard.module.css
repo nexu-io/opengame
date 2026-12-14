@@ -1,0 +1,102 @@
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--motion-space-24);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--motion-space-24) var(--motion-space-16) var(--motion-space-16);
+  border: 1px solid color-mix(in srgb, var(--motion-brand) 20%, var(--motion-border));
+  border-radius: var(--motion-radius-xl);
+  background:
+    radial-gradient(
+      125% 78% at 50% 108%,
+      color-mix(in srgb, var(--motion-brand) 20%, transparent) 0%,
+      color-mix(in srgb, var(--motion-brand) 8%, transparent) 46%,
+      transparent 74%
+    ),
+    var(--motion-raised);
+  color: var(--motion-text);
+  box-shadow:
+    inset 0 -10px 24px -4px color-mix(in srgb, var(--motion-brand) 20%, transparent),
+    var(--motion-shadow-md);
+  text-align: center;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--motion-space-8);
+  width: 100%;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--motion-text-step-15);
+  font-weight: var(--motion-weight-semibold);
+  line-height: var(--motion-leading-tight);
+  color: var(--motion-strong);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  /* Wrap the perk sentence at its spaces, not inside a CJK word. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  line-height: 1.55;
+  color: var(--motion-muted);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+/* Solid brand action; the root-qualified selectors outrank the shared plain-button hover fill. */
+:root[data-motion-ui][data-motion-studio] .cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-4);
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 var(--motion-space-12);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-brand);
+  color: var(--motion-on-brand);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.ctaArrow {
+  flex: none;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.cta:hover:not(:disabled) .ctaArrow {
+  transform: translateX(2px);
+}
+
+:root[data-motion-ui][data-motion-studio] .cta:is(:hover, :active):not(:disabled) {
+  background: light-dark(var(--motion-brand), var(--motion-accent-hover));
+  color: var(--motion-on-brand);
+}
+
+.cta:focus-visible {
+  outline: 1.5px solid var(--motion-brand);
+  outline-offset: 2px;
+}
+
+.cta:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}

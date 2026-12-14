@@ -82,6 +82,12 @@ async function render(target = card, strict = false, handoffKey?: string) {
 }
 
 describe('AccountHandoffCard', () => {
+  it('states the sign-in perk (Nano images or HappyWan videos) on a signed-out media card', async () => {
+    await render();
+    expect(container.textContent).toContain('Sign in to generate 100 Nano images or 10 HappyWan videos free. I\'ll continue automatically once you\'re signed in.');
+    expect(container.textContent).not.toContain('Sign in to generate AI images, video, music and voice.');
+  });
+
   it('keeps a local storage error visible with retry and does not resume', async () => {
     loginResult = { state: 'signed-out', consoleUrl: '', errorCode: 'local_storage_unavailable',
       error: "Couldn't save your sign-in locally because a file is in use. Close any other app using the account files, then retry." };

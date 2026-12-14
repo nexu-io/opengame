@@ -1,0 +1,112 @@
+{
+  "zh-CN": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频",
+    "Free after sign-in": "登录免费",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "登录后二选一领取。升级 Plus 可在 OpenGame 中生成 3D 资产、游戏原画、音效、配音和更多视频，无需配置 API 密钥。",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "登录免费生成 {images} 张 Nano 图片或 {videos} 条 HappyWan 视频。登录成功后，我会自动继续。",
+    "Sign in to generate {images} Nano images free": "登录免费生成 {images} 张 Nano 图片",
+    "Sign in to generate {videos} HappyWan videos free": "登录免费生成 {videos} 条 HappyWan 视频",
+    "{images} free images": "免费 {images} 张",
+    "Go to sign in": "去登录",
+    "Pick one after you sign in": "登录后二选一"
+  },
+  "ja": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "ログインで Nano 画像 {images} 枚または HappyWan 動画 {videos} 本を無料生成",
+    "Free after sign-in": "ログインで無料",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "ログイン後にどちらか一方を選べます。Plus にアップグレードすると、OpenGame で 3D アセット、ゲームアート、効果音、ナレーション、さらに多くの動画を生成できます。API キーの設定は不要です。",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "ログインで Nano 画像 {images} 枚または HappyWan 動画 {videos} 本を無料生成。ログインが完了すると自動で続行します。",
+    "Sign in to generate {images} Nano images free": "ログインで Nano 画像 {images} 枚を無料生成",
+    "Sign in to generate {videos} HappyWan videos free": "ログインで HappyWan 動画 {videos} 本を無料生成",
+    "{images} free images": "無料 {images} 枚",
+    "Go to sign in": "ログイン",
+    "Pick one after you sign in": "ログイン後にどちらか 1 つを選べます"
+  },
+  "ko": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "로그인하고 Nano 이미지 {images}장 또는 HappyWan 동영상 {videos}개 무료 생성",
+    "Free after sign-in": "로그인 시 무료",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "로그인 후 둘 중 하나를 선택하세요. Plus로 업그레이드하면 OpenGame에서 3D 에셋, 게임 아트, 효과음, 보이스오버와 더 많은 동영상을 생성할 수 있습니다. API 키 설정은 필요 없습니다.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "로그인하고 Nano 이미지 {images}장 또는 HappyWan 동영상 {videos}개를 무료로 생성하세요. 로그인이 완료되면 자동으로 이어서 진행합니다.",
+    "Sign in to generate {images} Nano images free": "로그인하고 Nano 이미지 {images}장 무료 생성",
+    "Sign in to generate {videos} HappyWan videos free": "로그인하고 HappyWan 동영상 {videos}개 무료 생성",
+    "{images} free images": "무료 {images}장",
+    "Go to sign in": "로그인",
+    "Pick one after you sign in": "로그인 후 하나를 선택하세요"
+  },
+  "de": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Anmelden und {images} Nano-Bilder oder {videos} HappyWan-Videos kostenlos erstellen",
+    "Free after sign-in": "Kostenlos nach Anmeldung",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Nach der Anmeldung wählst du eins davon. Mit Plus erstellst du 3D-Assets, Spielgrafiken, Soundeffekte, Voiceovers und mehr Videos direkt in OpenGame. Keine API-Schlüssel nötig.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Melde dich an und erstelle {images} Nano-Bilder oder {videos} HappyWan-Videos kostenlos. Nach der Anmeldung mache ich automatisch weiter.",
+    "Sign in to generate {images} Nano images free": "Anmelden und {images} Nano-Bilder kostenlos erstellen",
+    "Sign in to generate {videos} HappyWan videos free": "Anmelden und {videos} HappyWan-Videos kostenlos erstellen",
+    "{images} free images": "{images} Bilder gratis",
+    "Go to sign in": "Anmelden",
+    "Pick one after you sign in": "Nach der Anmeldung eins auswählen"
+  },
+  "fr": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Connectez-vous pour générer {images} images Nano ou {videos} vidéos HappyWan gratuitement",
+    "Free after sign-in": "Gratuit après connexion",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Choisissez l’une des deux offres après la connexion. Passez à Plus pour générer des ressources 3D, des visuels de jeu, des effets sonores, des voix off et plus de vidéos directement dans OpenGame. Aucune clé API à configurer.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Connectez-vous pour générer {images} images Nano ou {videos} vidéos HappyWan gratuitement. Je continuerai automatiquement une fois connecté.",
+    "Sign in to generate {images} Nano images free": "Connectez-vous pour générer {images} images Nano gratuitement",
+    "Sign in to generate {videos} HappyWan videos free": "Connectez-vous pour générer {videos} vidéos HappyWan gratuitement",
+    "{images} free images": "{images} images gratuites",
+    "Go to sign in": "Connexion",
+    "Pick one after you sign in": "Choisissez-en un après la connexion"
+  },
+  "ru": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Войдите и создайте {images} изображений Nano или {videos} видео HappyWan бесплатно",
+    "Free after sign-in": "Бесплатно после входа",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "После входа выберите один вариант. С Plus можно создавать 3D-ассеты, игровую графику, звуковые эффекты, озвучку и больше видео прямо в OpenGame. Настраивать API-ключи не нужно.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Войдите и создайте {images} изображений Nano или {videos} видео HappyWan бесплатно. После входа я продолжу автоматически.",
+    "Sign in to generate {images} Nano images free": "Войдите и создайте {images} изображений Nano бесплатно",
+    "Sign in to generate {videos} HappyWan videos free": "Войдите и создайте {videos} видео HappyWan бесплатно",
+    "{images} free images": "{images} изображений бесплатно",
+    "Go to sign in": "Войти",
+    "Pick one after you sign in": "После входа выберите одно"
+  },
+  "es": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Inicia sesión y genera {images} imágenes Nano o {videos} vídeos HappyWan gratis",
+    "Free after sign-in": "Gratis al iniciar sesión",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Elige una opción después de iniciar sesión. Con Plus generas recursos 3D, arte de juego, efectos de sonido, locuciones y más vídeos directamente en OpenGame. Sin configurar claves API.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Inicia sesión y genera {images} imágenes Nano o {videos} vídeos HappyWan gratis. Continuaré automáticamente cuando hayas iniciado sesión.",
+    "Sign in to generate {images} Nano images free": "Inicia sesión y genera {images} imágenes Nano gratis",
+    "Sign in to generate {videos} HappyWan videos free": "Inicia sesión y genera {videos} vídeos HappyWan gratis",
+    "{images} free images": "{images} imágenes gratis",
+    "Go to sign in": "Iniciar sesión",
+    "Pick one after you sign in": "Elige uno al iniciar sesión"
+  },
+  "pt-BR": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Entre e gere {images} imagens Nano ou {videos} vídeos HappyWan grátis",
+    "Free after sign-in": "Grátis ao entrar",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Escolha uma opção depois de entrar. Com o Plus você gera assets 3D, arte de jogo, efeitos sonoros, narrações e mais vídeos direto no OpenGame. Sem configurar chaves de API.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Entre e gere {images} imagens Nano ou {videos} vídeos HappyWan grátis. Vou continuar automaticamente assim que você entrar.",
+    "Sign in to generate {images} Nano images free": "Entre e gere {images} imagens Nano grátis",
+    "Sign in to generate {videos} HappyWan videos free": "Entre e gere {videos} vídeos HappyWan grátis",
+    "{images} free images": "{images} imagens grátis",
+    "Go to sign in": "Entrar",
+    "Pick one after you sign in": "Escolha um ao entrar"
+  },
+  "it": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Accedi e genera {images} immagini Nano o {videos} video HappyWan gratis",
+    "Free after sign-in": "Gratis dopo l’accesso",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Scegli un’opzione dopo l’accesso. Con Plus generi asset 3D, grafica di gioco, effetti sonori, voiceover e più video direttamente in OpenGame. Nessuna chiave API da configurare.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Accedi e genera {images} immagini Nano o {videos} video HappyWan gratis. Continuerò automaticamente dopo l’accesso.",
+    "Sign in to generate {images} Nano images free": "Accedi e genera {images} immagini Nano gratis",
+    "Sign in to generate {videos} HappyWan videos free": "Accedi e genera {videos} video HappyWan gratis",
+    "{images} free images": "{images} immagini gratis",
+    "Go to sign in": "Accedi",
+    "Pick one after you sign in": "Scegline uno dopo l’accesso"
+  },
+  "tr": {
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur",
+    "Free after sign-in": "Girişle ücretsiz",
+    "Pick one after you sign in. Upgrade to Plus for 3D assets, game art, SFX, voiceovers, and more video right in OpenGame. No API keys to set up.": "Giriş yaptıktan sonra birini seç. Plus ile OpenGame'de 3D varlıklar, oyun görselleri, ses efektleri, seslendirmeler ve daha fazla video oluştur. API anahtarı ayarlamana gerek yok.",
+    "Sign in to generate {images} Nano images or {videos} HappyWan videos free. I'll continue automatically once you're signed in.": "Giriş yap, {images} Nano görseli veya {videos} HappyWan videosu ücretsiz oluştur. Giriş yaptığında otomatik olarak devam edeceğim.",
+    "Sign in to generate {images} Nano images free": "Giriş yap, {images} Nano görseli ücretsiz oluştur",
+    "Sign in to generate {videos} HappyWan videos free": "Giriş yap, {videos} HappyWan videosu ücretsiz oluştur",
+    "{images} free images": "{images} ücretsiz görsel",
+    "Go to sign in": "Giriş yap",
+    "Pick one after you sign in": "Giriş yaptıktan sonra birini seçin"
+  }
+}

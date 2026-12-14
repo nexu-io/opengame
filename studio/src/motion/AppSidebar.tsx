@@ -1015,7 +1015,15 @@ export function AppSidebar({
         <FlyoutErrorBoundary key={id}>
           <Suspense fallback={null}>
             {id === 'image'
-              ? <LazyImageMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} />
+              ? (
+                <LazyImageMegaMenu
+                  catalog={catalog.catalog}
+                  destination={destination}
+                  onNavigate={selectScene}
+                  trackingPage={trackingPage}
+                  openAccount={() => navigateAndClose(() => openSettings('account'))}
+                />
+              )
               : <LazyVideoMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} />}
             <FlyoutReadyFocus hostRef={flyoutRef} keyboardRef={openedByKeyboardRef} />
           </Suspense>
