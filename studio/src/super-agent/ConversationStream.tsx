@@ -1104,7 +1104,7 @@ export function ConversationStream({
   }, []);
   const setGameExampleDraft = useCallback((next: string) => {
     const draft = composerRef.current?.getSnapshot();
-    const current = draft?.text ?? text;
+    const current = draft?.text || text;
     const example = exampleDraftRef.current;
     if (draft?.mentions.length || current === next) return;
     if (current.trim() && !(example?.source === 'game' && current === example.text)) return;
@@ -1137,7 +1137,6 @@ export function ConversationStream({
   }, [fillExampleDraft]);
 
   const clearExampleContext = useCallback(() => {
-    quickStartPromptRef.current = null;
     pendingHiddenInstructionsRef.current = undefined;
     pendingContextTagsRef.current = undefined;
     // A late sample upload must not attach itself to a different example.
@@ -3404,9 +3403,8 @@ export function ConversationStream({
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
                 if (preserveStudioDraft) {
-                  quickStartPromptRef.current = applyDraftExample(prompt).trim() || null;
+                  applyDraftExample(prompt);
                 } else {
-                  quickStartPromptRef.current = prompt.trim() || null;
                   fillExampleDraft(prompt);
                 }
                 focusModeComposer();

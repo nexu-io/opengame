@@ -216,7 +216,7 @@ it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example 
   await flush();
   expect(body()).toBe(example);
   if (entry === 'leaderboard') {
-    await openLeaderboards();
+    await openShowcaseTab('leaderboards');
     await act(async () => { boardAction('market_trends')!.click(); });
   } else {
     const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
@@ -250,7 +250,7 @@ it('replaces the starter template on Remix while retaining a manually attached f
   expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('Launch film');
   const game = renderStream([file]);
   await flush();
-  await openLeaderboards();
+  await openShowcaseTab('leaderboards');
   await act(async () => { boardAction('market_trends')!.click(); });
   await flush();
   expect(game.attachmentChanges).toEqual([]);
