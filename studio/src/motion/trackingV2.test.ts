@@ -1265,16 +1265,17 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     expect(cloudSubUrl.searchParams.get('hook_id')).toBe('workspace_upgrade');
     expect(cloudSubUrl.searchParams.get('entry_id')).toBe('11111111-2222-4333-8444-555555555555');
     expect(cloudSubUrl.searchParams.get('studio')).toBe('game');
-    expect(cloudSubUrl.searchParams.get('work_type')).toBe('game');
+    // The studio placement label alone is not a work identity, so no work_type is inferred.
+    expect(cloudSubUrl.searchParams.get('work_type')).toBeNull();
     expect(readAuthCtxCookie()).toMatchObject({
       surface: 'cloud_web',
       device_id: deviceId,
       hook_id: 'workspace_upgrade',
       entry_id: '11111111-2222-4333-8444-555555555555',
       studio: 'game',
-      work_type: 'game',
       test_run_id: '55555555-5555-4555-8555-555555555555',
     });
+    expect(readAuthCtxCookie()).not.toHaveProperty('work_type');
 
     // 3. Click-time campaignPricingHref & buildSubscriptionUrl(persistAuthContext: true) write od_v2_auth_ctx.
     clearAllCookies();
@@ -1336,6 +1337,150 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       if (origDnt) Object.defineProperty(navigator, 'doNotTrack', origDnt);
       else delete (navigator as { doNotTrack?: unknown }).doNotTrack;
     }
+  });
+
+  it('attributes checkout studio and scene to the active tab rather than the caller placement label', () => {
+    const readAuthCtxCookie = (): Record<string, unknown> | undefined => {
+      const match = document.cookie
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('od_v2_auth_ctx='));
+      if (!match) return undefined;
+      const raw = match.slice('od_v2_auth_ctx='.length);
+      if (!raw) return undefined;
+      return JSON.parse(decodeURIComponent(raw)) as Record<string, unknown>;
+    };
+    const signedIn = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_1' } as const;
+    const cloudSub = (studioId: string) =>
+      new URL(
+        buildCloudSubscriptionUrl(
+          { hookId: 'settings_subscription', entryId: 'ent_tab_attr', studioId, modality: 'all' },
+          signedIn,
+        ),
+      );
+
+    configureTrackingV2(v2RuntimeConfig());
+
+    // No active route context: legacy behavior keeps the caller studio and omits scene / none.
+    clearV2ActivePageContext();
+    const legacyGame = cloudSub('game');
+    expect(legacyGame.searchParams.get('studio')).toBe('game');
+    expect(legacyGame.searchParams.has('scene')).toBe(false);
+    const legacyHeader = cloudSub('header');
+    expect(legacyHeader.searchParams.has('studio')).toBe(false);
+    expect(legacyHeader.searchParams.has('scene')).toBe(false);
+    const legacyExplicitScene = new URLSearchParams();
+    appendV2CheckoutParams(legacyExplicitScene, { hookId: 'header_upgrade', studio: 'design', scene: 'image' });
+    expect(legacyExplicitScene.get('scene')).toBe('image');
+    const legacyBogusScene = new URLSearchParams();
+    appendV2CheckoutParams(legacyBogusScene, { hookId: 'header_upgrade', studio: 'design', scene: 'bogus' });
+    expect(legacyBogusScene.has('scene')).toBe(false);
+
+    // Video tab: a shared Agent/model component that hardcodes studioId 'game'.
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    const video = cloudSub('game');
+    expect(video.searchParams.get('studio')).toBe('motion');
+    expect(video.searchParams.get('scene')).toBe('video');
+    expect(video.searchParams.get('work_type')).toBe('motion');
+    // The tab's work type also wins over an explicit caller game identity.
+    const videoWithGame = new URL(
+      buildCloudSubscriptionUrl(
+        { hookId: 'settings_subscription', entryId: 'ent_tab_attr', studioId: 'game', modality: 'all', gameId: 'runner' },
+        signedIn,
+      ),
+    );
+    expect(videoWithGame.searchParams.get('work_type')).toBe('motion');
+
+    // Image tab.
+    syncV2ActivePageContext({ page: 'studio', scene: 'image', studio: 'design', workType: 'design' });
+    const image = cloudSub('game');
+    expect(image.searchParams.get('studio')).toBe('design');
+    expect(image.searchParams.get('scene')).toBe('image');
+
+    // Agent home.
+    syncV2ActivePageContext({ page: 'studio', scene: 'composer', studio: 'super_agent', workType: 'none' });
+    const agent = cloudSub('game');
+    expect(agent.searchParams.get('studio')).toBe('super_agent');
+    expect(agent.searchParams.get('scene')).toBe('composer');
+    expect(agent.searchParams.has('work_type')).toBe(false);
+    const agentPricing = new URL(
+      campaignPricingUrl('en', 'opengame_agent_upgrade', 'ent_agent', { studioId: 'game', modality: 'all' }),
+    );
+    expect(agentPricing.searchParams.get('studio')).toBe('super_agent');
+    expect(agentPricing.searchParams.has('work_type')).toBe(false);
+    // An explicit work identity still fills a tab without a work type.
+    const agentWithGame = new URL(
+      buildCloudSubscriptionUrl(
+        { hookId: 'settings_subscription', entryId: 'ent_tab_attr', studioId: 'game', modality: 'all', gameId: 'runner' },
+        signedIn,
+      ),
+    );
+    expect(agentWithGame.searchParams.get('work_type')).toBe('game');
+
+    // Explore: studio=none is sent explicitly instead of omitted.
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+    const explore = new URL(
+      campaignPricingUrl('en', 'opengame_header_pricing', 'ent_explore', { studioId: 'explore', modality: 'all' }),
+    );
+    expect(explore.searchParams.get('studio')).toBe('none');
+    expect(explore.searchParams.get('scene')).toBe('gallery');
+
+    // Game tab, persisted on click: cookie carries the corrected studio but never scene.
+    syncV2ActivePageContext({ page: 'studio', scene: 'game', studio: 'game', workType: 'game' });
+    clearAllCookies();
+    const game = new URL(
+      campaignPricingUrl('en', 'opengame_bf_banner', 'ent_game_tab', {
+        studioId: 'header',
+        modality: 'all',
+        persistAuthContext: true,
+      }),
+    );
+    expect(game.searchParams.get('studio')).toBe('game');
+    expect(game.searchParams.get('scene')).toBe('game');
+    const gameCookie = readAuthCtxCookie();
+    expect(gameCookie).toMatchObject({ surface: 'cloud_web', studio: 'game' });
+    expect(gameCookie).not.toHaveProperty('scene');
+
+    // Video tab click-time cookie also reflects the tab, not the caller label.
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    clearAllCookies();
+    cloudSub('game');
+    const videoCookie = readAuthCtxCookie();
+    expect(videoCookie).toMatchObject({ studio: 'motion', work_type: 'motion' });
+    expect(videoCookie).not.toHaveProperty('scene');
+
+    // An explicit snapshot (upgrade replayed after sign-in) wins over the live context.
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+    const replay = new URL(
+      buildCloudSubscriptionUrl(
+        {
+          hookId: 'settings_subscription',
+          entryId: 'ent_tab_attr',
+          studioId: 'game',
+          modality: 'all',
+          pageContext: { studio: 'design', scene: 'image', workType: 'design' },
+        },
+        signedIn,
+      ),
+    );
+    expect(replay.searchParams.get('studio')).toBe('design');
+    expect(replay.searchParams.get('scene')).toBe('image');
+    expect(replay.searchParams.get('work_type')).toBe('design');
+    // An invalid snapshot is ignored and the live context applies.
+    const invalidReplay = new URL(
+      buildCloudSubscriptionUrl(
+        {
+          hookId: 'settings_subscription',
+          entryId: 'ent_tab_attr',
+          studioId: 'game',
+          modality: 'all',
+          pageContext: { studio: 'bogus', scene: 'image', workType: 'design' } as never,
+        },
+        signedIn,
+      ),
+    );
+    expect(invalidReplay.searchParams.get('studio')).toBe('none');
+    expect(invalidReplay.searchParams.get('scene')).toBe('gallery');
   });
 
   it('propagates local-agent landing UTMs across SPA routes within the same visit, expires on visit rollover, and honors DNT', async () => {

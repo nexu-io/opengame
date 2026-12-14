@@ -670,7 +670,8 @@ function OpenDesignChoice({
     );
     // The upgrade link shows only to a signed-in Free account: open the console plans dialog directly.
     routeUpgradeClick(event, 'opengame_publish_unlisted', clickedId, {
-      context: { studioId: 'game', modality: 'all' },
+      // The published game is the explicit work identity, so checkout carries work_type=game in Agent chat too.
+      context: { studioId: 'game', modality: 'all', gameId: session.gameId },
       signedIn,
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'game_publish_unlisted_upgrade', {
         studio_id: 'game',
@@ -683,7 +684,7 @@ function OpenDesignChoice({
     window.setTimeout(() => setUpgradeEntryId(newCampaignEntryId()), 0);
   }
 
-  const upgradeHref = campaignPricingUrl(locale, 'opengame_publish_unlisted', upgradeEntryId, { studioId: 'game', modality: 'all' });
+  const upgradeHref = campaignPricingUrl(locale, 'opengame_publish_unlisted', upgradeEntryId, { studioId: 'game', modality: 'all', gameId: session.gameId });
 
   return (
     <div className="om-gp-od-block">

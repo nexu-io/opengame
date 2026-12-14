@@ -5,6 +5,8 @@ import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, setMotionSignedIn, type 
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { clearUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { buildCloudSubscriptionUrl } from './accountOffer';
+import { snapshotV2CheckoutPageContext, type V2CheckoutPageContext } from './trackingV2';
+import type { V2WorkType } from '../../../tracking/v2/enums.ts';
 import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -17,7 +19,23 @@ import type { MonetizationModality } from '../../../shared/product-identity';
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
-type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
+type PlansAttribution = {
+  hookId: EntitlementHookId;
+  entryId: string;
+  studioId?: string;
+  modality?: MonetizationModality;
+  gameId?: string;
+  templateId?: string;
+  /** Tab the upgrade click came from; checkout attribution uses it instead of the page open at replay time. */
+  pageContext?: V2CheckoutPageContext;
+  /** Work type decided from explicit work identity (campaignPlansAttribution). */
+  workType?: V2WorkType;
+};
+
+/** The local account service reads only its own attribution fields; v2 checkout context stays in the browser. */
+function localServiceAttribution({ pageContext: _pageContext, workType: _workType, ...attribution }: PlansAttribution) {
+  return attribution;
+}
 
 const SIGN_IN_POLL_MS = 1500;
 // Longer than the connector keeps a browser authorization open, so the account's own end state stops the wait.
@@ -61,7 +79,7 @@ export async function openPlansDialogWith(attribution: PlansAttribution) {
     await openCloudPlansHandoff(attribution);
     return;
   }
-  const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
+  const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', localServiceAttribution(attribution));
   if (opened) return;
   // Through the host (system browser in the desktop app, a new tab otherwise); never navigate the editor itself.
   await openExternalUrl(url);
@@ -132,7 +150,7 @@ async function signInThenOpenPlans(run: number, attribution: PlansAttribution, p
   let summary = await gatewayRequest<AccountSummary>('settings/account');
   if (summary.state !== 'signed-in') {
     if (run !== pendingSignIn) return 'sign_in';
-    summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
+    summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', localServiceAttribution(attribution));
     announceAccount();
   }
   // A newer click took over while this one was reading the account: it opens the dialog, with its own attribution,
@@ -174,7 +192,11 @@ export function routeUpgradeClick(
   const report = options.report ?? (() => {});
   const pricingHref = event.currentTarget.href;
   event.preventDefault();
-  const attribution = campaignPlansAttribution(source, entryId, options.context);
+  const pageContext = snapshotV2CheckoutPageContext();
+  const attribution: PlansAttribution = {
+    ...campaignPlansAttribution(source, entryId, options.context),
+    ...(pageContext ? { pageContext } : {}),
+  };
   // Every upgrade click takes over: a sign-in still waiting for an older click no longer opens anything, and an
   // upgrade remembered from an earlier failed sign-in gives way to this click's own landing.
   const run = ++pendingSignIn;

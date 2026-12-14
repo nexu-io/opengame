@@ -58,6 +58,19 @@ export function readActiveTemplateAttribution(): { gameId?: string; templateId?:
   return { ...(gameId ? { gameId } : {}), ...(templateId ? { templateId } : {}) };
 }
 
+/**
+ * Checkout work type derived only from the caller's explicit work identity: a game id means a game, a template id or
+ * video modality means motion. Remembered template engagement and the studio placement label never imply a work type.
+ * Returns 'none' when nothing explicit is known, so callers can tell "decided: none" from "not computed".
+ */
+export function explicitCheckoutWorkType(
+  context?: { gameId?: string; templateId?: string; modality?: string } | null,
+): 'game' | 'motion' | 'none' {
+  if (validResourceId(context?.gameId)) return 'game';
+  if (validResourceId(context?.templateId) || context?.modality === 'video') return 'motion';
+  return 'none';
+}
+
 /** Resolves explicit template attribution before falling back to the most recent template engagement. */
 export function resolveTemplateAttribution(context?: Pick<AttributionContext, 'gameId' | 'templateId'> | null) {
   const gameId = validResourceId(context?.gameId);

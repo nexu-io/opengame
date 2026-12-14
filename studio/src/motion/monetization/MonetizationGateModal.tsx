@@ -16,11 +16,11 @@ import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '..
 import { useCloudWebMode } from '../entitlementModalBus';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
-import { evaluateEntitlementRefresh, readAccountPlan, readActiveTemplateAttribution, templateTrackingIds } from '../entitlementAttribution';
+import { evaluateEntitlementRefresh, explicitCheckoutWorkType, readAccountPlan, readActiveTemplateAttribution, templateTrackingIds } from '../entitlementAttribution';
 import { peekCachedGateway } from '../gatewayCache';
 import { gatewayRequest } from '../gatewayClient';
 import { reportEntitlementModalClick, reportEntitlementModalView, reportEntitlementRefresh } from '../pageTracking';
-import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { appendV2CheckoutParams, getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
@@ -175,6 +175,43 @@ function gateEntrySource(gate: Pick<MonetizationGateRequest, 'kind' | 'reason' |
 /** The cached gateway plan, for Year-End fields reported before the account summary loads. */
 const cachedAccountPlan = () => peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan;
 
+/**
+ * Studio / work type for the gate's v2 events, resolved like its checkout link (appendV2CheckoutParams): the active
+ * tab wins, its work type fills in only when set, and otherwise the caller's explicit work identity applies.
+ */
+function gateV2EventContext(
+  gate: { studioId?: string; modality?: string } | null | undefined,
+  work?: { gameId?: string; templateId?: string } | null,
+): { studio?: string; workType?: string } {
+  const callerWorkType = explicitCheckoutWorkType({ ...work, modality: gate?.modality });
+  const active = getV2ActivePageContext();
+  if (active) return { studio: active.studio, workType: active.workType !== 'none' ? active.workType : callerWorkType };
+  return { studio: gate?.studioId, workType: callerWorkType };
+}
+
+/**
+ * Media balance top-up link: the direct billing URL plus the same Tracking v2 checkout
+ * params (surface, studio, scene, hook/entry ids) as plan upgrades. The auth-context
+ * cookie is written only from the click handler (`persistAuthContext`).
+ */
+export function mediaTopUpUrl(
+  entryId: string,
+  hookId: string,
+  studioId: string | undefined,
+  modality: Parameters<typeof directAttributedBillingUrl>[0]['modality'],
+  persistAuthContext = false,
+): string {
+  const url = new URL(directAttributedBillingUrl({ target: 'r', entryId, touchpoint: hookId, studioId, modality }));
+  appendV2CheckoutParams(url.searchParams, {
+    hookId,
+    entryId,
+    studio: studioId,
+    workType: modality === 'video' ? 'motion' : undefined,
+    persistAuthContext,
+  });
+  return url.toString();
+}
+
 export function MonetizationGateModal() {
   const { locale, t } = useI18n();
   const cloudWeb = useCloudWebMode();
@@ -260,7 +297,7 @@ export function MonetizationGateModal() {
         entry_id: resolvedEntryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: gate.studioId, viewKey },
+      { ...gateV2EventContext(gate), viewKey },
     );
     const effectiveEntryId =
       v2Result.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : resolvedEntryIdRef.current;
@@ -412,9 +449,7 @@ export function MonetizationGateModal() {
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const pricingHref = isMediaTopUp ? directAttributedBillingUrl({
-    target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
-  }) : campaignPricingUrl(locale, source, resolvedEntryId, {
+  const pricingHref = isMediaTopUp ? mediaTopUpUrl(resolvedEntryId, hookId, gate.studioId, gate.modality) : campaignPricingUrl(locale, source, resolvedEntryId, {
     hookId,
     studioId: gate.studioId ?? 'unknown',
     modality: gate.modality ?? 'all',
@@ -460,7 +495,7 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      gateV2EventContext(gate),
     );
     setPolling(false);
     closeMonetizationGate();
@@ -479,12 +514,15 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      // Matches the link built below: the top-up link carries no work identity, the plan link carries activeTpl.
+      gateV2EventContext(gate, isMediaTopUp ? undefined : activeTpl),
     );
     if (isMediaTopUp) {
+      const topUpHref = mediaTopUpUrl(activeEntryId, hookId, gate?.studioId, gate?.modality, cloudWeb);
+      event.currentTarget.href = topUpHref;
       if (isDesktopApp()) {
         event.preventDefault();
-        void openExternalUrl(pricingHref).catch(() => {});
+        void openExternalUrl(topUpHref).catch(() => {});
       }
       setPollTimedOut(false);
       setPolling(true);

@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTrackingHandle } from '../cloud-tracking.ts';
-import { V2_COOKIE_NAMES, V2_HEADER_NAMES } from '../../tracking/v2/enums.ts';
+import { V2_COOKIE_NAMES, V2_HEADER_NAMES, V2_PAGE_SCENES, V2_STUDIOS } from '../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2ShortText, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
@@ -100,6 +100,7 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'hook_id',
   'entry_id',
   'studio',
+  'scene',
   'work_type',
   'od_origin',
   'od_entry_source',
@@ -269,7 +270,12 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
 
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
-  return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
+  if (landingKey) return sanitizeLandingAttributionValue(landingKey, value);
+  const text = sanitizeOptionalShortString(value, 256);
+  // `studio` and `scene` feed checkout attribution; forward only contract enum values.
+  if (key === 'studio') return text && (V2_STUDIOS as readonly string[]).includes(text) ? text : undefined;
+  if (key === 'scene') return text && (V2_PAGE_SCENES as readonly string[]).includes(text) ? text : undefined;
+  return text;
 }
 
 function extractUpgradeAttributionParams(reqUrl: string): URLSearchParams {

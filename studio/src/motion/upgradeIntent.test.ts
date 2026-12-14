@@ -228,6 +228,50 @@ it('resumes a cloud note from the account summary and opens the upgrade handoff 
   window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, opened);
 });
 
+it('replays a cloud upgrade with the tab it was saved on, not the page open after sign-in', async () => {
+  const { syncV2ActivePageContext, clearV2ActivePageContext, configureTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config.ts');
+  resetTrackingV2ForTests();
+  Object.defineProperty(navigator, 'doNotTrack', { value: '0', configurable: true });
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    posthogEnabled: true, allowlistEnabled: true, protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+  }));
+  try {
+    setCachedCloudDisklessMode(true);
+    syncV2ActivePageContext({ page: 'studio', scene: 'image', studio: 'design', workType: 'design' });
+    saveUpgradeIntent(attribution, 'agent_media_sign_in');
+    expect(peekUpgradeIntent()?.attribution.pageContext).toEqual({ studio: 'design', scene: 'image', workType: 'design' });
+    // The visitor signs in and lands on Explore before the replay runs.
+    syncV2ActivePageContext({ page: 'explore', scene: 'gallery', studio: 'none', workType: 'none' });
+    cloudSession(true);
+    serve({ 'account/summary': [{ authenticated: true, billing: { plan: 'free' } }] });
+    vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    expect(await resumeUpgradeIntent()).toBe(true);
+    const handoff = openedCloudHandoffUrl();
+    expect(handoff.searchParams.get('studio')).toBe('design');
+    expect(handoff.searchParams.get('scene')).toBe('image');
+    expect(handoff.searchParams.get('work_type')).toBe('design');
+  } finally {
+    clearV2ActivePageContext();
+    resetTrackingV2ForTests();
+  }
+});
+
+it('drops a tampered page context read back from storage', async () => {
+  window.localStorage.setItem('opengame.upgradeIntent.v1', JSON.stringify({
+    attribution: { ...attribution, pageContext: { studio: 'header', scene: 'image', workType: 'design' } },
+    reason: 'agent_media_sign_in',
+    savedAt: Date.now(),
+  }));
+  expect(peekUpgradeIntent()?.attribution).toEqual(attribution);
+  window.localStorage.setItem('opengame.upgradeIntent.v1', JSON.stringify({
+    attribution: { ...attribution, pageContext: { studio: 'motion', scene: 'bogus', workType: 'nope' } },
+    reason: 'agent_media_sign_in',
+    savedAt: Date.now(),
+  }));
+  expect(peekUpgradeIntent()?.attribution.pageContext).toEqual({ studio: 'motion', workType: 'none' });
+});
+
 it('reads the cloud plan with a billing refresh when the summary has none yet', async () => {
   setCachedCloudDisklessMode(true);
   saveUpgradeIntent(attribution, 'upgrade_sign_in_retry');

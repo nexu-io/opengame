@@ -25,7 +25,7 @@ import { StudioFreeGateCard } from './StudioFreeGateCard';
 import { V2RouteContext } from '../../router/V2RouteContext';
 import { trackMotion } from '../tracking';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from '../entitlementAttribution';
-import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
+import { clearV2ActivePageContext, configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests, syncV2ActivePageContext } from '../trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config.ts';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -523,6 +523,73 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     await act(async () => openBalanceGate({ reason: 'quota_exceeded', mediaFailure: true, hookId: 'failure_card_tier_upgrade' }));
     expect(cta().textContent).toBe('Upgrade plan');
     expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
+  });
+
+  it('carries v2 checkout attribution of the active tab on the media top-up link', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+      appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+    }));
+    syncV2ActivePageContext({ page: 'studio', scene: 'image', studio: 'design', workType: 'design' });
+    const entryId = crypto.randomUUID();
+    try {
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true, entryId, studioId: 'game' }));
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      const rendered = new URL(link.href).searchParams;
+      expect(rendered.get('billing')).toBe('recharge');
+      expect(rendered.get('surface')).toBe('cloud_web');
+      expect(rendered.get('studio')).toBe('design');
+      expect(rendered.get('scene')).toBe('image');
+      expect(rendered.get('hook_id')).toBeTruthy();
+      expect(rendered.get('entry_id')).toBe(entryId);
+      await act(async () => link.click());
+      const clicked = new URL(link.href).searchParams;
+      expect(clicked.get('billing')).toBe('recharge');
+      expect(clicked.get('studio')).toBe('design');
+      expect(clicked.get('scene')).toBe('image');
+      expect(clicked.get('entry_id')).toBe(entryId);
+    } finally {
+      clearV2ActivePageContext();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reports gate events with the same studio and work type as the media top-up link', async () => {
+    const sent: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input, init?: RequestInit) => {
+      sent.push(...JSON.parse(String(init?.body)).events);
+      return Response.json({ ok: true });
+    }));
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+      appVersion: '2.0.0', appCommit: '1234567', testRunId: '55555555-5555-4555-8555-555555555555',
+    }));
+    // Video tab, while the gate's own placement label is 'sound' (which normalizes to studio=none).
+    syncV2ActivePageContext({ page: 'studio', scene: 'video', studio: 'motion', workType: 'motion' });
+    const entryId = crypto.randomUUID();
+    try {
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true, entryId, studioId: 'sound' }));
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      await act(async () => link.click());
+      const checkout = new URL(link.href).searchParams;
+      expect(checkout.get('studio')).toBe('motion');
+      expect(checkout.get('work_type')).toBe('motion');
+      await flushTrackingV2();
+      const gateEvents = sent.filter(event => event.properties.area === 'entitlement_gate');
+      expect(gateEvents.map(event => event.event_name)).toEqual(['element_viewed', 'element_clicked']);
+      for (const event of gateEvents) {
+        expect(event.studio).toBe(checkout.get('studio'));
+        expect(event.work_type).toBe(checkout.get('work_type'));
+      }
+    } finally {
+      clearV2ActivePageContext();
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('opens subscription usage for an Ultra media quota failure', async () => {

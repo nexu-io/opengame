@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { isDesktopApp } from '../utils/platformHost';
-import { resolveTemplateAttribution } from './entitlementAttribution';
+import { explicitCheckoutWorkType, resolveTemplateAttribution } from './entitlementAttribution';
 import { appendV2CheckoutParams } from './trackingV2';
 import type { ExploreFilters } from './workspacePageRouting';
 
@@ -311,7 +311,8 @@ export function campaignPricingUrl(
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studio: context?.studioId ?? defaultStudioForSource[source],
-    workType: context?.modality === 'video' ? 'motion' : context?.studioId === 'game' ? 'game' : undefined,
+    // Explicit caller work identity only (shared with campaignPlansAttribution); a synced tab context overrides it.
+    workType: explicitCheckoutWorkType(context),
     persistAuthContext: context?.persistAuthContext,
   });
   url.search = searchParams.toString();
@@ -363,6 +364,8 @@ export function campaignPlansAttribution(source: CampaignEntrySource, entryId: s
     modality: context?.modality ?? 'all',
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    // Same rule as this entry's Pricing link, so both checkout URLs of one click carry the same work_type.
+    workType: explicitCheckoutWorkType(context),
   };
 }
 

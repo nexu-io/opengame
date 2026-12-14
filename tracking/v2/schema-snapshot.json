@@ -376,6 +376,38 @@
             "max",
             "team"
           ]
+        },
+        "scene": {
+          "type": "enum",
+          "required": false,
+          "nullable": false,
+          "enumValues": [
+            "composer",
+            "gallery",
+            "leaderboard",
+            "community",
+            "my_works",
+            "templates",
+            "skills",
+            "mcp",
+            "video",
+            "game",
+            "design",
+            "agent",
+            "overview",
+            "search",
+            "other",
+            "image",
+            "audio",
+            "website",
+            "deck",
+            "document",
+            "coding",
+            "research",
+            "visualization",
+            "workflows",
+            "model_hub"
+          ]
         }
       }
     },

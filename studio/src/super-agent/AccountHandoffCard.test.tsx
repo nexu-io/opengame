@@ -113,7 +113,8 @@ describe('AccountHandoffCard', () => {
     // The visitor asked for media and Free/Go cannot generate it: the plans dialog opens without another click,
     // through the local service with the card's attribution, not public Pricing.
     expect(request).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'studio_free_gate', entryId: loginEntry, studioId: 'game', modality: 'all' });
-    expect(reportUpgradeResumeOpen).toHaveBeenCalledExactlyOnceWith({ hookId: 'studio_free_gate', entryId: loginEntry, studioId: 'game', modality: 'all' }, 'agent_card_sign_in');
+    // `workType: 'none'`: the card has no explicit work identity, so checkout infers no work type from 'game'.
+    expect(reportUpgradeResumeOpen).toHaveBeenCalledExactlyOnceWith({ hookId: 'studio_free_gate', entryId: loginEntry, studioId: 'game', modality: 'all', workType: 'none' }, 'agent_card_sign_in');
     expect(status()).toBe('awaiting_upgrade');
     // "Continue in browser" keeps the same attributed link for a dialog the visitor closed.
     const href = plansLink('Continue in browser').getAttribute('href');

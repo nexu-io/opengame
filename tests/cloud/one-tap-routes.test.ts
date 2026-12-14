@@ -589,6 +589,26 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhDest.pathname, '/zh/pricing');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
+    // Checkout attribution: forward contract `studio`/`scene` values, drop unknown ones.
+    const guestScene = await app.request(
+      '/auth/upgrade-handoff?targetPath=%2Fpricing&surface=cloud_web&studio=design&scene=image',
+    );
+    assert.equal(guestScene.status, 302);
+    const guestSceneDest = new URL(guestScene.headers.get('location')!);
+    assert.equal(guestSceneDest.searchParams.get('studio'), 'design');
+    assert.equal(guestSceneDest.searchParams.get('scene'), 'image');
+    const guestExplore = await app.request('/auth/upgrade-handoff?targetPath=%2Fpricing&studio=none&scene=gallery');
+    const guestExploreDest = new URL(guestExplore.headers.get('location')!);
+    assert.equal(guestExploreDest.searchParams.get('studio'), 'none');
+    assert.equal(guestExploreDest.searchParams.get('scene'), 'gallery');
+    const guestBogus = await app.request(
+      '/auth/upgrade-handoff?targetPath=%2Fpricing%3Fscene%3Dbogus2%26studio%3Dmodel_picker&studio=header&scene=bogus',
+    );
+    assert.equal(guestBogus.status, 302);
+    const guestBogusDest = new URL(guestBogus.headers.get('location')!);
+    assert.equal(guestBogusDest.searchParams.has('scene'), false);
+    assert.equal(guestBogusDest.searchParams.has('studio'), false);
+
     // 2. Non-session PAT Bearer -> 403
     const pat = await createPat(store, {
       userId: projected.user.id,

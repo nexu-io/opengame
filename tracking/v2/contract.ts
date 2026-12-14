@@ -414,6 +414,8 @@ export interface V2CheckoutFinishedProps {
   failure_code?: V2CheckoutFailureCode;
   failure_category?: V2FailureCategory;
   duration_ms: number;
+  /** Page scene the checkout started from; AMR forwards it from the checkout `scene` query param. */
+  scene?: V2PageScene;
 }
 
 export interface V2EventPropertiesMap {
@@ -919,6 +921,8 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       failure_code: { type: 'enum', enumValues: V2_CHECKOUT_FAILURE_CODES, enumGroup: 'checkout_failure_code' },
       failure_category: { type: 'enum', enumValues: V2_FAILURE_CATEGORIES, enumGroup: 'failure_category' },
       duration_ms: REQ_NONNEG_INT,
+      // Forwarded by AMR from the checkout URL `scene` query param (e.g. image vs video tab).
+      scene: { type: 'enum', enumValues: V2_PAGE_SCENES, enumGroup: 'scene' },
     },
   },
 };

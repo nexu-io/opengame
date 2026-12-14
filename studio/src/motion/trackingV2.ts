@@ -16,6 +16,9 @@ import {
   TRACKING_V2_SCHEMA_VERSION,
   V2_COOKIE_NAMES,
   V2_HEADER_NAMES,
+  V2_PAGE_SCENES,
+  V2_STUDIOS,
+  V2_WORK_TYPES,
 } from '../../../tracking/v2/enums.ts';
 import type {
   V2ClientEventName,
@@ -148,6 +151,16 @@ export interface V2ActivePageContext {
   readonly scene?: V2PageScene;
   readonly studio: V2Studio;
   readonly workType: V2WorkType;
+}
+
+/**
+ * The tab a checkout was started from, snapshotted so a later replay (e.g. an upgrade
+ * resumed after sign-in on another page) keeps the original attribution. Plain JSON.
+ */
+export interface V2CheckoutPageContext {
+  studio: V2Studio;
+  scene?: V2PageScene;
+  workType: V2WorkType;
 }
 
 let memoryDeviceId: string | null = null;
@@ -714,6 +727,16 @@ export function appendV2CheckoutParams(
     studio?: string;
     workType?: string;
     /**
+     * Explicit page scene, used only when no active route context is synced.
+     * Values outside `V2_PAGE_SCENES` are dropped.
+     */
+    scene?: string;
+    /**
+     * Page context captured when the checkout was started. When present it is used
+     * instead of the live route context (replays after sign-in or navigation).
+     */
+    pageContext?: V2CheckoutPageContext;
+    /**
      * Write the short-lived `.open-design.ai` `od_v2_auth_ctx` cookie so multi-hop
      * checkout redirects (e.g. Cloud Web -> Pricing -> AMR Console) preserve
      * `surface=cloud_web` and studio context. Pass `true` strictly from click/action
@@ -732,13 +755,34 @@ export function appendV2CheckoutParams(
   const entryId = sanitizeV2EntityId(options.entryId);
   if (hookId) params.set('hook_id', hookId);
   if (entryId) params.set('entry_id', entryId);
-  const studio = options.studio ? normalizeStudio(options.studio) : undefined;
-  const workType = options.workType ? normalizeWorkType(options.workType) : undefined;
-  if (studio && studio !== 'none') params.set('studio', studio);
+  // `options.studio` is the caller's placement label (shared Agent/model components
+  // often pass 'game' regardless of the tab). When a route context is synced, the
+  // tab the user is actually on is authoritative for checkout attribution, and it
+  // is sent explicitly even when it is 'none' (e.g. Explore) so the billing side
+  // does not fall back to a product default.
+  const activeContext =
+    sanitizeV2CheckoutPageContext(options.pageContext) ?? snapshotV2CheckoutPageContext();
+  let studio: V2Studio | undefined;
+  let scene: V2PageScene | undefined;
+  let workType: V2WorkType | undefined = options.workType ? normalizeWorkType(options.workType) : undefined;
+  if (activeContext) {
+    studio = activeContext.studio;
+    scene = activeContext.scene;
+    // The tab's work type wins; the caller's explicit work identity only fills a tab without one.
+    if (activeContext.workType !== 'none') workType = activeContext.workType;
+    params.set('studio', studio);
+  } else {
+    studio = options.studio ? normalizeStudio(options.studio) : undefined;
+    scene = sanitizeV2PageScene(options.scene);
+    if (studio && studio !== 'none') params.set('studio', studio);
+  }
+  if (scene) params.set('scene', scene);
   if (workType && workType !== 'none') params.set('work_type', workType);
   const testRunId = resolveActiveTestRunId();
   if (testRunId) params.set('test_run_id', testRunId);
   if (options.persistAuthContext) {
+    // `scene` stays a URL query parameter only; the auth-context cookie schema is
+    // parsed by the billing service and is intentionally left unchanged.
     writeV2AuthContext({
       device_id: deviceId,
       studio: studio && studio !== 'none' ? studio : undefined,
@@ -748,6 +792,32 @@ export function appendV2CheckoutParams(
       test_run_id: testRunId,
     });
   }
+}
+
+function sanitizeV2PageScene(value: unknown): V2PageScene | undefined {
+  return typeof value === 'string' && (V2_PAGE_SCENES as readonly string[]).includes(value)
+    ? (value as V2PageScene)
+    : undefined;
+}
+
+/** Snapshot of the live route context for checkout attribution, or `undefined` when none is synced. */
+export function snapshotV2CheckoutPageContext(): V2CheckoutPageContext | undefined {
+  const ctx = getV2ActivePageContext();
+  if (!ctx) return undefined;
+  return { studio: ctx.studio, ...(ctx.scene ? { scene: ctx.scene } : {}), workType: ctx.workType };
+}
+
+/** Validates a stored checkout page context against the contract enums; invalid input yields `undefined`. */
+export function sanitizeV2CheckoutPageContext(raw: unknown): V2CheckoutPageContext | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.studio !== 'string' || !(V2_STUDIOS as readonly string[]).includes(obj.studio)) return undefined;
+  const workType =
+    typeof obj.workType === 'string' && (V2_WORK_TYPES as readonly string[]).includes(obj.workType)
+      ? (obj.workType as V2WorkType)
+      : 'none';
+  const scene = sanitizeV2PageScene(obj.scene);
+  return { studio: obj.studio as V2Studio, ...(scene ? { scene } : {}), workType };
 }
 
 export function buildV2RequestHeaders(options?: {

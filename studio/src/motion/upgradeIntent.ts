@@ -8,6 +8,8 @@ import { reportUpgradeResumeOpen, settingsEntryFrom } from './pageTracking';
 import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
 import { openPlansDialogWith } from './upgradeRouting';
+import { sanitizeV2CheckoutPageContext, snapshotV2CheckoutPageContext, type V2CheckoutPageContext } from './trackingV2';
+import { V2_WORK_TYPES, type V2WorkType } from '../../../tracking/v2/enums.ts';
 
 /**
  * A short-lived "this visitor was about to upgrade" note that survives a sign-in started somewhere else.
@@ -21,11 +23,21 @@ import { openPlansDialogWith } from './upgradeRouting';
  * The note is kept for 30 minutes in localStorage (a desktop sign-in finishes in the system browser and may come
  * back to a reloaded page) and is used once: when the account turns signed in on Free or Go, the console plans dialog
  * opens with the original attribution. Plus and above, or a newer upgrade click, drop it. Only the hook, entry id,
- * studio and modality are stored: no account, prompt or device data.
+ * studio, modality and the tab's studio/scene/work type enums are stored: no account, prompt or device data.
  */
 
 export type UpgradeIntentReason = 'agent_media_sign_in' | 'upgrade_sign_in_retry';
-export type UpgradeIntentAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string };
+export type UpgradeIntentAttribution = {
+  hookId: EntitlementHookId;
+  entryId: string;
+  studioId?: string;
+  modality?: MonetizationModality;
+  gameId?: string;
+  /** Tab the upgrade started from (studio/scene/work type enums only), replayed into checkout attribution. */
+  pageContext?: V2CheckoutPageContext;
+  /** Work type decided from explicit work identity at click time. */
+  workType?: V2WorkType;
+};
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 
 const STORAGE_KEY = 'opengame.upgradeIntent.v1';
@@ -48,11 +60,22 @@ function read(): StoredIntent | null {
   }
   if (!stored?.attribution?.hookId || !stored.attribution.entryId || typeof stored.savedAt !== 'number') return null;
   if (Date.now() - stored.savedAt > UPGRADE_INTENT_TTL_MS || stored.savedAt > Date.now() + 60_000) { clearUpgradeIntent(); return null; }
-  return stored;
+  // Storage is untrusted input: keep only a page context made of contract enum values.
+  const { pageContext: rawPageContext, workType: rawWorkType, ...attribution } = stored.attribution;
+  const pageContext = sanitizeV2CheckoutPageContext(rawPageContext);
+  const workType = typeof rawWorkType === 'string' && (V2_WORK_TYPES as readonly string[]).includes(rawWorkType)
+    ? rawWorkType
+    : undefined;
+  return {
+    ...stored,
+    attribution: { ...attribution, ...(pageContext ? { pageContext } : {}), ...(workType ? { workType } : {}) },
+  };
 }
 
 export function saveUpgradeIntent(attribution: UpgradeIntentAttribution, reason: UpgradeIntentReason) {
-  memory = { attribution: { ...attribution }, reason, savedAt: Date.now() };
+  // Snapshot the tab now: the replay runs after sign-in, usually on another page.
+  const pageContext = sanitizeV2CheckoutPageContext(attribution.pageContext) ?? snapshotV2CheckoutPageContext();
+  memory = { attribution: { ...attribution, ...(pageContext ? { pageContext } : {}) }, reason, savedAt: Date.now() };
   try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memory)); persisted = true; } catch { persisted = false; /* in-memory only */ }
 }
 

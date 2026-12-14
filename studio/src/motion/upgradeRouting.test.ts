@@ -329,3 +329,43 @@ it('opens the cloud handoff for a signed-in click instead of the local subscript
   expect(request).not.toHaveBeenCalled();
   expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
 });
+
+it('derives the same checkout work_type on the cloud handoff and the Pricing link of one click', async () => {
+  const { configureTrackingV2, resetTrackingV2ForTests, syncV2ActivePageContext } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config.ts');
+  const { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } = await import('./entitlementAttribution');
+  resetTrackingV2ForTests();
+  Object.defineProperty(navigator, 'doNotTrack', { value: '0', configurable: true });
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    posthogEnabled: true, allowlistEnabled: true, protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+  }));
+  setCachedCloudDisklessMode(true);
+  setMotionSignedIn(true);
+  vi.mocked(window.open).mockReturnValue({} as Window);
+  // Agent home: the tab itself has no work type.
+  syncV2ActivePageContext({ page: 'studio', scene: 'composer', studio: 'super_agent', workType: 'none' });
+  const clickBoth = (context: { studioId: string; modality: 'all'; gameId?: string }) => {
+    vi.mocked(window.open).mockClear();
+    const pricing = new URL(campaignPricingUrl('en', 'opengame_publish_unlisted', entryId, context));
+    routeUpgradeClick(clickOn(pricing.toString()), 'opengame_publish_unlisted', entryId, { context });
+    return { pricing: pricing.searchParams, handoff: openedHandoffUrl().searchParams };
+  };
+  try {
+    // A remembered template is not this click's work identity: neither URL infers motion from it.
+    rememberActiveTemplateAttribution({ templateId: 'remembered-template' });
+    const ambient = clickBoth({ studioId: 'game', modality: 'all' });
+    expect(ambient.pricing.get('template_id')).toBe('remembered-template');
+    expect(ambient.handoff.get('template_id')).toBe('remembered-template');
+    expect(ambient.pricing.has('work_type')).toBe(false);
+    expect(ambient.handoff.has('work_type')).toBe(false);
+    // The game publish entry passes its game id: both URLs carry work_type=game in Agent chat.
+    const publish = clickBoth({ studioId: 'game', modality: 'all', gameId: 'published-game' });
+    expect(publish.pricing.get('work_type')).toBe('game');
+    expect(publish.handoff.get('work_type')).toBe('game');
+    expect(publish.handoff.get('studio')).toBe('super_agent');
+    expect(publish.pricing.get('od_placement_id')).toBe(publish.handoff.get('od_placement_id'));
+  } finally {
+    clearActiveTemplateAttribution();
+    resetTrackingV2ForTests();
+  }
+});
