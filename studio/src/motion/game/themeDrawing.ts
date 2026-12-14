@@ -39,7 +39,8 @@ export function themePartPrompt(part: ThemeAiPart, description: string) {
   if (part.role === 'scene') {
     return [
       what || 'The background the play happens on in a 2D arcade game.',
-      'Wide game backdrop. Keep the area where the game is played calm and fairly even so the pieces drawn on top stay readable.',
+      'Wide game backdrop for a 16:9 screen: spread the scenery across the whole width and let it fill the lower half of the picture too, with no large empty areas.',
+      'Keep detail moderate so the pieces the game draws on top stay readable.',
       'No characters, no vehicles, no game items, no text, no frame.',
       style,
     ].join(' ');
@@ -87,7 +88,16 @@ export class ThemeDrawError extends Error {
 }
 
 /** Covers `width` × `height` with the picture (cropping the overflow) and returns a compact data URL. */
-async function coverPicture(blob: Blob, width: number, height: number, clearTop = 0) {
+/**
+ * Where a backdrop is cut from a taller picture: a scene that fades its top out for a sky keeps its top edge
+ * (the ground line), a sky keeps its bottom edge (the horizon), and any other scene keeps its middle, where the
+ * model puts the scenery.
+ */
+export function coverOffsetY(height: number, drawnHeight: number, anchor: 'top' | 'middle' | 'bottom') {
+  return anchor === 'top' ? 0 : anchor === 'bottom' ? height - drawnHeight : (height - drawnHeight) / 2;
+}
+
+async function coverPicture(blob: Blob, width: number, height: number, clearTop = 0, anchor: 'top' | 'middle' | 'bottom' = 'middle') {
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -95,8 +105,7 @@ async function coverPicture(blob: Blob, width: number, height: number, clearTop 
   const context = canvas.getContext('2d')!;
   const scale = Math.max(width / bitmap.width, height / bitmap.height);
   const w = bitmap.width * scale, h = bitmap.height * scale;
-  // Scenes keep their top edge (the ground line); skies keep their bottom edge (the horizon).
-  context.drawImage(bitmap, (width - w) / 2, clearTop > 0 ? 0 : height - h, w, h);
+  context.drawImage(bitmap, (width - w) / 2, coverOffsetY(height, h, anchor), w, h);
   bitmap.close?.();
   if (clearTop > 0) {
     // The bundled scenes are transparent above the ground so the sky strip shows through: fade the top out the same way.
@@ -117,11 +126,83 @@ async function coverPicture(blob: Blob, width: number, height: number, clearTop 
   return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png');
 }
 
-async function finishPart(part: ThemeAiPart, blob: Blob) {
+/** The box around the visible pixels of a picture (alpha above `threshold`), or null when nothing shows. */
+export function alphaBounds(data: ArrayLike<number>, width: number, height: number, threshold = 16) {
+  let left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] <= threshold) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/**
+ * Where a trimmed cut-out goes in a frame of the part's own size, for a tile the game fits with `cover`: across the
+ * whole width (so tiles placed side by side join) and against the top edge (where a rooftop's surface or a
+ * platform's top belongs). The tile then has the frame's shape, so the game's `cover` neither zooms nor crops it;
+ * anything taller than the frame is cut at the bottom.
+ */
+export function tilePlacement(content: { width: number; height: number }, frame: { width: number; height: number }) {
+  const scale = frame.width / content.width;
+  return { x: 0, y: 0, width: frame.width, height: content.height * scale };
+}
+
+/**
+ * Crops a cut-out to what it shows and scales it so its longer side is `maxSide`. Models often draw a thin
+ * object (a rooftop strip, a lantern) in the middle of a square: without the empty margin, the game's own frame
+ * is filled by the object itself instead of by transparent space around it. With `tile`, the cropped picture is
+ * laid into a transparent frame of that size instead (see `tilePlacement`).
+ */
+async function trimmedCutOut(dataUrl: string, maxSide: number, tile?: { width: number; height: number }) {
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+  const source = document.createElement('canvas');
+  source.width = image.naturalWidth;
+  source.height = image.naturalHeight;
+  const context = source.getContext('2d', { willReadFrequently: true })!;
+  context.drawImage(image, 0, 0);
+  const box = alphaBounds(context.getImageData(0, 0, source.width, source.height).data, source.width, source.height);
+  if (!box) return dataUrl;
+  const out = document.createElement('canvas');
+  if (tile) {
+    out.width = tile.width;
+    out.height = tile.height;
+    const place = tilePlacement(box, tile);
+    out.getContext('2d')!.drawImage(source, box.x, box.y, box.width, box.height, place.x, place.y, place.width, place.height);
+  } else {
+    const scale = Math.min(1, maxSide / Math.max(box.width, box.height));
+    out.width = Math.max(1, Math.round(box.width * scale));
+    out.height = Math.max(1, Math.round(box.height * scale));
+    out.getContext('2d')!.drawImage(source, box.x, box.y, box.width, box.height, 0, 0, out.width, out.height);
+  }
+  // WebP keeps the transparency at a fraction of PNG's size (a full-bleed texture is over 1 MB as PNG), so more
+  // themes fit in the browser's storage; browsers without it fall back to PNG.
+  const webp = out.toDataURL('image/webp', 0.86);
+  return webp.startsWith('data:image/webp') ? webp : out.toDataURL('image/png');
+}
+
+/** Turns a drawn picture into what the game gets for a part. */
+export async function finishPart(part: ThemeAiPart, blob: Blob) {
   const { width, height } = partSize(part);
-  // Cut-outs keep their proportions (the game fits them into its own frame); backdrops fill their size.
-  if (isCutOut(part)) return heroPictureFrom(blob, Math.max(width, height));
-  return coverPicture(blob, width, height, part.role === 'scene' ? part.clearTop ?? 0 : 0);
+  const maxSide = Math.max(width, height);
+  // Cut-outs keep their proportions (the game fits them into its own frame), cropped to what they show; a cut-out
+  // the game fits with `cover` (a tile) is laid into a frame of its own size so the game neither zooms nor crops it.
+  // Backdrops fill their size.
+  if (isCutOut(part)) {
+    const cleared = await heroPictureFrom(blob, Math.max(maxSide * 2, 512));
+    return trimmedCutOut(cleared, maxSide, partFit(part) === 'cover' ? { width, height } : undefined);
+  }
+  const clearTop = part.role === 'scene' ? part.clearTop ?? 0 : 0;
+  return coverPicture(blob, width, height, clearTop, part.role === 'sky' ? 'bottom' : clearTop > 0 ? 'top' : 'middle');
 }
 
 const ratioFor = (part: ThemeAiPart) => { const { width, height } = partSize(part); return width / height; };
