@@ -6,6 +6,12 @@ import { pathToFileURL } from 'node:url';
 import { ensureRuntime } from '../hyperframes.ts';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
 import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
+import {
+  isAllowedHtmlBundlePath,
+  isIgnoredBundlePath,
+  treeShakeHtmlBundleLazy,
+  type LazyBundleEntry,
+} from '../shared/html-bundle-treeshake.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
 import { injectWebFallbackSdkHtml, type WebFallbackAnalyticsOptions } from '../shared/game-sdk/web-fallback-script.ts';
 import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
@@ -390,7 +396,7 @@ async function collectSourceFiles(
   entryPath: string,
   kind: WebPublishTargetKind,
   maxBytes = MAX_PUBLISH_BYTES,
-): Promise<Array<{ path: string; data: Buffer }>> {
+): Promise<{ files: Array<{ path: string; data: Buffer }>; originalBytes: number }> {
   const resolvedRoot = path.resolve(sourcePath);
   const rootInfo = await lstat(resolvedRoot).catch(() => null);
   if (!rootInfo) {
@@ -408,11 +414,91 @@ async function collectSourceFiles(
     if (rootInfo.size > singleFileLimit) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(singleFileLimit / (1024 * 1024))} MiB limit`);
     }
-    return [{ path: entryPath, data: await readFile(resolvedRoot) }];
+    const data = await readFile(resolvedRoot);
+    return { files: [{ path: entryPath, data }], originalBytes: data.length };
   }
 
   if (!rootInfo.isDirectory()) {
     throw new Error(`INVALID_ARGUMENT: Publish source must be a directory or HTML file (${sourcePath})`);
+  }
+
+  if (kind === 'html') {
+    const lazyEntries = new Map<string, LazyBundleEntry>();
+    let scanBytes = 0;
+    let filteredOriginalBytes = 0;
+
+    async function walkHtml(relDir: string): Promise<void> {
+      const absDir = relDir ? path.join(resolvedRoot, relDir) : resolvedRoot;
+      const entries = (await readdir(absDir, { withFileTypes: true })).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      for (const entry of entries) {
+        if (EXCLUDED_NAMES.has(entry.name) || entry.name.startsWith('.env') || entry.name.startsWith('.')) {
+          continue;
+        }
+        const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
+        if (isIgnoredBundlePath(relPosix)) continue;
+        const absPath = path.join(resolvedRoot, relPosix);
+        const info = await lstat(absPath);
+        if (info.isSymbolicLink()) continue;
+        if (info.isDirectory()) {
+          await walkHtml(relPosix);
+          continue;
+        }
+        if (!info.isFile()) continue;
+        if (!isAllowedHtmlBundlePath(relPosix)) {
+          filteredOriginalBytes += info.size;
+          continue;
+        }
+        if (lazyEntries.size >= 5000) {
+          throw new Error('INVALID_ARGUMENT: HTML directory scan exceeds 5000 files limit');
+        }
+        scanBytes += info.size;
+        const scanLimit = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+        if (scanBytes > scanLimit) {
+          throw new Error(`INVALID_ARGUMENT: HTML directory scan exceeds ${Math.round(scanLimit / (1024 * 1024))} MiB limit`);
+        }
+        lazyEntries.set(relPosix, {
+          size: info.size,
+          readBytes: async () => new Uint8Array(await readFile(absPath)),
+        });
+      }
+    }
+
+    await walkHtml('');
+    if (!lazyEntries.has(entryPath)) {
+      throw new Error(`NOT_FOUND: Entry HTML file "${entryPath}" does not exist in source`);
+    }
+
+    const shaken = await treeShakeHtmlBundleLazy(lazyEntries, {
+      requestedEntry: entryPath,
+      unwrapSingleRoot: false,
+      postUnwrapSingleRoot: false,
+    });
+    if (!shaken.sourcePathByKeptPath.has(entryPath)) {
+      throw new Error(`NOT_FOUND: Entry HTML file "${entryPath}" does not exist in source`);
+    }
+
+    const results: Array<{ path: string; data: Buffer }> = [];
+    const baseLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
+    let keptTotalBytes = 0;
+
+    for (const [keptRel, origRel] of shaken.sourcePathByKeptPath.entries()) {
+      if (results.length >= MAX_PUBLISH_FILES) {
+        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
+      }
+      const cached = shaken.cachedBytes.get(keptRel);
+      const rawBuf = cached
+        ? Buffer.isBuffer(cached) ? cached : Buffer.from(cached)
+        : Buffer.from(await lazyEntries.get(origRel)!.readBytes());
+      keptTotalBytes += rawBuf.length;
+      if (keptTotalBytes > baseLimit) {
+        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(baseLimit / (1024 * 1024))} MiB limit`);
+      }
+      results.push({ path: keptRel, data: rawBuf });
+    }
+    results.sort((a, b) => a.path.localeCompare(b.path));
+    return { files: results, originalBytes: shaken.optimization.originalBytes + filteredOriginalBytes };
   }
 
   const results: Array<{ path: string; data: Buffer }> = [];
@@ -463,7 +549,7 @@ async function collectSourceFiles(
     throw new Error(`NOT_FOUND: Entry HTML file "${entryPath}" does not exist in source`);
   }
   results.sort((a, b) => a.path.localeCompare(b.path));
-  return results;
+  return { files: results, originalBytes: totalBytes };
 }
 
 /** Compile only the files approved for publication, using the same engine as the editor. */
@@ -615,9 +701,13 @@ export async function buildPublishBundle(input: {
     if (cached) bundleCache.delete(cacheKey);
   }
 
-  const rawFiles = input.virtualEntryHtml !== undefined
-    ? [{ path: input.entryPath, data: Buffer.from(input.virtualEntryHtml, 'utf8') }]
+  const collected = input.virtualEntryHtml !== undefined
+    ? (() => {
+        const buf = Buffer.from(input.virtualEntryHtml, 'utf8');
+        return { files: [{ path: input.entryPath, data: buf }], originalBytes: buf.length };
+      })()
     : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind, maxBytes);
+  const rawFiles = collected.files;
 
   let assetLibrary: AssetLibrary | null = null;
   const getAssetLibrary = () => {
@@ -629,7 +719,7 @@ export async function buildPublishBundle(input: {
 
   const bundledAssets = new Map<string, StagedPublishFile>();
   const knownPaths = new Set(rawFiles.map(f => f.path));
-  let originalBytes = rawFiles.reduce((sum, f) => sum + f.data.length, 0);
+  let originalBytes = collected.originalBytes;
   let totalBytes = 0;
   let optimizedGlbCount = 0;
   let optimizedRasterCount = 0;
