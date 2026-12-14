@@ -1887,9 +1887,12 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     await act(async () => {
       writeWorkspaceHistory('/explore/community');
     });
-    await act(async () => { await Promise.resolve(); });
+    for (let tick = 0; tick < 50 && observedInEffect.length < 2; tick += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    }
     await flushTrackingV2();
 
+    expect(observedInEffect.length).toBeGreaterThanOrEqual(2);
     expect(observedInEffect[observedInEffect.length - 1]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',
