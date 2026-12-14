@@ -3,6 +3,13 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId, ProviderSetupEntry } from '../../../tracking/events.ts';
 import { gatewayRequest } from './gatewayClient';
+import {
+  getCachedCloudDisklessMode,
+  isCloudDisklessModeProbePending,
+  isKnownCloudGuest,
+  resolvePendingCloudDisklessMode,
+  setCloudAuthHint,
+} from '../utils/cloudRuntime';
 import { newTrackingId, reportEntitlementRefresh, settingsEntryFrom, type AttributionModality } from './pageTracking';
 import type { Fields } from './reporting';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from './trackingContext';
@@ -169,8 +176,88 @@ export function evaluateEntitlementRefresh(
   return { billingOk, planChanged };
 }
 
+type CloudAccountSummaryPayload = AccountSummary & {
+  authenticated?: boolean;
+  user?: {
+    name?: string | null;
+    displayName?: string | null;
+    email?: string | null;
+    planTier?: string | null;
+  } | null;
+  billing?: {
+    plan?: string;
+    unavailable?: boolean;
+  };
+};
+
+const SIGNED_OUT_ENTITLEMENT_SUMMARY: AccountSummary = { state: 'signed-out', consoleUrl: '' };
+
+function normalizeEntitlementSummary(raw: CloudAccountSummaryPayload | null | undefined): AccountSummary | null {
+  if (!raw) return null;
+  const consoleUrl = raw.consoleUrl ?? '';
+  if (raw.state) {
+    return {
+      ...raw,
+      consoleUrl,
+      plan: raw.plan ?? raw.billing?.plan ?? raw.user?.planTier ?? undefined,
+      billingUnavailable: raw.billingUnavailable ?? raw.billing?.unavailable,
+    };
+  }
+  const signedIn = Boolean(raw.authenticated);
+  return {
+    ...raw,
+    state: signedIn ? 'signed-in' : 'signed-out',
+    consoleUrl,
+    plan: raw.billing?.plan ?? raw.user?.planTier ?? raw.plan ?? undefined,
+    billingUnavailable: raw.billing?.unavailable ?? raw.billingUnavailable,
+  };
+}
+
+async function hasCloudBrowserSession(): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  try {
+    const response = await fetch('/auth/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!response.ok) return false;
+    const data = (await response.json().catch(() => null)) as { authenticated?: unknown } | null;
+    return data?.authenticated === true;
+  } catch {
+    return false;
+  }
+}
+
+async function readEntitlementAccountSummary(refresh: boolean): Promise<AccountSummary | null> {
+  const cloud = getCachedCloudDisklessMode()
+    || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+  if (!cloud) {
+    return gatewayRequest<AccountSummary>(refresh ? 'settings/account?refresh=true' : 'settings/account');
+  }
+  const wasKnownGuest = isKnownCloudGuest();
+  if (wasKnownGuest) {
+    // Avoid hitting authenticated `account/summary` for known cloud guests; on post-checkout focus return,
+    // probe guest-safe `/auth/session` first so visitors who signed in during checkout still hydrate cleanly.
+    if (!refresh) return SIGNED_OUT_ENTITLEMENT_SUMMARY;
+    const signedInNow = await hasCloudBrowserSession();
+    if (!signedInNow) return SIGNED_OUT_ENTITLEMENT_SUMMARY;
+  }
+  const raw = await gatewayRequest<CloudAccountSummaryPayload>(
+    refresh ? 'account/summary?refresh=true' : 'account/summary',
+    'GET',
+    undefined,
+    { suppressAuthRecovery: true },
+  );
+  const summary = normalizeEntitlementSummary(raw);
+  if (wasKnownGuest && summary?.state === 'signed-in') {
+    setCloudAuthHint('authenticated');
+  }
+  return summary;
+}
+
 export function captureCurrentPlan(): Promise<string | undefined> {
-  return gatewayRequest<AccountSummary>('settings/account')
+  return readEntitlementAccountSummary(false)
     .then(summary => readAccountPlan(summary))
     .catch(() => undefined);
 }
@@ -189,7 +276,7 @@ export function refreshEntitlementAfterCheckout(
     ...(context?.modality ? { modality: context.modality } : {}),
     ...(context?.entryFrom ? { entry_from: context.entryFrom } : {}),
   };
-  return Promise.all([prevPlanPromise, gatewayRequest<AccountSummary>('settings/account?refresh=true')])
+  return Promise.all([prevPlanPromise, readEntitlementAccountSummary(true)])
     .then(([prevPlan, updated]) => {
       const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
       reportEntitlementRefresh(trackingPage, hookId, entryId, billingOk ? 'success' : 'failure', planChanged, extra);

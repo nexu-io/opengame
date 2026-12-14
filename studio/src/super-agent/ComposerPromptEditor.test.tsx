@@ -40,7 +40,12 @@ async function setDomEditableText(editable: HTMLElement, ref: React.RefObject<Co
   );
 }
 
-function renderEditor(props: Partial<React.ComponentProps<typeof ComposerPromptEditor>> & { ref?: React.Ref<ComposerPromptEditorHandle> } = {}) {
+function renderEditor(
+  props: Partial<React.ComponentProps<typeof ComposerPromptEditor>> & {
+    ref?: React.Ref<ComposerPromptEditorHandle>;
+    initialLocale?: 'en' | 'zh-CN';
+  } = {},
+) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -51,11 +56,13 @@ function renderEditor(props: Partial<React.ComponentProps<typeof ComposerPromptE
   const ref = props.ref ?? defaultRef;
   act(() => {
     root!.render(
-      <I18nProvider>
+      <I18nProvider initialLocale={props.initialLocale ?? 'en'}>
         <ComposerPromptEditor
           ref={ref}
           ariaLabel="Message Super Agent"
-          placeholder="Ask Super Agent…"
+          placeholder={props.placeholder ?? 'Ask Super Agent…'}
+          tabAcceptPlaceholder={props.tabAcceptPlaceholder}
+          onAcceptPlaceholderExample={props.onAcceptPlaceholderExample}
           onChange={snap => {
             snapshots.push(snap);
             props.onChange?.(snap);
@@ -323,5 +330,186 @@ describe('ComposerPromptEditor', () => {
     expect(ref.current!.getSnapshot().text).toBe('');
     expect(editable.textContent).toBe('');
     expect(container!.querySelector('.om-sa-composer-editor-shell')?.getAttribute('data-empty')).toBe('true');
+  });
+
+  it('shows a localized Tab hint for adoptable examples, fills the draft without submitting on Tab, keeps focus at end, and lets Enter submit once', async () => {
+    const example = '做一个像素风猫咪咖啡馆经营小游戏，顾客点单、手冲拉花、攒金币升级烘焙机。';
+    const onSubmit = vi.fn();
+    const onAcceptPlaceholderExample = vi.fn();
+    const { ref, editable } = renderEditor({
+      initialLocale: 'zh-CN',
+      placeholder: example,
+      tabAcceptPlaceholder: example,
+      onAcceptPlaceholderExample,
+      onSubmit,
+    });
+
+    const hint = container!.querySelector('.om-sa-composer-tab-hint');
+    expect(hint?.textContent).toBe('Tab 采纳');
+    expect(editable.getAttribute('aria-keyshortcuts')).toBe('Tab');
+
+    let tabEvent!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editable.dispatchEvent(tabEvent);
+    });
+
+    expect(tabEvent.defaultPrevented).toBe(true);
+    expect(ref.current!.getSnapshot().text).toBe(example);
+    expect(onAcceptPlaceholderExample).toHaveBeenCalledWith(example);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editable);
+    expect(container!.querySelector('.om-sa-composer-tab-hint')).toBeNull();
+
+    const editor = getNearestEditorFromDOMNode(editable)!;
+    editor.getEditorState().read(() => {
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection)) throw new Error('Expected a text caret at the end of the adopted example');
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor.key).toBe($getRoot().getLastDescendant()?.getKey());
+      expect(selection.anchor.offset).toBe(example.length);
+    });
+
+    // User can edit the accepted draft and press Enter once to send.
+    await act(async () => {
+      ref.current!.setPlainText(`${example}再加夜间营业模式`);
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(ref.current!.getSnapshot().text).toBe(`${example}再加夜间营业模式`);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith(false);
+  });
+
+  it('preserves default Tab navigation for static placeholders and Shift+Tab', async () => {
+    const { ref, editable } = renderEditor({
+      placeholder: 'Ask Super Agent…',
+    });
+    expect(container!.querySelector('.om-sa-composer-tab-hint')).toBeNull();
+
+    let staticTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      staticTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editable.dispatchEvent(staticTab);
+    });
+    expect(staticTab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('');
+
+    // Re-render with an adoptable example and verify English hint + Shift+Tab reverse navigation.
+    const example = 'Build a cozy pixel cat cafe management mini-game';
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ComposerPromptEditor
+            ref={ref}
+            ariaLabel="Message Super Agent"
+            placeholder={example}
+            tabAcceptPlaceholder={example}
+            onChange={() => {}}
+            onTriggerChange={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    expect(container!.querySelector('.om-sa-composer-tab-hint')?.textContent).toBe('Tab to use');
+
+    let shiftTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+      editable.dispatchEvent(shiftTab);
+    });
+    expect(shiftTab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('');
+  });
+
+  it('does not overwrite an existing draft, interfere with IME composition, or override an open mention menu on Tab', async () => {
+    const example = 'Build a retro arcade breakout game';
+    const onMenuKey = vi.fn();
+    const onAcceptPlaceholderExample = vi.fn();
+    const { ref, editable } = renderEditor({
+      placeholder: example,
+      tabAcceptPlaceholder: example,
+      onAcceptPlaceholderExample,
+      onMenuKey,
+    });
+
+    // 1. IME composing Tab must pass through untouched.
+    let composingTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      composingTab = new KeyboardEvent('keydown', { key: 'Tab', isComposing: true, bubbles: true, cancelable: true });
+      editable.dispatchEvent(composingTab);
+    });
+    expect(composingTab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('');
+    expect(onAcceptPlaceholderExample).not.toHaveBeenCalled();
+
+    // 2. Existing user draft (plain text or inline mention) must never be overwritten by Tab.
+    await act(async () => {
+      ref.current!.setPlainText('My custom draft');
+    });
+    let draftTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      draftTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editable.dispatchEvent(draftTab);
+    });
+    expect(draftTab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().text).toBe('My custom draft');
+    expect(onAcceptPlaceholderExample).not.toHaveBeenCalled();
+
+    const mentionFile: SuperAgentResourceAttachment = {
+      id: 'att-1',
+      kind: 'file',
+      title: 'sprite.png',
+      filePath: 'sprite.png',
+    };
+    await act(async () => {
+      ref.current!.clear();
+      ref.current!.insertMention(mentionFile);
+    });
+    let mentionDraftTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      mentionDraftTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editable.dispatchEvent(mentionDraftTab);
+    });
+    expect(mentionDraftTab.defaultPrevented).toBe(false);
+    expect(ref.current!.getSnapshot().mentions).toEqual([mentionFile]);
+    expect(onAcceptPlaceholderExample).not.toHaveBeenCalled();
+
+    // 3. Open mention menu takes priority over adopting the placeholder example.
+    await act(async () => {
+      ref.current!.clear();
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ComposerPromptEditor
+            ref={ref}
+            ariaLabel="Message Super Agent"
+            placeholder={example}
+            tabAcceptPlaceholder={example}
+            mentionMenuOpen
+            onMenuKey={onMenuKey}
+            onAcceptPlaceholderExample={onAcceptPlaceholderExample}
+            onChange={() => {}}
+            onTriggerChange={() => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+    expect(container!.querySelector('.om-sa-composer-tab-hint')).toBeNull();
+
+    let menuTab!: KeyboardEvent;
+    await act(async () => {
+      ref.current!.focus();
+      menuTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editable.dispatchEvent(menuTab);
+    });
+    expect(menuTab.defaultPrevented).toBe(true);
+    expect(onMenuKey).toHaveBeenCalledWith('confirm');
+    expect(ref.current!.getSnapshot().text).toBe('');
+    expect(onAcceptPlaceholderExample).not.toHaveBeenCalled();
   });
 });

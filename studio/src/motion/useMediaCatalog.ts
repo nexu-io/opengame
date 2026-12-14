@@ -1,20 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
+import {
+  getCachedCloudDisklessMode,
+  isCloudDisklessModeProbePending,
+  isKnownCloudGuest,
+  resolvePendingCloudDisklessMode,
+} from '../utils/cloudRuntime';
 
 const ACCOUNT_PLAN_REFRESH_TIMEOUT_MS = 8_000;
 
 let pendingAccountCatalog: ReturnType<typeof loadGateway> | undefined;
 function resolveAccountCatalog() {
   // The navigation menu and the generation panel can open against the same cold account.
-  pendingAccountCatalog ??= gatewayRequest('settings/account?refresh=true', 'GET', undefined, {
-    timeoutMs: ACCOUNT_PLAN_REFRESH_TIMEOUT_MS,
-  })
-    .then(() => {
-      invalidateGatewayCache();
+  pendingAccountCatalog ??= (async () => {
+    const cloud = getCachedCloudDisklessMode()
+      || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+    if (cloud && isKnownCloudGuest()) {
       return loadGateway();
-    })
-    .finally(() => { pendingAccountCatalog = undefined; });
+    }
+    await gatewayRequest(
+      cloud ? 'account/summary?refresh=true' : 'settings/account?refresh=true',
+      'GET',
+      undefined,
+      {
+        timeoutMs: ACCOUNT_PLAN_REFRESH_TIMEOUT_MS,
+        ...(cloud ? { suppressAuthRecovery: true } : {}),
+      },
+    );
+    invalidateGatewayCache();
+    return loadGateway();
+  })().finally(() => { pendingAccountCatalog = undefined; });
   return pendingAccountCatalog;
 }
 
@@ -74,9 +90,11 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         const resolvePlan = resolveAccountPlan || accountChanged.current;
         accountChanged.current = false;
         refreshRequested.current = false;
-        const needsPlan = resolvePlan && value.status.providers.some(provider =>
-          provider.id === 'account' && provider.available
-          && provider.mediaEntitlement !== 'included' && provider.mediaEntitlement !== 'not-included');
+        const needsPlan = resolvePlan
+          && !isKnownCloudGuest()
+          && value.status.providers.some(provider =>
+            provider.id === 'account' && provider.available
+            && provider.mediaEntitlement !== 'included' && provider.mediaEntitlement !== 'not-included');
         // If billing is unreachable, the original catalog still offers the available providers.
         const resolved = needsPlan ? await resolveAccountCatalog().catch(() => value) : value;
         if (sequence.current !== request) return;

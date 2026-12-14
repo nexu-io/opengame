@@ -7,9 +7,11 @@ vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./pageTracking', () => ({ newTrackingId: () => 'id', reportEntitlementRefresh: vi.fn(), settingsEntryFrom: () => undefined }));
 const { gatewayRequest } = await import('./gatewayClient');
+const { notifyProvidersChanged } = await import('./useProviderDirectory');
 const { reportEntitlementRefresh } = await import('./pageTracking');
-const { useCheckoutReturnRefresh } = await import('./entitlementAttribution');
+const { captureCurrentPlan, refreshEntitlementAfterCheckout, useCheckoutReturnRefresh } = await import('./entitlementAttribution');
 const { UPGRADE_PLANS_OPENED_EVENT } = await import('./trackingContext');
+const { isKnownCloudGuest, setCachedCloudDisklessMode, setCloudAuthHint } = await import('../utils/cloudRuntime');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const entryId = '00000000-0000-4000-8000-000000000001';
@@ -29,11 +31,21 @@ async function plansOpenedThenReturn(detail: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  setCachedCloudDisklessMode(false);
+  setCloudAuthHint(null);
+  vi.mocked(gatewayRequest).mockReset();
   vi.mocked(gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free' } as never);
+  vi.mocked(notifyProvidersChanged).mockClear();
   reported.mockClear();
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); });
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  setCachedCloudDisklessMode(null);
+  setCloudAuthHint(null);
+  vi.unstubAllGlobals();
+});
 
 it('arms only the entry of the clicked studio when entries share a hook', async () => {
   await act(async () => { root.render(<Entries scoped />); });
@@ -127,6 +139,103 @@ it('does not attach a second listener for a hook the parent already owns', async
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(reported).toHaveBeenCalledTimes(1);
   expect(reported.mock.calls[0]!.slice(0, 3)).toEqual(['explore', 'explore_bf_hero', secondEntryId]);
+});
+
+it('uses cloud account/summary on upgrade click and focus return without requesting settings/account', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  const request = vi.mocked(gatewayRequest);
+  request.mockImplementation(async (route: string) => {
+    if (route === 'account/summary') {
+      return { authenticated: true, user: { id: 'u1' }, billing: { plan: 'free' } } as never;
+    }
+    if (route === 'account/summary?refresh=true') {
+      return { authenticated: true, user: { id: 'u1' }, billing: { plan: 'pro' } } as never;
+    }
+    throw new Error(`Unexpected gateway route: ${route}`);
+  });
+  let markCheckout!: (id: string) => void;
+  function CloudUpgradeEntry() {
+    markCheckout = useCheckoutReturnRefresh('explore', 'header_pricing');
+    return null;
+  }
+  const accountEvents: Event[] = [];
+  const onAccountChanged = (event: Event) => { accountEvents.push(event); };
+  window.addEventListener('motion:account-changed', onAccountChanged);
+  try {
+    await act(async () => { root.render(<CloudUpgradeEntry />); });
+    await act(async () => { markCheckout(entryId); });
+    expect(request).toHaveBeenCalledWith('account/summary', 'GET', undefined, { suppressAuthRecovery: true });
+    expect(request.mock.calls.some(([route]) => route.startsWith('settings/account'))).toBe(false);
+
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(request).toHaveBeenCalledWith('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true });
+    expect(request.mock.calls.some(([route]) => route.startsWith('settings/account'))).toBe(false);
+    expect(reported).toHaveBeenCalledWith('explore', 'header_pricing', entryId, 'success', true, {});
+    expect(notifyProvidersChanged).toHaveBeenCalledOnce();
+    expect(accountEvents).toHaveLength(1);
+  } finally {
+    window.removeEventListener('motion:account-changed', onAccountChanged);
+  }
+});
+
+it('keeps cloud guest upgrade clicks and focus returns free of 401/404 requests and hydrates if the visitor signed in', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  const request = vi.mocked(gatewayRequest);
+  request.mockImplementation(async (route: string) => {
+    if (route === 'account/summary?refresh=true') {
+      return { authenticated: true, user: { id: 'u2' }, billing: { plan: 'plus' } } as never;
+    }
+    throw new Error(`Unexpected gateway route: ${route}`);
+  });
+  let authenticated = false;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url === '/auth/session') {
+      return Response.json({ authenticated });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  // Guest click never calls settings/account or account/summary.
+  expect(await captureCurrentPlan()).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+
+  // Guest returning without signing in probes /auth/session and avoids a 401 on account/summary.
+  await refreshEntitlementAfterCheckout('explore', 'header_pricing', entryId, Promise.resolve(undefined));
+  expect(fetchMock).toHaveBeenCalledWith('/auth/session', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
+  expect(request).not.toHaveBeenCalled();
+  expect(reported).toHaveBeenLastCalledWith('explore', 'header_pricing', entryId, 'failure', false, {});
+
+  // If /auth/session races with an invalidated session and account/summary fails, keep the guest hint intact.
+  authenticated = true;
+  request.mockRejectedValueOnce(new Error('Unauthorized'));
+  await refreshEntitlementAfterCheckout('explore', 'header_pricing', entryId, Promise.resolve(undefined));
+  expect(isKnownCloudGuest()).toBe(true);
+  expect(reported).toHaveBeenLastCalledWith('explore', 'header_pricing', entryId, 'failure', false, {});
+
+  // Visitor who signed in during checkout probes /auth/session=true and hydrates via account/summary?refresh=true.
+  await refreshEntitlementAfterCheckout('explore', 'header_pricing', entryId, Promise.resolve(undefined));
+  expect(isKnownCloudGuest()).toBe(false);
+  expect(request).toHaveBeenCalledWith('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true });
+  expect(reported).toHaveBeenLastCalledWith('explore', 'header_pricing', entryId, 'success', false, {});
+  expect(notifyProvidersChanged).toHaveBeenCalledOnce();
+});
+
+it('preserves local settings/account routes outside cloud mode', async () => {
+  setCachedCloudDisklessMode(false);
+  const request = vi.mocked(gatewayRequest);
+  request
+    .mockResolvedValueOnce({ state: 'signed-in', plan: 'free' } as never)
+    .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus' } as never);
+
+  const prevPlan = await captureCurrentPlan();
+  expect(prevPlan).toBe('free');
+  await refreshEntitlementAfterCheckout('explore', 'header_pricing', entryId, Promise.resolve(prevPlan));
+  expect(request.mock.calls.map(([route]) => route)).toEqual(['settings/account', 'settings/account?refresh=true']);
+  expect(reported).toHaveBeenLastCalledWith('explore', 'header_pricing', entryId, 'success', true, {});
 });
 
 /** Two entries in the same studio sharing a hook (the Agent model picker and the build-wait strip); the second one is clicked. */
