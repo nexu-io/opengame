@@ -79,8 +79,6 @@
   padding: clamp(var(--motion-space-8), 1.2cqw, var(--motion-space-16));
   border-radius: clamp(var(--motion-radius-xl), 1.6cqw, var(--motion-radius-step-20));
   background: var(--create-video-card-fill);
-  -webkit-backdrop-filter: var(--motion-glass-backdrop);
-  backdrop-filter: var(--motion-glass-backdrop);
 }
 @media (forced-colors: none) {
   .card {
