@@ -65,6 +65,20 @@ test('standalone bridge script passes node --check, embeds all 29 Agents, and in
   for (const agent of localAgents) {
     assert.ok(script.includes(JSON.stringify(agent.id)), `Missing agent ID in bridge script: ${agent.id}`);
   }
+  // The standalone script is what Windows hosts download; its Claude branch must
+  // resolve npm .cmd shims via claudeCliInvocation() before spawn, matching
+  // gateway/super-agent.ts and gateway/agent-bridge.ts, and must re-check abort
+  // after the async shim resolution. Keep this parity check so the paths cannot drift.
+  const claudeBranch = script.slice(
+    script.indexOf("dispatch.engine === 'claude'"),
+    script.indexOf('await sendEvent(dispatch.runId, { type: \'turn.completed\' })'),
+  );
+  const resolvedAt = claudeBranch.indexOf('claudeCliInvocation(bin, baseCliArgs');
+  assert.ok(resolvedAt > 0, 'Claude branch must resolve npm shims through claudeCliInvocation()');
+  assert.ok(claudeBranch.indexOf('runController.signal.throwIfAborted();', resolvedAt) > resolvedAt,
+    'Claude branch must re-check abort after the async shim resolution');
+  assert.match(claudeBranch, /spawn\(claudeCmd\.bin, claudeCmd\.args,/);
+  assert.doesNotMatch(claudeBranch, /spawn\(bin, cliArgs,/);
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'openmotion-bridge-syntax-'));
   try {
