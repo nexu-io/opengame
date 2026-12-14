@@ -7,7 +7,8 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary } from '../AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { workspacePageHref } from '../workspacePageRouting';
 import { yearEndFields } from '../yearEndTracking';
@@ -412,14 +413,34 @@ export function MonetizationGateModal() {
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const pricingHref = isMediaTopUp ? directAttributedBillingUrl({
-    target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
-  }) : campaignPricingUrl(locale, source, resolvedEntryId, {
-    hookId,
-    studioId: gate.studioId ?? 'unknown',
-    modality: gate.modality ?? 'all',
-    ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
-  });
+  const storedHostedAccount = getHostedSubscriptionAccount();
+  const rawCloudAccount = account as CloudAccountSummary | null;
+  const hostedAccount = rawCloudAccount
+    ? {
+        ...storedHostedAccount,
+        ...rawCloudAccount,
+        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
+        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
+        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
+      }
+    : storedHostedAccount;
+  const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
+  const pricingHref = isMediaTopUp
+    ? useHostedRechargeHandoff
+      ? buildCloudSubscriptionUrl(
+          { hookId, entryId: resolvedEntryId, studioId: gate.studioId, modality: gate.modality },
+          hostedAccount,
+          { requireAuth: true, billing: 'recharge' },
+        )
+      : directAttributedBillingUrl({
+          target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
+        })
+    : campaignPricingUrl(locale, source, resolvedEntryId, {
+        hookId,
+        studioId: gate.studioId ?? 'unknown',
+        modality: gate.modality ?? 'all',
+        ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      });
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
   const isUltraMediaQuota = isUltra && isMediaQuota;
@@ -482,7 +503,13 @@ export function MonetizationGateModal() {
       { studio: gate?.studioId },
     );
     if (isMediaTopUp) {
-      if (isDesktopApp()) {
+      if (useHostedRechargeHandoff) {
+        event.currentTarget.href = buildCloudSubscriptionUrl(
+          { hookId, entryId: activeEntryId, studioId: gate?.studioId, modality: gate?.modality },
+          hostedAccount,
+          { requireAuth: true, billing: 'recharge', persistAuthContext: true },
+        );
+      } else if (isDesktopApp()) {
         event.preventDefault();
         void openExternalUrl(pricingHref).catch(() => {});
       }
