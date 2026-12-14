@@ -629,6 +629,26 @@ test('Thin runtime kits: OneHandInput, SafeAudioKit, and PlayableShell satisfy e
   delete (globalThis as any).TencentGDT;
   shell.dispose();
   shell2.dispose();
+
+  // A page that loads hidden reports the pause only after the caller's script has run,
+  // so onPauseChange can reach objects created after createPlayableShell() returns.
+  const hadDocument = 'document' in globalThis;
+  const previousDocument = (globalThis as any).document;
+  (globalThis as any).document = { hidden: true, addEventListener() {}, removeEventListener() {} };
+  try {
+    const pauses: boolean[] = [];
+    let laterKit: { setPaused(on: boolean): void } | undefined;
+    const hiddenShell = createPlayableShell({ config: hydrated, onPauseChange(paused: boolean) { laterKit!.setPaused(paused); } });
+    laterKit = { setPaused: on => pauses.push(on) };
+    assert.deepEqual(pauses, []);
+    await Promise.resolve();
+    assert.deepEqual(pauses, [true]);
+    assert.equal(hiddenShell.isPaused(), true);
+    hiddenShell.dispose();
+  } finally {
+    if (hadDocument) (globalThis as any).document = previousDocument;
+    else delete (globalThis as any).document;
+  }
 });
 
 test('Static playable-ad compliance, revision contract, and normalizePlaytestQuery validation', async t => {

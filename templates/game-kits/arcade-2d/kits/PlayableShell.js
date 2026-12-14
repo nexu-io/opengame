@@ -156,7 +156,11 @@ export function createPlayableShell(options = {}) {
   const onBlur = () => setPaused('blur', true);
   const onFocus = () => setPaused('blur', false);
 
-  if (globalThis.document?.hidden) setPaused('page', true);
+  // Report a page that loads hidden after the caller's script finishes, so onPauseChange
+  // can use objects created after createPlayableShell() returns.
+  if (globalThis.document?.hidden) {
+    queueMicrotask(() => { if (!disposed) onVisibility(); });
+  }
   globalThis.document?.addEventListener?.('visibilitychange', onVisibility);
   globalThis.addEventListener?.('blur', onBlur);
   globalThis.addEventListener?.('focus', onFocus);
