@@ -154,25 +154,6 @@ export function HomeTopNav({
   const onMcpActive = activeNavKey === 'mcp';
   const onPluginsActive = activeNavKey === 'plugins';
 
-  const activeStudioId = primary.find(isStudioActive)?.id;
-  const activeNavKey = onExplore
-    ? 'explore'
-    : activeStudioId
-      ? `studio:${activeStudioId}`
-      : onImage
-        ? 'image'
-        : onVideo
-          ? 'video'
-          : onAudio
-            ? 'audio'
-            : isOnCommunity
-              ? 'community'
-              : onMcp
-                ? 'mcp'
-                : onPlugins
-                  ? 'plugins'
-                  : '';
-
   const navRef = useRef<HTMLElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const positionedRef = useRef(false);
