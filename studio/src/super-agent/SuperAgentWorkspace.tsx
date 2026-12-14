@@ -58,7 +58,7 @@ import {
   isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
-import { ORIGINAL_SKIN_ID, buildRemixStateInput, claimAgentEdit, clearAgentEdit, getRemixState, recordGameCopy, remixTemplateFor } from '../motion/game/gameSkins';
+import { ORIGINAL_SKIN_ID, buildRemixStateInput, claimAgentEdit, clearAgentEdit, getRemixState, recordGameCopy, remixCopySelection, remixTemplateFor, startAgentEdit } from '../motion/game/gameSkins';
 import type { GameRemixOverrides } from './GameRemixHost';
 import { useGameFeedController } from '../motion/game/gameFeedEngine';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
@@ -1423,8 +1423,10 @@ export function SuperAgentWorkspace({
     initialArtifact?: Partial<SuperAgentArtifact>;
     interactionTrack?: SuperAgentInteractionTrack;
     supportsChoiceCard?: boolean;
+    /** Start a new conversation even when one is open. */
+    fresh?: boolean;
   }): Promise<SuperAgentChat> => {
-    if (activeChat) {
+    if (activeChat && !init?.fresh) {
       if (init?.initialArtifact && !activeChat.artifacts.some(a => a.id === init.initialArtifact!.id)) {
         try {
           const res = await updateSuperAgentChat(activeChat.id, { addArtifact: init.initialArtifact });
@@ -1446,11 +1448,17 @@ export function SuperAgentWorkspace({
       ...(init?.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
       ...(init?.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
     });
+    if (init?.fresh) {
+      // A fresh conversation opens on its own artifacts, not on what was previewed before it (a template trial).
+      releasePreviewWebTabs(previewArtifactsRef.current);
+      previewArtifactIdsRef.current.clear();
+      setPreviewArtifacts([]);
+    }
     applyChatSnapshot(created.conversation, true);
     if (created.conversation.artifacts.length > 0) setViewerOpen(true);
     onChatIdChange(created.conversation.id, true);
     return created.conversation;
-  }, [activeChat, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange]);
+  }, [activeChat, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange, releasePreviewWebTabs]);
 
   const handleCreateConversation = () => {
     resetViewerState((activeChat?.artifacts ?? []).filter(item => item.kind === 'game-project').map(item => item.id));
@@ -1547,6 +1555,8 @@ export function SuperAgentWorkspace({
       interactionTrack?: SuperAgentInteractionTrack;
       supportsChoiceCard?: boolean;
       choiceCardResponse?: SuperAgentChoiceCardResponse;
+      /** Send in a new conversation, whatever conversation is open. */
+      newChat?: boolean;
     },
   ): Promise<boolean> => {
     setSending(true);
@@ -1577,7 +1587,7 @@ export function SuperAgentWorkspace({
         userPickedEngineRef.current = true;
         setSelection(prev => ({ ...prev, engine: meta.engine!, model: 'default', reasoning: 'default' }));
       }
-      if (activeChat?.state === 'running' && !(activeChat.approvals?.length)) {
+      if (!meta?.newChat && activeChat?.state === 'running' && !(activeChat.approvals?.length)) {
         meta?.onTargetChat?.(activeChat.id);
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
         if (effectiveBehavior === 'queue') {
@@ -1597,8 +1607,9 @@ export function SuperAgentWorkspace({
       }
       const targetIntent = modeChatIntent(meta?.mode);
       const target = await ensureChatCreated(
-        targetIntent || meta?.initialArtifact || meta?.interactionTrack || meta?.supportsChoiceCard !== undefined
+        targetIntent || meta?.initialArtifact || meta?.interactionTrack || meta?.supportsChoiceCard !== undefined || meta?.newChat
           ? {
+              ...(meta?.newChat ? { fresh: true } : {}),
               ...(targetIntent ? { intent: targetIntent } : {}),
               ...(meta?.initialArtifact ? { initialArtifact: meta.initialArtifact } : {}),
               ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
@@ -2518,21 +2529,18 @@ export function SuperAgentWorkspace({
 
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
+  // The latest send, for the remix that hands its copy straight to the Agent after awaiting the copy.
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
 
-  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides): Promise<GameCard | null> => {
+  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, agentPrompt?: { prompt: string; kind: 'swap' | 'gameplay' }): Promise<GameCard | null> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
     remixInFlightRef.current = true;
     try {
       const remixState = getRemixState();
       const template = remixTemplateFor(game.id);
       const savedPick = remixState.selections[game.id];
-      const effectiveSelection = overrides
-        ? {
-            skinId: overrides.skinId ?? ORIGINAL_SKIN_ID,
-            params: overrides.params ?? {},
-            ...(overrides.hero ?? savedPick?.hero ? { hero: overrides.hero ?? savedPick?.hero } : {}),
-          }
-        : savedPick;
+      const effectiveSelection = remixCopySelection(overrides, savedPick, Boolean(agentPrompt));
       const persistedPayload = effectiveSelection
         ? buildRemixStateInput(template, effectiveSelection, { aiThemes: remixState.aiThemes })
         : undefined;
@@ -2565,6 +2573,28 @@ export function SuperAgentWorkspace({
         copyAttachment,
       ]);
       showToast(t('Remixed into your games: {title}', { title: localizedGameTitle(created.game, locale) }), 'info', 'feedback');
+      if (agentPrompt) {
+        // "Draw with AI" on the template trial: the copy opens in a new conversation and the Super Agent starts
+        // on the drawing there; the conversation's remix note shows the progress.
+        const copyId = created.game.id;
+        playedGamesRef.current.set(copyId, created.game);
+        startAgentEdit(copyId, agentPrompt);
+        const sent = await handleSendRef.current(agentPrompt.prompt, {
+          newChat: true,
+          initialArtifact: toGameArtifact(created.game, localizedGameTitle(created.game, locale)),
+          overrideAttachments: [copyAttachment],
+          keepDraftAttachments: true,
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
+          onTargetChat: targetChatId => claimAgentEdit(copyId, targetChatId),
+        });
+        if (!sent) {
+          clearAgentEdit(copyId);
+          // Keep the request in the composer, next to the attached copy, so it can be sent again as it is.
+          setDraftSeed({ id: ++handoffSeqRef.current, text: agentPrompt.prompt, mode: 'game' });
+        }
+        return created.game;
+      }
       await handlePlayGame(created.game);
       return created.game;
     } catch (error) {
@@ -2684,7 +2714,7 @@ export function SuperAgentWorkspace({
     }
   }, [onOpenAccountSettings, onOpenModelSettings, onOpenProviderSettings]);
 
-  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides): Promise<GameCard | null | void> => {
+  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, agentPrompt?: { prompt: string; kind: 'swap' | 'gameplay' }): Promise<GameCard | null | void> => {
     if (isMultiplayerGameArtifact(artifact)) return;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
@@ -2708,7 +2738,7 @@ export function SuperAgentWorkspace({
       // The remix panel's "make it mine" passes the theme and numbers: that copies the template at once.
       // A plain 做同款 (no overrides) stages the template in the composer, like every other entry.
       if (!game.external && overrides) {
-        return handleRemixGame(game, overrides);
+        return handleRemixGame(game, overrides, agentPrompt);
       }
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
       showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
@@ -3664,14 +3694,12 @@ export function SuperAgentWorkspace({
               onToggleExpand={() => setViewerExpanded(v => !v)}
               onClosePane={closeViewer}
               onAttachArtifact={handleAttachArtifact}
-              onUseGameInAgent={(artifact, overrides) => handleUseGameInAgent(artifact, overrides)}
-              onSendGamePrompt={handleSendGamePrompt}
+              onUseGameInAgent={(artifact, overrides, agentPrompt) => handleUseGameInAgent(artifact, overrides, agentPrompt)}
               pendingDeployArtifactId={pendingDeployArtifactId}
               onConsumeDeployRequest={() => setPendingDeployArtifactId(null)}
               pendingCodeFile={pendingCodeFile}
               onConsumePendingCodeFile={() => setPendingCodeFile(null)}
               onOpenAccountSettings={onOpenAccountSettings}
-              onOpenActionCardSettings={handleOpenActionCardSettings}
               onAttachBrowserAnnotation={handleAttachBrowserAnnotation}
               onNotify={(msg, tone) => showToast(msg, tone === 'error' ? 'error' : 'info', 'feedback')}
               onOpenInDesignStudio={onOpenDesignProject}
