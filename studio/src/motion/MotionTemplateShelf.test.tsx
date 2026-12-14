@@ -133,6 +133,13 @@ test('Motion templates support live search, sort, and zero-result recovery', asy
   expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('4 templates');
 });
 
+test('the Explore preview omits the total while retaining the accessible card count and View all', async () => {
+  await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active maxItems={2} /></I18nProvider>));
+  expect(host.querySelector('.om-muted[role="status"]')).toBeNull();
+  expect(host.querySelector('.sr-only[aria-live="polite"]')?.textContent).toBe('2 templates');
+  expect(host.querySelector('.om-home-more')?.textContent).toContain('View all');
+});
+
 test('Motion templates load the next batch when the shelf end scrolls into view, without a More button', async () => {
   const many = Array.from({ length: 40 }, (_, index) => template(`t${index}`));
   catalog.splice(0, catalog.length, ...many);

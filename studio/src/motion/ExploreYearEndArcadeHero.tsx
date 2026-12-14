@@ -7,6 +7,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -48,6 +49,7 @@ import {
   reportYearEndPromptSubmit,
   reportYearEndStarterIdea,
   reportYearEndStarterIdeasView,
+  reportYearEndSurpriseIdea,
 } from './yearEndHeroTracking';
 
 const FLOATING_PROMPT_DISMISSED_KEY = 'opengame.explore.floating-prompt.dismissed';
@@ -499,7 +501,7 @@ export function ExploreYearEndArcadeHero({
   const dockAnimRafRef = useRef(0);
   const dockLastFrameRef = useRef(0);
   const dockSettleTimerRef = useRef<number | null>(null);
-  const lastSurpriseIdxRef = useRef<number>(-1);
+  const lastIdeaKeyRef = useRef<string | null>(null);
   const nudgeTimerRef = useRef<number | null>(null);
   const nudgeRafRef = useRef<number>(0);
   const dockNudgeTimerRef = useRef<number | null>(null);
@@ -1377,30 +1379,27 @@ export function ExploreYearEndArcadeHero({
     });
   }, []);
 
-  const handleSelectStarterIdea = useCallback((prompt: string) => {
+  const handlePromptEdit = (event: ChangeEvent<HTMLInputElement>) => {
+    setPromptValue(event.currentTarget.value);
     setIdeasOpen(false);
-    setEmptyNudge(false);
     setDockIdeasOpen(false);
+  };
+
+  const handleSelectStarterIdea = useCallback((promptKey: string) => {
+    lastIdeaKeyRef.current = promptKey;
+    setEmptyNudge(false);
     setDockEmptyNudge(false);
-    if (cloud && chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-      setPromptValue(prompt);
-      chrome.startGuestSignIn({ action: 'create_brief', instruction: prompt });
-      return;
-    }
-    setPromptValue('');
-    onStartGame?.(prompt);
-  }, [chrome, cloud, onStartGame]);
+    setPromptValue(t(promptKey));
+    const inputRef = dockIdeasOpen ? dockInputRef : promptInputRef;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [dockIdeasOpen, t]);
 
   const handleSurpriseIdea = useCallback(() => {
-    const count = HERO_SURPRISE_PROMPT_KEYS.length;
-    let idx = Math.floor(Math.random() * count);
-    if (count > 1 && idx === lastSurpriseIdxRef.current) {
-      idx = (idx + 1) % count;
-    }
-    lastSurpriseIdxRef.current = idx;
-    const promptKey = HERO_SURPRISE_PROMPT_KEYS[idx] ?? HERO_SURPRISE_PROMPT_KEYS[0];
-    handleSelectStarterIdea(t(promptKey));
-  }, [handleSelectStarterIdea, t]);
+    const choices = HERO_SURPRISE_PROMPT_KEYS.filter(key => key !== lastIdeaKeyRef.current);
+    const promptKey = choices[Math.floor(Math.random() * choices.length)] ?? HERO_SURPRISE_PROMPT_KEYS[0];
+    reportYearEndSurpriseIdea(entryId);
+    handleSelectStarterIdea(promptKey);
+  }, [entryId, handleSelectStarterIdea]);
 
   const handleBrowseStudio = useCallback(() => {
     setIdeasOpen(false);
@@ -1561,7 +1560,7 @@ export function ExploreYearEndArcadeHero({
                       data-floating-idea={idea.id}
                       onClick={() => {
                         reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
-                        handleSelectStarterIdea(t(idea.promptKey));
+                        handleSelectStarterIdea(idea.promptKey);
                       }}
                     >
                       {t(idea.labelKey)}
@@ -1611,11 +1610,7 @@ export function ExploreYearEndArcadeHero({
                     dockInputFocusedRef.current = false;
                   }
                 }}
-                onChange={event => {
-                  const next = event.target.value;
-                  setPromptValue(next);
-                  if (next.trim() && dockIdeasOpen) setDockIdeasOpen(false);
-                }}
+                onChange={handlePromptEdit}
                 placeholder={copy.promptPlaceholder}
                 aria-label={copy.promptPlaceholder}
               />
@@ -2019,14 +2014,17 @@ export function ExploreYearEndArcadeHero({
                 aria-label={t('Game starter ideas')}
               >
                 <div className={styles.arcadeIdeasChips}>
-                  {HERO_STARTER_IDEAS.map(idea => (
+                  {HERO_STARTER_IDEAS.map((idea, ideaIdx) => (
                     <Button
                       key={idea.id}
                       variant="plain"
                       type="button"
                       className={styles.arcadeIdeaChip}
                       data-hero-idea={idea.id}
-                      onClick={() => handleSelectStarterIdea(t(idea.promptKey))}
+                      onClick={() => {
+                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
+                        handleSelectStarterIdea(idea.promptKey);
+                      }}
                     >
                       {t(idea.labelKey)}
                     </Button>
@@ -2068,11 +2066,7 @@ export function ExploreYearEndArcadeHero({
                 className={styles.arcadePromptInput}
                 type="text"
                 value={promptValue}
-                onChange={event => {
-                  const next = event.target.value;
-                  setPromptValue(next);
-                  if (next.trim() && ideasOpen) setIdeasOpen(false);
-                }}
+                onChange={handlePromptEdit}
                 onFocus={() => setPromptFocused(true)}
                 onBlur={() => setPromptFocused(false)}
                 placeholder={copy.promptPlaceholder}

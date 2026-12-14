@@ -226,9 +226,9 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       <GallerySortMenu options={templateSortOptions} value={sort} onChange={value => { setSort(asSort(value)); resetBatch(); }} />
     </div>}
     action="Template library" onOpen={openFullLibrary}>
-    {countLabel && <span className="sr-only" role="status">{countLabel}</span>}
-    {((countLabel && (topBrands || Boolean(keyword) || conditions.length > 0)) || conditions.length > 0) && <div className="om-control-row">
-      {countLabel && <span className="om-muted">{countLabel}</span>}
+    {!maxItems && countLabel && <span className="sr-only" role="status">{countLabel}</span>}
+    {((!maxItems && countLabel && (topBrands || Boolean(keyword) || conditions.length > 0)) || conditions.length > 0) && <div className="om-control-row">
+      {!maxItems && countLabel && <span className="om-muted">{countLabel}</span>}
       {conditions.map(({ key, value }) => <Button variant="plain" className="om-button om-filter-pill" key={`${key}:${value}`}
         aria-label={t('Remove filter {value}', { value: t(value) })} onClick={() => applyFilters(toggleGalleryFilter(filters, key, value))}>
         {t(value)}<MotionIcon name="close" size={12} />
@@ -279,6 +279,9 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
           </div>} />;
       })}
     </div>}
+    {/* Announce the number of cards shown, including on the capped home preview. */}
+    {visible.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: visible.length })}</span>}
+    {catalog && !matches.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {hasMore && <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />}
     {capped && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
       if (hasInlineQueryState) {
