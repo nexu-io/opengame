@@ -1818,6 +1818,7 @@ describe('cloud game tools', () => {
 
     const indexedPayloads: LibraryIndexInput[] = [];
     setLibraryAccess(store.directory, {
+      queueCancelledOutputs: async () => assert.fail('game tools do not index cancelled conversation outputs'),
       index: async input => {
         indexedPayloads.push(input);
         return { queued: input.files.length };

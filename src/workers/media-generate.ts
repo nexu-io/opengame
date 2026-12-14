@@ -148,6 +148,15 @@ export interface MediaGenerateDeps {
   readonly library?: LibraryFileStore | null;
 }
 
+async function writeGeneratedThumbnail(storage: StoragePort, key: string, bytes: Buffer, contentType: string): Promise<void> {
+  try {
+    await storage.putObject(key, bytes, contentType, bytes.byteLength);
+  } catch (error) {
+    if (isCloudError(error)) throw error;
+    throw new CloudError('STORAGE_ERROR', 'Could not store the generated media thumbnail', { status: 503, cause: error });
+  }
+}
+
 function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileStore {
   if (!deps.library) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Library files need Shelf, which is not configured for this worker', {
@@ -478,14 +487,14 @@ export function classifyMediaGenerationFailure(
       failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
     };
   }
+  if (code.includes('STORAGE')) {
+    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
   if (mappedStage === 'download') {
     return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
   }
   if (mappedStage === 'save') {
     return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-  }
-  if (code.includes('STORAGE')) {
-    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
   }
   if (code.includes('INVALID') || code === 'UNSUPPORTED_MEDIA_TYPE' || code === 'ASSET_TOO_LARGE') {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
@@ -934,7 +943,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           });
         }
         terminalHandled = true;
-        throw new CloudError('STORAGE_ERROR', errorMessage, { status: 502 });
+        throw new GatewayError(errorCode, errorMessage, {
+          retryable: pollResult.error?.retryable,
+          outcomeUnknown,
+          upstreamCode: pollResult.error?.upstreamCode,
+        });
       }
 
       const estimatedProgress = Math.min(80, 30 + pollAttempts * 5);
@@ -956,7 +969,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
     const outputs = pollResult.outputs ?? [];
     if (outputs.length === 0) {
-      throw new CloudError('STORAGE_ERROR', 'Upstream generation completed without media outputs', { status: 502 });
+      throw new GatewayError('provider_error', 'Upstream generation completed without media outputs', {
+        status: 502,
+      });
     }
     // 4. Download outputs into ephemeral /tmp, probe, normalize SDR PNG, generate thumbnails, upload to CAS BEFORE PG tx.
     currentStage = 'download';
@@ -987,16 +1002,16 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
       const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
       if (thumbBuf && thumbBuf.byteLength > 0) {
-        await deps.storage.putObject(thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg', thumbBuf.byteLength);
+        await writeGeneratedThumbnail(deps.storage, thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg');
       }
       if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
         const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => null);
         if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
-          await deps.storage.putObject(
+          await writeGeneratedThumbnail(
+            deps.storage,
             thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC),
             galleryThumbBuf,
             'image/webp',
-            galleryThumbBuf.byteLength,
           );
         }
       }

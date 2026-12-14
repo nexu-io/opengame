@@ -3,6 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
+import { sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import {
@@ -41,6 +42,7 @@ import {
   validateMediaIngestPayload,
   validateRenderExportPayload,
 } from '../infra/queues.ts';
+import { GatewayError } from '../services/model-gateway.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { RedisEventBus, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
@@ -308,6 +310,24 @@ export interface MediaWorkerDeps {
   readonly shutdown: ShutdownCoordinator;
 }
 
+export function buildMediaWorkerFailureLogFields(
+  queue: string,
+  job: Pick<Job, 'id' | 'name'> | undefined,
+  error: unknown,
+): Record<string, unknown> {
+  const upstreamErrorCode =
+    error instanceof GatewayError && typeof error.upstreamCode === 'string'
+      ? sanitizeV2UpstreamErrorCode(error.upstreamCode)
+      : undefined;
+  return {
+    queue,
+    bullJobId: job?.id,
+    jobName: job?.name,
+    ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
+    error,
+  };
+}
+
 /**
  * Start BullMQ consumers for `WORKER_ROLE=media`:
  * - `media-ingest` (`concurrency = config.MEDIA_CONCURRENCY`)
@@ -356,6 +376,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               eventBus,
               queues,
               library,
+              ...(name === 'index_chat_outputs' || name === 'shelf_index' ? { shelf: gameShelf() } : {}),
               prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,
@@ -434,12 +455,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
       const logFailure = () => {
-        logger.error('Media worker job failed', {
-          queue: worker.name,
-          bullJobId: job?.id,
-          jobName: job?.name,
-          error,
-        });
+        logger.error('Media worker job failed', buildMediaWorkerFailureLogFields(worker.name, job, error));
       };
       if (lens) {
         lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {

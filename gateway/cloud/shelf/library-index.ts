@@ -35,6 +35,8 @@ export type LibraryVersionFile = {
 
 export type LibraryAccess = {
   index: LibraryIndexer;
+  /** Let the media worker index a conversation once Pilot releases its writable mount. */
+  queueCancelledOutputs(projectId: string): Promise<void>;
   /** The Shelf file of a version of this workspace's library; null when there is none or it is not in Shelf. */
   versionFile(assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
 };

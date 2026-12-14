@@ -160,6 +160,8 @@ export async function requestExportArchive(
   const saved = row.state === 'completed' && (await presentVersionIds(deps.db, input.workspaceId, [row])).size > 0;
   if (saved) return toStatus(row);
   // Exports exceeding the asset library size limit cannot succeed on retry; keep the permanent failure state.
+  // A save Shelf refused under its storage limit (LIBRARY_STORAGE_LIMIT) starts again below: the worker does not retry
+  // it, so this request is how a save resumes once the limit changes (OPEND-6960).
   if (row.state === 'failed' && row.errorCode === 'ASSET_TOO_LARGE') return toStatus(row);
 
   let current: ArchiveJobRow = row;

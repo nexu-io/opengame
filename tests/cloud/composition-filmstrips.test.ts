@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { connect, type AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
+import { serve } from '@hono/node-server';
 import sharp from 'sharp';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type {
@@ -1328,5 +1330,80 @@ describe('Studio composition filmstrip HTTP routes', () => {
       readText,
     }).depsSha256;
     assert.notEqual(digest3, digest1);
+  });
+
+  it('reads a slowly streamed upload before answering a stale PUT so the connection is not reset (OPEND-6870)', async () => {
+    const storage = new MemoryStorage();
+    const app = makeRouteApp(
+      storage,
+      () => ({
+        files: [
+          {
+            path: 'compositions/statement.html',
+            blobScope: 'workspace',
+            sha256: SHA_SCENE,
+            sizeBytes: 1024,
+            mimeType: 'text/html; charset=utf-8',
+            isText: true,
+            updatedAt: new Date(0),
+          },
+        ],
+      }),
+      () => makeAuth(),
+    );
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const body = await makeTestSpriteJpeg(8, 160, 90);
+      const half = Math.floor(body.byteLength / 2);
+      const result = await new Promise<{ response: string; error: string | null; fullyWritten: boolean }>(
+        (resolve) => {
+          const socket = connect(port, '127.0.0.1');
+          let response = '';
+          let error: string | null = null;
+          let fullyWritten = false;
+          socket.on('data', (chunk) => {
+            response += chunk.toString('latin1');
+          });
+          socket.on('error', (err: NodeJS.ErrnoException) => {
+            error = err.code ?? err.message;
+          });
+          socket.on('close', () => resolve({ response, error, fullyWritten }));
+          socket.write(
+            [
+              `PUT /api/projects/${PID_A}/composition-filmstrip/compositions/statement.html HTTP/1.1`,
+              'Host: studio.local',
+              'Connection: keep-alive',
+              'Content-Type: image/jpeg',
+              `Content-Length: ${body.byteLength}`,
+              `${FILMSTRIP_HEADER_SHA256}: ${SHA_SCENE}`,
+              `${FILMSTRIP_HEADER_RENDER_KEY}: ${'f'.repeat(64)}`,
+              `${FILMSTRIP_HEADER_FRAMES}: 8`,
+              `${FILMSTRIP_HEADER_WIDTH}: 160`,
+              `${FILMSTRIP_HEADER_HEIGHT}: 90`,
+              '',
+              '',
+            ].join('\r\n'),
+          );
+          socket.write(body.subarray(0, half));
+          // Hold the remainder past the Node adapter's 500 ms drain window, like a slow client upload.
+          setTimeout(() => {
+            if (socket.destroyed) return;
+            socket.write(body.subarray(half), (err) => {
+              if (!err) fullyWritten = true;
+              setTimeout(() => socket.end(), 200);
+            });
+          }, 900);
+        },
+      );
+      assert.equal(result.error, null, `connection was reset: ${result.error}`);
+      assert.ok(result.fullyWritten, 'upload body must be fully accepted by the server');
+      assert.match(result.response, /^HTTP\/1\.1 409 /);
+      assert.match(result.response, /"reason":"version_mismatch"/);
+      assert.equal(storage.putCount, 0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

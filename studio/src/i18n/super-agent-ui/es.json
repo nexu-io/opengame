@@ -1439,5 +1439,6 @@
   "A non-empty message is required.": "Se requiere un mensaje no vacío.",
   "This message is too long for the cloud Agent. Shorten it and try again.": "Este mensaje es demasiado largo para el Agente en la nube. Acórtalo e inténtalo de nuevo.",
   "The cloud Agent could not accept this message. Try again.": "El Agente en la nube no pudo aceptar este mensaje. Inténtalo de nuevo.",
-  "The cloud Agent is not configured.": "El Agente en la nube no está configurado."
+  "The cloud Agent is not configured.": "El Agente en la nube no está configurado.",
+  "Remove an attachment to make room for the template.": "Elimina un archivo adjunto para hacer espacio para la plantilla."
 }

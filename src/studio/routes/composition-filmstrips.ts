@@ -363,6 +363,22 @@ export function createStudioCompositionFilmstripsRoutes(
 
   const handlePutFilmstrip = async (c: Context<{ Variables: StudioVariables }>) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
+    // Read the bounded upload before any validation response. Answering early (for example a
+    // legitimate 409 version_mismatch) while the sprite is still streaming makes the Node adapter
+    // reset the socket after its short drain window, which upstream proxies report as HTTP 502.
+    const bodyResult = await readBoundedRequestBody(c.req.raw, MAX_FILMSTRIP_JPEG_BYTES);
+    if ('status' in bodyResult) {
+      return c.json(
+        {
+          error:
+            bodyResult.status === 413
+              ? `Filmstrip sprite exceeds maximum size of ${MAX_FILMSTRIP_JPEG_BYTES} bytes`
+              : 'Filmstrip body is required',
+        },
+        bodyResult.status,
+      );
+    }
+
     const projectId = c.req.param('id') ?? '';
     const rawPath = extractWildcardPath(c.req.url, '/composition-filmstrip/');
     const safePath = normalizeSafeProjectPath(rawPath || 'index.html');
@@ -415,19 +431,6 @@ export function createStudioCompositionFilmstripsRoutes(
     });
     if (!meta) {
       return c.json({ error: 'Invalid filmstrip dimension or frame count headers' }, 400);
-    }
-
-    const bodyResult = await readBoundedRequestBody(c.req.raw, MAX_FILMSTRIP_JPEG_BYTES);
-    if ('status' in bodyResult) {
-      return c.json(
-        {
-          error:
-            bodyResult.status === 413
-              ? `Filmstrip sprite exceeds maximum size of ${MAX_FILMSTRIP_JPEG_BYTES} bytes`
-              : 'Filmstrip body is required',
-        },
-        bodyResult.status,
-      );
     }
 
     const canonicalBytes = embedFilmstripComment(bodyResult.buffer, meta);

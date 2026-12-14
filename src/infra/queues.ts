@@ -274,6 +274,7 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
     case 'loudness_normalize':
       return 5;
     case 'shelf_index':
+    case 'index_chat_outputs':
       return 6;
     case 'library_copy':
       return 7;

@@ -7427,6 +7427,11 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(downloadFail.failureCode, 'download_failed');
     assert.equal(downloadFail.failureCategory, 'infra');
 
+    const storageDuringDownload = classifyMediaGenerationFailure('STORAGE_ERROR', 'download');
+    assert.equal(storageDuringDownload.failureStage, 'download');
+    assert.equal(storageDuringDownload.failureCode, 'storage_failed');
+    assert.equal(storageDuringDownload.failureCategory, 'infra');
+
     const explicitUpstreamOverSavePending = classifyMediaGenerationFailure('provider_error', 'upstream', true);
     assert.equal(explicitUpstreamOverSavePending.failureStage, 'upstream');
     assert.equal(explicitUpstreamOverSavePending.failureCode, 'upstream_error');

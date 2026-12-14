@@ -126,9 +126,24 @@ export function libraryFileGone(): CloudError {
   });
 }
 
+/**
+ * Shelf refused the write because it exceeds one of its limits (OPEND-6960). Retrying the same write is rejected the
+ * same way until the limit changes, so this is not reported as Shelf being temporarily unavailable.
+ */
+export function libraryStorageLimit(cause?: unknown): CloudError {
+  return new CloudError('LIBRARY_STORAGE_LIMIT', 'The file exceeds the asset library storage limit', {
+    status: 413,
+    applied: false,
+    details: { reason: 'shelf_limit' },
+    cause,
+  });
+}
+
 function libraryShelfFailure(error: unknown): Error {
   if (error instanceof CloudError) return error;
-  if (shelfErrorCode(error) === 'not_found') return libraryFileGone();
+  const code = shelfErrorCode(error);
+  if (code === 'not_found') return libraryFileGone();
+  if (code === 'too_large') return libraryStorageLimit(error);
   return new CloudError('STORAGE_ERROR', 'Library files are temporarily unavailable', { status: 503, cause: error });
 }
 

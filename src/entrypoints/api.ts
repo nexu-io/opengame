@@ -773,6 +773,7 @@ interface CloudBridgeModule {
     };
     library?: {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
+      queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
     };
     trackingHooks?: CloudTrackingBridgeHooks;
@@ -1055,6 +1056,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
       library: {
         index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
+        queueCancelledOutputs: async (workspaceId, projectId) => cloudLibraryIndexer?.queueCancelledOutputs(workspaceId, projectId),
         versionFile: async (workspaceId, assetId, versionId) => {
           if (!cloudLibraryIndexer) return null;
           // A version still in S3 is moved to Shelf here, since Pilot reads attachments from Shelf only.

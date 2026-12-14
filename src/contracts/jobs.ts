@@ -252,6 +252,7 @@ export const mediaIngestJobSchemas = {
   inline_video_preview: inlineVideoPreviewPayloadSchema,
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
+  index_chat_outputs: z.object({ workspaceId: uuidSchema, projectId: z.string().min(1).max(128) }),
   library_move: libraryMovePayloadSchema,
   export_archive: exportArchivePayloadSchema,
   library_copy: libraryCopyPayloadSchema,

@@ -1433,5 +1433,6 @@
   "A non-empty message is required.": "비어 있지 않은 메시지를 입력해 주세요.",
   "This message is too long for the cloud Agent. Shorten it and try again.": "메시지가 클라우드 에이전트 제한을 초과했습니다. 줄여서 다시 시도해 주세요.",
   "The cloud Agent could not accept this message. Try again.": "클라우드 에이전트가 이 메시지를 수락할 수 없습니다. 다시 시도해 주세요.",
-  "The cloud Agent is not configured.": "클라우드 에이전트가 구성되지 않았습니다."
+  "The cloud Agent is not configured.": "클라우드 에이전트가 구성되지 않았습니다.",
+  "Remove an attachment to make room for the template.": "템플릿을 사용하려면 첨부 파일을 하나 삭제하세요."
 }

@@ -142,6 +142,7 @@ export type CloudBridgeOptions = {
   /** The workspace's asset library (OPEND-6234); the api binds it to its asset library service. */
   library?: {
     index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
+    queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
     versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
   };
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
@@ -403,6 +404,7 @@ export async function createCloudBridge(
       if (library) {
         setLibraryAccess(store.directory, {
           index: input => library.index(owner.workspaceId, input),
+          queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId),
           versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
         });
       }

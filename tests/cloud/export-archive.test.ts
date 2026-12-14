@@ -204,6 +204,22 @@ describe('export archive: requestExportArchive', () => {
     assert.equal(enqueued.length, 1);
   });
 
+  it('saves again after a Shelf storage limit refusal, under the same IDs (OPEND-6960)', async () => {
+    const refused = archiveRow('failed', { errorCode: 'LIBRARY_STORAGE_LIMIT', errorMessage: 'over the limit' });
+    const { db, updates } = fakeDb([[refused]], [archiveRow('queued')]);
+    const { queues, enqueued } = recordingQueue();
+    const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
+
+    assert.equal(status.state, 'queued');
+    const reset = updates[0] as Record<string, unknown>;
+    assert.equal(reset.errorCode, null);
+    assert.equal(reset.inputPayload, undefined, 'the save keeps its generation, so it writes the same asset version');
+    assert.deepEqual(enqueued, [{
+      name: 'export_archive',
+      payload: { jobId: exportArchiveJobId(EXPORT_V1), workspaceId: WID, exportJobId: EXPORT_V1 },
+    }]);
+  });
+
   it('treats a completed save whose asset version was deleted as never saved', async () => {
     const saved = (exportJobId: string, versionId: string) => ({
       ...archiveRow('completed', { resultJson: { assetId: 'a', versionId } }),

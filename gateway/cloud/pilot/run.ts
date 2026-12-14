@@ -156,6 +156,8 @@ export type PilotTurnDeps = {
   onEarlierInputSettled?: (outcome: Exclude<PilotTurnOutcome, { state: 'stopped' }>) => void;
   /** Receives structured live media job creation, progress, and completion updates from Pilot. */
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  /** Hand off preserved writes before the cancelled input stops being recoverable. */
+  onCancelled?: () => Promise<void>;
   /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
   getGameId?: () => string | undefined;
   /** Previews a file the Agent's media tools saved into the conversation's outputs project (OPEND-6755). */
@@ -784,6 +786,7 @@ async function followToEnd(input: {
     checkStopped();
   } catch (error) {
     if (!deps.signal.aborted && errorCode(error) === 'not_found') {
+      if (record.stopRequested) await deps.onCancelled?.();
       await clearActiveInput(record.requestId);
       return record.stopRequested ? { state: 'cancelled' } : { state: 'failed', error: PILOT_MESSAGES.turnLost, terminalCode: 'TURN_LOST' };
     }
@@ -808,7 +811,9 @@ async function followToEnd(input: {
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
   }
-  await clearActiveInput(record.requestId, await endCursor(client, chat, record, final.finalCursor, deps.signal));
+  const cursor = await endCursor(client, chat, record, final.finalCursor, deps.signal);
+  if (final.state === 'cancelled' && record.stopRequested) await deps.onCancelled?.();
+  await clearActiveInput(record.requestId, cursor);
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };

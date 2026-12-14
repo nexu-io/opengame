@@ -1433,5 +1433,6 @@
   "A non-empty message is required.": "空でないメッセージを入力してください。",
   "This message is too long for the cloud Agent. Shorten it and try again.": "メッセージがクラウドエージェントの上限を超えています。短くしてもう一度お試しください。",
   "The cloud Agent could not accept this message. Try again.": "クラウドエージェントがこのメッセージを受け付けられませんでした。もう一度お試しください。",
-  "The cloud Agent is not configured.": "クラウドエージェントが設定されていません。"
+  "The cloud Agent is not configured.": "クラウドエージェントが設定されていません。",
+  "Remove an attachment to make room for the template.": "テンプレートを使うには添付ファイルを1つ削除してください。"
 }

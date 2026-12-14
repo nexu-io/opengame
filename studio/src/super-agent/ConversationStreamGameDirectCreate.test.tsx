@@ -54,7 +54,11 @@ type Harness = {
   releaseSend: () => void;
 };
 
-function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarOpen = false): Harness {
+function renderStream(
+  attachments: SuperAgentResourceAttachment[] = [],
+  sidebarOpen = false,
+  mode: 'game' | 'motion' | null = 'game',
+): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
   let resolveSend: ((value: boolean) => void) | null = null;
@@ -69,8 +73,8 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarO
         <ConversationStream
           active
           chat={null}
-          requestedMode="game"
-          isGameStudioRoute
+          requestedMode={mode}
+          isGameStudioRoute={mode === 'game'}
           loading={false}
           loadFailed={false}
           sending={false}
@@ -195,6 +199,64 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
 
   await act(async () => { harness.releaseSend(); });
   await flush();
+});
+
+it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
+  renderStream([], false, 'motion');
+  await flush();
+  const intro = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(button => button.textContent?.includes('3D intro'));
+  await act(async () => { intro!.click(); });
+  await flush();
+  const body = () => container!.querySelector('.om-sa-composer-editor')?.textContent;
+  const example = body();
+  expect(example).toContain('3D orbital brand intro');
+
+  const harness = renderStream();
+  await flush();
+  expect(body()).toBe(example);
+  if (entry === 'leaderboard') {
+    await openShowcaseTab('leaderboards');
+    await act(async () => { boardAction('market_trends')!.click(); });
+  } else {
+    const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+      .find(button => button.textContent?.includes('Apex Drift 3D'))!;
+    await act(async () => card.click());
+  }
+  await flush();
+  const remixPrompt = body();
+  expect(remixPrompt).toMatch(entry === 'leaderboard' ? /^Make a game based on .+\.$/ : /midnight neon highway/);
+  if (entry === 'featured card') {
+    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toContain('Apex Drift 3D');
+  }
+  expect(container!.querySelectorAll('.om-sa-game-remix-chip')).toHaveLength(1);
+  expect(harness.sends).toHaveLength(0);
+  await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click(); });
+  await flush();
+  expect(harness.sends[0].text).toBe(remixPrompt);
+  expect(harness.sends[0].meta?.hiddenInstructions).not.toContain(example);
+  await act(async () => { harness.releaseSend(); });
+});
+
+it('replaces the starter template on Remix while retaining a manually attached file', async () => {
+  const file: SuperAgentResourceAttachment = { kind: 'file', id: 'manual', title: 'hero.png' };
+  const home = renderStream([file], false, null);
+  await flush();
+  const launch = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
+    .find(button => button.textContent?.includes('Launch film'));
+  await act(async () => { launch!.click(); });
+  await flush();
+  expect(home.attachmentChanges).toEqual([]);
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('Launch film');
+  const game = renderStream([file]);
+  await flush();
+  await openShowcaseTab('leaderboards');
+  await act(async () => { boardAction('market_trends')!.click(); });
+  await flush();
+  expect(game.attachmentChanges).toEqual([]);
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).toContain('hero.png');
+  expect(container!.querySelector('.om-sa-composer-chips')?.textContent).not.toContain('Launch film');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toMatch(/^Make a game based on .+\.$/);
 });
 
 it('auto-sends a leaderboard Create-original pick exactly once while clearing prior game attachments and the template', async () => {

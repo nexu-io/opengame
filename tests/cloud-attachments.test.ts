@@ -523,6 +523,7 @@ test('a cloud turn without a game lists what the Agent saved into the outputs pr
   setGameShelfForTesting(shelf.client);
   const indexed: LibraryIndexInput[] = [];
   setLibraryAccess(store.directory, {
+    queueCancelledOutputs: async () => assert.fail('completed and failed turns do not wait for cancellation'),
     index: async input => { indexed.push(input); return { queued: input.files.length }; },
     versionFile: async () => null,
   });

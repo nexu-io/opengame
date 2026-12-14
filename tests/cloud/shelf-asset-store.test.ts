@@ -280,3 +280,50 @@ describe('streaming library file writes to Shelf via CAS (OPEND-6767)', () => {
     }
   });
 });
+
+describe('library writes Shelf refuses (OPEND-6960)', () => {
+  /** A database whose workspace already records its library project. */
+  const db = {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ projectId: 'p-library' }] }) }) }),
+  } as unknown as Database;
+  const storeFailingCommit = (failure: Error) => {
+    const commits: string[] = [];
+    const client = {
+      async headBlob() { return true; },
+      async commit(input: { requestId: string }) {
+        commits.push(input.requestId);
+        throw failure;
+      },
+    } as unknown as ShelfClient;
+    return { store: new ShelfLibraryFileStore({ db, client: () => client }), commits };
+  };
+  const putInput = { workspaceId: 'w-1', assetId: 'a-1', versionId: 'v-1', filename: 'media.mp4', contentType: 'video/mp4' };
+
+  it('reports a Shelf storage limit as LIBRARY_STORAGE_LIMIT, not as Shelf being unavailable', async () => {
+    const isLimit = (error: unknown) => isCloudError(error) && error.code === 'LIBRARY_STORAGE_LIMIT' &&
+      error.status === 413 && error.applied === false;
+    const buffered = storeFailingCommit(new ShelfError('too_large', 'Project quota exceeded', { status: 413 }));
+    await assert.rejects(buffered.store.put({ ...putInput, body: Buffer.from('mp4') }), isLimit);
+    assert.deepEqual(buffered.commits, ['og-library-put:v-1']);
+
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'om-shelf-limit-'));
+    try {
+      const filePath = path.join(dir, 'export.bin');
+      await writeFile(filePath, 'mp4');
+      const streamed = storeFailingCommit(new ShelfError('too_large', 'Request body too large', { status: 413 }));
+      const sha256 = createHash('sha256').update('mp4').digest('hex');
+      await assert.rejects(streamed.store.putFile({ ...putInput, filePath, sha256, sizeBytes: 3 }), isLimit);
+      assert.deepEqual(streamed.commits, ['og-library-put:v-1']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps reporting other Shelf failures as temporary', async () => {
+    const down = storeFailingCommit(new ShelfError('unavailable', 'Shelf is down', { status: 503 }));
+    await assert.rejects(
+      down.store.put({ ...putInput, body: Buffer.from('mp4') }),
+      (error: unknown) => isCloudError(error) && error.code === 'STORAGE_ERROR' && error.status === 503,
+    );
+  });
+});

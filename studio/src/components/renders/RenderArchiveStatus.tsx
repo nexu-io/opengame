@@ -65,6 +65,9 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
   };
 
   const tooLarge = current?.state === "failed" && current.errorCode === "ASSET_TOO_LARGE";
+  // Assets storage refused the save under its limit (OPEND-6960). The server stops retrying, and Try again saves the
+  // same version once the limit changes. The exported video stays downloadable either way.
+  const storageLimit = current?.state === "failed" && current.errorCode === "LIBRARY_STORAGE_LIMIT";
   const stale = (current?.state === "queued" || current?.state === "running") && Date.now() - current.updatedAt > STALE_SAVE_MS;
   const canSave = !current || (current.state === "failed" && !tooLarge) || stale;
   const message = !current
@@ -72,7 +75,9 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
     : current.state === "completed"
       ? "Saved to Assets"
       : current.state === "failed"
-        ? tooLarge ? "Too large to save to Assets" : "Could not save to Assets"
+        ? tooLarge
+          ? "Too large to save to Assets"
+          : storageLimit ? "Over the Assets storage limit, not saved" : "Could not save to Assets"
         : "Saving to Assets…";
 
   return (

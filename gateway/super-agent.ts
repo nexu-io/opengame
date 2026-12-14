@@ -277,7 +277,7 @@ import {
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
-import { gameShelf, listShelfFilesAt } from './cloud/shelf/client.ts';
+import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
@@ -285,7 +285,7 @@ import { preparePilotAttachments, withMotionTitles, type CatalogKind, type Pilot
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, indexChatOutputs, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -417,6 +417,8 @@ interface ActiveSuperAgentChat {
   skipPilotTurnMetric?: boolean;
   /** Set once Stop has asked Pilot to cancel the input; keeps what Stop was called with for the turn's end. */
   pilotStop?: { promise: Promise<SuperAgentChat>; error?: string | Error; options?: StopOptions };
+  /** The confirmed cancellation and the local Stop timeout can race to hand off the same project. */
+  cancelledOutputs?: Promise<void>;
   rpc?: AssetAgentRpc;
   abortController?: AbortController;
   chat: SuperAgentChat;
@@ -486,6 +488,10 @@ interface ActiveSuperAgentChat {
   revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
+  /** True when this turn was picked up after a process restart (OPEND-6755). */
+  pilotPickedUp?: boolean;
+  /** True once post-commit media artifact URLs have been refreshed for this turn (OPEND-6755). */
+  refreshedPilotMediaArtifacts?: boolean;
   carriedDraftGameId?: string;
   initialGameFingerprints?: Map<string, string>;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
@@ -766,6 +772,17 @@ export function resolveGameArtifactPreviewUrl(gameId: string, cover: unknown): s
     return `/motion-api/games/${encodeURIComponent(gameId)}/play/${trimmed.replace(/^\/+/, '')}`;
   }
   return trimmed.replace(/^\/api\//, '/motion-api/');
+}
+
+function withUrlVersionParam(rawUrl: string, version: string): string {
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    parsed.searchParams.set('v', version);
+    if (/^[a-z][a-z\d+.-]*:/i.test(rawUrl)) return parsed.toString();
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return rawUrl;
+  }
 }
 
 function isCodexBeforeGpt62(userAgent: unknown): boolean {
@@ -7170,7 +7187,7 @@ export class SuperAgentConversations {
       // A job that overwrites a file another job saved gets its own preview URL, so the card shows the new file
       // instead of the image the browser already loaded from the same URL (OPEND-6755).
       const resolvedPreviewUrl = filePreviewUrl && state === 'completed'
-        ? filePreviewUrl + (filePreviewUrl.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(key)
+        ? withUrlVersionParam(filePreviewUrl, key)
         : filePreviewUrl;
 
       let artifactId: string | undefined;
@@ -8212,6 +8229,7 @@ export class SuperAgentConversations {
       signal: active.abortController!.signal,
       onEvent: this.runEventHandler(active, runtime).handle,
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
+      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
@@ -8235,7 +8253,8 @@ export class SuperAgentConversations {
       return;
     }
     this.pilotResumeRetryAt.delete(active.chat.id);
-    // The library listing of the conversation outputs comes after the turn's end, so a Stop is not held up by it.
+    // Cancellation can already have queued the project before clearing the input. The worker
+    // waits for the save independently of Stop, including when the local deadline wins.
     if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
     if (outcome.state === 'idle') {
       if (active.pilotDelivery) active.pilotDelivery.committed = outcome.revisions;
@@ -8248,6 +8267,8 @@ export class SuperAgentConversations {
       await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    await this.refreshPilotMediaArtifacts(active, outcome);
+    if (active.stopped) return this.indexPilotOutputs(active, outcome);
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
@@ -8255,6 +8276,82 @@ export class SuperAgentConversations {
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
     await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
     await this.indexPilotOutputs(active, outcome);
+  }
+
+  private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
+    return active.chat.artifacts.filter(artifact =>
+      artifact.id.startsWith('pilot-asset:')
+      && (active.turnArtifactIds?.has(artifact.id) || (active.pilotPickedUp === true && artifact.updatedAt >= active.turnStartedAt)),
+    );
+  }
+
+  private applyPilotMediaArtifactVersions(
+    active: ActiveSuperAgentChat,
+    artifacts: readonly SuperAgentArtifact[],
+    versionFor: (artifact: SuperAgentArtifact) => string,
+  ): void {
+    const now = Date.now();
+    const media = active.pilotDelivery?.media.values();
+    const jobs = media ? [...media] : [];
+    for (const artifact of artifacts) {
+      const version = versionFor(artifact);
+      if (artifact.url) {
+        const previousUrl = artifact.url;
+        artifact.url = withUrlVersionParam(previousUrl, version);
+        // The saved-delivery ledger matches retained cards by exact URL, so follow the card it recorded to the
+        // post-commit version. A card a later job already replaced keeps its old URL and stays unmatched.
+        for (const job of jobs) {
+          if (job.card?.id === artifact.id && job.card.url === previousUrl) job.card.url = artifact.url;
+        }
+      }
+      if (artifact.previewUrl) artifact.previewUrl = withUrlVersionParam(artifact.previewUrl, version);
+      artifact.updatedAt = Math.max(now, artifact.updatedAt);
+    }
+    active.refreshedPilotMediaArtifacts = true;
+  }
+
+  private refreshPilotMediaArtifactsFallback(active: ActiveSuperAgentChat): void {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, () => fallbackVersion);
+  }
+
+  /**
+   * Pilot commits mounted project writes to Shelf only when the turn ends, whereas `syncPilotMediaJobs` updates
+   * the media card mid-turn as soon as the job finishes inside the sandbox (OPEND-6755). A browser that requested
+   * the card's mid-turn URL therefore read either the previous turn's bytes (on overwrite) or 404 (on a new file)
+   * and kept it under that `v` parameter. Once the turn settles and Shelf holds the committed bytes, advance `v`
+   * to a post-commit version so the thumbnail and lightbox re-fetch the newly committed file without a reload.
+   */
+  private async refreshPilotMediaArtifacts(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome): Promise<void> {
+    if (active.refreshedPilotMediaArtifacts) return;
+    const turnArtifacts = this.turnPilotMediaArtifacts(active);
+    if (!turnArtifacts.length) return;
+
+    const revisions = outcome.state === 'idle' ? outcome.revisions : undefined;
+    const outputsProjectId = chatOutputsShelfProject(active.chat);
+    const outputsRevision = outputsProjectId ? revisions?.[outputsProjectId] : undefined;
+    const gameRevisions = new Map<string, string | undefined>();
+    if (revisions) {
+      const games = gameProjectsFor(this.store.directory);
+      for (const artifact of turnArtifacts) {
+        if (!artifact.projectId || gameRevisions.has(artifact.projectId)) continue;
+        const shelf = await games.shelfProject(artifact.projectId).catch(() => undefined);
+        gameRevisions.set(artifact.projectId, shelf?.projectId ? revisions[shelf.projectId] : undefined);
+      }
+    }
+    if (active.stopped || active.refreshedPilotMediaArtifacts) return;
+    const fallbackVersion = `settled-${active.pilotRequestId ?? active.turnStartedAt}`;
+    this.applyPilotMediaArtifactVersions(active, turnArtifacts, artifact => {
+      // Prefer the Shelf revision Pilot just committed this turn over `deliveredGameRevisions`, which may still
+      // carry an earlier revision when a cover/media overwrite did not change the playable digest.
+      const committedRevision = artifact.projectId
+        ? (gameRevisions.get(artifact.projectId) ?? active.deliveredGameRevisions?.get(artifact.projectId))
+        : outputsRevision;
+      return committedRevision ? `rev-${committedRevision}` : fallbackVersion;
+    });
   }
 
   /**
@@ -8266,19 +8363,28 @@ export class SuperAgentConversations {
    */
   private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
     const projectId = chatOutputsShelfProject(active.chat);
-    const index = libraryAccessFor(this.store.directory)?.index;
+    const library = libraryAccessFor(this.store.directory);
     const shelf = gameShelf();
-    if (!projectId || !index || !shelf) return;
+    if (!projectId || !library || !shelf) return;
     const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
     if (outcome.state === 'idle' && !committed) return;
     // A turn that did not complete lists the project only when the Agent could write it.
-    const writable = active.chat.remote?.session?.mounts?.some(mount => mount.projectId === OUTPUTS_MOUNT && mount.access === 'rw');
+    const writable = active.chat.remote?.session?.mounts?.some(mount =>
+      mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
     if (outcome.state !== 'idle' && !writable) return;
+    // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
+    // yields "stopped", but has no pending cancel and must not start watching the project.
+    const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
     try {
-      const { revision, files } = await listShelfFilesAt(shelf, projectId, undefined, committed);
-      const visible = files.filter(file => !file.path.split('/').some(part => part.startsWith('.')));
-      if (visible.length) await index({ projectId, revision, files: visible, source: 'generated' });
+      if (cancelled) {
+        if (active.deleted) return;
+        active.cancelledOutputs ??= library.queueCancelledOutputs(projectId);
+        await active.cancelledOutputs;
+      } else {
+        await indexChatOutputs(shelf, projectId, library.index, committed);
+      }
     } catch (error) {
+      if (cancelled) active.cancelledOutputs = undefined;
       console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
     }
   }
@@ -8317,6 +8423,11 @@ export class SuperAgentConversations {
       } finally {
         clearTimeout(timer);
         deadline.abort();
+      }
+      // The queue may be reconnecting. Keep the handoff alive without indefinitely
+      // extending Stop, and recheck ownership after the await.
+      if (this.active.get(id) === active && !active.stopped) {
+        await Promise.race([this.indexPilotOutputs(active, { state: 'cancelled' }), delay(1_000, undefined, { ref: false })]);
       }
       if (this.active.get(id) === active && !active.stopped) {
         return this.stop(id, error, 'cancelled', { ...options, pilotAnswered: true });
@@ -8483,6 +8594,7 @@ export class SuperAgentConversations {
         limitMs: pilotTurnLimitMs(),
       });
       active.pilotRequestId = record.requestId;
+      active.pilotPickedUp = true;
       active.skipPilotTurnMetric = !this.hasPendingPilotTurn(chat);
       active.v2TurnId = canonicalV2TurnId(record.originalRequestId ?? record.requestId);
       const latestUserMessage = [...chat.messages].reverse().find(message => message.role === 'user');
@@ -12695,6 +12807,9 @@ export class SuperAgentConversations {
           && item.buildPhase === 'ready'
           && Boolean(item.projectId && active.mutatedGameIds!.has(item.projectId)),
       );
+    }
+    if (!active.deleted && active.runtimeId === PILOT_RUNTIME_ID && !active.refreshedPilotMediaArtifacts) {
+      this.refreshPilotMediaArtifactsFallback(active);
     }
     const finishedAt = Date.now();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);

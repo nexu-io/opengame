@@ -107,6 +107,12 @@ describe("export library save status", () => {
     expect(button("Try again")).toBeUndefined();
   });
 
+  it("explains a save refused under the Assets storage limit and offers a manual retry (OPEND-6960)", () => {
+    render({ state: "failed", errorCode: "LIBRARY_STORAGE_LIMIT", updatedAt: Date.now() });
+    expect(host.textContent).toContain("Over the Assets storage limit, not saved");
+    expect(button("Try again")).toBeDefined();
+  });
+
   it("offers a manual retry only after the 70-minute automatic retry window elapses", () => {
     vi.useFakeTimers();
     render({ state: "queued", updatedAt: Date.now() - 65 * 60_000 });
