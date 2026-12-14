@@ -1,6 +1,7 @@
 import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from './githubRepository';
 import styles from './GitHubLink.module.css';
@@ -8,21 +9,13 @@ import styles from './GitHubLink.module.css';
 export function GitHubLink({ className = '' }: { className?: string } = {}) {
   const { t, formatNumber } = useI18n();
   const [stars, setStars] = useState<number | null>(peekRepositoryStars);
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return;
-      void readRepositoryStars().then(value => { if (!cancelled && value !== null) setStars(value); });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
+  useVisibilityPolling(
+    async (signal) => {
+      const value = await readRepositoryStars();
+      if (!signal.aborted && value !== null) setStars(value);
+    },
+    { intervalMs: STARS_REFRESH_MS },
+  );
   const count = stars === null ? null : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(stars);
   const repositoryLabel = t('OpenDesign on GitHub');
   const label = stars === null ? repositoryLabel : `${repositoryLabel}, ${t('{count} GitHub stars', { count: formatNumber(stars) })}`;

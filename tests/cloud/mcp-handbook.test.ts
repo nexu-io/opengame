@@ -6,6 +6,8 @@ import { clipMoveExample, projectEditExample } from '../../shared/clip-move-guid
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { agentGuide, buildCloudIntegrationInfo } from '../../shared/integration.ts';
+import { providerSettingsPreview } from '../../shared/workspace-url.ts';
+import { assetLibraryTool } from '../../shared/cloud-asset-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq } from '../../studio/src/motion/mcpCloudGuide.ts';
@@ -173,4 +175,18 @@ test('media example uses OpenDesign Cloud models and preserves setup continuatio
       assert.doesNotMatch(withoutEnvFlag, staleGatewayPhrasing, `${locale}: stale gateway phrasing in "${key.slice(0, 60)}"`);
     }
   }
+  const cloudGuide = agentGuide(buildCloudIntegrationInfo({
+    publicOrigin: 'https://motion.example.com',
+    version: '1.0.0',
+    workspaceId: 'ws-1',
+    authMode: 'oidc',
+    tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
+  }), 'codex');
+  assert.doesNotMatch(cloudGuide, staleGatewayPhrasing);
+  const gatedPreview = providerSettingsPreview('https://motion.example.com', {
+    entry: 'agent_media_handbook',
+    modelProvidersEnabled: false,
+  });
+  assert.doesNotMatch(gatedPreview.previewHandoff.instructions, staleGatewayPhrasing);
+  assert.doesNotMatch(assetLibraryTool.description, staleGatewayPhrasing);
 });

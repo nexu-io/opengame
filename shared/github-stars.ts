@@ -43,7 +43,7 @@ export function createGithubStarsRelay(options: { fetcher?: Fetcher; now?: () =>
     if (cached && now() - cached.at < REFRESH_MS) return Promise.resolve(snapshot());
     if (now() < retryAt) return Promise.resolve(snapshot());
     if (pending) return pending;
-    pending = (async () => {
+    const task = (async () => {
       let response: Response | undefined;
       try {
         // Read the token per request so a value configured after startup still applies.
@@ -57,12 +57,14 @@ export function createGithubStarsRelay(options: { fetcher?: Fetcher; now?: () =>
         cached = { stars, at: now() };
       } catch {
         retryAt = now() + failureCooldown(response, now());
-      } finally {
-        pending = undefined;
       }
       return snapshot();
     })();
-    return pending;
+    pending = task;
+    void task.finally(() => {
+      if (pending === task) pending = undefined;
+    });
+    return task;
   };
 }
 

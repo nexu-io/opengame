@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(readRepositoryStars).mockReset();
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -55,9 +56,12 @@ it('shows live counts, preserves them on failure and stops polling after unmount
   expect(link.textContent).toBe('9.8K');
   expect(link.getAttribute('aria-label')).toContain('9,796');
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   await act(async () => vi.advanceTimersByTimeAsync(5 * 60_000));
   expect(readRepositoryStars).toHaveBeenCalledTimes(2);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   expect(link.textContent).toBe('0');
   act(() => root.render(null));

@@ -74,3 +74,18 @@ test('relay rejects invalid counts', async () => {
   const fetcher = (async () => Response.json({ stargazers_count: '12' })) as typeof fetch;
   assert.equal(await createGithubStarsRelay({ fetcher, token: '' })(), null);
 });
+
+test('relay clears pending and retries after a synchronous fetcher throw', async () => {
+  let now = 1_000_000;
+  let calls = 0;
+  const fetcher = ((() => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('fetch unavailable');
+    return Promise.resolve(Response.json({ stargazers_count: 112000 }));
+  }) as unknown) as typeof fetch;
+  const read = createGithubStarsRelay({ fetcher, now: () => now, token: '' });
+  assert.equal(await read(), null);
+  now += 6 * 60_000;
+  assert.equal((await read())?.stars, 112000);
+  assert.equal(calls, 2);
+});

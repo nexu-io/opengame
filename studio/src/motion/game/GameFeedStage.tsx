@@ -20,6 +20,7 @@ import { Popover } from '../../components/ui/Popover';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useToast } from '../../hooks/useToast';
+import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -560,24 +561,14 @@ export function GameFeedStage({
     };
   }, [accountEpoch, game.id, isCloudMode]);
 
-  // Keep the nudge carousel's GitHub stars live: re-read each refresh window while visible, like the header badge.
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return;
-      void readRepositoryStars().then(value => {
-        if (!cancelled && value !== null) setGithubStars(value);
-      });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, STARS_REFRESH_MS);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
+  // Keep the nudge carousel's GitHub stars live: pause polling in background tabs via shared visibility polling.
+  useVisibilityPolling(
+    async (signal) => {
+      const value = await readRepositoryStars();
+      if (!signal.aborted && value !== null) setGithubStars(value);
+    },
+    { intervalMs: STARS_REFRESH_MS },
+  );
 
   const readyForNudge = !useWarmFramePool || activeLoaded;
 
