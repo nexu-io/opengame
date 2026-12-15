@@ -6,6 +6,7 @@ import {
   canUndoVisualHistory,
   createVisualHistory,
   cssColorToHex,
+  formatVisualColorInput,
   inspectElementInHtml,
   isVisualHistoryDirty,
   materializeStagedVisualAssets,
@@ -143,5 +144,17 @@ describe('visualEditEngine', () => {
     expect(result.html).toContain('src="assets/visual-1-hero.png"');
     expect(result.html).not.toContain(dataA);
     expect(result.assetFiles).toEqual([{ path: 'assets/visual-1-hero.png', content: 'AAA=', encoding: 'base64' }]);
+  });
+
+  it('coalesces consecutive snapshots on the same field and formats computed rgb colors cleanly', () => {
+    let h = createVisualHistory('<h1>Initial</h1>');
+    h = pushVisualSnapshot(h, '<h1></h1>');
+    h = pushVisualSnapshot(h, '<h1>Replaced</h1>', { coalesce: true });
+    expect(h.past).toEqual(['<h1>Initial</h1>']);
+    expect(undoVisualHistory(h).present).toBe('<h1>Initial</h1>');
+
+    expect(formatVisualColorInput('rgb(248, 250, 252)')).toBe('#f8fafc');
+    expect(formatVisualColorInput('rgba(0, 0, 0, 0)')).toBe('transparent');
+    expect(formatVisualColorInput('#63FE13')).toBe('#63fe13');
   });
 });

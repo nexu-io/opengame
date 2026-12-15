@@ -448,7 +448,13 @@ export function DesignProjectEditor({
   const [visualSyncOverrideHtml, setVisualSyncOverrideHtml] = useState<string | null>(null);
   const [visualSyncNonce, setVisualSyncNonce] = useState(0);
   const stagedVisualAssetsRef = useRef<Map<string, StagedVisualAsset>>(new Map());
-  const pendingVisualReselectRef = useRef<{ selector: string; elementId?: string } | null>(null);
+  const pendingVisualRestoreRef = useRef<{
+    selector?: string;
+    elementId?: string;
+    scroll?: { x: number; y: number };
+    slideIndex?: number;
+  } | null>(null);
+  const lastVisualEditRef = useRef<{ key: string; at: number } | null>(null);
   const [pendingVisualGuard, setPendingVisualGuard] = useState<{ action: () => void } | null>(null);
   const visualDirty = Boolean(visualEditActive && visualHistory && isVisualHistoryDirty(visualHistory));
 
@@ -679,6 +685,24 @@ export function DesignProjectEditor({
         if (frame && event.source === frame.contentWindow && data.token === bridgeToken && typeof data.isolated === 'boolean') {
           setIsolatedDeckFrame(data.isolated ? frame : null);
         }
+        const restore = pendingVisualRestoreRef.current;
+        if (restore && restore.slideIndex !== undefined && data.active !== restore.slideIndex) {
+          // Iframe reloaded during visual undo/redo and briefly reported slide 0; jump straight back to the edited slide.
+          try { frame?.contentWindow?.postMessage({ type: 'od:slide', action: 'go', index: restore.slideIndex }, '*'); } catch { /* ignore */ }
+          setSlideCount(data.count);
+          return;
+        }
+        if (restore && restore.slideIndex !== undefined && data.active === restore.slideIndex) {
+          // Target slide settled; re-apply visual selection box on this slide.
+          const sel = restore.selector;
+          const elId = restore.elementId;
+          pendingVisualRestoreRef.current = { ...restore, slideIndex: undefined };
+          if (sel) {
+            try {
+              frame?.contentWindow?.postMessage({ type: 'om:design-visual-select-selector', token: bridgeToken, selector: sel, elementId: elId }, '*');
+            } catch { /* ignore */ }
+          }
+        }
         setActiveSlide(data.active);
         setSlideCount(data.count);
         return;
@@ -847,7 +871,13 @@ export function DesignProjectEditor({
     const currentHtml = visualHistory?.present ?? fileContent;
     const res = applyVisualPatchToHtml(currentHtml, visualSelected.selector, patch, visualSelected.elementId);
     if (!res.applied) return;
-    setVisualHistory(prev => pushVisualSnapshot(prev ?? createVisualHistory(currentHtml), res.html));
+    const patchKey = `${visualSelected.selector}:${Object.keys(patch).sort().join(',')}`;
+    const now = Date.now();
+    const shouldCoalesce = !patch.delete
+      && lastVisualEditRef.current?.key === patchKey
+      && (now - lastVisualEditRef.current.at) < 800;
+    lastVisualEditRef.current = patch.delete ? null : { key: patchKey, at: now };
+    setVisualHistory(prev => pushVisualSnapshot(prev ?? createVisualHistory(currentHtml), res.html, { coalesce: shouldCoalesce }));
     try {
       iframeRef.current?.contentWindow?.postMessage({
         type: 'om:design-visual-apply',
@@ -882,6 +912,19 @@ export function DesignProjectEditor({
       };
     });
   }, [visualSelected, visualEditActive, savingVisual, agentBusy, visualHistory, fileContent, bridgeToken]);
+
+  const selectVisualAncestor = useCallback((selector: string, elementId?: string) => {
+    if (!visualEditActive || savingVisual || agentBusy) return;
+    lastVisualEditRef.current = null;
+    try {
+      iframeRef.current?.contentWindow?.postMessage({
+        type: 'om:design-visual-select-selector',
+        token: bridgeToken,
+        selector,
+        elementId,
+      }, '*');
+    } catch { /* ignore */ }
+  }, [visualEditActive, savingVisual, agentBusy, bridgeToken]);
 
   const stageVisualImageUpload = useCallback(async (file: File): Promise<string | null> => {
     if (!file.type.startsWith('image/')) {
@@ -918,25 +961,35 @@ export function DesignProjectEditor({
 
   const undoVisualEdit = useCallback(() => {
     if (!visualHistory || !canUndoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
+    lastVisualEditRef.current = null;
     const next = undoVisualHistory(visualHistory);
     const restored = inspectElementInHtml(next.present, visualSelected);
-    pendingVisualReselectRef.current = restored ? { selector: restored.selector, elementId: restored.elementId } : null;
+    pendingVisualRestoreRef.current = {
+      ...(restored ? { selector: restored.selector, elementId: restored.elementId } : {}),
+      scroll: { x: previewScrollRef.current.x, y: previewScrollRef.current.y },
+      ...(isDeck ? { slideIndex: activeSlide } : {}),
+    };
     setVisualHistory(next);
     setVisualSelected(restored);
     setVisualSyncOverrideHtml(next.present);
     setVisualSyncNonce(n => n + 1);
-  }, [visualHistory, visualSelected, savingVisual, agentBusy]);
+  }, [visualHistory, visualSelected, savingVisual, agentBusy, isDeck, activeSlide]);
 
   const redoVisualEdit = useCallback(() => {
     if (!visualHistory || !canRedoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
+    lastVisualEditRef.current = null;
     const next = redoVisualHistory(visualHistory);
     const restored = inspectElementInHtml(next.present, visualSelected);
-    pendingVisualReselectRef.current = restored ? { selector: restored.selector, elementId: restored.elementId } : null;
+    pendingVisualRestoreRef.current = {
+      ...(restored ? { selector: restored.selector, elementId: restored.elementId } : {}),
+      scroll: { x: previewScrollRef.current.x, y: previewScrollRef.current.y },
+      ...(isDeck ? { slideIndex: activeSlide } : {}),
+    };
     setVisualHistory(next);
     setVisualSelected(restored);
     setVisualSyncOverrideHtml(next.present);
     setVisualSyncNonce(n => n + 1);
-  }, [visualHistory, visualSelected, savingVisual, agentBusy]);
+  }, [visualHistory, visualSelected, savingVisual, agentBusy, isDeck, activeSlide]);
 
   // Keyboard Undo/Redo shortcuts while in visual edit mode
   useEffect(() => {
@@ -976,11 +1029,18 @@ export function DesignProjectEditor({
         source: 'manual',
       });
       stagedVisualAssetsRef.current.clear();
-      pendingVisualReselectRef.current = null;
+      lastVisualEditRef.current = null;
+      const savedSelected = inspectElementInHtml(finalHtml, visualSelected);
+      pendingVisualRestoreRef.current = {
+        ...(savedSelected ? { selector: savedSelected.selector, elementId: savedSelected.elementId } : {}),
+        scroll: { x: previewScrollRef.current.x, y: previewScrollRef.current.y },
+        ...(isDeck ? { slideIndex: activeSlide } : {}),
+      };
       setProject(updated);
       setFileContent(finalHtml);
       setCodeDraft(finalHtml);
       setVisualHistory(createVisualHistory(finalHtml));
+      setVisualSelected(savedSelected);
       setVisualBaseRevision(updated.revision);
       setVisualConflict(false);
       setVisualSyncOverrideHtml(null);
@@ -1003,7 +1063,8 @@ export function DesignProjectEditor({
 
   const discardVisualEdits = useCallback(() => {
     stagedVisualAssetsRef.current.clear();
-    pendingVisualReselectRef.current = null;
+    pendingVisualRestoreRef.current = null;
+    lastVisualEditRef.current = null;
     if (visualConflict && project && effectiveFile) {
       void discardAndReloadLatest().then(() => {
         setVisualHistory(null);
@@ -1038,7 +1099,8 @@ export function DesignProjectEditor({
       : action === 'last' ? total - 1 : 0;
     if (visualEditActive && target !== activeSlide) {
       setVisualSelected(null);
-      pendingVisualReselectRef.current = null;
+      pendingVisualRestoreRef.current = null;
+      lastVisualEditRef.current = null;
       try { iframeRef.current?.contentWindow?.postMessage({ type: 'om:design-visual-clear', token: bridgeToken }, '*'); } catch { /* ignore */ }
     }
     setActiveSlide(target);
@@ -1586,6 +1648,11 @@ export function DesignProjectEditor({
   const openComments = useMemo(() => comments.filter(c => c.status === 'open'), [comments]);
   const pendingReviewComments = useMemo(() => comments.filter(c => c.status === 'pending_review'), [comments]);
   const actionableComments = useMemo(() => comments.filter(c => c.status !== 'resolved'), [comments]);
+  const commentNumberById = useMemo(() => {
+    const map = new Map<string, number>();
+    actionableComments.forEach((c, idx) => map.set(c.id, idx + 1));
+    return map;
+  }, [actionableComments]);
   const checkedComments = useMemo(
     () => comments.filter(c => checkedCommentIds.includes(c.id)),
     [comments, checkedCommentIds],
@@ -2446,7 +2513,7 @@ export function DesignProjectEditor({
                               onChange={() => toggleCommentChecked(comment.id)}
                             />
                             <RemixIcon name={kindIcon} size={13} />
-                            <span>#{idx + 1} · {kindLabel}</span>
+                            <span>#{commentNumberById.get(comment.id) ?? (idx + 1)} · {kindLabel}</span>
                             {slideIndex === undefined ? (
                               <span className="om-design-muted">{t(viewportLabel)}</span>
                             ) : (
@@ -2609,17 +2676,33 @@ export function DesignProjectEditor({
                         win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
                         win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
                         win.postMessage({ type: 'om:design-visual-mode', token: bridgeToken, enabled: visualOn }, '*');
-                        if (visualOn && pendingVisualReselectRef.current) {
-                          win.postMessage({
-                            type: 'om:design-visual-select-selector',
-                            token: bridgeToken,
-                            selector: pendingVisualReselectRef.current.selector,
-                            elementId: pendingVisualReselectRef.current.elementId,
-                          }, '*');
-                          pendingVisualReselectRef.current = null;
+                        configureDeck();
+                        const restore = pendingVisualRestoreRef.current;
+                        if (restore) {
+                          if (restore.slideIndex !== undefined) {
+                            win.postMessage({ type: 'od:slide', action: 'go', index: restore.slideIndex }, '*');
+                          }
+                          if (restore.scroll && (restore.scroll.x || restore.scroll.y)) {
+                            win.postMessage({
+                              type: 'om:design-visual-restore-scroll',
+                              token: bridgeToken,
+                              x: restore.scroll.x,
+                              y: restore.scroll.y,
+                            }, '*');
+                          }
+                          if (visualOn && restore.selector && restore.slideIndex === undefined) {
+                            win.postMessage({
+                              type: 'om:design-visual-select-selector',
+                              token: bridgeToken,
+                              selector: restore.selector,
+                              elementId: restore.elementId,
+                            }, '*');
+                            pendingVisualRestoreRef.current = null;
+                          } else if (restore.slideIndex === undefined) {
+                            pendingVisualRestoreRef.current = null;
+                          }
                         }
                         win.postMessage({ type: 'om:design-request-scroll', token: bridgeToken }, '*');
-                        configureDeck();
                         trackAnnotations();
                       } catch { /* ignore */ }
                     }}
@@ -2967,6 +3050,7 @@ export function DesignProjectEditor({
             conflict={visualConflict}
             agentBusy={agentBusy}
             onApplyPatch={applyVisualPatch}
+            onSelectAncestor={selectVisualAncestor}
             onUploadImage={stageVisualImageUpload}
             onUndo={undoVisualEdit}
             onRedo={redoVisualEdit}

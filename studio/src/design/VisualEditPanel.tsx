@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import {
   cssColorToHex,
+  formatVisualColorInput,
   sanitizeVisualHref,
   sanitizeVisualImageSrc,
   type VisualElementPatch,
@@ -20,6 +21,7 @@ export interface VisualEditPanelProps {
   conflict: boolean;
   agentBusy?: boolean;
   onApplyPatch: (patch: VisualElementPatch) => void;
+  onSelectAncestor?: (selector: string, elementId?: string) => void;
   onUploadImage?: (file: File) => Promise<string | null>;
   onUndo: () => void;
   onRedo: () => void;
@@ -43,6 +45,7 @@ export function VisualEditPanel({
   conflict,
   agentBusy = false,
   onApplyPatch,
+  onSelectAncestor,
   onUploadImage,
   onUndo,
   onRedo,
@@ -54,6 +57,14 @@ export function VisualEditPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [hrefDraft, setHrefDraft] = useState<string>(selected?.href ?? '');
+  const [imageSrcDraft, setImageSrcDraft] = useState<string>(selected?.imageSrc ?? '');
+
+  useEffect(() => {
+    setHrefDraft(selected?.href ?? '');
+    setImageSrcDraft(selected?.imageSrc ?? '');
+    setUrlError(null);
+  }, [selected?.selector, selected?.elementId, selected?.href, selected?.imageSrc]);
 
   const disabled = saving || agentBusy;
 
@@ -153,6 +164,37 @@ export function VisualEditPanel({
               </Button>
             </div>
 
+            {selected.ancestors && selected.ancestors.length > 0 && onSelectAncestor && (
+              <nav className="om-design-visual-breadcrumb" aria-label={t('Element hierarchy')}>
+                {selected.ancestors.map((anc, idx) => (
+                  <span key={`${anc.selector}-${idx}`} className="om-design-visual-crumb-item">
+                    <button
+                      type="button"
+                      className="om-design-visual-crumb-btn"
+                      disabled={disabled}
+                      onClick={() => onSelectAncestor(anc.selector, anc.elementId)}
+                    >
+                      {anc.label}
+                    </button>
+                    <span className="om-design-visual-crumb-sep" aria-hidden="true">›</span>
+                  </span>
+                ))}
+                <span className="om-design-visual-crumb-current">{selected.tagName}</span>
+                <button
+                  type="button"
+                  className="om-design-visual-parent-btn"
+                  disabled={disabled}
+                  title={t('Select parent')}
+                  onClick={() => {
+                    const parent = selected.ancestors![selected.ancestors!.length - 1]!;
+                    onSelectAncestor(parent.selector, parent.elementId);
+                  }}
+                >
+                  ↑ {t('Select parent')}
+                </button>
+              </nav>
+            )}
+
             {!selected.isImage && (
               <div className="om-design-visual-field">
                 <label htmlFor="om-vis-text">{t('Text')}</label>
@@ -175,16 +217,27 @@ export function VisualEditPanel({
                   type="text"
                   className="om-design-visual-input"
                   disabled={disabled || uploadingImage}
-                  value={selected.imageSrc ?? ''}
+                  value={imageSrcDraft}
                   placeholder="https://... or assets/..."
                   onChange={e => {
-                    const safe = sanitizeVisualImageSrc(e.target.value);
+                    const nextVal = e.target.value;
+                    setImageSrcDraft(nextVal);
+                    if (!nextVal.trim()) {
+                      setUrlError(null);
+                      return;
+                    }
+                    const safe = sanitizeVisualImageSrc(nextVal);
                     if (safe === null) {
                       setUrlError(t('Unsupported image URL scheme'));
                       return;
                     }
                     setUrlError(null);
                     onApplyPatch({ imageSrc: safe });
+                  }}
+                  onBlur={() => {
+                    if (!imageSrcDraft.trim() && selected.imageSrc) {
+                      onApplyPatch({ imageSrc: '' });
+                    }
                   }}
                 />
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -231,16 +284,28 @@ export function VisualEditPanel({
                   type="text"
                   className="om-design-visual-input"
                   disabled={disabled}
-                  value={selected.href ?? ''}
+                  value={hrefDraft}
                   placeholder="https://example.com"
                   onChange={e => {
-                    const safe = sanitizeVisualHref(e.target.value);
+                    const nextVal = e.target.value;
+                    setHrefDraft(nextVal);
+                    // Do not strip existing href mid-typing (e.g. clear-then-type) or on invalid schemes.
+                    if (!nextVal.trim()) {
+                      setUrlError(null);
+                      return;
+                    }
+                    const safe = sanitizeVisualHref(nextVal);
                     if (safe === null) {
                       setUrlError(t('Unsupported link URL scheme'));
                       return;
                     }
                     setUrlError(null);
                     onApplyPatch({ href: safe });
+                  }}
+                  onBlur={() => {
+                    if (!hrefDraft.trim() && selected.href) {
+                      onApplyPatch({ href: '' });
+                    }
                   }}
                 />
               </div>
@@ -266,7 +331,7 @@ export function VisualEditPanel({
                     aria-label={t('Text color value')}
                     className="om-design-visual-input"
                     disabled={disabled}
-                    value={selected.styles.color}
+                    value={formatVisualColorInput(selected.styles.color)}
                     onChange={e => onApplyPatch({ color: e.target.value })}
                   />
                 </div>
@@ -287,7 +352,7 @@ export function VisualEditPanel({
                     aria-label={t('Background value')}
                     className="om-design-visual-input"
                     disabled={disabled}
-                    value={selected.styles.backgroundColor}
+                    value={formatVisualColorInput(selected.styles.backgroundColor)}
                     onChange={e => onApplyPatch({ backgroundColor: e.target.value })}
                   />
                 </div>

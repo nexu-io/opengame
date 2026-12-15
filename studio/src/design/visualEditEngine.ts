@@ -4,6 +4,13 @@
  * clean, self-contained HTML without any editor runtime artifacts.
  */
 
+export type VisualAncestor = {
+  selector: string;
+  elementId?: string;
+  tagName: string;
+  label: string;
+};
+
 export type VisualSelectedElement = {
   selector: string;
   elementId?: string;
@@ -16,6 +23,7 @@ export type VisualSelectedElement = {
   imageAlt?: string;
   isLinkOrButton: boolean;
   href?: string;
+  ancestors?: VisualAncestor[];
   styles: {
     color: string;
     backgroundColor: string;
@@ -56,8 +64,15 @@ export function createVisualHistory(initialHtml: string): VisualEditHistory {
   return { baseHtml: initialHtml, past: [], present: initialHtml, future: [] };
 }
 
-export function pushVisualSnapshot(history: VisualEditHistory, nextHtml: string): VisualEditHistory {
+export function pushVisualSnapshot(
+  history: VisualEditHistory,
+  nextHtml: string,
+  options?: { coalesce?: boolean },
+): VisualEditHistory {
   if (nextHtml === history.present) return history;
+  if (options?.coalesce && history.past.length > 0) {
+    return { ...history, present: nextHtml, future: [] };
+  }
   const past = [...history.past, history.present];
   if (past.length > MAX_HISTORY_STEPS) past.splice(0, past.length - MAX_HISTORY_STEPS);
   return { ...history, past, present: nextHtml, future: [] };
@@ -118,7 +133,17 @@ export function sanitizeVisualImageSrc(raw: string): string | null {
   return trimmed;
 }
 
-/** Convert `rgb(r, g, b)` / `rgba(...)` / `#rgb` to `#rrggbb` for native `<input type="color">`. */
+/** Format a computed CSS color into a compact `#rrggbb` hex string (or `transparent`) so narrow inspector fields never clip `rgb(...)`. */
+export function formatVisualColorInput(value: string | undefined): string {
+  if (!value) return '';
+  const v = value.trim();
+  if (!v) return '';
+  if (v.toLowerCase() === 'transparent' || /^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0(?:\.0+)?\s*\)$/i.test(v)) {
+    return 'transparent';
+  }
+  const hex = cssColorToHex(v, '');
+  return hex || v;
+}
 export function cssColorToHex(value: string | undefined, fallback = '#000000'): string {
   if (!value) return fallback;
   const v = value.trim();

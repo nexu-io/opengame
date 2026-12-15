@@ -1475,6 +1475,11 @@ describe('DesignProjectEditor', () => {
     expect(container.querySelector<HTMLTextAreaElement>('#om-vis-text')!.value).toBe('Start free');
     expect(container.querySelector<HTMLInputElement>('#om-vis-href')!.value).toBe('https://new.example/signup');
 
+    // Entering an invalid scheme shows an error WITHOUT stripping the existing valid href.
+    await act(async () => { setControlValue(hrefInput, ''); });
+    await act(async () => { setControlValue(hrefInput, 'javascript:alert(1)'); });
+    expect(container.textContent).toContain('Unsupported link URL scheme');
+
     // Undo reverts last change (href) and keeps the property panel synced; Redo restores it.
     const undoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
     const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;

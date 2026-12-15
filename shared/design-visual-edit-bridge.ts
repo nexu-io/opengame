@@ -6,11 +6,11 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
 
   const visualHoverBox = document.createElement('div');
   visualHoverBox.setAttribute('data-om-visual-outline', 'hover');
-  visualHoverBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483645;outline:1.5px dashed #3b82f6;background:rgba(59,130,246,0.08);border-radius:3px;display:none;transition:all 50ms ease;';
+  visualHoverBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483645;outline:1.5px dashed #38bdf8;background:rgba(56,189,248,0.08);border-radius:3px;display:none;transition:all 50ms ease;';
 
   const visualSelectBox = document.createElement('div');
   visualSelectBox.setAttribute('data-om-visual-outline', 'select');
-  visualSelectBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;outline:2px solid #2563eb;background:rgba(37,99,235,0.06);border-radius:3px;display:none;';
+  visualSelectBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;outline:2px solid #63fe13;background:rgba(99,254,19,0.08);border-radius:3px;display:none;';
 
   function mountVisualBoxes() {
     if (!document.body) return;
@@ -73,6 +73,19 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
     const label = el.getAttribute('aria-label') || (text ? text.slice(0, 48) : tagName);
     const isImage = tagName === 'img';
     const isLinkOrButton = tagName === 'a' || tagName === 'button' || Boolean(closestLink);
+    const ancestors = [];
+    let parent = el.parentElement;
+    while (parent && parent !== document.body && parent !== document.documentElement && ancestors.length < 4) {
+      const pTag = parent.tagName.toLowerCase();
+      const pLabel = parent.id ? (pTag + '#' + parent.id) : pTag;
+      ancestors.unshift({
+        selector: visualCssPath(parent),
+        elementId: parent.id || undefined,
+        tagName: pTag,
+        label: pLabel,
+      });
+      parent = parent.parentElement;
+    }
     return {
       selector: visualCssPath(el),
       elementId: el.id || undefined,
@@ -85,6 +98,7 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       imageAlt: isImage ? (el.getAttribute('alt') || '') : undefined,
       isLinkOrButton,
       href: closestLink ? (closestLink.getAttribute('href') || '') : (el.getAttribute('data-href') || ''),
+      ancestors,
       styles: {
         color: cs.color || '',
         backgroundColor: cs.backgroundColor || '',
@@ -171,21 +185,37 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       visualSelectBox.style.display = 'none';
       return;
     }
+    if (m.type === 'om:design-visual-restore-scroll') {
+      const sx = Number.isFinite(m.x) ? m.x : 0;
+      const sy = Number.isFinite(m.y) ? m.y : 0;
+      window.scrollTo(sx, sy);
+      requestAnimationFrame(() => {
+        window.scrollTo(sx, sy);
+        syncSelectedVisualOutline();
+      });
+      return;
+    }
     if (m.type === 'om:design-visual-select-selector' && visualEditEnabled) {
-      const target = findVisualTarget(m.selector, m.elementId);
-      if (target && !isVisualOverlay(target)) {
-        visualSelectedEl = target;
-        visualHoverBox.style.display = 'none';
-        visualBoxFor(visualSelectBox, target);
-        window.parent.postMessage({
-          type: 'om:design-visual-select',
-          token: TOKEN,
-          element: describeVisualElement(target),
-        }, '*');
-      } else {
-        visualSelectedEl = null;
-        visualSelectBox.style.display = 'none';
-      }
+      const selectNow = () => {
+        const target = findVisualTarget(m.selector, m.elementId);
+        if (target && !isVisualOverlay(target)) {
+          visualSelectedEl = target;
+          visualHoverBox.style.display = 'none';
+          visualBoxFor(visualSelectBox, target);
+          window.parent.postMessage({
+            type: 'om:design-visual-select',
+            token: TOKEN,
+            element: describeVisualElement(target),
+          }, '*');
+        } else {
+          visualSelectedEl = null;
+          visualSelectBox.style.display = 'none';
+        }
+      };
+      selectNow();
+      requestAnimationFrame(() => {
+        if (visualSelectedEl && visualSelectedEl.isConnected) visualBoxFor(visualSelectBox, visualSelectedEl);
+      });
       return;
     }
     if (m.type === 'om:design-visual-apply' && m.patch && typeof m.patch === 'object') {

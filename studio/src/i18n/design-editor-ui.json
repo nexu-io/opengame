@@ -34,6 +34,8 @@
     "Save your visual edits before leaving?": "离开前是否保存手动编辑？",
     "You have unsaved visual changes on this page. Save them as a new cloud version, or discard them to continue.": "当前页面有未保存的可视化修改，可保存为云端新版本，或放弃修改后继续。",
     "Discard changes": "放弃修改",
+    "Select parent": "选中父级",
+    "Element hierarchy": "元素层级",
     "Based on earlier version": "基于旧版",
     "Pending review": "待复核",
     "Accept & resolve": "确认已解决",

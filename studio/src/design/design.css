@@ -1687,7 +1687,7 @@
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--motion-border);
-  background: var(--motion-surface);
+  background: var(--motion-panel);
   color: var(--motion-text);
   min-height: 0;
 }
@@ -1699,6 +1699,7 @@
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--motion-border);
+  background: var(--motion-panel-header);
   font-size: var(--motion-text-sm);
 }
 
@@ -1719,6 +1720,7 @@
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--motion-border);
+  background: var(--motion-panel);
 }
 
 .om-design-visual-empty {
@@ -1728,7 +1730,7 @@
   text-align: center;
   gap: 8px;
   padding: 28px 12px;
-  color: var(--motion-text-muted);
+  color: var(--motion-muted);
   font-size: var(--motion-text-xs);
   line-height: 1.5;
 }
@@ -1744,16 +1746,75 @@
 
 .om-design-visual-el-label {
   font-size: var(--motion-text-xs);
-  color: var(--motion-text-muted);
+  color: var(--motion-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.om-design-visual-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  border: 1px solid var(--motion-border-subtle);
+  font-size: 11px;
+}
+
+.om-design-visual-crumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.om-design-visual-crumb-btn {
+  background: transparent;
+  border: 0;
+  padding: 1px 4px;
+  border-radius: var(--motion-radius-xs);
+  color: var(--motion-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.om-design-visual-crumb-btn:hover {
+  background: var(--motion-hover);
+  color: var(--motion-text);
+}
+
+.om-design-visual-crumb-sep {
+  color: var(--motion-muted);
+  opacity: 0.6;
+}
+
+.om-design-visual-crumb-current {
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-text);
+  padding: 1px 4px;
+}
+
+.om-design-visual-parent-btn {
+  margin-left: auto;
+  background: var(--motion-raised);
+  border: 1px solid var(--motion-border);
+  border-radius: var(--motion-radius-xs);
+  color: var(--motion-text);
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.om-design-visual-parent-btn:hover {
+  background: var(--motion-hover);
+}
+
 .om-design-visual-section-title {
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-text-muted);
+  color: var(--motion-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding-top: 4px;
@@ -1773,7 +1834,7 @@
 
 .om-design-visual-field label {
   font-size: var(--motion-text-xs);
-  color: var(--motion-text-muted);
+  color: var(--motion-muted);
 }
 
 .om-design-visual-input {
@@ -1783,7 +1844,7 @@
   padding: 4px 8px;
   border-radius: var(--motion-radius-md);
   border: 1px solid var(--motion-border);
-  background: var(--motion-bg);
+  background: var(--motion-inset);
   color: var(--motion-text);
   font-size: var(--motion-text-xs);
 }
@@ -1818,12 +1879,12 @@
 }
 
 .om-design-visual-notice {
-  background: color-mix(in srgb, var(--motion-action) 12%, var(--motion-surface));
+  background: color-mix(in srgb, var(--motion-action) 12%, var(--motion-panel));
   border: 1px solid color-mix(in srgb, var(--motion-action) 35%, var(--motion-border));
 }
 
 .om-design-visual-conflict {
-  background: color-mix(in srgb, #ef4444 12%, var(--motion-surface));
+  background: color-mix(in srgb, #ef4444 12%, var(--motion-panel));
   border: 1px solid color-mix(in srgb, #ef4444 40%, var(--motion-border));
 }
 
@@ -1873,21 +1934,21 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--motion-scrim, rgba(0, 0, 0, 0.58));
   padding: 16px;
 }
 
 .om-design-guard-dialog {
   width: min(420px, 100%);
-  border-radius: var(--motion-radius-lg, 12px);
-  border: 1px solid var(--motion-border);
-  background: var(--motion-surface);
+  border-radius: var(--motion-radius-lg);
+  border: 1px solid var(--motion-border-strong);
+  background: var(--motion-raised);
   color: var(--motion-text);
   padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--motion-shadow-lg);
 }
 
 .om-design-guard-dialog h3 {
@@ -1899,7 +1960,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--motion-text-muted);
+  color: var(--motion-muted);
 }
 
 .om-design-guard-actions {
