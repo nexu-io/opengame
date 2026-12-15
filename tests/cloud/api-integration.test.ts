@@ -2423,6 +2423,73 @@ describe('Cloud media generation and library save', () => {
     assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 1);
   });
 
+  it('OPEND-7004 rejects unknown model and invalid seedream-5.0 / elevenlabs-music-v2 parameters pre-flight with 400 without queueing', async (t) => {
+    const { app, queues, pgClient } = createApiFixture();
+    let enqueued = 0;
+    t.mock.method(queues, 'enqueueMediaGenerate', async () => {
+      enqueued += 1;
+    });
+    const call = (args: Record<string, unknown>) => app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', arguments: args }),
+    });
+
+    const cases: Array<{ args: Record<string, unknown>; expected: RegExp }> = [
+      {
+        args: { action: 'generate', requestId: 'preflight-unknown-1', model: 'unknown', modality: 'image', prompt: 'Hero sprite' },
+        expected: /valid model ID|unknown/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-seedream-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+        expected: /does not support aspect_ratio, resolution/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-1',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { duration_seconds: 15 },
+        },
+        expected: /duration_seconds/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-2',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { music_length_ms: 1000 },
+        },
+        expected: /between 3000 and 300000/i,
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await call(item.args);
+      assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(item.args)}`);
+      const body = (await res.json()) as { code?: string; message?: string; applied?: unknown };
+      assert.equal(body.code, 'INVALID_ARGUMENT');
+      assert.equal(body.applied, false);
+      assert.match(body.message ?? '', item.expected);
+    }
+
+    assert.equal(enqueued, 0);
+    assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 0);
+  });
+
   it('returns 400 INVALID_ARGUMENT with applied=false when openmotion_media_use retry_save omits requestId', async () => {
     const { app } = createApiFixture();
     const res = await app.request('/motion-api/phase1/call', {

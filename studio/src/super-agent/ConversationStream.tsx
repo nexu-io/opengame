@@ -2528,7 +2528,12 @@ export function ConversationStream({
           att.kind === 'asset' && att.modality === 'image' && Boolean(att.versionId))
         .map(att => ({ assetId: att.id, versionId: att.versionId }));
       const hasInputImage = attachedImageReferences.length > 0
-        || cappedAttachments.some(att => att.kind === 'asset' && att.modality === 'image');
+        || cappedAttachments.some(att =>
+          (att.kind === 'asset' && att.modality === 'image')
+          || (att.kind === 'file' && (
+            att.mimeType?.startsWith('image/')
+            || /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(att.filePath ?? att.title ?? '')
+          )));
       const mediaExtra: MediaPromptExtra = {
         routes: mediaRoutesRef.current,
         providers: mediaProvidersRef.current,

@@ -707,4 +707,31 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Model settings');
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Connect a provider to generate this media');
   });
+
+  it('skips GET /motion-api/brand-kits in Design Studio BrandKitPicker when brandKit feature is disabled in Cloud P1 (OPEND-6836)', async () => {
+    const { BrandKitPicker } = await import('../design/BrandKitPicker');
+    setCloudFeatureOverridesForTest({ brandKit: false });
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      urls.push(url);
+      if (url.endsWith('/motion-api/brand-kits/catalog')) {
+        return Response.json({
+          schemaVersion: 1,
+          entries: [{ id: 'acme', name: 'Acme', category: 'Tech', description: 'Official brand', tags: [] }],
+        });
+      }
+      return new Response(JSON.stringify({ error: 'deferred' }), { status: 501 });
+    });
+
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <BrandKitPicker selected={null} onSelect={vi.fn()} />
+      </I18nProvider>,
+    ));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    expect(urls.some(u => /\/motion-api\/brand-kits(?:$|\?)/.test(u))).toBe(false);
+    expect(urls.some(u => u.endsWith('/motion-api/brand-kits/catalog'))).toBe(true);
+  });
 });

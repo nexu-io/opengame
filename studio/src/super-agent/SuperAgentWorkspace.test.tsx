@@ -861,6 +861,9 @@ it('renders Super Agent empty home, opens Resource Picker, and applies selected 
   expect([...container.querySelectorAll('.om-sa-starter-card strong')].map(node => node.textContent)).toEqual([
     'Anyone can build games that earn.', 'Design Studio', 'Make a video', 'Create slides', 'Explore more',
   ]);
+  expect([...container.querySelectorAll('[data-tile-preview]')].map(node => node.getAttribute('data-tile-preview'))).toEqual([
+    'design', 'video', 'slides', 'more',
+  ]);
 
   // No standalone Resources entry button in the stream header
   const standaloneResBtn = [...document.querySelectorAll('.om-sa-stream-head button')].find(

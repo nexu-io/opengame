@@ -34,7 +34,13 @@ import { useAccountSummary } from './AccountSettings';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
 import { GenerationParameters, emptyParameters, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
-import { formatResolutionLabel, generationOptions } from '../../../shared/generation-options';
+import {
+  assertOpenDesignMediaRequestParameters,
+  formatResolutionLabel,
+  generationOptions,
+  resolveGenerationParameters,
+  validateGenerationOptions,
+} from '../../../shared/generation-options';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -545,6 +551,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 ...(maximumReferences > 1 && (draft.references.length > 1 || r.reference.role === 'reference') ? { role: 'reference' as const } : {}),
               })))
         : draft.references.map(r => r.reference);
+      if (submittedReferences.some(ref => !ref.assetId?.trim() || !ref.versionId?.trim())) {
+        throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
+      }
+      const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences.length > 0);
+      validateGenerationOptions(selected, resolvedSubmitParams, submittedReferences.length > 0);
+      assertOpenDesignMediaRequestParameters(selected, resolvedSubmitParams, prompt);
       const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
       const runCount = !nb3SingleImage && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
         ? Math.max(1, Math.min(4, batchCount))

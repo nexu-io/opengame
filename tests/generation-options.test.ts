@@ -1954,3 +1954,30 @@ test('Seedream 5.5 exposes published transparent background across multi-ratio a
   assert.deepEqual(generationOptions(seedreamEditOnly, false)?.fields.map(f => f.key), ['aspect_ratio', 'resolution']);
   assert.deepEqual(generationOptions(seedreamEditOnly, true)?.fields.map(f => f.key), ['aspect_ratio', 'resolution']);
 });
+
+test('OPEND-7004: fixed-shape seedream-5.0 and seedream-5.0-pro reject unsupported aspect_ratio/resolution and invalid sizes', () => {
+  for (const modelId of ['seedream-5.0', 'seedream-5.0-pro']) {
+    const model: Model = {
+      id: `opendesign:${modelId}`,
+      provider: 'opendesign',
+      modelId,
+      label: modelId,
+      modality: 'image',
+      mode: 'text-to-image',
+      source: 'live',
+    };
+    assert.deepEqual(generationOptions(model, false)?.fields.map(f => f.key), ['size']);
+    assert.doesNotThrow(() => {
+      const resolved = resolveGenerationParameters(model, { size: '2K' }, false);
+      validateGenerationOptions(model, resolved, false);
+    });
+    assert.throws(
+      () => resolveGenerationParameters(model, { aspect_ratio: '16:9', resolution: '2K' }, false),
+      /does not support aspect_ratio, resolution/,
+    );
+    assert.throws(
+      () => resolveGenerationParameters(model, { size: '4K' }, false),
+      /Supported sizes: 1K, 2K/,
+    );
+  }
+});
