@@ -230,6 +230,16 @@ export function RouteViewport({
       onRouteChange={navigatePage}
       inSettings={page.mcpInSettings}
       breadcrumb={page.mcpInSettings && source && <WorkspaceBreadcrumb source={source} destination="MCP" />}
+      footerNav={{
+        onNavigate: openStudioFromPage,
+        onChooseStudio: studio => chooseStudio(studio, undefined, true),
+        onModelHub: openModelHub,
+        onOpenAgent: () => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false }),
+        onBrandKit: () => openSettings('brand-kit'),
+        onMcp: () => openMcp(undefined, undefined, true),
+        onStartScenario: id => openScenario(id, undefined, true),
+        onOpenScenarioHub: () => openScenarioHub(true),
+      }}
     />
   );
 

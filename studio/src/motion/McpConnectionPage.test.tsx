@@ -173,8 +173,10 @@ it.each(['zh-CN', 'en', 'ja'] as const)('links the FAQ and footer to the README 
   await mount(locale);
   const readme = locale === 'zh-CN' ? chineseReadme : englishReadme;
   const channel = 'Discord';
-  for (const selector of ['.om-mcp-contact', '.om-mcp-footer-intro']) {
-    const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(`${selector} a`)).find(item => item.textContent?.includes(channel));
+  for (const selector of ['.om-mcp-contact', 'footer.om-capability-index']) {
+    const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(`${selector} a`)).find(
+      item => item.textContent?.includes(channel) || item.getAttribute('aria-label') === channel,
+    );
     expect(link).toBeDefined();
     expect(readme).toContain(`href="${link!.href}"`);
     expect(link!.target).toBe('_blank');

@@ -1103,7 +1103,8 @@
 .om-home-templates .om-home-news { margin-top: 32px; }
 .om-home-templates .om-home-news ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; }
 
-.om-home-community { padding: 20px 24px 32px; max-width: 1440px; margin: 0 auto; }
+.om-explore[data-home-community] { display: flex; flex-direction: column; }
+.om-home-community { flex: 1 0 auto; width: 100%; padding: var(--motion-space-20) var(--motion-space-24) var(--motion-space-48); max-width: 1440px; margin: 0 auto; }
 
 @media (max-width: 1100px) {
   .om-home-row-hero { grid-template-columns: 1fr; }
