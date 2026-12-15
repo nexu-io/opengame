@@ -1381,4 +1381,185 @@ describe('DesignProjectEditor', () => {
 
     expect(duplicateSpy).toHaveBeenCalledWith('proj-beta');
   });
+
+  it('supports visual manual editing, undo/redo, conflict overwrite, unsaved guard and agentBusy exclusion', async () => {
+    const initialHtml = '<!doctype html><html><body><a id="cta" href="https://old.example">Buy now</a></body></html>';
+    const nextRevision = 'c'.repeat(64);
+    const updatedProject = { ...mockProject, revision: nextRevision, versionId: 'v-2', versionLabel: 'v2' };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ comments: [], versions: [], editors: [] }));
+    vi.spyOn(designClient, 'getProject').mockResolvedValue({ project: mockProject });
+    vi.spyOn(designClient, 'getState').mockResolvedValue({
+      revision: mockProject.revision,
+      versionId: mockProject.versionId,
+      openComments: 0,
+      updatedAt: mockProject.updatedAt,
+    });
+    vi.spyOn(designClient, 'readFile').mockResolvedValue({
+      path: 'index.html',
+      content: initialHtml,
+      revision: mockProject.revision,
+      size: initialHtml.length,
+      nextOffset: null,
+    });
+    const writeSpy = vi.spyOn(designClient, 'writeFiles')
+      .mockRejectedValueOnce(new DesignApiError('VERSION_CONFLICT', 'Stale revision', 409))
+      .mockResolvedValueOnce({ project: updatedProject, version: { id: 'v-2', number: 2, label: 'v2', createdAt: 1700000002000, source: 'manual', summary: 'Visual edit: index.html', files: [], revision: nextRevision } as DesignVersion });
+
+    const setControlValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    // 1. When agentBusy is true, Visual Edit entry is disabled.
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DesignProjectEditor projectId={projectId} onBack={() => {}} agentBusy />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    const visualBtnBusy = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Visual Edit'));
+    expect(visualBtnBusy).toBeTruthy();
+    expect(visualBtnBusy!.disabled).toBe(true);
+
+    // 2. When agentBusy clears, enter Visual Edit, select element, edit text + link, undo/redo, trigger guard, save + overwrite conflict.
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DesignProjectEditor projectId={projectId} onBack={() => {}} agentBusy={false} />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    const visualBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Visual Edit'))!;
+    expect(visualBtn.disabled).toBe(false);
+    await act(async () => { visualBtn.click(); await Promise.resolve(); });
+
+    expect(container.querySelector('.om-design-visual-panel')).toBeTruthy();
+
+    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
+    const srcDoc = frame.getAttribute('srcdoc') ?? '';
+    const tokenMatch = srcDoc.match(/const TOKEN = ("[^"]+")/);
+    const bridgeToken = tokenMatch ? JSON.parse(tokenMatch[1]) as string : '';
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame.contentWindow,
+        data: {
+          type: 'om:design-visual-select',
+          token: bridgeToken,
+          element: {
+            selector: '#cta',
+            tagName: 'a',
+            label: 'a#cta',
+            text: 'Buy now',
+            isImage: false,
+            isLinkOrButton: true,
+            href: 'https://old.example',
+            styles: { color: '#ffffff', backgroundColor: '#111111', fontSize: '16px', borderRadius: '8px', padding: '12px', margin: '0px' },
+          },
+        },
+      }));
+    });
+
+    const textArea = container.querySelector<HTMLTextAreaElement>('#om-vis-text')!;
+    const hrefInput = container.querySelector<HTMLInputElement>('#om-vis-href')!;
+    expect(textArea.value).toBe('Buy now');
+    expect(hrefInput.value).toBe('https://old.example');
+
+    await act(async () => { setControlValue(textArea, 'Start free'); });
+    await act(async () => { setControlValue(hrefInput, 'https://new.example/signup'); });
+    expect(container.querySelector<HTMLTextAreaElement>('#om-vis-text')!.value).toBe('Start free');
+    expect(container.querySelector<HTMLInputElement>('#om-vis-href')!.value).toBe('https://new.example/signup');
+
+    // Undo reverts last change (href); Redo restores it.
+    const undoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+    const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
+    await act(async () => { undoBtn.click(); });
+    expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).toContain('https://old.example');
+    expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).not.toContain('https://new.example/signup');
+    await act(async () => { redoBtn.click(); });
+    expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).toContain('https://new.example/signup');
+
+    // Switching to Code with unsaved edits opens the two-option guard dialog.
+    const codeTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Code')!;
+    await act(async () => { codeTab.click(); });
+    expect(document.body.textContent).toContain('Save your visual edits before leaving?');
+    const cancelGuard = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Cancel')!;
+    await act(async () => { cancelGuard.click(); });
+    expect(container.querySelector('.om-design-visual-panel')).toBeTruthy();
+
+    // First save hits VERSION_CONFLICT -> shows conflict recovery banner -> Overwrite retry succeeds.
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Save as new version'))!;
+    await act(async () => { saveBtn.click(); await Promise.resolve(); });
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(writeSpy.mock.calls[0]?.[1]).toMatchObject({
+      expectedRevision: mockProject.revision,
+      source: 'manual',
+    });
+    expect(writeSpy.mock.calls[0]?.[1].files[0]?.content).toContain('Start free');
+    expect(writeSpy.mock.calls[0]?.[1].files[0]?.content).toContain('https://new.example/signup');
+    expect(container.textContent).toContain('Project changed externally since you started editing.');
+
+    const overwriteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Overwrite with my edits'))!;
+    await act(async () => { overwriteBtn.click(); await Promise.resolve(); });
+    expect(writeSpy).toHaveBeenCalledTimes(2);
+    expect(writeSpy.mock.calls[1]?.[1]).toMatchObject({
+      expectedRevision: mockProject.revision,
+      source: 'manual',
+    });
+  });
+
+  it('marks stale comments with a version badge and loads cloud comment PNG thumbnails when hasPreview is set', async () => {
+    const base = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/t1/`;
+    const project = { ...mockProject, previewBase: base, revision: 'd'.repeat(64) };
+    const staleWithPreview: DesignComment = {
+      ...mockComment,
+      id: '66666666-6666-4666-8666-666666666666',
+      sourceRevision: 'a'.repeat(64),
+      hasPreview: true,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url.includes('/comments')) return Response.json({ comments: [staleWithPreview], sourceRevision: project.revision });
+      if (url.includes('/editors')) return Response.json({ editors: [] });
+      return Response.json({});
+    });
+    vi.spyOn(designClient, 'getProject').mockResolvedValue({ project });
+    vi.spyOn(designClient, 'getState').mockResolvedValue({
+      revision: project.revision,
+      versionId: project.versionId,
+      openComments: 1,
+      updatedAt: project.updatedAt,
+    });
+    vi.spyOn(designClient, 'readFile').mockResolvedValue({
+      path: 'index.html',
+      content: '<h1>Deck</h1>',
+      revision: project.revision,
+      size: 13,
+      nextOffset: null,
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DesignProjectEditor projectId={projectId} onBack={() => {}} />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const commentsTab = Array.from(container.querySelectorAll('[role="tablist"] button')).find(b => b.textContent?.includes('Comments')) as HTMLButtonElement;
+    await act(async () => { commentsTab.click(); await Promise.resolve(); });
+
+    const badge = container.querySelector('.om-design-comment-stale-badge');
+    expect(badge?.textContent).toContain('Based on earlier version');
+    const snapshotImg = container.querySelector<HTMLImageElement>('.om-design-annotation-snapshot-image');
+    expect(snapshotImg).toBeTruthy();
+    expect(snapshotImg!.getAttribute('src')).toContain(`/comments/${staleWithPreview.id}/preview`);
+  });
 });

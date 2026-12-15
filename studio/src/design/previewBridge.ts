@@ -6,6 +6,7 @@
 import type { DesignCommentAnchor } from '../../../shared/design-project';
 import { DESIGN_ANNOTATION_BRIDGE } from '../../../shared/design-annotation-bridge.ts';
 import { DESIGN_DECK_BRIDGE, DESIGN_DECK_SLIDE_SELECTOR } from '../../../shared/design-deck-bridge.ts';
+import { DESIGN_VISUAL_EDIT_BRIDGE } from '../../../shared/design-visual-edit-bridge.ts';
 
 export type PickedElement = NonNullable<DesignCommentAnchor['element']>;
 export type DeckStateMessage = { active: number; count: number };
@@ -63,6 +64,7 @@ export function buildBridgeSrcDoc(rawHtml: string, baseHref: string, token: stri
   const TOKEN = ${safeToken};
 ${DESIGN_ANNOTATION_BRIDGE}
 ${DESIGN_DECK_BRIDGE}
+${DESIGN_VISUAL_EDIT_BRIDGE}
   let pick = ${pickEnabled ? 'true' : 'false'};
   const box = document.createElement('div');
   box.setAttribute('data-om-hover', '1');

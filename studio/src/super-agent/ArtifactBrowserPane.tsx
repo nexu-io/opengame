@@ -5562,6 +5562,7 @@ export function ArtifactBrowserPane({
               projectId={activeArtifact.projectId}
               onBack={onClosePane}
               embedded
+              agentBusy={Boolean(chatRunning)}
               chatId={chatId}
               artifactId={activeArtifact.id}
               externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? ''}`}

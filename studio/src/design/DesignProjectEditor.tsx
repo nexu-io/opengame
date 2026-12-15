@@ -36,6 +36,20 @@ import {
 import { buildBridgeSrcDoc, looksLikeDeck, parseDeckSlides, parseSpeakerNotes, type PickedElement } from './previewBridge';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import { useDesignProject } from './useDesignProject';
+import {
+  applyVisualPatchToHtml,
+  canRedoVisualHistory,
+  canUndoVisualHistory,
+  createVisualHistory,
+  isVisualHistoryDirty,
+  pushVisualSnapshot,
+  redoVisualHistory,
+  undoVisualHistory,
+  type VisualEditHistory,
+  type VisualElementPatch,
+  type VisualSelectedElement,
+} from './visualEditEngine';
+import { VisualEditPanel } from './VisualEditPanel';
 import './design.css';
 
 type AnnotationTool = 'none' | 'comment' | 'region' | 'pen';
@@ -331,6 +345,8 @@ export interface DesignProjectEditorProps {
   onAttachToChat?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
   onAttachFile?: (filePath: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  /** True while Super Agent is actively editing this project (mutually exclusive with visual manual editing). */
+  agentBusy?: boolean;
 }
 
 function externalToolToDesignTool(tool?: 'select' | 'region' | 'draw'): AnnotationTool {
@@ -367,6 +383,7 @@ export function DesignProjectEditor({
   onAttachToChat,
   onAttachFile,
   onNotify,
+  agentBusy = false,
 }: DesignProjectEditorProps) {
   const { t, locale } = useI18n();
   const { info: integrationInfo } = useIntegrationInfo();
@@ -416,6 +433,18 @@ export function DesignProjectEditor({
   const [selectedCode, setSelectedCode] = useState<DesignCodeSelection | null>(null);
   const fileReadSeqRef = useRef(0);
   const codeViewerWrapRef = useRef<HTMLDivElement>(null);
+
+  // Visual manual editing state (1.1)
+  const [visualEditActive, setVisualEditActive] = useState(false);
+  const [visualHistory, setVisualHistory] = useState<VisualEditHistory | null>(null);
+  const [visualSelected, setVisualSelected] = useState<VisualSelectedElement | null>(null);
+  const [visualBaseRevision, setVisualBaseRevision] = useState<string | null>(null);
+  const [visualConflict, setVisualConflict] = useState(false);
+  const [savingVisual, setSavingVisual] = useState(false);
+  const [visualSyncOverrideHtml, setVisualSyncOverrideHtml] = useState<string | null>(null);
+  const [visualSyncNonce, setVisualSyncNonce] = useState(0);
+  const [pendingVisualGuard, setPendingVisualGuard] = useState<{ action: () => void } | null>(null);
+  const visualDirty = Boolean(visualEditActive && visualHistory && isVisualHistoryDirty(visualHistory));
 
   // Deck state
   const [activeSlide, setActiveSlide] = useState(0);
@@ -570,6 +599,13 @@ export function DesignProjectEditor({
     setCodeEditBaseRevision(null);
     setCodeConflict(false);
     setSelectedCode(null);
+    setVisualEditActive(false);
+    setVisualHistory(null);
+    setVisualSelected(null);
+    setVisualBaseRevision(null);
+    setVisualConflict(false);
+    setVisualSyncOverrideHtml(null);
+    setPendingVisualGuard(null);
   }, [project?.id, activeFile]);
 
   useEffect(() => {
@@ -681,6 +717,11 @@ export function DesignProjectEditor({
         }
         return;
       }
+      if (data.type === 'om:design-visual-select' && data.element && typeof data.element === 'object') {
+        if (!visualEditActive || previewVersion) return;
+        setVisualSelected(data.element as VisualSelectedElement);
+        return;
+      }
       if ((data.type === 'om:design-pick' || data.type === 'om:preview-pick') && data.element) {
         if (previewVersion) return;
         const raw = data.element as Record<string, unknown>;
@@ -739,17 +780,201 @@ export function DesignProjectEditor({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [bridgeToken, configureDeck, finishDrawingDraft, previewVersion]);
+  }, [bridgeToken, configureDeck, finishDrawingDraft, previewVersion, visualEditActive]);
 
-  // Toggle pick mode inside bridge iframe
+  // Toggle pick mode and visual-edit mode inside bridge iframe
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: activeTool === 'comment' }, '*');
-      win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: activeTool === 'comment' }, '*');
+      const visualOn = visualEditActive && !previewVersion && !agentBusy && activeTool === 'none';
+      win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
+      win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
+      win.postMessage({ type: 'om:design-visual-mode', token: bridgeToken, enabled: visualOn }, '*');
     } catch { /* ignore */ }
-  }, [activeTool, bridgeToken]);
+  }, [activeTool, bridgeToken, visualEditActive, previewVersion, agentBusy]);
+
+  // Guard browser tab close/refresh when unsaved visual edits exist
+  useEffect(() => {
+    if (!visualDirty) return undefined;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [visualDirty]);
+
+  const enterVisualEdit = useCallback(() => {
+    if (!project || !isHtmlActive) return;
+    if (previewVersion) {
+      showToast(t('Return to the current version before editing.'), 'info', 'feedback');
+      return;
+    }
+    if (agentBusy) {
+      showToast(t('AI is currently editing this project. Try again once it finishes.'), 'info', 'feedback');
+      return;
+    }
+    if (activeTool !== 'none') updateAnnotationTool('none');
+    setPendingDraft(null);
+    setEffectiveViewMode('preview');
+    setVisualHistory(prev => prev ?? createVisualHistory(fileContent));
+    setVisualBaseRevision(prev => prev ?? project.revision);
+    setVisualConflict(false);
+    setVisualEditActive(true);
+  }, [project, isHtmlActive, previewVersion, agentBusy, activeTool, updateAnnotationTool, setEffectiveViewMode, fileContent, showToast, t]);
+
+  const exitVisualEditClean = useCallback(() => {
+    setVisualEditActive(false);
+    setVisualHistory(null);
+    setVisualSelected(null);
+    setVisualBaseRevision(null);
+    setVisualConflict(false);
+    setVisualSyncOverrideHtml(null);
+    try {
+      iframeRef.current?.contentWindow?.postMessage({ type: 'om:design-visual-mode', token: bridgeToken, enabled: false }, '*');
+    } catch { /* ignore */ }
+  }, [bridgeToken]);
+
+  const applyVisualPatch = useCallback((patch: VisualElementPatch) => {
+    if (!visualSelected || !visualEditActive || savingVisual || agentBusy) return;
+    const currentHtml = visualHistory?.present ?? fileContent;
+    const res = applyVisualPatchToHtml(currentHtml, visualSelected.selector, patch, visualSelected.elementId);
+    if (!res.applied) return;
+    setVisualHistory(prev => pushVisualSnapshot(prev ?? createVisualHistory(currentHtml), res.html));
+    try {
+      iframeRef.current?.contentWindow?.postMessage({
+        type: 'om:design-visual-apply',
+        token: bridgeToken,
+        selector: visualSelected.selector,
+        elementId: visualSelected.elementId,
+        patch,
+      }, '*');
+    } catch { /* ignore */ }
+    if (patch.delete) {
+      setVisualSelected(null);
+      return;
+    }
+    setVisualSelected(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        ...(patch.text !== undefined ? { text: patch.text, label: patch.text.slice(0, 48) || prev.tagName } : {}),
+        ...(patch.imageSrc !== undefined ? { imageSrc: patch.imageSrc } : {}),
+        ...(patch.imageAlt !== undefined ? { imageAlt: patch.imageAlt } : {}),
+        ...(patch.href !== undefined ? { href: patch.href } : {}),
+        styles: {
+          ...prev.styles,
+          ...(patch.color !== undefined ? { color: patch.color } : {}),
+          ...(patch.backgroundColor !== undefined ? { backgroundColor: patch.backgroundColor } : {}),
+          ...(patch.fontSize !== undefined ? { fontSize: patch.fontSize } : {}),
+          ...(patch.padding !== undefined ? { padding: patch.padding } : {}),
+          ...(patch.margin !== undefined ? { margin: patch.margin } : {}),
+          ...(patch.borderRadius !== undefined ? { borderRadius: patch.borderRadius } : {}),
+          ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
+        },
+      };
+    });
+  }, [visualSelected, visualEditActive, savingVisual, agentBusy, visualHistory, fileContent, bridgeToken]);
+
+  const undoVisualEdit = useCallback(() => {
+    if (!visualHistory || !canUndoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
+    const next = undoVisualHistory(visualHistory);
+    setVisualHistory(next);
+    setVisualSelected(null);
+    setVisualSyncOverrideHtml(next.present);
+    setVisualSyncNonce(n => n + 1);
+  }, [visualHistory, savingVisual, agentBusy]);
+
+  const redoVisualEdit = useCallback(() => {
+    if (!visualHistory || !canRedoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
+    const next = redoVisualHistory(visualHistory);
+    setVisualHistory(next);
+    setVisualSelected(null);
+    setVisualSyncOverrideHtml(next.present);
+    setVisualSyncNonce(n => n + 1);
+  }, [visualHistory, savingVisual, agentBusy]);
+
+  // Keyboard Undo/Redo shortcuts while in visual edit mode
+  useEffect(() => {
+    if (!visualEditActive) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoVisualEdit();
+        else undoVisualEdit();
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redoVisualEdit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [visualEditActive, undoVisualEdit, redoVisualEdit]);
+
+  const saveVisualEdits = useCallback(async (overwrite = false): Promise<boolean> => {
+    if (!project || !effectiveFile || !visualHistory || savingVisual || agentBusy) return false;
+    if (!isVisualHistoryDirty(visualHistory)) return true;
+    setSavingVisual(true);
+    try {
+      const { project: updated } = await designClient.writeFiles(project.id, {
+        expectedRevision: overwrite ? project.revision : (visualBaseRevision ?? project.revision),
+        files: [{ path: effectiveFile, content: visualHistory.present }],
+        summary: `Visual manual edit to ${effectiveFile}`,
+        source: 'manual',
+      });
+      setProject(updated);
+      setFileContent(visualHistory.present);
+      setCodeDraft(visualHistory.present);
+      setVisualHistory(createVisualHistory(visualHistory.present));
+      setVisualBaseRevision(updated.revision);
+      setVisualConflict(false);
+      setVisualSyncOverrideHtml(null);
+      await refresh();
+      showToast(t('Saved new version'), 'info', 'feedback');
+      return true;
+    } catch (err) {
+      if (err instanceof DesignApiError && err.code === 'VERSION_CONFLICT') {
+        await refresh();
+        setVisualConflict(true);
+        showToast(t('Project changed externally. Reload to get the latest revision.'), 'error', 'feedback');
+      } else {
+        showToast(err instanceof Error ? err.message : t('Could not save file'), 'error', 'feedback');
+      }
+      return false;
+    } finally {
+      setSavingVisual(false);
+    }
+  }, [project, effectiveFile, visualHistory, savingVisual, agentBusy, visualBaseRevision, setProject, refresh, showToast, t]);
+
+  const discardVisualEdits = useCallback(() => {
+    if (visualConflict && project && effectiveFile) {
+      void discardAndReloadLatest().then(() => {
+        setVisualHistory(null);
+        setVisualSelected(null);
+        setVisualConflict(false);
+        setVisualSyncOverrideHtml(null);
+        setReloadNonce(n => n + 1);
+      });
+      return;
+    }
+    const base = visualHistory?.baseHtml ?? fileContent;
+    setVisualHistory(createVisualHistory(base));
+    setVisualSelected(null);
+    setVisualConflict(false);
+    setVisualSyncOverrideHtml(null);
+    setReloadNonce(n => n + 1);
+  }, [visualConflict, project, effectiveFile, visualHistory, fileContent]);
+
+  const requestGuardedAction = useCallback((action: () => void) => {
+    if (!visualDirty) {
+      action();
+      return;
+    }
+    setPendingVisualGuard({ action });
+  }, [visualDirty]);
 
   const sendDeckCommand = useCallback((action: 'next' | 'prev' | 'first' | 'last' | 'go', index?: number) => {
     const total = Math.max(1, slideCount || deckSlides.length);
@@ -863,18 +1088,21 @@ export function DesignProjectEditor({
   };
 
   const handlePreviewVersion = (versionId: string) => {
-    const historical = versionId !== currentVersionId;
-    if (historical) {
-      clearDrawingRequest();
-      setPendingDraft(null);
-      setCommentText('');
-      setDragStart(null);
-      setDragCurrent(null);
-      setPenPoints([]);
-      if (activeTool !== 'none') updateAnnotationTool('none');
-    }
-    setPreviewVersionId(historical ? versionId : null);
-    setEffectiveViewMode('preview');
+    requestGuardedAction(() => {
+      exitVisualEditClean();
+      const historical = versionId !== currentVersionId;
+      if (historical) {
+        clearDrawingRequest();
+        setPendingDraft(null);
+        setCommentText('');
+        setDragStart(null);
+        setDragCurrent(null);
+        setPenPoints([]);
+        if (activeTool !== 'none') updateAnnotationTool('none');
+      }
+      setPreviewVersionId(historical ? versionId : null);
+      setEffectiveViewMode('preview');
+    });
   };
 
   const handleExport = async (format: DesignExportFormat, versionId?: string | null) => {
@@ -1174,8 +1402,12 @@ export function DesignProjectEditor({
         ...(pendingDraft.region ? { region: pendingDraft.region } : {}),
         ...(pendingDraft.annotation ? { annotation: pendingDraft.annotation } : {}),
       };
+      const previewDataUrl = await captureDesignSnapshot().catch(() => null);
       const res = await designClient.createComment(project.id, {
-        text: effectiveText, anchor, expectedRevision: project.revision,
+        text: effectiveText,
+        anchor,
+        expectedRevision: project.revision,
+        ...(previewDataUrl ? { previewDataUrl } : {}),
       });
       setComments(res.comments);
       setSelectedCommentId(res.comment.id);
@@ -1359,13 +1591,15 @@ export function DesignProjectEditor({
   });
 
   const awaitingSrcDoc = !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && !fileContent;
-  const useSrcDoc = !embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && Boolean(fileContent);
+  const useSrcDoc = (visualSyncOverrideHtml !== null && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion)
+    || (!embedded && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && Boolean(fileContent));
   const baseHref = useMemo(() => {
     if (!project) return '';
     const relDir = activeFile.includes('/') ? activeFile.slice(0, activeFile.lastIndexOf('/') + 1) : '';
     return new URL(designPreviewHref(previewProject ?? project, relDir), window.location.origin).href;
   }, [project, previewProject, activeFile]);
-  const srcDocValue = useMemo(() => (useSrcDoc ? buildBridgeSrcDoc(fileContent, baseHref, bridgeToken, false) : undefined), [useSrcDoc, fileContent, baseHref, bridgeToken]);
+  const srcDocSource = visualSyncOverrideHtml ?? fileContent;
+  const srcDocValue = useMemo(() => (useSrcDoc ? buildBridgeSrcDoc(srcDocSource, baseHref, bridgeToken, false) : undefined), [useSrcDoc, srcDocSource, baseHref, bridgeToken]);
 
   if (loading && !project) {
     return (
@@ -1442,6 +1676,13 @@ export function DesignProjectEditor({
 
   const toggleTool = (tool: Exclude<AnnotationTool, 'none'>) => {
     const next = activeTool === tool ? 'none' : tool;
+    if (next !== 'none' && visualEditActive) {
+      requestGuardedAction(() => {
+        exitVisualEditClean();
+        updateAnnotationTool(next);
+      });
+      return;
+    }
     updateAnnotationTool(next);
   };
 
@@ -1452,7 +1693,7 @@ export function DesignProjectEditor({
         <header className="om-design-header">
           <div className="om-design-header-group">
             <Tooltip label={t('Back to projects')}>
-              <IconButton aria-label={t('Back to projects')} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={onBack} />
+              <IconButton aria-label={t('Back to projects')} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => requestGuardedAction(onBack)} />
             </Tooltip>
             <input
               className="om-design-title-input"
@@ -1649,6 +1890,23 @@ export function DesignProjectEditor({
           <div className="om-design-header-group" style={{ marginLeft: 'auto' }}>
             {effectiveViewMode === 'preview' && (
               <>
+                {isHtmlActive && (
+                  <Tooltip label={agentBusy ? t('AI is editing — visual edit paused') : t('Visual Edit')}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={Boolean(previewVersion) || agentBusy}
+                      variant={visualEditActive ? 'primary' : 'ghost'}
+                      icon={<RemixIcon name="magic-line" size={14} />}
+                      onClick={() => {
+                        if (visualEditActive) requestGuardedAction(exitVisualEditClean);
+                        else enterVisualEdit();
+                      }}
+                    >
+                      <span className="om-design-embedded-hide-narrow">{t('Visual Edit')}</span>
+                    </Button>
+                  </Tooltip>
+                )}
                 <div className="om-design-header-group" role="group" aria-label={t('Annotation tools')} style={{ gap: 2 }}>
                   <Tooltip label={t('Comment on element')}>
                     <IconButton
@@ -1747,10 +2005,36 @@ export function DesignProjectEditor({
             </Tooltip>
 
             <div className="om-design-segmented" role="group" aria-label={t('View mode')}>
-              <Button type="button" size="sm" variant={effectiveViewMode === 'preview' ? 'secondary' : 'ghost'} icon={<RemixIcon name="eye-line" size={14} />} onClick={() => setEffectiveViewMode('preview')}>
+              <Button
+                type="button"
+                size="sm"
+                variant={effectiveViewMode === 'preview' && !visualEditActive ? 'secondary' : 'ghost'}
+                icon={<RemixIcon name="eye-line" size={14} />}
+                onClick={() => requestGuardedAction(() => { exitVisualEditClean(); setEffectiveViewMode('preview'); })}
+              >
                 {t('Preview')}
               </Button>
-              <Button type="button" size="sm" variant={effectiveViewMode === 'code' ? 'secondary' : 'ghost'} icon={<RemixIcon name="code-s-slash-line" size={14} />} onClick={() => setEffectiveViewMode('code')}>
+              {isHtmlActive && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(previewVersion) || agentBusy}
+                  variant={effectiveViewMode === 'preview' && visualEditActive ? 'secondary' : 'ghost'}
+                  icon={<RemixIcon name="magic-line" size={14} />}
+                  onClick={() => {
+                    if (!visualEditActive) enterVisualEdit();
+                  }}
+                >
+                  {t('Visual Edit')}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant={effectiveViewMode === 'code' ? 'secondary' : 'ghost'}
+                icon={<RemixIcon name="code-s-slash-line" size={14} />}
+                onClick={() => requestGuardedAction(() => { exitVisualEditClean(); setEffectiveViewMode('code'); })}
+              >
                 {t('Code')}
               </Button>
             </div>
@@ -1963,7 +2247,7 @@ export function DesignProjectEditor({
                             className="om-design-tonal-primary-btn"
                             disabled={attachingChat}
                             icon={<RemixIcon name="sparkling-line" size={13} />}
-                            onClick={() => void attachOpenCommentsToSuperAgent(true)}
+                            onClick={() => requestGuardedAction(() => void attachOpenCommentsToSuperAgent(true))}
                           >
                             {t('Send all to Agent')}
                           </Button>
@@ -2024,14 +2308,19 @@ export function DesignProjectEditor({
                               </Button>
                             )}
                           </span>
-                          <span className="om-design-muted">{t(comment.status === 'open' ? 'Unresolved' : 'Resolved')}</span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            {comment.sourceRevision !== project.revision && (
+                              <span className="om-design-comment-stale-badge">{t('Based on earlier version')}</span>
+                            )}
+                            <span className="om-design-muted">{t(comment.status === 'open' ? 'Unresolved' : 'Resolved')}</span>
+                          </span>
                         </div>
                         {targetText && <p className="om-design-comment-target" title={targetText}>{targetText}</p>}
                         <AnnotationVisualPreview
                           region={targetBox}
                           annotation={annotation}
                           viewport={viewport}
-                          imageUrl={(targetBox || annotation) && !project.previewBase ? designRoutes.commentPreview(project.id, comment.id) : undefined}
+                          imageUrl={(targetBox || annotation) && (!project.previewBase || comment.hasPreview) ? designRoutes.commentPreview(project.id, comment.id) : undefined}
                           page={(targetBox || annotation) ? commentPreviewPage(project, comment.anchor) : undefined}
                           onImageLoaded={legacyDeckComment ? () => void resolveCommentSlide(comment.id) : undefined}
                         />
@@ -2058,7 +2347,7 @@ export function DesignProjectEditor({
                                 variant="plain"
                                 className="om-design-tonal-primary-btn"
                                 disabled={attachingChat}
-                                onClick={() => void attachCommentToSuperAgent(comment, true)}
+                                onClick={() => requestGuardedAction(() => void attachCommentToSuperAgent(comment, true))}
                               >
                                 {t('Send to Agent')}
                               </Button>
@@ -2137,7 +2426,7 @@ export function DesignProjectEditor({
                 >
                   <iframe
                     ref={iframeRef}
-                    key={`${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${reloadNonce}`}
+                    key={`${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${reloadNonce}:${visualSyncNonce}`}
                     title={project.title}
                     className="om-design-iframe"
                     sandbox={embedded && !project.previewBase
@@ -2154,8 +2443,10 @@ export function DesignProjectEditor({
                       setPreviewElementBoxes(new Map());
                       setPreviewScopes(new Map());
                       try {
-                        win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: activeTool === 'comment' }, '*');
-                        win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: activeTool === 'comment' }, '*');
+                        const visualOn = visualEditActive && !previewVersion && !agentBusy && activeTool === 'none';
+                        win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
+                        win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
+                        win.postMessage({ type: 'om:design-visual-mode', token: bridgeToken, enabled: visualOn }, '*');
                         win.postMessage({ type: 'om:design-request-scroll', token: bridgeToken }, '*');
                         configureDeck();
                         trackAnnotations();
@@ -2495,7 +2786,69 @@ export function DesignProjectEditor({
             </div>
           )}
         </section>
+        {visualEditActive && effectiveViewMode === 'preview' && isHtmlActive && !previewVersion && (
+          <VisualEditPanel
+            selected={visualSelected}
+            dirty={visualDirty}
+            canUndo={Boolean(visualHistory && canUndoVisualHistory(visualHistory))}
+            canRedo={Boolean(visualHistory && canRedoVisualHistory(visualHistory))}
+            saving={savingVisual}
+            conflict={visualConflict}
+            agentBusy={agentBusy}
+            onApplyPatch={applyVisualPatch}
+            onUndo={undoVisualEdit}
+            onRedo={redoVisualEdit}
+            onSave={overwrite => { void saveVisualEdits(Boolean(overwrite)); }}
+            onDiscard={discardVisualEdits}
+            onClose={() => requestGuardedAction(exitVisualEditClean)}
+          />
+        )}
       </div>
+      {pendingVisualGuard && (
+        <div className="om-design-guard-backdrop" role="dialog" aria-modal="true" aria-label={t('Unsaved visual edits')}>
+          <div className="om-design-guard-dialog">
+            <h3>{t('Save your visual edits before leaving?')}</h3>
+            <p>{t('You have unsaved visual changes on this page. Save them as a new cloud version, or discard them to continue.')}</p>
+            <div className="om-design-guard-actions">
+              <Button type="button" size="sm" variant="ghost" disabled={savingVisual} onClick={() => setPendingVisualGuard(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={savingVisual}
+                onClick={() => {
+                  const nextAction = pendingVisualGuard.action;
+                  setPendingVisualGuard(null);
+                  discardVisualEdits();
+                  exitVisualEditClean();
+                  nextAction();
+                }}
+              >
+                {t('Discard changes')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                loading={savingVisual}
+                onClick={async () => {
+                  const nextAction = pendingVisualGuard.action;
+                  const saved = await saveVisualEdits(false);
+                  if (saved) {
+                    setPendingVisualGuard(null);
+                    exitVisualEditClean();
+                    nextAction();
+                  }
+                }}
+              >
+                {t('Save as new version')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       {(!embedded || !onNotify) && <StudioToastViewport {...toast} />}
     </div>
   );

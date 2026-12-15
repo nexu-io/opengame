@@ -238,7 +238,7 @@ export const designClient = {
     const response = await fetch(designRoutes.commentPreview(projectId, commentId), { method: 'HEAD', cache: 'no-store' });
     return response.ok ? readCommentPreviewSlideIndex(response) : undefined;
   },
-  createComment: (id: string, input: { text: string; anchor: DesignCommentAnchor; expectedRevision: string; requestId?: string }) =>
+  createComment: (id: string, input: { text: string; anchor: DesignCommentAnchor; expectedRevision: string; requestId?: string; previewDataUrl?: string }) =>
     requestJson<{ comment: DesignComment; comments: DesignComment[] }>(designRoutes.comments(id), {
       method: 'POST',
       body: JSON.stringify({ ...input, requestId: input.requestId ?? makeRequestId('comment') }),

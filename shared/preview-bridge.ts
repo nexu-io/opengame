@@ -1,6 +1,7 @@
 import type { BrowserPickedElement } from './browser.ts';
 import { DESIGN_ANNOTATION_BRIDGE } from './design-annotation-bridge.ts';
 import { DESIGN_DECK_BRIDGE } from './design-deck-bridge.ts';
+import { DESIGN_VISUAL_EDIT_BRIDGE } from './design-visual-edit-bridge.ts';
 import { localGamePreviewHostPattern } from './local-game-preview.ts';
 import type { SuperAgentBrowserAnnotation, SuperAgentResourceAttachment } from './super-agent.ts';
 
@@ -206,7 +207,7 @@ export function buildPreviewBridgeScript(token: string, designAnnotations = fals
   var TOKEN = ${safeToken};
   var PARENT_ORIGIN = ${safeParentOrigin};
   var TARGET_ORIGIN = PARENT_ORIGIN || '*';
-${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
+${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE + DESIGN_VISUAL_EDIT_BRIDGE : ''}
   var pick = false;
   var consoleSent = 0;
   var MAX_CONSOLE = 200;
