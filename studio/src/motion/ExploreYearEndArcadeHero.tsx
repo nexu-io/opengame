@@ -36,11 +36,13 @@ import {
   shouldSkipExploreHeroIntro,
 } from './magi2LaunchModalConfig';
 import { trackMotion } from './tracking';
+import { useDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
+import { prepareHomeBrief } from './homeBriefSubmission';
 import { homeBriefHandoff } from './superAgentHandoff';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 
@@ -460,6 +462,7 @@ export function ExploreYearEndArcadeHero({
   const [hasSwitchedChannel, setHasSwitchedChannel] = useState(false);
   const [crtHovered, setCrtHovered] = useState(false);
   const [promptFocused, setPromptFocused] = useState(false);
+  const draftEdit = useDraftEdit('hero', { studio: 'super_agent' });
   const [promptValue, setPromptValue] = useState(() => {
     const pending = cloud ? readAuthPendingDraft() : null;
     return isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '')
@@ -1371,6 +1374,7 @@ export function ExploreYearEndArcadeHero({
   }, []);
 
   const handlePromptEdit = (event: ChangeEvent<HTMLInputElement>) => {
+    draftEdit.onInput(event);
     setPromptValue(event.currentTarget.value);
     setIdeasOpen(false);
     setDockIdeasOpen(false);
@@ -1380,10 +1384,11 @@ export function ExploreYearEndArcadeHero({
     lastIdeaKeyRef.current = promptKey;
     setEmptyNudge(false);
     setDockEmptyNudge(false);
+    draftEdit.edit('selection');
     setPromptValue(t(promptKey));
     const inputRef = dockIdeasOpen ? dockInputRef : promptInputRef;
     inputRef.current?.focus({ preventScroll: true });
-  }, [dockIdeasOpen, t]);
+  }, [dockIdeasOpen, draftEdit, t]);
 
   const handleSurpriseIdea = useCallback(() => {
     const choices = HERO_SURPRISE_PROMPT_KEYS.filter(key => key !== lastIdeaKeyRef.current);
@@ -1418,17 +1423,18 @@ export function ExploreYearEndArcadeHero({
     setDockIdeasOpen(false);
     setDockEmptyNudge(false);
     if (cloud) {
-      if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-        chrome.startGuestSignIn({ action: 'create_brief', instruction: promptValue });
+      const brief = prepareHomeBrief(trimmed, chrome, 'hero_brief', draftEdit.takeRequestId());
+      if (brief.entryId || onSubmitCloudBrief) {
+        trackV2ElementClicked(brief.click, { studio: 'super_agent', traceId: brief.requestId });
+      }
+      if (brief.entryId) {
+        chrome?.startGuestSignIn?.({ action: 'create_brief', instruction: promptValue, idempotencyKey: brief.requestId, entryId: brief.entryId });
         return;
       }
-      const pending = readAuthPendingDraft();
-      const saved = isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '') ? pending : null;
-      if (saved) clearAuthPendingDraft();
+      if (brief.saved) clearAuthPendingDraft();
       setPromptValue('');
-      const handoff = homeBriefHandoff(trimmed, saved?.instruction?.trim() === trimmed ? saved.idempotencyKey : crypto.randomUUID());
       if (onSubmitCloudBrief) {
-        onSubmitCloudBrief(handoff);
+        onSubmitCloudBrief(homeBriefHandoff(trimmed, brief.requestId));
       } else {
         onStartGame?.(trimmed);
       }
@@ -1453,17 +1459,18 @@ export function ExploreYearEndArcadeHero({
     setDockIdeasOpen(false);
     setDockEmptyNudge(false);
     if (cloud) {
-      if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-        chrome.startGuestSignIn({ action: 'create_brief', instruction: promptValue });
+      const brief = prepareHomeBrief(trimmed, chrome, 'dock_brief', draftEdit.takeRequestId());
+      if (brief.entryId || onSubmitCloudBrief) {
+        trackV2ElementClicked(brief.click, { studio: 'super_agent', traceId: brief.requestId });
+      }
+      if (brief.entryId) {
+        chrome?.startGuestSignIn?.({ action: 'create_brief', instruction: promptValue, idempotencyKey: brief.requestId, entryId: brief.entryId });
         return;
       }
-      const pending = readAuthPendingDraft();
-      const saved = isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '') ? pending : null;
-      if (saved) clearAuthPendingDraft();
+      if (brief.saved) clearAuthPendingDraft();
       setPromptValue('');
-      const handoff = homeBriefHandoff(trimmed, saved?.instruction?.trim() === trimmed ? saved.idempotencyKey : crypto.randomUUID());
       if (onSubmitCloudBrief) {
-        onSubmitCloudBrief(handoff);
+        onSubmitCloudBrief(homeBriefHandoff(trimmed, brief.requestId));
       } else {
         onStartGame?.(trimmed);
       }
@@ -1611,6 +1618,7 @@ export function ExploreYearEndArcadeHero({
                 tabIndex={floatingDockVisible ? 0 : -1}
                 value={promptValue}
                 onChange={handlePromptEdit}
+                onCompositionEnd={draftEdit.onCompositionEnd}
                 placeholder={copy.promptPlaceholder}
                 aria-label={copy.promptPlaceholder}
               />
@@ -2064,6 +2072,7 @@ export function ExploreYearEndArcadeHero({
                 type="text"
                 value={promptValue}
                 onChange={handlePromptEdit}
+                onCompositionEnd={draftEdit.onCompositionEnd}
                 onFocus={() => setPromptFocused(true)}
                 onBlur={() => setPromptFocused(false)}
                 placeholder={copy.promptPlaceholder}

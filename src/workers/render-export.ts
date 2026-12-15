@@ -1408,6 +1408,7 @@ export async function processExportRenderJob(
           workType: 'motion',
           dedupKey: `export:${jobId}`,
           verification: 'export_completed',
+          ...(params.technicalCheck === 'passed' ? { verifiedVersionId: jobId } : {}),
           hasManualEdit: resolvedHasManualEdit,
           chatId: chatId ?? null,
           workCreatedAt,

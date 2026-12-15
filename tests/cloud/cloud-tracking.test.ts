@@ -500,7 +500,7 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
 
     assert.deepEqual(
       [...CLOUD_V2_CLIENT_EVENTS].sort(),
-      ['element_clicked', 'element_viewed', 'page_viewed', 'search_finished', 'work_load_finished'],
+      ['artifact_experienced', 'draft_edited', 'element_clicked', 'element_viewed', 'page_viewed', 'search_finished', 'work_load_finished'],
     );
     assert.equal(isCloudBrowserEventAllowed({ event_name: 'page_viewed' }), true);
     assert.equal(isCloudBrowserEventAllowed({ event: 'page_view' }), false);
@@ -557,7 +557,35 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
 });
 
 describe('OpenDesign Tracking v2 — Client Batch Ingestion, Privacy & Enrichment', () => {
-  it('accepts all 5 v2 client events with common envelope, bot/geo/internal enrichment, and PII query redaction', async () => {
+  it('validates draft and experience evidence at ingress and enforces stable business keys', async () => {
+    const capture = createPosthogCapture();
+    const handle = createCloudTracking('2.1.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const actor = { accountId: 'acct_a', externalWorkspaceId: 'ws_a', host: 'app.open-design.ai' };
+    const base = { device_id: randomUUID(), visit_id: randomUUID() };
+    const d = { draft_id: randomUUID(), input_kind: 'text' };
+    const a = { experience_id: randomUUID(), artifact_kind: 'image', artifact_id: randomUUID(),
+      version_id: randomUUID(), evidence: 'visible' };
+    const draft = { ...base, event_name: 'draft_edited', properties: d };
+    const view = { ...base, event_name: 'artifact_experienced', properties: a };
+    assert.equal(handle.acceptBrowserBatch({ events: [view, draft] }, { host: actor.host }), 1);
+    assert.equal(handle.acceptBrowserBatch({ events: [
+      { ...view, event_id: randomUUID() }, { ...draft, event_id: 'bad' },
+      { ...view, properties: { ...a, evidence: 'played' } },
+      { ...view, properties: { ...a, version_id: 'https://example.org' } },
+      { ...view, properties: { ...a, account_id: actor.accountId } },
+      { ...draft, properties: { ...d, draft_id: randomUUID(), prompt: 'forbidden' } },
+      { ...draft, properties: { ...d, draft_id: randomUUID(), input_kind: 'focus' } },
+      { ...draft, event_id: randomUUID() }, { ...view, event_name: 'adoption_finished' },
+    ] }, actor), 0);
+    assert.equal(handle.acceptBrowserBatch({ events: [view, draft, view] }, actor), 1);
+    await handle.shutdown({ timeoutMs: 2000 });
+    assert.deepEqual(capture.events.map(e => e.properties.event_id), [
+      deterministicV2EventId('draft_edited', d.draft_id),
+      deterministicV2EventId('artifact_experienced', a.experience_id, a.artifact_id, a.version_id),
+    ]);
+  });
+
+  it('accepts the original 5 v2 client events with common envelope, bot/geo/internal enrichment, and PII query redaction', async () => {
     const capture = createPosthogCapture();
     const internalMatcher = new InternalPrincipalsMatcher([
       { principalType: 'email_domain', principalId: 'powerformer.com' },

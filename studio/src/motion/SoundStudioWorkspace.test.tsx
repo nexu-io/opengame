@@ -21,6 +21,8 @@ import { CreativeWorkspace, type StudioCreation } from './CreativeWorkspace';
 import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
 import { useMediaCatalog } from './useMediaCatalog';
 import { SoundSceneTabs } from './SoundSceneTabs';
+import * as trackingV2 from './trackingV2';
+import { assetId, captureExperiences, versionId } from './test-artifactExperience';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import {
   estimateSpeechSeconds,
@@ -457,8 +459,56 @@ describe('SoundStudioWorkspace', () => {
     };
   }
 
+  it('binds a sound request once to its button or keyboard activation, never to ordinary text input', async () => {
+    const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+    const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+    await renderSound(makeStudio('music'), { assets: [], initialPrompt: 'Soft piano' });
+    const enter = (ctrlKey: boolean) => host.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey, bubbles: true }),
+    );
+    await act(async () => { enter(false); });
+    expect(assetRequestMock).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+    await act(async () => {
+      const input = host.querySelector('textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Piano with strings');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { enter(true); });
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    const generate = clicks.mock.calls.filter(([props]) => props.element === 'generate');
+    expect(generate.map(([props]) => props)).toEqual(['keyboard', 'audio'].map(option_value => ({
+      page: 'studio', scene: 'audio', area: 'asset_create', element: 'generate', option_value,
+    })));
+    const ids = assetRequestMock.mock.calls.map(([request]) => request.requestId);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(generate.map(([, ctx]) => ctx?.traceId)).toEqual(ids);
+    expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: ids[0], input_kind: 'text' }]);
+  });
+
+  it('reports one attempt when the balance gate resumes a rejected request without another submit click', async () => {
+    const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+    assetRequestMock.mockRejectedValueOnce(Object.assign(new Error('Balance low'), { status: 402 }));
+    await renderSound(makeStudio('music'), { assets: [], initialPrompt: 'Soft piano' });
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      const gate = getMonetizationGateSnapshot();
+      expect(gate).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
+      await act(async () => { await gate?.onRecovered?.(); });
+      expect(assetRequestMock).toHaveBeenCalledTimes(2);
+      const [first, resumed] = assetRequestMock.mock.calls;
+      expect(first[0].requestId).not.toBe(resumed[0].requestId);
+      const attempts = clicks.mock.calls.filter(([props]) => props.element === 'generate');
+      expect(attempts.map(([, ctx]) => ctx?.traceId)).toEqual([first[0].requestId]);
+    } finally {
+      closeMonetizationGate();
+    }
+  });
+
   it('keeps empty Music state lean with inline sample row, tags, duration presets and zero hero clutter', async () => {
     const studio = makeStudio('music');
+    const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
     const { getDraft, onCreated } = await renderSound(studio, { assets: [] });
 
     // No noisy hero wall, no bottom billing/shortcut filler.
@@ -472,10 +522,12 @@ describe('SoundStudioWorkspace', () => {
     await act(async () => { thirtySec.click(); });
     expect(thirtySec.getAttribute('aria-pressed')).toBe('true');
 
+    expect(edit).not.toHaveBeenCalled();
     // Toggle a mood tag into prompt.
     const pianoTag = [...host.querySelectorAll<HTMLButtonElement>('.om-sound-tag')].find(btn => btn.textContent?.includes('Soft piano'))!;
     await act(async () => { pianoTag.click(); });
     expect(getDraft().prompt).toBe('soft piano');
+    expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: expect.any(String), input_kind: 'selection' }]);
 
     // Submit with selected duration parameter.
     const submitBtn = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
@@ -1419,6 +1471,7 @@ describe('SoundStudioWorkspace', () => {
   });
 
   it('signs in a known cloud guest directly in Sound Studio before account resolves, disarms on guest back-navigation, and auto-submits once signed in', async () => {
+    const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
     setCachedCloudDisklessMode(true);
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('guest');
@@ -1470,6 +1523,11 @@ describe('SoundStudioWorkspace', () => {
         model: accountMusic.id,
       }));
       expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(false);
+      expect(clicks.mock.calls.map(([props]) => props.element)).toEqual(['sign_in', 'sign_in']);
+      const [cancelled, resumed] = clicks.mock.calls;
+      expect(resumed[0]).toMatchObject({ scene: 'audio', option_value: 'send_draft', hook_id: 'onboarding_signin' });
+      expect(resumed[1]?.traceId).toBe(assetRequestMock.mock.calls[0][0].requestId);
+      expect(cancelled[1]?.traceId).not.toBe(resumed[1]?.traceId);
     } finally {
       fetchSpy.mockRestore();
       unsubscribe();
@@ -1928,5 +1986,37 @@ describe('SoundStudioWorkspace', () => {
     setCloudFeatureOverridesForTest({ customVoiceId: true });
     await renderSound(cloudSpeechStudio(cloudEleven.id), { assets: [], initialPrompt: 'Restore check.', locale: 'en' });
     expect(host.querySelector('.om-sound-custom-voice-toggle')).not.toBeNull();
+  });
+
+  it('confirms playback only when the visible sound dock advances with audible output', async () => {
+    const capture = captureExperiences();
+    const asset = makeAsset(assetId, { name: 'Sunrise Score', currentVersionId: versionId }, { id: versionId });
+    await renderSound(makeStudio('music'), { assets: [asset] });
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Play Sunrise Score"]')!.click());
+      const dock = host.querySelector<HTMLElement>('.om-sound-player-dock')!;
+      capture.show(dock);
+      const audio = dock.querySelector('audio')!;
+      let position = 0;
+      Object.defineProperties(audio, { paused: { value: false }, currentTime: { get: () => position } });
+      await act(async () => {
+        audio.dispatchEvent(new Event('playing'));
+        audio.muted = true;
+        position = .5;
+        audio.dispatchEvent(new Event('timeupdate'));
+      });
+      expect(await capture.read()).toEqual([]);
+      await act(async () => {
+        audio.muted = false;
+        position = .8;
+        audio.dispatchEvent(new Event('timeupdate'));
+      });
+      expect(await capture.read()).toEqual([expect.objectContaining({
+        artifact_kind: 'audio', artifact_id: assetId, version_id: versionId, evidence: 'played',
+      })]);
+    } finally {
+      Reflect.deleteProperty(navigator, 'userActivation');
+    }
   });
 });

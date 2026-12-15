@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
@@ -11,6 +11,8 @@ import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { MotionApp } from './MotionApp';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
@@ -18,6 +20,17 @@ vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(), isBrowserTrackingSuppressed: () => false }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+type Click = { event_name: string; trace_id?: string; test_run_id?: string; properties: Record<string, unknown> };
+const tracked: Click[] = [];
+function captureTracking(init?: RequestInit) {
+  tracked.push(...JSON.parse(String(init?.body)).events);
+  return Response.json({ ok: true });
+}
+const draftEdits = () => tracked.filter(event => event.event_name === 'draft_edited');
+const submissions = () => tracked.filter(event =>
+  event.event_name === 'element_clicked' && event.properties.area === 'composer'
+  && (event.properties.element === 'run_super_agent' || event.properties.element === 'try_prompt'));
 
 const SAMPLE = '11111111-1111-1111-1111-111111111111';
 const SAMPLE_SESSION = '44444444-4444-4444-4444-444444444444';
@@ -48,6 +61,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
+  resetTrackingV2ForTests();
+  tracked.length = 0;
   assign.mockRestore();
   vi.mocked(window.open).mockRestore();
   vi.unstubAllGlobals();
@@ -75,7 +90,8 @@ async function mountApp() {
 }
 
 function stubGuestApi() {
-  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/motion-api/tracking')) return captureTracking(init);
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (url.includes('/template-catalog')) return Response.json({ items: [TEMPLATE], total: 1, next: null, catalogVersion: 'test' });
     return Response.json({ code: 'UNAUTHORIZED', errorCode: 'auth_required', sessionExpired: false, error: 'Authentication required' }, { status: 401 });
@@ -109,7 +125,7 @@ function stubSignedInApi({ failures = 1 } = {}) {
     calls.push({ method, path: parsed.pathname, body });
     if (url.includes('/template-catalog')) return Response.json({ items: [TEMPLATE], total: 1, next: null, catalogVersion: 'test' });
     if (parsed.pathname === '/motion-api/account/summary') {
-      return Response.json({ state: 'signed-in', user: { id: 'user-1', email: 'qa@example.com' }, activeWorkspace: { id: 'ws-1' }, plan: 'free' });
+      return Response.json({ state: 'signed-in', authMode: 'oidc', appUserId: 'user-1', user: { id: 'user-1', email: 'qa@example.com' }, activeWorkspace: { id: 'ws-1' }, plan: 'free' });
     }
     const creating = method === 'POST' && (parsed.pathname === '/motion-api/sessions' || parsed.pathname === '/motion-api/projects');
     if (creating && remainingFailures > 0) {
@@ -157,6 +173,7 @@ function stubGameApi(failFirstChat = false) {
     const path = new URL(String(input), location.origin).pathname;
     const method = init?.method ?? 'GET';
     const body = JSON.parse(String(init?.body ?? '{}'));
+    if (path === '/motion-api/tracking') return captureTracking(init);
     if (path.endsWith('/settings/agents')) return Response.json({ agents: [agent] });
     if (path.endsWith('/agent-runtimes')) return Response.json({
       deploymentMode: 'cloud', defaultRuntimeId: PILOT_RUNTIME_ID, localDirectAvailable: false,
@@ -181,10 +198,32 @@ function stubGameApi(failFirstChat = false) {
   return writes;
 }
 
-it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
+function enableTestTracking() {
+  const testRunId = crypto.randomUUID();
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    posthogEnabled: true, allowlistEnabled: true, protocol: 'v2', env: 'test', surface: 'cloud_web',
+    appVersion: '2.0.0', appCommit: '1234567', testRunId,
+  }));
+  return testRunId;
+}
+
+it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'edited draft', 'retry', 'DNT'])('sends a hosted Home brief to Pilot as general Super Agent without forcing game mode after %s', async entry => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
-  const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
+  if (entry === 'DNT') {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'doNotTrack');
+    Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(navigator, 'doNotTrack', original);
+      else Reflect.deleteProperty(navigator, 'doNotTrack');
+    });
+  }
+  const testRunId = enableTestTracking();
+  if (entry === 'signed in') {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-12-09T12:00:00+08:00'));
+  }
+  const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in' || entry === 'edited draft';
   setCloudAuthHint(guest ? 'guest' : 'authenticated');
   let writes: Call[] = [];
   if (guest) stubGuestApi();
@@ -195,13 +234,22 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
       'textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]',
     )!;
-  const input = findHomePromptInput();
-  const prompt = 'Race gliders through a canyon.';
-  await act(async () => {
+  let prompt = 'Race gliders through a canyon.';
+  const typePrompt = (input: ReturnType<typeof findHomePromptInput>) => act(async () => {
     const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(input, prompt);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const input = findHomePromptInput();
+  const enteredPrompt = prompt;
+  prompt = '   ';
+  await typePrompt(input);
+  await flushTrackingV2();
+  expect(draftEdits()).toHaveLength(0);
+  prompt = 'Race';
+  await typePrompt(input);
+  prompt = enteredPrompt;
+  await typePrompt(input);
   const send = () => host.querySelector<HTMLButtonElement>(
     '.om-home-agent button[aria-label="Send"], [data-arcade-hero="yearend-purple"] form button[type="submit"]',
   )!;
@@ -215,6 +263,21 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(pending?.autoResume).toBeUndefined();
     expect(window.open).not.toHaveBeenCalled();
     expectedKey = pending!.idempotencyKey;
+    await flushTrackingV2();
+    expect(submissions()).toMatchObject([{
+      trace_id: expectedKey,
+      properties: {
+        page: 'explore', area: 'composer', element: 'try_prompt', hook_id: 'onboarding_signin',
+        entry_id: expect.any(String), option_value: expect.stringMatching(/^(home|hero)_brief_guest$/),
+      },
+    }]);
+    const guestEntry = submissions()[0].properties.entry_id;
+    expect(guestEntry).not.toEqual(expectedKey);
+    const loginParams = new URL(String(assign.mock.calls[0][0]), location.origin).searchParams;
+    expect(loginParams.get('entry_id')).toBe(guestEntry);
+    expect(loginParams.get('hook_id')).toBe('onboarding_signin');
+    expect(loginParams.get('test_run_id')).toBe(testRunId);
+    expect(tracked.some(event => event.properties.element === 'sign_in' && event.properties.entry_id === guestEntry)).toBe(true);
     expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === 'POST' && /\/(games|chats|turn)$/.test(String(url)))).toEqual([]);
     act(() => root.unmount());
     host.remove();
@@ -228,11 +291,17 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     expect(readAuthPendingDraft()).toMatchObject({ instruction: prompt, idempotencyKey: expectedKey });
     expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
     expect(findHomePromptInput()?.value).toBe(prompt);
+    await flushTrackingV2();
+    expect(submissions()).toHaveLength(1);
+    expect(draftEdits().map(event => event.properties)).toEqual([{ draft_id: expectedKey, input_kind: 'text' }]);
     expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
-    await act(async () => send().click());
-  } else {
-    await act(async () => send().click());
+    if (entry === 'edited draft') {
+      prompt = 'Instead create a sunset poster.';
+      await typePrompt(findHomePromptInput());
+      expectedKey = undefined;
+    }
   }
+  await act(async () => send().click());
   if (entry === 'retry') {
     const composerSend = () => host.querySelector<HTMLButtonElement>('.om-sa-send-btn');
     await settle(() => writes.length === 1 && composerSend()?.disabled === false);
@@ -254,6 +323,30 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(writes[1].body.mode).toBeUndefined();
   expect(writes[1].body.attachments ?? []).toEqual([]);
   expect(writes[1].body.contextTags).toBeUndefined();
+  await flushTrackingV2();
+  if (entry === 'DNT') {
+    expect(tracked).toHaveLength(0);
+  } else {
+    const clicks = submissions();
+    const edits = draftEdits();
+    expect(edits).toHaveLength(entry === 'edited draft' ? 2 : 1);
+    expect(edits.map(event => event.properties)).toEqual(
+      clicks.slice(0, edits.length).map(event => ({ draft_id: event.trace_id, input_kind: 'text' })),
+    );
+    expect(edits.every(event => event.test_run_id === testRunId && !event.trace_id)).toBe(true);
+    expect(JSON.stringify(edits)).not.toContain(prompt);
+    expect(clicks).toHaveLength(guest || entry === 'retry' ? 2 : 1);
+    expect(clicks.every(click => click.test_run_id === testRunId)).toBe(true);
+    expect(clicks.at(-1)?.trace_id).toBe(writes[1].body.requestId);
+    if (entry === 'edited draft') expect(clicks[0].trace_id).not.toBe(writes[1].body.requestId);
+    else expect(clicks[0].trace_id).toBe(writes[1].body.requestId);
+    if (entry === 'signed in') expect(clicks[0].properties.option_value).toBe('home_brief');
+    expect(clicks[guest ? 1 : 0].properties).toMatchObject({
+      page: 'explore', area: 'composer', element: 'try_prompt', option_value: expect.stringMatching(/^(home|hero)_brief$/),
+    });
+    if (entry === 'retry') expect(clicks[1].properties.option_value).toBe('immediate');
+    expect(JSON.stringify(clicks)).not.toContain(prompt);
+  }
   expect(readAuthPendingDraft()).toBeNull();
 });
 
@@ -288,6 +381,7 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   history.replaceState(null, '', '/explore');
   await mountApp();
   const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
+  enableTestTracking();
   const first = input.placeholder;
   expect(first).toBe('Make a Mario-style 2D platformer');
   await act(async () => { vi.advanceTimersByTime(2800); });
@@ -296,6 +390,10 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
   await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
   expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(second);
+  await flushTrackingV2();
+  expect(draftEdits()).toHaveLength(0);
+  expect(submissions()).toMatchObject([{ properties: { element: 'try_prompt', option_value: 'motion' } }]);
+  expect(submissions()[0].trace_id).toBeUndefined();
   expect(writes).toEqual([]);
 });
 

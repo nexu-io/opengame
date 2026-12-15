@@ -1671,6 +1671,66 @@ export function injectAudioGuardHtml(rawHtml: Buffer | string, parentOrigin?: st
   return injectHeadScriptHtml(rawHtml, buildAudioGuardScript(parentOrigin));
 }
 
+/**
+ * A signal from a version-pinned cloud entry to its parent, never an analytics sender.
+ * Only observe DOM changes during dispatch of the actual input. A continuously animated
+ * canvas cannot prove that it responded, so a canvas-only game remains unknown.
+ */
+export function injectPreviewInteractionHtml(
+  html: Buffer,
+  token: unknown,
+  revision: string | undefined,
+  design: boolean,
+  parentOrigin?: string,
+): Buffer {
+  if (!isValidPreviewBridgeToken(token) || !revision || !/^[a-z0-9_-]{1,128}$/i.test(revision)) return html;
+  return injectHeadScriptHtml(html, `<script data-om-interaction>
+(function () {
+  if (parent === window) return;
+  const send = parent.postMessage.bind(parent);
+  const raf = requestAnimationFrame.bind(window);
+  const valid = () => document.readyState === 'complete' && document.visibilityState === 'visible';
+  const visible = el => {
+    if (!el || !el.isConnected || el.closest('[data-om-preview-ui]')) return false;
+    const r = el.getBoundingClientRect();
+    return r.height > 0 && r.width > 0 && r.bottom > 0 && r.right > 0 &&
+      r.top < innerHeight && r.left < innerWidth && (!el.checkVisibility || el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+  };
+  function input(e) {
+    if (!e.isTrusted || !valid() || e.repeat || e.altKey || e.metaKey || e.ctrlKey ||
+        (e.type === 'keydown' && ['Shift','Control','Alt','Meta','Tab','Escape'].includes(e.key))) return;
+    if (!visible(e.target)) return;
+    const browsing = ${design} && e.type === 'wheel';
+    const before = scrollY;
+    const changes = [];
+    // Stop observing at the end of this event, before timers or animation frames.
+    const observer = new MutationObserver(records => changes.push(...records));
+    observer.observe(document.body, { subtree:true, childList:true, characterData:true,
+      attributeFilter:['hidden','aria-expanded','aria-pressed','aria-current','open','src','style','class'] });
+    const end = () => {
+      changes.push(...observer.takeRecords());
+      observer.disconnect();
+      const changed = changes.map(c => c.target.nodeType === 1 ? c.target : c.target.parentElement);
+      if (!changed.length && !browsing) return;
+      raf(() => raf(() => {
+        if (!valid() || !(changed.some(visible) || (browsing && scrollY !== before))) return;
+        send({type:'om:preview-responded',token:${JSON.stringify(token)},revision:${JSON.stringify(revision)}}, ${JSON.stringify(normalizeOrigin(parentOrigin) || '*')});
+      }));
+    };
+    window.addEventListener(e.type, end, { once:true });
+    queueMicrotask(() => {
+      // The target may stop propagation. Never keep observing unrelated mutations.
+      if (e.eventPhase === 0) { window.removeEventListener(e.type, end); observer.disconnect(); }
+    });
+    setTimeout(() => { window.removeEventListener(e.type, end); observer.disconnect(); }, 0);
+  }
+  for (const name of ${design ? "['click','keydown','wheel']" : "['click','keydown']"}) {
+    window.addEventListener(name, input, {capture:true,passive:true});
+  }
+})();
+</script>`);
+}
+
 export function injectPreviewBridgeHtml(rawHtml: Buffer | string, token: string, designAnnotations = false, parentOrigin?: string): Buffer {
   const buf = Buffer.isBuffer(rawHtml) ? rawHtml : Buffer.from(rawHtml, 'utf8');
   if (!isValidPreviewBridgeToken(token)) return buf;

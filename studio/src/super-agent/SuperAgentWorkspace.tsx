@@ -6,6 +6,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
+import { newTurnRequestId } from './turnRequestId';
 import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
 import type { AgentChoice, LocalAgent } from '../../../shared/local-agents';
 import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
@@ -2119,6 +2120,8 @@ export function SuperAgentWorkspace({
       followUpBehavior?: SuperAgentFollowUpMode;
       /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
       requestId?: string;
+      /** One turn only. Leave chat creation idempotency unchanged. */
+      turnRequestId?: string;
       /** Told which conversation the message went to (the running one, or the one created for it). */
       onTargetChat?: (chatId: string) => void;
       /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
@@ -2138,9 +2141,7 @@ export function SuperAgentWorkspace({
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
     beginSending();
     try {
-      const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      const requestId = meta?.requestId ?? meta?.turnRequestId ?? newTurnRequestId();
       const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
       const turnPayload: SuperAgentTurnInput = {
         requestId,
@@ -3218,7 +3219,7 @@ export function SuperAgentWorkspace({
   }, [handlePlayGame, locale, showToast, t, updateGameRecord]);
 
   // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
-  const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string) => {
+  const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string, turnRequestId?: string) => {
     const id = artifact.projectId || artifact.id.replace(/^game:/, '').split('@')[0];
     const game = playedGamesRef.current.get(id) ?? null;
     const att = game ? toGameResourceAttachment(game, localizedGameTitle(game, locale)) : artifactToResourceAttachment(artifact);
@@ -3238,6 +3239,7 @@ export function SuperAgentWorkspace({
       }
     }
     return handleSend(prompt, {
+      ...(turnRequestId ? { turnRequestId } : {}),
       ...(att ? { overrideAttachments: [att], keepDraftAttachments: true } : {}),
       followUpBehavior: 'queue',
       interactionTrack: 'direct',
@@ -3337,7 +3339,7 @@ export function SuperAgentWorkspace({
     }
   }, [onOpenAccountSettings, onOpenModelSettings, onOpenProviderSettings]);
 
-  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => {
+  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard, turnRequestId?: string) => {
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
@@ -3397,6 +3399,7 @@ export function SuperAgentWorkspace({
           claimAgentEdit(copy.id, conversation.id);
           holdSuperAgentHandoff({
             prompt: firstPrompt, attachments: [copyAttachment], mode: 'game',
+            ...(turnRequestId ? { requestId: turnRequestId } : {}),
             existingChatId: conversation.id, openExistingChat: true, autoSend: true,
           });
         }
@@ -3787,9 +3790,7 @@ export function SuperAgentWorkspace({
             : (payload.interactionTrack ?? 'direct');
         const handoffSupportsChoiceCard =
           handoffTrack === 'creative-align' && payload.supportsChoiceCard === true;
-        const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        const requestId = payload.requestId ?? newTurnRequestId();
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,

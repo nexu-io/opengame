@@ -5,6 +5,7 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import {
+  $addUpdateTag,
   $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
@@ -86,6 +87,8 @@ export type ComposerPromptEditorHandle = {
 
 type MenuKeyAction = 'up' | 'down' | 'confirm' | 'escape';
 
+// Imperative writes also trigger Lexical's change listener. They are never evidence of typing.
+const COMPOSER_WRITE = 'composer-write';
 const TRIGGER_RE = /(?:^|[^A-Za-z0-9_])@([^\s@]{0,64})$/;
 const SLASH_TRIGGER_RE = /(?:^|\s)\/([^\s/]{0,40})$/;
 
@@ -306,6 +309,7 @@ function EditorPlugins({
   mentionMenuOpen,
   onMenuKey,
   onChange,
+  onTextEdited,
   onTriggerChange,
   onSubmit,
   onCancelEdit,
@@ -318,6 +322,7 @@ function EditorPlugins({
   mentionMenuOpen: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
   onChange: (snapshot: ComposerSnapshot) => void;
+  onTextEdited?: () => void;
   onTriggerChange: (trigger: ComposerMentionTrigger) => void;
   onSubmit?: (oppositeFollowUp: boolean) => void;
   onCancelEdit?: () => void;
@@ -334,6 +339,8 @@ function EditorPlugins({
   onMenuKeyRef.current = onMenuKey;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onTextEditedRef = useRef(onTextEdited);
+  onTextEditedRef.current = onTextEdited;
   const onTriggerChangeRef = useRef(onTriggerChange);
   onTriggerChangeRef.current = onTriggerChange;
   const onSubmitRef = useRef(onSubmit);
@@ -353,8 +360,13 @@ function EditorPlugins({
 
   useEffect(() => {
     let lastTriggerJson = '';
-    return editor.registerUpdateListener(({ editorState }) => {
+    let lastText = serializeLexicalEditorState(editor.getEditorState()).text;
+    return editor.registerUpdateListener(({ editorState, tags }) => {
       const snap = serializeLexicalEditorState(editorState);
+      if (snap.text !== lastText && snap.text.trim() && editor.isEditable() && !editor.isComposing() && !tags.has(COMPOSER_WRITE)) {
+        onTextEditedRef.current?.();
+      }
+      lastText = snap.text;
       onEmptyChangeRef.current(snap.text.length === 0 && snap.mentions.length === 0);
       onChangeRef.current(snap);
       editorState.read(() => {
@@ -581,6 +593,7 @@ export const ComposerPromptEditor = forwardRef<
     mentionMenuOpen?: boolean;
     onMenuKey?: (action: MenuKeyAction) => void;
     onChange: (snapshot: ComposerSnapshot) => void;
+    onTextEdited?: () => void;
     onTriggerChange: (trigger: ComposerMentionTrigger) => void;
     onSubmit?: (oppositeFollowUp: boolean) => void;
     onCancelEdit?: () => void;
@@ -596,6 +609,7 @@ export const ComposerPromptEditor = forwardRef<
     mentionMenuOpen = false,
     onMenuKey,
     onChange,
+    onTextEdited,
     onTriggerChange,
     onSubmit,
     onCancelEdit,
@@ -659,6 +673,7 @@ export const ComposerPromptEditor = forwardRef<
         const editor = editorRef.current;
         if (!editor) return;
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           const selection = $getSelection();
           if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
           const anchorNode = selection.anchor.getNode();
@@ -687,6 +702,7 @@ export const ComposerPromptEditor = forwardRef<
         editor.getRootElement()?.focus();
         const { text } = serializeLexicalEditorState(editor.getEditorState());
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           const root = $getRoot();
           if (!text.includes(prompt)) {
             if (text) root.append($createParagraphNode());
@@ -700,6 +716,7 @@ export const ComposerPromptEditor = forwardRef<
         const editor = editorRef.current;
         if (!editor) return;
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           const root = $getRoot();
           root.clear();
           appendLinesToParagraphs(root, text);
@@ -711,6 +728,7 @@ export const ComposerPromptEditor = forwardRef<
         if (!editor) return;
         const byKey = new Map(attachments.map(item => [resourceAttachmentKey(item), item]));
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           const root = $getRoot();
           root.clear();
           if (!segments?.length) {
@@ -746,6 +764,7 @@ export const ComposerPromptEditor = forwardRef<
         const editor = editorRef.current;
         if (!editor) return;
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           let selection = $getSelection();
           if (!$isRangeSelection(selection)) {
             $getRoot().selectEnd();
@@ -811,6 +830,7 @@ export const ComposerPromptEditor = forwardRef<
         const editor = editorRef.current;
         if (!editor) return;
         editor.update(() => {
+          $addUpdateTag(COMPOSER_WRITE);
           const visit = (nodes: LexicalNode[]) => {
             for (const node of nodes) {
               if ($isMentionNode(node) && resourceAttachmentKey(node.getAttachment()) === attachmentKey) {
@@ -839,6 +859,9 @@ export const ComposerPromptEditor = forwardRef<
                 aria-multiline="true"
                 aria-disabled={disabled ? 'true' : undefined}
                 data-placeholder={placeholder}
+                onCompositionEnd={event => {
+                  if (!disabled && event.data?.trim() && event.currentTarget.textContent?.trim()) onTextEdited?.();
+                }}
                 spellCheck
               />
             }
@@ -856,6 +879,7 @@ export const ComposerPromptEditor = forwardRef<
             mentionMenuOpen={mentionMenuOpen}
             onMenuKey={onMenuKey}
             onChange={onChange}
+            onTextEdited={onTextEdited}
             onTriggerChange={onTriggerChange}
             onSubmit={onSubmit}
             onCancelEdit={onCancelEdit}

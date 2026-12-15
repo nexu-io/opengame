@@ -85,7 +85,7 @@ function Section({ icon, title, hint, children, testId }: { icon: string; title:
 
 /** The edits that never wait for an Agent: look, hero picture, numbers. */
 /** Where AI drawing goes in the cloud: the request for the conversation's Agent, by what is drawn. */
-type DrawRequests = { theme: (description: string) => void; hero: (description: string) => void };
+type DrawRequests = Record<'theme' | 'hero', (description: string, turnRequestId: string) => void>;
 
 function LightEdits({ gameId, template, selection, onChange, onPreview, game, account, askAgent, mechanic }: {
   account?: GameRemixAccount;
@@ -289,14 +289,14 @@ export type GameRemixPanelProps = {
   resumedAfterSignIn?: boolean;
   makeMineState?: 'idle' | 'busy' | 'error' | 'needs-sign-in';
   /** Keeps the trial as the player's own copy; `firstPrompt` is then sent to the copy's Agent. */
-  onMakeMine?: (firstPrompt?: string) => void;
+  onMakeMine?: (firstPrompt?: string, turnRequestId?: string) => void;
   /** AI drawing is done by the conversation's Agent (the cloud) instead of in the browser. */
   drawWithAgent?: boolean;
   // copy
   compare?: 'mine' | 'original';
   onCompare?: (side: 'mine' | 'original') => void;
   canCompare?: boolean;
-  onSendPrompt?: (prompt: string) => void | Promise<unknown>;
+  onSendPrompt?: (prompt: string, turnRequestId?: string) => void | Promise<unknown>;
   onShare?: () => void;
 };
 
@@ -315,17 +315,20 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
   const [subject, setSubject] = useState('');
   const suggestions = useMemo(() => remixSuggestions(template?.id ?? game?.remixOf), [game?.remixOf, template?.id]);
 
-  const send = (prompt: string, kind: GameAgentEdit['kind']) => {
+  const send = (prompt: string, kind: GameAgentEdit['kind'], turnRequestId?: string) => {
     if (!props.onSendPrompt) return;
     startAgentEdit(gameId, { prompt, kind });
     // A request that never left gives the panel back instead of waiting on a turn that does not exist.
-    void Promise.resolve(props.onSendPrompt(prompt)).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
+    const result = turnRequestId ? props.onSendPrompt(prompt, turnRequestId) : props.onSendPrompt(prompt);
+    void Promise.resolve(result).then(sent => { if (sent === false) clearAgentEdit(gameId); }, () => clearAgentEdit(gameId));
   };
   // A trial has no conversation yet: drawing first keeps it as the player's copy, then asks that copy's Agent.
-  const ask = (prompt: string) => (mode === 'trial' ? props.onMakeMine?.(prompt) : send(prompt, 'draw'));
+  const ask = (prompt: string, turnRequestId: string) => (mode === 'trial'
+    ? props.onMakeMine?.(prompt, turnRequestId)
+    : send(prompt, 'draw', turnRequestId));
   const askAgent: DrawRequests | undefined = props.drawWithAgent && (mode === 'trial' ? props.onMakeMine : props.onSendPrompt) ? {
-    theme: description => ask(t('Draw a new theme for this game with AI: {theme}', { theme: description })),
-    hero: description => ask(t('Draw a new hero for this game with AI: {hero}', { hero: description })),
+    theme: (description, id) => ask(t('Draw a new theme for this game with AI: {theme}', { theme: description }), id),
+    hero: (description, id) => ask(t('Draw a new hero for this game with AI: {hero}', { hero: description }), id),
   } : undefined;
 
   const hasScoreGoal = Boolean(
@@ -388,7 +391,11 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
                 data-testid="remix-make-mine"
                 data-busy={state === 'busy' || undefined}
                 disabled={state === 'busy' || guard.blocked}
-                onClick={() => props.onMakeMine?.()}
+                onClick={() => {
+                  if (!props.onMakeMine) return;
+                  reportGameRemixClick('make_mine', game ?? gameId, selection?.skinId);
+                  props.onMakeMine();
+                }}
               >
                 <RemixIcon name={state === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={15} />
                 <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>

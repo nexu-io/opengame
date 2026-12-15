@@ -1,10 +1,13 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { newTurnRequestId } from '../super-agent/turnRequestId';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
+import { useDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './homeLanding.css';
@@ -32,10 +35,13 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
+  const draftEdit = useDraftEdit(mode, { studio: mode === 'motion' ? 'motion' : 'super_agent', workType: 'none' });
   const hint = hints[useRotatingIndex(hints.length)];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const prompt = draft.trim();
+    const reserved = draftEdit.takeRequestId();
+    const requestId = prompt && getCachedCloudDisklessMode() ? reserved ?? newTurnRequestId() : undefined;
     send('ui_click', { page_name: 'creative_studio', area: 'studio_bar', element: 'open_studio', ...slugField('studio_id', mode), nav_target: 'super-agent' });
     trackV2ElementClicked(
       {
@@ -43,9 +49,13 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
         area: 'composer',
         element: 'try_prompt',
         nav_target: 'chat',
-        option_value: sanitizeSnakeEnum(mode),
+        option_value: sanitizeSnakeEnum(requestId ? `${mode}_brief` : mode),
       },
-      { studio: 'super_agent', workType: 'none' },
+      {
+        studio: requestId && mode === 'motion' ? 'motion' : 'super_agent',
+        workType: 'none',
+        ...(requestId ? { traceId: requestId } : {}),
+      },
     );
     const allowCreativeAlign =
       mode === 'game'
@@ -59,6 +69,7 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
           mode,
           newChat: true,
           autoSend: true,
+          ...(requestId ? { requestId } : {}),
           interactionTrack: allowCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: allowCreativeAlign,
         }
@@ -74,7 +85,8 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
   return (
     <form className="om-studio-prompt" onSubmit={submit}>
       <textarea className="om-home-agent-input" aria-label={t(label)} placeholder={t(hint)} rows={3}
-        value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
+        value={draft} onChange={event => { draftEdit.onInput(event); setDraft(event.target.value); }}
+        onCompositionEnd={draftEdit.onCompositionEnd} onKeyDown={onKeyDown} />
       <Button variant="plain" type="submit" className="om-home-agent-go" aria-label={t('Send')}><RemixIcon name="arrow-right-line" size={16} /></Button>
     </form>
   );

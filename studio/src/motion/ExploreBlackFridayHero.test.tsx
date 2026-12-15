@@ -2,6 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { consumeSuperAgentHandoff } from './superAgentHandoff';
 import { I18nProvider } from '../i18n/I18n';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import {
@@ -17,6 +20,7 @@ vi.mock('./trackingV2', async () => {
   const actual = await vi.importActual<typeof import('./trackingV2')>('./trackingV2');
   return {
     ...actual,
+    trackV2DraftEdited: vi.fn(() => 'queued'),
     trackV2ElementClicked: vi.fn(() => 'queued'),
     trackV2ElementViewed: vi.fn(() => 'queued'),
   };
@@ -34,7 +38,7 @@ vi.mock('./ExploreTemplates', () => ({
 vi.mock('../design/scenes/ExploreDesignSection', () => ({ ExploreDesignSection: () => null }));
 
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked } from './trackingV2';
+import { trackV2DraftEdited, trackV2ElementClicked } from './trackingV2';
 import { ExploreBlackFridaySpotlight } from './ExploreBlackFridaySpotlight';
 import { ExploreSeedanceBanner } from './ExploreStories';
 import { ExploreStudios } from './ExploreStudios';
@@ -60,6 +64,7 @@ beforeEach(() => {
   try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
   try { sessionStorage.removeItem('opengame.explore.floating-prompt.dismissed'); } catch { /* ignore */ }
   vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2DraftEdited).mockClear();
   vi.mocked(trackV2ElementClicked).mockClear();
   container = document.createElement('div');
   document.body.append(container);
@@ -271,6 +276,7 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
   expect(input.value).toBe('');
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
 
+  expect(trackV2DraftEdited).not.toHaveBeenCalled();
   const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
   act(() => { platformerChip.focus(); platformerChip.click(); });
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
@@ -292,6 +298,9 @@ it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, an
   act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
   expect(onBuildGameInSuperAgent).toHaveBeenCalledWith(edited);
+  expect(trackV2DraftEdited).toHaveBeenCalledExactlyOnceWith(
+    { draft_id: expect.any(String), input_kind: 'selection' }, expect.objectContaining({ studio: 'super_agent' }),
+  );
   expect(input.value).toBe('');
 
   act(() => {
@@ -577,6 +586,9 @@ it('restores focus to hero prompt when non-input floating dock controls own focu
     dispatchEvent: () => false,
   }));
   try {
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ gameStudio: true });
+  setCloudAuthHint('authenticated');
   renderExplore();
   await waitForHome();
 
@@ -623,6 +635,26 @@ it('restores focus to hero prompt when non-input floating dock controls own focu
   expect(dock).not.toBeNull();
   expect(dock.getAttribute('data-visible')).toBe('true');
 
+  const submitBrief = (input: HTMLInputElement, source: string) => {
+    const text = 'Submit from ' + source;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    const handoff = consumeSuperAgentHandoff();
+    expect(handoff).toMatchObject({ prompt: text, autoSend: true, requestId: expect.any(String) });
+    expect(vi.mocked(trackV2ElementClicked).mock.calls.filter(([props]) => props.area === 'composer')).toMatchObject([
+      [{ page: 'explore', element: 'try_prompt', option_value: source }, { traceId: handoff!.requestId }],
+    ]);
+    expect(trackV2DraftEdited).toHaveBeenCalledExactlyOnceWith(
+      { draft_id: handoff!.requestId, input_kind: 'text' }, expect.objectContaining({ studio: 'super_agent' }),
+    );
+    vi.mocked(trackV2DraftEdited).mockClear();
+    vi.mocked(trackV2ElementClicked).mockClear();
+  };
+  submitBrief(dock.querySelector<HTMLInputElement>('input')!, 'dock_brief');
+
   // Focus the non-input dismiss button inside the floating dock, then scroll back to the hero.
   const dismissBtn = dock.querySelector<HTMLButtonElement>('[data-floating-prompt-dismiss="true"]')!;
   expect(dismissBtn).not.toBeNull();
@@ -640,6 +672,7 @@ it('restores focus to hero prompt when non-input floating dock controls own focu
   });
   expect(dock.getAttribute('data-visible')).toBe('false');
   expect(document.activeElement).toBe(heroInput);
+  submitBrief(heroInput, 'hero_brief');
 
   // Scroll back out and dismiss the dock; verify both v2 and campaign ui_click analytics fire.
   promptBottom = -40;
@@ -670,6 +703,9 @@ it('restores focus to hero prompt when non-input floating dock controls own focu
     entry_id: expect.any(String),
   }));
   } finally {
+    setCloudFeatureOverridesForTest(null);
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
     matchMediaSpy.mockRestore();
   }
 });

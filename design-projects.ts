@@ -22,7 +22,7 @@ import { zip } from './scripts/zip.mjs';
 import { browserExecutable, requireLinuxChromiumSandbox } from './browser.ts';
 import { runtimeEnv } from './shared/runtime-env.ts';
 import { validateReviewAnnotation } from './shared/review-comments.ts';
-import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
+import { injectPreviewBridgeHtml, injectPreviewInteractionHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
 import { DESIGN_DECK_INACTIVE_ATTRIBUTE, DESIGN_DECK_ISOLATION_CSS, DESIGN_DECK_SLIDE_SELECTOR } from './shared/design-deck-bridge.ts';
 import {
   buildDesignSystemMcpDetail,
@@ -1785,7 +1785,10 @@ export class DesignProjects {
   }
 
   /** Every file of a project's current files, read in full. */
-  private async readAll(stored: StoredProject, files: DesignFile[], version?: DesignVersion): Promise<Map<string, Buffer>> {
+  private async readAll(
+    stored: StoredProject, files: DesignFile[], version?: DesignVersion,
+    observeRevision?: (path: string, revision: string) => void,
+  ): Promise<Map<string, Buffer>> {
     const read = new Array<Buffer>(files.length);
     let next = 0;
     let failed = false;
@@ -1794,7 +1797,7 @@ export class DesignProjects {
       while (!failed && next < files.length) {
         const index = next++;
         try {
-          const bytes = await this.files.read(stored, files[index].path, version);
+          const bytes = await this.files.read(stored, files[index].path, version, observeRevision);
           if (!bytes) throw new DesignError(version ? 'UNSUPPORTED' : 'NOT_FOUND', `File ${files[index].path} is missing${version ? ` in ${version.label}` : ''}`);
           read[index] = bytes;
         } catch (error) {
@@ -2126,20 +2129,22 @@ export class DesignProjects {
     return { path: safe, content: slice, revision, size: full.length, nextOffset };
   }
 
-  async readRawFile(id: string, relPath: string, versionId?: string | null): Promise<{ body: Buffer; mime: string }> {
+  async readRawFile(id: string, relPath: string, versionId?: string | null): Promise<{ body: Buffer; mime: string; revision?: string }> {
     const stored = await this.stored(id);
     const safe = cleanDesignPath(relPath || stored.entry);
+    let observed: string | undefined;
+    const onRead = (path: string, revision: string) => { if (path === safe) observed = revision; };
     if (versionId) {
       const version = (await this.records.versions(stored.id)).versions.find(v => v.id === versionId);
       if (!version) throw new DesignError('NOT_FOUND', `Version ${versionId} not found`);
       if (!version.files.some(f => f.path === safe)) throw new DesignError('NOT_FOUND', `File ${safe} not found in ${version.label}`);
-      const body = await this.files.read(stored, safe, version);
+      const body = await this.files.read(stored, safe, version, onRead);
       if (!body) throw new DesignError('NOT_FOUND', `Retained blob missing for ${safe}`);
-      return { body, mime: mimeFor(safe) };
+      return { body, mime: mimeFor(safe), revision: observed === version.revision ? observed : undefined };
     }
-    const body = await this.files.read(stored, safe);
+    const body = await this.files.read(stored, safe, undefined, onRead);
     if (!body) throw new DesignError('NOT_FOUND', `File ${safe} not found`);
-    return { body, mime: mimeFor(safe) };
+    return { body, mime: mimeFor(safe), revision: observed };
   }
 
   /** The current files, checked against the revision the caller based a change on. */
@@ -2761,7 +2766,7 @@ export class DesignProjects {
     }
   }
 
-  private async snapshotMap(id: string, versionId?: string | null): Promise<{ stored: StoredProject; files: Map<string, Buffer>; entry: string; revision: string }> {
+  private async snapshotMap(id: string, versionId?: string | null): Promise<{ stored: StoredProject; files: Map<string, Buffer>; entry: string; revision: string; matchingRevision: boolean }> {
     const stored = await this.stored(id);
     let version: DesignVersion | undefined;
     if (versionId) {
@@ -2770,9 +2775,12 @@ export class DesignProjects {
     }
     const snapshot = version ? undefined : await this.files.snapshot(stored);
     const listed = snapshot?.files ?? version!.files.map(f => designFile(f.path, f.size, f.sha256));
-    const map = await this.readAll(stored, listed, version);
+    const revisions = new Map<string, string>();
+    const map = await this.readAll(stored, listed, version, (path, revision) => revisions.set(path, revision));
+    const matchingRevision = Boolean(snapshot?.revision) && listed.length > 0
+      && listed.every(file => revisions.get(file.path) === snapshot?.revision);
     const entry = this.resolveEntryPath(version?.entry ?? stored.entry, map.keys()) ?? stored.entry;
-    return { stored, files: map, entry, revision: snapshot?.revision ?? versionRevision(version!) };
+    return { stored, files: map, entry, matchingRevision, revision: snapshot?.revision ?? versionRevision(version!) };
   }
 
   private inlineHtml(entry: string, files: Map<string, Buffer>): string {
@@ -3295,7 +3303,7 @@ export class DesignProjects {
   ): Promise<DesignVerifyResult> {
     const persistVerification = input.persistVerification !== false;
     const pid = validateId(id);
-    const { stored, files, entry: snapshotEntry } = await this.snapshotMap(pid);
+    const { stored, files, entry: snapshotEntry, revision: sourceRevision, matchingRevision } = await this.snapshotMap(pid);
     const fileManifest = [...files.entries()].map(([p, b]) => ({ path: p, size: b.length, sha256: sha256(b) }));
     const revision = computeRevision(fileManifest);
     const entry = input.entry ? cleanDesignPath(input.entry) : snapshotEntry;
@@ -4079,6 +4087,7 @@ export class DesignProjects {
             workType: designScenarioToV2WorkType(stored.scenario),
             studio: 'design',
             dedupKey: `design:${revision}`.slice(0, 200),
+            ...(entry === snapshotEntry && matchingRevision ? { versionId: sourceRevision } : {}),
             verification: 'preview_verified',
             hasManualEdit: false,
             ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
@@ -4418,11 +4427,12 @@ async function resolveLocalAsset(resolveAsset: DesignAssetResolver | undefined, 
  * A project file as previewed: thumbnails get the performance guard, scrolled by `scrollY` where a comment card asks,
  * and editor frames the preview bridge, both HTML only.
  */
-export function designPreviewBody(body: Buffer, mime: string, params: URLSearchParams): Buffer {
+export function designPreviewBody(body: Buffer, mime: string, params: URLSearchParams, revision?: string): Buffer {
   if (!mime.startsWith('text/html')) return body;
   if (params.get('thumb') === '1') return injectThumbPerfGuard(body, false, thumbScrollY(params));
   const bridgeToken = params.get('omBridge');
-  return isValidPreviewBridgeToken(bridgeToken) ? injectPreviewBridgeHtml(body, bridgeToken, true) : body;
+  if (!isValidPreviewBridgeToken(bridgeToken)) return body;
+  return injectPreviewInteractionHtml(injectPreviewBridgeHtml(body, bridgeToken, true), bridgeToken, revision, true);
 }
 
 export async function designHttp(

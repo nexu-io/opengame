@@ -25,7 +25,9 @@ describe('a picture job is never submitted twice', () => {
 
   it('keeps the job when checking on it fails, and a retry waits on that job', async () => {
     service.answers.push(() => job('running'), () => { throw new Error('network down'); });
-    const error = await drawPicture(model, 'a', {}).catch(caught => caught);
+    const requestId = crypto.randomUUID();
+    const error = await drawPicture(model, 'a', { requestId }).catch(caught => caught);
+    expect(service.calls[0].requestId).toBe(requestId);
     expect(error).toBeInstanceOf(HeroDrawError);
     expect(error.runningJobId).toBe('job-1');
     service.answers.push(() => job('completed', { libraryAssets: [{ assetId: 'a1', versionId: 'v1' }] }));

@@ -20,6 +20,7 @@ import {
 import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
+  consumeGuestStudioAutoSubmit,
   hasPendingGuestStudioAutoSubmit,
 } from './authRecoveryStore';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
@@ -310,6 +311,27 @@ describe('authRecovery (A01 / A03)', () => {
     } finally {
       window.removeEventListener('motion:auth-recovery', listener);
     }
+  });
+
+  it('consumes one request ID for exactly one guest draft, including older drafts without an ID', () => {
+    const key = 'design/text-to-image';
+    const requestId = armGuestStudioAutoSubmit(key);
+    expect(requestId).toEqual(expect.any(String));
+    expect(consumeGuestStudioAutoSubmit('sound/music')).toBeUndefined();
+    expect(consumeGuestStudioAutoSubmit(key)).toBe(requestId);
+    expect(consumeGuestStudioAutoSubmit(key)).toBeUndefined();
+    for (const legacyId of [undefined, 'invalid id', 123]) {
+      window.sessionStorage.setItem('om:guest-studio-autosubmit', JSON.stringify({
+        draftKey: key, savedAt: Date.now(), requestId: legacyId,
+      }));
+      const resumed = consumeGuestStudioAutoSubmit(key);
+      expect(resumed).toMatch(/^[0-9a-f-]{36}$/);
+      expect(resumed).not.toBe(requestId);
+      expect(consumeGuestStudioAutoSubmit(key)).toBeUndefined();
+    }
+    armGuestStudioAutoSubmit(key);
+    markAuthenticatedSession(false);
+    expect(consumeGuestStudioAutoSubmit(key)).toBeUndefined();
   });
 
   it('arms, verifies, expires, and cancels one-shot guest studio auto-submit intents cleanly', () => {

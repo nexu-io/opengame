@@ -2,6 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assetMediaUrl } from '../../../shared/asset-library';
+import { assetId, captureExperiences, versionId } from '../motion/test-artifactExperience';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
@@ -1207,4 +1209,72 @@ describe('ArtifactDeliverableCard', () => {
     act(() => root.unmount());
     container.remove();
   });
+});
+
+it('excludes a deliverable poster and failed image, then reports the confirmed lightbox view after retry', async () => {
+  const capture = captureExperiences();
+  const loadError = new Event('error');
+  vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, event: Event) {
+    if (event.type === 'error' && event !== loadError) return false;
+    return EventTarget.prototype.dispatchEvent.call(this, event);
+  });
+  const { root, container } = renderCard({
+    id: 'image', kind: 'asset-image', assetId, versionId, title: 'Private title',
+    url: assetMediaUrl(assetId, versionId), createdAt: 1, updatedAt: 1,
+  });
+  try {
+    const button = container.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn[data-primary]')!;
+    await act(async () => button.click());
+    await flush();
+    const image = () => document.querySelector<HTMLImageElement>('.om-sa-lightbox-img')!;
+    await act(async () => { image().dispatchEvent(loadError); });
+    expect(await capture.read()).toEqual([]);
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-lightbox-error button')!.click());
+    vi.useFakeTimers();
+    await capture.decode(image());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(await capture.read()).toEqual([expect.objectContaining({
+      artifact_kind: 'image', artifact_id: assetId, version_id: versionId, evidence: 'visible',
+    })]);
+  } finally {
+    vi.useRealTimers();
+    act(() => root.unmount());
+  }
+});
+
+it('requires explicit playback on the Agent audio card before non-muted progress counts', async () => {
+  const capture = captureExperiences();
+  const { root, container } = renderCard({
+    id: 'song', kind: 'asset-audio', assetId, versionId, title: 'Private song',
+    url: assetMediaUrl(assetId, versionId), createdAt: 1, updatedAt: 1,
+  });
+  const audio = container.querySelector('audio')!;
+  const play = container.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn[data-primary]')!;
+  capture.show(audio.parentElement!);
+  let position = 0;
+  let paused = true;
+  Object.defineProperties(audio, { paused: { get: () => paused }, currentTime: { get: () => position } });
+  vi.spyOn(audio, 'play').mockImplementation(async () => {
+    paused = false;
+    audio.dispatchEvent(new Event('play'));
+    audio.dispatchEvent(new Event('playing'));
+    position += .3;
+    audio.dispatchEvent(new Event('timeupdate'));
+  });
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
+  try {
+    await act(async () => audio.play());
+    expect(await capture.read()).toEqual([]);
+    paused = true;
+    await act(async () => {
+      audio.dispatchEvent(new Event('pause'));
+      play.click();
+    });
+    expect(await capture.read()).toEqual([expect.objectContaining({
+      artifact_kind: 'audio', artifact_id: assetId, version_id: versionId, evidence: 'played',
+    })]);
+  } finally {
+    Reflect.deleteProperty(navigator, 'userActivation');
+    act(() => root.unmount());
+  }
 });

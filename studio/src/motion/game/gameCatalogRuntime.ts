@@ -801,11 +801,12 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
  * sending the first turn all carry it, so resending the same input after a lost answer finds the same game,
  * conversation and turn instead of creating new ones. Changed input gets a new ID.
  */
-export function firstSendRequestId(ref: { current: { id: string; key: string } | null }, key: string): string {
+export function firstSendRequestId(ref: { current: { id: string; key: string } | null }, key: string, reservedUuid?: string): string {
   if (ref.current?.key === key) return ref.current.id;
-  const id = `og-first:${typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+  const suffix = reservedUuid ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+  const id = `og-first:${suffix}`;
   ref.current = { id, key };
   return id;
 }

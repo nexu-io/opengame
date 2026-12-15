@@ -28,6 +28,7 @@ type DesignAsset = { data: Buffer; filename: string; mimeType: string };
 type DesignFileEntry = { path: string; size: number; read(): Promise<Buffer> };
 
 export interface DesignShareSource {
+  readonly sourceRevision?: string;
   title: string;
   entryPath: string;
   workType: V2WorkType;
@@ -161,7 +162,9 @@ export function createDesignSourceLoader(deps: {
       if (shelfProjectId) {
         const shelf = deps.shelf;
         if (!shelf) throw storageUnavailable();
+        let sourceRevision: string | undefined;
         return {
+          get sourceRevision() { return sourceRevision; },
           title,
           entryPath,
           workType,
@@ -175,6 +178,7 @@ export function createDesignSourceLoader(deps: {
               throw storageUnavailable();
             }
             const pinnedRevision = listed.revision;
+            sourceRevision = pinnedRevision;
             return listed.files
               .filter(file => isDesignPublishFilePath(file.path))
               .map(file => ({
@@ -195,6 +199,7 @@ export function createDesignSourceLoader(deps: {
                   if (readResult.status !== 'ok') {
                     throw new CloudError('NOT_FOUND', 'Design project file was not found.');
                   }
+                  if (readResult.revision !== pinnedRevision) sourceRevision = undefined;
                   if (readResult.body.byteLength > MAX_PUBLISH_BYTES) throw tooLarge();
                   return Buffer.from(readResult.body);
                 },

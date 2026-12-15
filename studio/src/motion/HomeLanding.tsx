@@ -3,15 +3,17 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
-import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
+import { useDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { prepareHomeBrief } from './homeBriefSubmission';
 import { homeBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
@@ -50,6 +52,7 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
     return isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '')
       ? pending?.instruction ?? '' : '';
   });
+  const draftEdit = useDraftEdit('home', { studio: 'super_agent' });
   const hint = AGENT_HINTS[useRotatingIndex(AGENT_HINTS.length) % AGENT_HINTS.length];
   const label = t('Create anything');
   const submit = (event?: FormEvent) => {
@@ -58,14 +61,14 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
     if (!prompt) {
       onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     } else if (cloudMode) {
-      if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
-        chrome.startGuestSignIn({ action: 'create_brief', instruction: draft });
+      const { requestId, entryId, saved, click } = prepareHomeBrief(prompt, chrome, 'home_brief', draftEdit.takeRequestId());
+      trackV2ElementClicked(click, { studio: 'super_agent', traceId: requestId });
+      if (entryId) {
+        chrome?.startGuestSignIn?.({ action: 'create_brief', instruction: draft, idempotencyKey: requestId, entryId });
         return;
       }
-      const pending = readAuthPendingDraft();
-      const saved = isHomeBriefDraftAction(pending?.action) && matchesAuthReturnPath(pending?.returnTo ?? '') ? pending : null;
       if (saved) clearAuthPendingDraft();
-      onSubmit(homeBriefHandoff(prompt, saved?.instruction?.trim() === prompt ? saved.idempotencyKey : crypto.randomUUID()));
+      onSubmit(homeBriefHandoff(prompt, requestId));
     } else {
       onSubmit({ prompt, newChat: true, autoSend: true, interactionTrack: 'creative-align', supportsChoiceCard: true });
     }
@@ -82,7 +85,8 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
       <span className="om-home-agent-tagline">{label}</span>
       <div className="om-home-agent-prompt">
         <textarea className="om-home-agent-input" aria-label={label} placeholder={t(hint.text)} rows={3}
-          value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
+          value={draft} onChange={event => { draftEdit.onInput(event); setDraft(event.target.value); }}
+          onCompositionEnd={draftEdit.onCompositionEnd} onKeyDown={onKeyDown} />
         <Button variant="plain" type="submit" className="om-home-agent-go" aria-label={t('Send')}><RemixIcon name="arrow-right-line" size={16} /></Button>
       </div>
     </form>
@@ -284,17 +288,18 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
     <div className="om-home-landing">
       {!heroRenderedExternally && showAgent && <div className="om-home-row om-home-row-hero">
         <AgentCard cloudMode={cloudMode} onSubmit={handoff => {
-          // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
-          trackV2ElementClicked(
-            {
-              page: 'explore',
-              area: 'composer',
-              element: 'try_prompt',
-              option_value: sanitizeSnakeEnum(handoff.mode ?? 'agent'),
-              nav_target: 'home',
-            },
-            { studio: 'super_agent' },
-          );
+          if (!cloudMode || !handoff.autoSend) {
+            trackV2ElementClicked(
+              {
+                page: 'explore',
+                area: 'composer',
+                element: 'try_prompt',
+                option_value: sanitizeSnakeEnum(handoff.mode ?? 'agent'),
+                nav_target: 'home',
+              },
+              { studio: 'super_agent' },
+            );
+          }
           track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
           queueSuperAgentHandoff(handoff);
           onOpenAgent();

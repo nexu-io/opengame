@@ -46,7 +46,7 @@ export interface SnapshotWebPublishDeps<TSource extends { title: string }> {
   cloudTracking?: CloudTrackingHandle;
 }
 
-export class SnapshotWebPublishService<TSource extends { title: string }> {
+export class SnapshotWebPublishService<TSource extends { title: string; readonly sourceRevision?: string }> {
   readonly origin: string;
   private readonly spec: SnapshotPublishTargetSpec<TSource>;
   private readonly deps: SnapshotWebPublishDeps<TSource>;
@@ -172,7 +172,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     mode: WebPublishMode | 'stop',
     expectedRevision?: string,
     expectedPublication?: string,
-    _options?: { pinRevision?: boolean },
+    options?: { pinRevision?: boolean; explicitPublish?: boolean },
   ) {
     this.assertAccess(auth, true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
@@ -230,7 +230,10 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
         status: 'published', frozenRevision: bundle.contentFingerprint, version: (previous?.version ?? 0) + 1,
         fileCount: bundle.fileCount, totalBytes: bundle.totalBytes, publishedAt: now, updatedAt: now,
       };
-    }, owner);
+    }, owner, options?.explicitPublish && auth.externalWorkspaceId && project ? {
+      accountId: auth.appUserId ?? auth.userId, externalWorkspaceId: auth.externalWorkspaceId,
+      sourceRevision: project.sourceRevision,
+    } : undefined);
     const savedMeta = bundle ? { entryPath: bundle.entryPath } : await this.frozenMeta(row);
     const entryPath = savedMeta.entryPath ?? (project ? (this.spec.entryPath?.(project) ?? 'index.html') : 'index.html');
     const publication = publicationRecord(row, this.spec.kind, this.origin, id, entryPath);

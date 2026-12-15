@@ -50,6 +50,8 @@ export interface CloudBridgeWorkCreatedEvent {
 }
 
 export interface CloudBridgeWorkUsableEvent {
+  /** Internal proof for the exact version passing a technical check. Never emitted. */
+  readonly versionId?: string;
   readonly workId: string;
   readonly workType: V2WorkType;
   readonly studio: V2Studio;
@@ -77,12 +79,28 @@ export interface CloudBridgeTurnStartedEvent {
 
 export type PilotDeliveryKind = 'game' | 'motion' | 'prototype' | 'ppt' | 'design' | 'image' | 'audio' | 'video' | '3d';
 
+/** Internal settlement evidence only. Standalone media acquires a version ID during later indexing. */
+export type CloudBridgeDeliveryVersion = {
+  readonly studio: 'game' | 'design' | 'motion';
+  readonly workId: string;
+  readonly versionId: string;
+  readonly workType: V2WorkType;
+} | {
+  readonly studio: 'super_agent';
+  readonly modality: 'image' | 'video' | 'audio';
+  readonly sizeBytes: number;
+  readonly shelfLocationHash: string;
+};
+
 export interface CloudBridgeTurnFinishedEvent {
   /** Internal ledger only. Never forward to Tracking v2 event properties or the cold archive. */
+  readonly executionObservedAt?: Date;
   readonly isPilot?: boolean;
   readonly declaredKinds?: readonly PilotDeliveryKind[];
   readonly savedDelivery?: {
     savedAt: Date;
+    /** Version references whose cards survived the final save, including conflict resolution. */
+    projects?: readonly CloudBridgeDeliveryVersion[];
     kinds: readonly PilotDeliveryKind[];
     /** Subset matched to the very same declared and successfully saved jobs. */
     confirmedKinds?: readonly PilotDeliveryKind[];

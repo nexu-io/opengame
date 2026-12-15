@@ -531,12 +531,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         mode: 'guest',
         hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
         returnTo,
-        ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
+        ...(draftOnly ? { onBeforeAuthRedirect: persistDraft, entryId: intent.entryId } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo);
+    const loginUrl = buildLoginUrl(returnTo, draftOnly && intent.entryId
+      ? { hookId: 'studio_generate', entryId: intent.entryId }
+      : undefined);
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {

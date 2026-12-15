@@ -96,6 +96,8 @@
         "work_created",
         "work_usable_reached",
         "work_load_finished",
+        "draft_edited",
+        "artifact_experienced",
         "turn_finished",
         "tool_call_finished",
         "generation_finished",
@@ -247,6 +249,53 @@
     }
   },
   "events": {
+    "artifact_experienced": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "artifact_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "artifact_kind": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "game",
+            "design",
+            "motion",
+            "image",
+            "video",
+            "audio"
+          ]
+        },
+        "evidence": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "visible",
+            "played",
+            "interacted"
+          ]
+        },
+        "experience_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "version_id": {
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "maxLength": 128
+        }
+      }
+    },
     "checkout_finished": {
       "priority": "P1",
       "emitter": "server",
@@ -379,6 +428,29 @@
         }
       }
     },
+    "draft_edited": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "draft_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "input_kind": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "text",
+            "attachment",
+            "selection"
+          ]
+        }
+      }
+    },
     "element_clicked": {
       "priority": "P0",
       "emitter": "client",
@@ -487,6 +559,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -601,6 +674,7 @@
             "use_in_chat",
             "add_to_game",
             "preview_audio",
+            "preview_resource",
             "preview_refresh",
             "share_social",
             "open_external_preview",
@@ -729,6 +803,7 @@
             "favorite_remove",
             "close_button",
             "backdrop",
+            "esc",
             "escape_key",
             "manual",
             "other",
@@ -763,7 +838,22 @@
             "explainers",
             "product_ads",
             "brand_covers",
-            "motion_techniques"
+            "motion_techniques",
+            "image",
+            "audio",
+            "home_brief",
+            "hero_brief",
+            "dock_brief",
+            "home_brief_guest",
+            "hero_brief_guest",
+            "dock_brief_guest",
+            "motion_brief",
+            "immediate",
+            "queue",
+            "steer",
+            "send_draft",
+            "agent",
+            "retry"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -956,6 +1046,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -1070,6 +1161,7 @@
             "use_in_chat",
             "add_to_game",
             "preview_audio",
+            "preview_resource",
             "preview_refresh",
             "share_social",
             "open_external_preview",

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { uploadLibraryAsset } from './assetClient';
+import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { gatewayRequest } from './gatewayClient';
 import { MAX_ASSET_BYTES } from '../../../shared/asset-limits';
 import { MULTIPART_DEFAULT_PART_BYTES, MULTIPART_THRESHOLD_BYTES, UPLOAD_COMMIT_MAX_WAIT_MS } from '../hooks/cloudDirectUpload';
@@ -9,6 +9,14 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.mocked(gatewayRequest).mockReset(); setCachedCloudDisklessMode(null); });
+it('keeps browser selection evidence out of public MCP tool arguments', async () => {
+  const args = { action: 'generate', references: [{ assetId: 'asset', versionId: 'v2' }] };
+  await assetRequest({ ...args, selectedReferenceVersions: ['v2'] });
+  expect(vi.mocked(gatewayRequest).mock.calls[0][2]).toEqual({
+    channel: 'gui', name: 'openmotion_assets_use', arguments: args, selectedReferenceVersions: ['v2'],
+  });
+});
+
 const file = () => new File(['media'], 'network error ENOENT.png', { type: 'image/png' });
 it('rejects empty and oversized files before sending a request', async () => {
   const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);

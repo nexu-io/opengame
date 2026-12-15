@@ -6,6 +6,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { browserExecutable } from '../browser.ts';
+import { installCloudTrackingBridgeHooks, runWithCloudTrackingActor } from '../gateway/cloud-tracking-context.ts';
+import type { CloudBridgeWorkUsableEvent } from '../shared/cloud-tracking-bridge.ts';
 import { DesignError, designHttp, designPreviewBody, designProjectsFor, diskDesignRecords, dispatchDesignTool } from '../design-projects.ts';
 import { loadShelfSdk, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { shelfDesignAssets, shelfDesignFiles } from '../gateway/cloud/shelf/design-files.ts';
@@ -160,7 +163,12 @@ test('cloud design projects keep files in Shelf and versions by Shelf revision',
     // Earlier versions are read back from Shelf by revision and restored by a new commit.
     const { versions } = await service.listVersions(created.id);
     const first = versions.find(version => version.revision === '1')!;
-    assert.equal((await service.readRawFile(created.id, created.entry, first.id)).body.toString(), firstHtml);
+    const historical = await service.readRawFile(created.id, created.entry, first.id);
+    assert.equal(historical.body.toString(), firstHtml);
+    assert.equal(historical.revision, '1');
+    assert.equal((await service.readRawFile(created.id, created.entry)).revision, '2');
+    const preview = designPreviewBody(historical.body, historical.mime, new URLSearchParams('omBridge=omb_history01'), historical.revision);
+    assert.match(preview.toString(), /revision:"1"/);
     assert.equal((await service.readRawFile(created.id, created.entry)).body.toString(), '<h1>Second</h1>');
     const restored = await service.restoreVersion(created.id, first.id, { requestId: 'restore-1', expectedRevision: '2' });
     assert.equal(restored.changed, true);
@@ -233,6 +241,42 @@ test('cloud comments are kept in the record store and count as open comments', a
     await service.deleteComment(created.id, comment.id);
     assert.deepEqual((await service.listComments(created.id)).comments, []);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('only a verified default design entry from one Shelf revision supplies exact version evidence', { timeout: 90_000 }, async t => {
+  if (!await browserExecutable().catch(() => null)) return t.skip('Chrome or Chromium is unavailable');
+  const { dir, service, shelf } = await cloudDesigns();
+  const events: CloudBridgeWorkUsableEvent[] = [];
+  const actor = { accountId: 'acct_test', externalWorkspaceId: 'workspace', workspaceType: 'personal', caller: 'own_agent' } as const;
+  installCloudTrackingBridgeHooks({
+    onWorkCreated() {}, onTurnFinished() {}, onFeedbackSubmitted() {},
+    async onTurnStarted() { return { isWorkUsableBeforeTurn: false }; },
+    onWorkUsableReached(_actor, event) { events.push(event); },
+  });
+  try {
+    const project = await service.create({ requestId: 'test-create', scenario: 'prototype', title: 'Preview' });
+    const written = await service.write(project.id, {
+      requestId: 'test-write', expectedRevision: project.revision, files: [
+        { path: project.entry, content: '<!doctype html><html><body><h1>Preview</h1></body></html>' },
+        { path: 'other.html', content: '<!doctype html><html><body><h1>Other</h1></body></html>' },
+      ],
+    });
+    const verify = (entry?: string) => runWithCloudTrackingActor(actor, dir, () => service.verify(project.id, { entry }));
+    assert.equal((await verify('other.html')).ok, true);
+    assert.equal(events[0].versionId, undefined);
+    assert.equal((await verify()).ok, true);
+    assert.equal(events[1].versionId, written.project.revision);
+    const read = shelf.client.read.bind(shelf.client);
+    t.mock.method(shelf.client, 'read', async (input: Parameters<typeof read>[0]) => {
+      const result = await read(input);
+      return input.path === 'other.html' ? { ...result, revision: 'later' } : result;
+    });
+    assert.equal((await verify()).ok, true);
+    assert.equal(events[2].versionId, undefined, 'a single racing file leaves the verified version unknown');
+  } finally {
+    installCloudTrackingBridgeHooks(null);
     await rm(dir, { recursive: true, force: true });
   }
 });

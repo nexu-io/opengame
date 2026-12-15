@@ -1,3 +1,4 @@
+import { agentMediaExperience } from '../motion/artifactExperience';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
@@ -516,6 +517,7 @@ export function ArtifactDeliverableCard({
   const audioUrl = inlineAudio ? resolveArtifactMediaUrl(artifact) : null;
 
   const audio = useInlineAudioPlayer({
+    experience: agentMediaExperience(artifact),
     artifactId: artifact.id,
     enabled: inlineAudio,
     onFallbackOpen: () => onOpenArtifactId(artifact.id),

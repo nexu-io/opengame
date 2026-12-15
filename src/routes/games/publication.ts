@@ -460,7 +460,10 @@ export function webPublicationRoutes(
       expectedPublication = approval.expectedPublication;
       expectedRevision = approval.expectedRevision;
     }
-    return c.json(await service.change(actor, id, mode, expectedRevision, expectedPublication, pinRevision ? { pinRevision: true } : undefined));
+    const explicitPublish = body.explicitPublish === true && (mode === 'publish' || mode === 'new_link')
+      && actor.authMethod === 'session_cookie' && actor.entry !== 'mcp' && !c.req.header('Authorization');
+    return c.json(await service.change(actor, id, mode, expectedRevision, expectedPublication,
+      explicitPublish ? { explicitPublish, pinRevision } : pinRevision ? { pinRevision: true } : undefined));
   });
   router.delete('/:id', async c => {
     const actor = getAuthContext(c);

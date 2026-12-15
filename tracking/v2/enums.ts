@@ -27,6 +27,10 @@ export const V2_HEADER_NAMES = {
   traceId: 'x-od-trace-id',
 } as const;
 
+export const V2_INPUT_KINDS = ['text', 'attachment', 'selection'] as const;
+export const V2_ARTIFACT_KINDS = ['game', 'design', 'motion', 'image', 'video', 'audio'] as const;
+export const V2_EXPERIENCE_EVIDENCE = ['visible', 'played', 'interacted'] as const;
+
 export const V2_EVENT_NAMES = [
   'page_viewed',
   'element_viewed',
@@ -36,6 +40,8 @@ export const V2_EVENT_NAMES = [
   'work_created',
   'work_usable_reached',
   'work_load_finished',
+  'draft_edited',
+  'artifact_experienced',
   'turn_finished',
   'tool_call_finished',
   'generation_finished',
@@ -53,6 +59,8 @@ export const V2_CLIENT_EVENT_NAMES = [
   'element_clicked',
   'search_finished',
   'work_load_finished',
+  'draft_edited',
+  'artifact_experienced',
 ] as const;
 export type V2ClientEventName = (typeof V2_CLIENT_EVENT_NAMES)[number];
 
@@ -416,6 +424,7 @@ export const V2_ELEMENTS = [
   'use_in_chat',
   'add_to_game',
   'preview_audio',
+  'preview_resource',
   'preview_refresh',
   'share_social',
   'open_external_preview',
@@ -528,6 +537,21 @@ export const V2_OPTION_VALUES = [
   'product_ads',
   'brand_covers',
   'motion_techniques',
+  'image',
+  'audio',
+  'home_brief',
+  'hero_brief',
+  'dock_brief',
+  'home_brief_guest',
+  'hero_brief_guest',
+  'dock_brief_guest',
+  'motion_brief',
+  'immediate',
+  'queue',
+  'steer',
+  'send_draft',
+  'agent',
+  'retry',
 ] as const;
 export type V2OptionValue = string;
 
@@ -966,6 +990,9 @@ const ENUM_GROUP_SPECS: readonly EnumGroupSpec[] = [
   { group: 'hook_id', scope: 'global', owner: 'shared', values: V2_HOOK_IDS },
   { group: 'page', scope: 'scoped', owner: 'opendesign', values: V2_PAGES },
   { group: 'scene', scope: 'scoped', owner: 'opendesign', values: V2_PAGE_SCENES },
+  { group: 'input_kind', scope: 'scoped', owner: 'opendesign', values: V2_INPUT_KINDS },
+  { group: 'artifact_kind', scope: 'scoped', owner: 'opendesign', values: V2_ARTIFACT_KINDS },
+  { group: 'evidence', scope: 'scoped', owner: 'opendesign', values: V2_EXPERIENCE_EVIDENCE },
   { group: 'area', scope: 'scoped', owner: 'opendesign', values: V2_AREAS },
   { group: 'element', scope: 'scoped', owner: 'opendesign', values: V2_ELEMENTS },
   { group: 'nav_target', scope: 'scoped', owner: 'opendesign', values: V2_NAV_TARGETS },

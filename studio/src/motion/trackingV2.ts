@@ -1,8 +1,9 @@
 /**
  * OpenDesign Tracking v2 — Browser Client SDK (Direct Replacement for Cloud Web).
  *
- * Implements all 5 client-side v2 events (`page_viewed`, `element_viewed`,
- * `element_clicked`, `search_finished`, `work_load_finished`) with:
+ * Implements client-side v2 events (`page_viewed`, `element_viewed`,
+ * `element_clicked`, `search_finished`, `work_load_finished`,
+ * `draft_edited`, `artifact_experienced`) with:
  * - `.open-design.ai` root-domain `od_device_id` cookie (NEVER rotated on sign-out / account switch)
  * - 30-day write-once `od_first_touch` and share-refreshed `od_last_touch` cookies (aligned with AMR)
  * - `visit_id` with 30-minute inactivity and calendar-day boundary reset
@@ -29,6 +30,7 @@ import type {
 import {
   classifyReferrerKind,
   deterministicV2EventId,
+  observationEventId,
   generateRandomUuid,
   normalizeHookId,
   normalizeStudio,
@@ -46,6 +48,8 @@ import type {
   V2PageViewedProps,
   V2SearchFinishedProps,
   V2WorkLoadFinishedProps,
+  V2DraftEditedProps,
+  V2ArtifactExperiencedProps,
 } from '../../../tracking/v2/contract.ts';
 import {
   readTrackingRuntimeConfigFromDocument,
@@ -182,6 +186,7 @@ let identityPending = false;
 
 function hasIdentitySensitiveEntityProps(properties: Record<string, unknown>): boolean {
   return (
+    typeof properties.artifact_id === 'string' ||
     typeof properties.work_id === 'string' ||
     typeof properties.export_id === 'string' ||
     typeof properties.turn_id === 'string'
@@ -1147,6 +1152,43 @@ export function trackV2SearchFinished(
   });
 }
 
+const seenObservations = new Set<string>();
+
+function enqueueObservation(
+  name: 'draft_edited' | 'artifact_experienced',
+  props: Record<string, unknown>,
+  ctx?: V2ClientEventContext,
+): V2TrackStatus {
+  if (!isTrackingV2Active()) return 'disabled';
+  const eventId = observationEventId(name, props);
+  if (!eventId) return 'invalid';
+  if (seenObservations.has(eventId)) return 'duplicate';
+  const status = enqueueV2Event(name, props, { eventId, ctx });
+  if (status === 'queued') {
+    seenObservations.add(eventId);
+    if (seenObservations.size > 512) seenObservations.delete(seenObservations.values().next().value!);
+  }
+  return status;
+}
+
+export function trackV2DraftEdited(
+  { draft_id, input_kind }: V2DraftEditedProps,
+  ctx?: V2ClientEventContext,
+): V2TrackStatus {
+  return enqueueObservation('draft_edited', { draft_id, input_kind }, ctx);
+}
+
+export function trackV2ArtifactExperienced(
+  { experience_id, artifact_kind, artifact_id, version_id, evidence }: V2ArtifactExperiencedProps,
+  ctx?: V2ClientEventContext,
+): V2TrackStatus {
+  const { known, signedIn, accountId, workspaceId } = currentSessionIdentity;
+  if (identityPending || !known || !signedIn || !accountId || !workspaceId) return 'disabled';
+  return enqueueObservation('artifact_experienced', {
+    experience_id, artifact_kind, artifact_id, version_id, evidence,
+  }, ctx);
+}
+
 export function trackV2WorkLoadFinished(
   props: V2WorkLoadFinishedProps,
   ctx?: V2ClientEventContext,
@@ -1395,6 +1437,7 @@ export async function flushTrackingV2(): Promise<V2FlushStatus> {
 }
 
 export function resetTrackingV2ForTests(): void {
+  seenObservations.clear();
   clearTrackingV2Queue();
   protocolActive = false;
   sinkEnabled = false;

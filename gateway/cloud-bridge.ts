@@ -596,8 +596,8 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
       const store = await storeFor(owner);
       const { projects } = designStores;
-      const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
-      return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
+      const { body, mime, revision } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
+      return { body: projects.designPreviewBody(body, mime, params, revision), headers: projects.designPreviewHeaders(mime, 'no-store') };
     },
     async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {

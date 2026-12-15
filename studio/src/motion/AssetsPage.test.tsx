@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import * as trackingV2 from './trackingV2';
+import { assetId, captureExperiences, priorVersionId, versionId } from './test-artifactExperience';
+import * as gateway from './gatewayClient';
+import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AssetsPage } from './AssetsPage';
 import type { AssetDraft } from './AssetComposer';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
@@ -1107,6 +1111,19 @@ it.each([
   expect(container.querySelector('.om-scene-comparison')).toBeNull();
 });
 
+it('records an explicit detail reference only when it opens a new populated draft', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
+  await render();
+  await click('Picture A');
+  expect(edit).not.toHaveBeenCalled();
+  await click('Use as reference');
+  expect(container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]')?.dataset.referenceCount).toBe('1');
+  expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: expect.any(String), input_kind: 'selection' }]);
+  await render();
+  expect(edit).toHaveBeenCalledTimes(1);
+});
+
 it('hides Use as reference for video and audio assets, omits video from edit references, and limits direct reference picker to images', async () => {
   const video = fixture('video');
   video.name = 'Clip';
@@ -1266,11 +1283,14 @@ it('renders justified equal-height Generations flows for both Image and Video wi
   expect(history.dataset.density).toBe('large');
   await act(async () => imageSizeButtons[0].click());
   expect(history.dataset.density).toBe('compact');
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  const previews = () => clicks.mock.calls.filter(([props]) => props.element === 'preview_resource').map(([props]) => props);
   // Clicking an image card opens the zoomable lightbox right inside the Image tab.
   await act(async () => { container.querySelector<HTMLButtonElement>('.om-gen-open')!.click(); });
   const lightbox = container.querySelector('[role="dialog"].om-gen-lightbox')!;
   expect(lightbox).not.toBeNull();
   expect(lightbox.textContent).toContain('Zoom 100%');
+  expect(previews()).toEqual([{ page: 'studio', scene: 'image', area: 'assets_library', element: 'preview_resource', option_value: 'image' }]);
   await act(async () => { lightbox.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click(); });
   expect(container.querySelector('.om-gen-lightbox')).toBeNull();
 
@@ -1316,10 +1336,13 @@ it('renders justified equal-height Generations flows for both Image and Video wi
   expect(videoCards[0].textContent).toContain('5s');
   expect(videoCards[0].textContent).toContain('720p');
   expect(videoCards[0].textContent).not.toContain('account:doubao-seedance-2-5-260628');
+  expect(previews()).toHaveLength(1);
   // Clicking the vertical video opens the Cinema Lightbox with controls intact.
   await act(async () => { videoCards[0].querySelector<HTMLButtonElement>('.om-gen-open')!.click(); });
   const videoLightbox = container.querySelector('[role="dialog"].om-gen-lightbox')!;
   expect(videoLightbox).not.toBeNull();
+  expect(previews()).toHaveLength(2);
+  expect(previews()[1]).toEqual({ page: 'studio', scene: 'video', area: 'assets_library', element: 'preview_resource', option_value: 'video' });
   expect(videoLightbox.querySelector('video.om-gen-lightbox-video')).not.toBeNull();
   expect(videoLightbox.textContent).toContain('Slow dolly across studio table');
 });
@@ -1489,6 +1512,8 @@ it('keeps the empty studio canvas model aligned with composer selection on Codex
 });
 
 it('supports multi-file reference upload up to 5 images on Image blend while keeping single-file upload on Remove background', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
   const { mediaEditorDestination } = await import('./creativeStudios');
   const sunburst = { id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 16 };
   const seedream = { id: 'opendesign:seedream-5.5', provider: 'opendesign', modelId: 'seedream-5.5', label: 'seedream-5.5', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const, supportsImageReference: true, maxInputImages: 1 };
@@ -1506,6 +1531,8 @@ it('supports multi-file reference upload up to 5 images on Image blend while kee
 
   const refInput = container.querySelector<HTMLInputElement>('input[data-reference-upload="true"]')!;
   expect(refInput.multiple).toBe(true);
+  await act(async () => refInput.dispatchEvent(new Event('change', { bubbles: true })));
+  expect(edit).not.toHaveBeenCalled();
 
   const imported = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => fixture(id));
   vi.mocked(uploadLibraryAsset).mockClear();
@@ -1514,6 +1541,7 @@ it('supports multi-file reference upload up to 5 images on Image blend while kee
   Object.defineProperty(refInput, 'files', { configurable: true, value: files });
   await act(async () => refInput.dispatchEvent(new Event('change', { bubbles: true }))); await flush();
 
+  expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: expect.any(String), input_kind: 'attachment' }]);
   // Caps imported references at the Image blend limit (5) without uploading the excess 6th file.
   expect(uploadLibraryAsset).toHaveBeenCalledTimes(5);
   expect(remember.mock.lastCall?.[0].references).toHaveLength(5);
@@ -2837,6 +2865,8 @@ it('keeps sidebar composer layout and visible edit job tracking inside Image Stu
 });
 
 it('remixes Community templates into their destination scene with a fresh draft and guards multi-reference fallback matching', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
   const { mediaEditorDestination } = await import('./creativeStudios');
   const nanoBanana3 = {
     id: 'opendesign:nano-banana-3',
@@ -2906,6 +2936,18 @@ it('remixes Community templates into their destination scene with a fresh draft 
   expect(nextDraft.target).toBeUndefined();
   expect(nextDraft.capabilityOptions).toBeUndefined();
   expect(nextDraft.relight).toBeUndefined();
+
+  // Only the destination editor owns the choice. A later remount cannot replay it.
+  expect(edit).not.toHaveBeenCalled();
+  for (const key of ['landed', 'restored']) {
+    await act(async () => root.render(<AssetsPage key={key} active studio={{
+      destination: mediaEditorDestination('text-to-image'), initialDraft: nextDraft,
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: vi.fn(), chooseModel: vi.fn(),
+    }} />));
+    await flush();
+    expect(edit.mock.calls.map(([props]) => props.input_kind)).toEqual(['selection']);
+  }
 
   // 2. Starting on text-to-image with an active edit target and references:
   // remix replaces the draft in place cleanly without carrying over target or references.
@@ -3016,6 +3058,8 @@ it('keeps Nano Banana 3 unpinned on cloud Community arrivals/remixes and switche
 });
 
 it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community remix has no catalog match', async () => {
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => edit.mockRestore());
   const { mediaEditorDestination } = await import('./creativeStudios');
   const chooseModel = vi.fn();
   const remember = vi.fn();
@@ -3040,8 +3084,76 @@ it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community 
   await act(async () => remixBtn.click());
   await flush();
 
+  expect(edit.mock.calls.map(([props]) => props.input_kind)).toEqual(['selection']);
   const remixed = remember.mock.lastCall?.[0];
   expect(remixed?.model).toBeUndefined();
   expect(remixed?.preferredModel).toBe('hub:nano-banana-3');
   expect(chooseModel).not.toHaveBeenCalled();
+});
+
+it('reports only the decoded full-size generated image version, including a historical selection', async () => {
+  resetAccountSummaryCacheForTest();
+  onTestFinished(resetAccountSummaryCacheForTest);
+  vi.spyOn(gateway, 'gatewayRequest').mockResolvedValue({ state: 'signed-in' });
+  const capture = captureExperiences();
+  const asset = fixture(assetId);
+  asset.currentVersionId = versionId;
+  asset.versions = [priorVersionId, versionId].map(id => ({ ...asset.versions[0], id, source: 'generated' }));
+  records = new Map([[asset.id, asset]]);
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(1100));
+  expect(await capture.read()).toEqual([]);
+  await click(asset.name);
+  const currentImage = () => container.querySelector<HTMLImageElement>('.om-asset-viewer-stage img')!;
+  await capture.decode(currentImage());
+  await act(async () => vi.advanceTimersByTimeAsync(999));
+  const historical = container.querySelector<HTMLButtonElement>('.om-asset-version[aria-pressed="false"]')!;
+  await act(async () => historical.click());
+  await capture.decode(currentImage());
+  await act(async () => vi.advanceTimersByTimeAsync(999));
+  expect(await capture.read()).toEqual([]);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(await capture.read()).toEqual([expect.objectContaining({
+    artifact_kind: 'image', artifact_id: assetId, version_id: priorVersionId, evidence: 'visible',
+  })]);
+});
+
+it.each(['image', 'video'] as const)('distinguishes the %s generation lightbox from an experienced version', async modality => {
+  const capture = captureExperiences();
+  const asset = fixture(assetId);
+  asset.modality = modality;
+  asset.currentVersionId = versionId;
+  Object.assign(asset.versions[0], { id: versionId, source: 'generated', mimeType: modality === 'video' ? 'video/mp4' : 'image/png' });
+  records = new Map([[asset.id, asset]]);
+  const { sceneDestination, studioScenes } = await import('./creativeStudios');
+  const studio = {
+    destination: sceneDestination(studioScenes.find(scene => scene.id === 'text-to-' + modality)!),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(), chooseModel: vi.fn(),
+  };
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1].click());
+  await flush();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-gen-open')!.click());
+  expect(await capture.read()).toEqual([]);
+  if (modality === 'image') {
+    await capture.decode(container.querySelector('.om-gen-lightbox-image')!);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(await capture.read()).toHaveLength(1);
+    // Refreshes temporarily detach the viewer while the same lightbox stays open.
+    await act(async () => root.render(<AssetsPage active={false} studio={studio} />));
+    await act(async () => root.render(<AssetsPage active studio={studio} />));
+    await flush();
+    const current = container.querySelector<HTMLImageElement>('.om-gen-lightbox-image')!;
+    capture.show(current);
+    await act(async () => { current.dispatchEvent(new Event('load')); });
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+  } else {
+    const video = container.querySelector<HTMLVideoElement>('.om-gen-lightbox-video')!;
+    capture.show(video);
+    capture.play(video, false);
+    expect(await capture.read()).toEqual([]);
+    capture.play(video);
+  }
+  expect(await capture.read()).toEqual([expect.objectContaining({ artifact_kind: modality, artifact_id: assetId, version_id: versionId })]);
 });

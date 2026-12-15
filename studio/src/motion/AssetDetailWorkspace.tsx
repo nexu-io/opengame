@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { libraryMediaExperience } from './artifactExperience';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { AssetPreview, assetProjectLabel } from './AssetBrowser';
 import { ResizablePane } from './ResizablePane';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -103,6 +105,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
   onOpenReference: (reference: AssetReference) => void; onUpload: () => void; onDownload: () => void;
 }) {
   const { t, formatDate } = useI18n();
+  const route = useV2RouteContext();
   const editing = Boolean(editor);
   const viewer = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -126,7 +129,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
         {navigation}
       </ResizablePane>
       <main ref={viewer} className="om-asset-viewer">
-        <div className="om-asset-viewer-stage">{active && <AssetPreview key={`${asset.id}/${version.id}`} asset={asset} version={version} controls autoPlay />}</div>
+        <div className="om-asset-viewer-stage">{active && <AssetPreview key={`${asset.id}/${version.id}`} asset={asset} version={version} controls autoPlay experience={route.suppressed ? undefined : libraryMediaExperience(asset, version, route.studio)} />}</div>
         <footer className="om-asset-viewer-caption om-muted"><span>{version.width && version.height ? `${version.width} × ${version.height}` : version.mimeType}</span><span>{formatAssetSize(version.bytes)}</span><span>V{number}{version.id === asset.currentVersionId ? ` · ${t('Current')}` : ''}</span></footer>
       </main>
       <ResizablePane className="om-asset-inspector-pane" storageKey="motion-asset-inspector-width" initial={360} min={280} max={600} edge="left" label={t('Resize asset details')}>

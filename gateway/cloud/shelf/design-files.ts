@@ -49,11 +49,13 @@ export function shelfDesignFiles(options: { client: ShelfClient; ownerKey: strin
       return (await shelf(() => client.getRevision({ projectId: shelfProject(project) }))).revision;
     },
 
-    async read(project, filePath, version) {
+    async read(project, filePath, version, observeRevision) {
       if (version && !version.revision) return null;
       try {
         const result = await client.read({ projectId: shelfProject(project), path: filePath, ...(version?.revision ? { revision: version.revision } : {}) });
-        return result.status === 'ok' ? Buffer.from(result.body) : null;
+        if (result.status !== 'ok') return null;
+        if (result.revision) observeRevision?.(filePath, result.revision);
+        return Buffer.from(result.body);
       } catch (error) {
         if (error instanceof loadShelfSdk().ShelfError && (error.code === 'not_found' || error.code === 'invalid_path')) return null;
         throw designError(error);

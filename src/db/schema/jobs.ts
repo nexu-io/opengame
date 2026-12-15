@@ -50,6 +50,8 @@ export const jobs = pgTable(
     claimToken: uuid('claim_token'),
     deadlineAt: timestamp('deadline_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true }),
+    // First observed provider execution, independent of worker claims and save retries.
+    executionObservedAt: timestamp('execution_observed_at', { withTimezone: true }),
     terminalAt: timestamp('terminal_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

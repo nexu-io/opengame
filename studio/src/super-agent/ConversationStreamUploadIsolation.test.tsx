@@ -4,7 +4,8 @@
 // upload control stuck or prematurely cleared.
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as trackingV2 from '../motion/trackingV2';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import type { SuperAgentChat, SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -112,6 +113,8 @@ afterEach(() => {
 
 describe('ConversationStream upload session isolation (OPEND-6427)', () => {
   it('discards an in-flight upload when switching to a blank new task and keeps the new task uploadable', async () => {
+    const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+    onTestFinished(() => edit.mockRestore());
     const uploadG1 = deferred<SuperAgentResourceAttachment>();
     const uploadG2 = deferred<SuperAgentResourceAttachment>();
     uploadSuperAgentFile
@@ -210,12 +213,14 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     expect(container!.textContent).not.toContain('red.png');
     expect(attachButton().disabled).toBe(true);
 
+    expect(edit).not.toHaveBeenCalled();
     // Finally G2's own upload resolves cleanly.
     await act(async () => {
       uploadG2.resolve(makeAttachment('att-blue', 'blue.png'));
     });
     await flush();
     expect(latestAttachments.map(item => item.title)).toEqual(['blue.png']);
+    expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: expect.any(String), input_kind: 'attachment' }]);
     expect(container!.textContent).toContain('blue.png');
     expect(container!.textContent).not.toContain('red.png');
     expect(attachButton().disabled).toBe(false);

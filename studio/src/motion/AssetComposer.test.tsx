@@ -2,12 +2,13 @@ import { findMediaStudio, findTechniqueStudio } from '../../../shared/studio-cat
 // @vitest-environment happy-dom
 import { act, useState, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { trackMotion } from './tracking';
 import { loadReportingTransport } from './reporting';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { selectedReference } from './referenceSelection';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
@@ -15,7 +16,7 @@ import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestS
 import { subscribeEntitlementModal } from './entitlementModalBus';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
-import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests, setTrackingV2Enabled, type V2ClientPacket } from './trackingV2';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
@@ -39,6 +40,38 @@ const props: ComponentProps<typeof AssetComposer> = {
 };
 beforeEach(async () => { await loadReportingTransport(); vi.clearAllMocks(); loadGateway.mockResolvedValue({ models: [model], status: { providers: [{ id: 'codex', available: true }], routes: {} } }); container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+function collectV2Clicks() {
+  const sent: V2ClientPacket[] = [];
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const batch = JSON.parse(String(init?.body ?? '{}'));
+    if (Array.isArray(batch.events)) sent.push(...batch.events);
+    return Response.json({ ok: true, acceptedCount: batch.events?.length });
+  });
+  resetTrackingV2ForTests();
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true,
+    allowlistEnabled: true, appVersion: '2.0.0', appCommit: '1234567',
+  }));
+  onTestFinished(() => {
+    resetTrackingV2ForTests();
+    transport.mockRestore();
+  });
+  return async (name: V2ClientPacket['event_name'] = 'element_clicked') => {
+    await flushTrackingV2();
+    return sent.filter(event => event.event_name === name);
+  };
+}
+function EditableComposer({ draft: initial, ...rest }: ComponentProps<typeof AssetComposer>) {
+  const [draft, setDraft] = useState<AssetDraft>(initial);
+  return <AssetComposer {...rest} draft={draft} setDraft={setDraft} />;
+}
+async function enterAssetPrompt(value: string, composing = false) {
+  const input = container.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new InputEvent('input', { data: value, isComposing: composing, bubbles: true }));
+  });
+}
 async function openImageSettings() {
   const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger')!;
   if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
@@ -65,6 +98,54 @@ it('restores native and custom parameters without submitting until explicitly re
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id, prompt: 'Continue the original', parameters: props.draft.parameters }));
   expect(created).toHaveBeenCalledWith({ id: 'new-job' });
 });
+it('keeps disabled, empty and opted-out generation out of the click stream without blocking the request', async () => {
+  const clicks = collectV2Clicks();
+  generate.mockResolvedValue({ job: { id: 'opted-out' } });
+  await act(async () => root.render(<AssetComposer {...props} draft={{ ...props.draft, prompt: '' }} />));
+  const button = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(button().disabled).toBe(true);
+  await act(async () => button().click());
+  expect(generate).not.toHaveBeenCalled();
+  expect(await clicks()).toHaveLength(0);
+  setTrackingV2Enabled(false);
+  await act(async () => root.render(<AssetComposer {...props} />));
+  await act(async () => button().click());
+  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestId: expect.stringMatching(uuid) }));
+  expect(created).toHaveBeenCalledWith({ id: 'opted-out' });
+  expect(await clicks()).toHaveLength(0);
+});
+it('links each first committed asset edit to one request across IME, repeated edits, failures and retries', async () => {
+  const captured = collectV2Clicks();
+  generate.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce({ job: { id: 'ok' } });
+  onTestFinished(() => generate.mockReset());
+  await act(async () => root.render(<EditableComposer {...props} draft={{ ...props.draft, prompt: '' }} />));
+  const input = container.querySelector<HTMLTextAreaElement>('textarea')!;
+  await enterAssetPrompt('  ');
+  await enterAssetPrompt('hu', true);
+  expect(await captured('draft_edited')).toHaveLength(0);
+  await enterAssetPrompt('画', true);
+  // happy-dom currently aliases CompositionEvent to Event and drops the data option.
+  const commit = new CompositionEvent('compositionend', { bubbles: true });
+  Object.defineProperty(commit, 'data', { value: '画' });
+  await act(async () => input.dispatchEvent(commit));
+  expect(await captured('draft_edited')).toHaveLength(1);
+  await enterAssetPrompt('');
+  await enterAssetPrompt('画一个春天');
+  const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  await send();
+  expect(generate).toHaveBeenCalledTimes(1);
+  await enterAssetPrompt('改成秋天');
+  await send();
+  expect(generate).toHaveBeenCalledTimes(2);
+  const edits = await captured('draft_edited');
+  const ids = generate.mock.calls.map(([request]) => request.requestId);
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(edits.map(event => event.properties)).toEqual(ids.map(draft_id => ({ draft_id, input_kind: 'text' })));
+  expect(edits.every(event => event.studio === 'none' && event.work_type === 'design')).toBe(true);
+  expect((await captured()).map(event => event.trace_id)).toEqual(ids);
+  expect(JSON.stringify(edits)).not.toContain('秋天');
+});
+
 it('does not silently replace the historical model with an available default', async () => {
   await act(async () => root.render(<AssetComposer {...props} draft={{ ...props.draft, model: 'missing:model' }} />));
   expect(container.textContent).toContain('This task’s model is unavailable');
@@ -107,6 +188,14 @@ it('sends one reference to an account image model that reports editing support',
   expect(container.textContent).toContain('This model edits up to {count} image references.');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: account.id, mode: 'text-to-image', references: [references[0].reference] }));
+  expect(generate.mock.calls[0][0]).not.toHaveProperty('selectedReferenceVersions');
+  const picked = selectedReference({ ...references[0] });
+  expect(JSON.parse(JSON.stringify(picked))).toEqual(references[0]);
+  await act(async () => root.render(<AssetComposer {...props} draft={{ ...draft, model: account.id, references: [picked] }} />));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  expect(generate.mock.calls[1][0].selectedReferenceVersions).toEqual(['version']);
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  expect(generate.mock.calls[2][0]).not.toHaveProperty('selectedReferenceVersions');
 });
 
 it.each(['image', 'video'] as const)('uses the model reference contract for Cloud %s', async modality => {
@@ -3010,6 +3099,22 @@ it('swaps first and end frames, shows unnumbered reference thumbnails, and filte
 });
 
 it('hides Provider picker on unified cloud gateway and dispatches parallel batch jobs for image and video studios', async () => {
+  const clicks = collectV2Clicks();
+  const checkBatch = async (modality: 'image' | 'video') => {
+    const matches = (await clicks()).filter(({ properties: p }) => p.element === 'generate' && p.option_value === modality);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({
+      emitter: 'client', trace_id: expect.stringMatching(uuid),
+      properties: { page: 'studio', scene: modality, area: 'asset_create' },
+    });
+    expect(generate.mock.calls.map(([input]) => input.requestId)).toEqual([
+      `${matches[0].trace_id}-0`, `${matches[0].trace_id}-1`,
+    ]);
+    const edits = await clicks('draft_edited');
+    expect(edits).toHaveLength(modality === 'video' ? 1 : 2);
+    expect(edits.at(-1)?.properties).toEqual({ draft_id: matches[0].trace_id, input_kind: 'text' });
+    expect(JSON.stringify([matches, edits])).not.toContain(generate.mock.calls[0][0].prompt);
+  };
   const { mediaEditorDestination } = await import('./creativeStudios');
   const videoModel: Model = {
     id: 'opendesign:doubao-seedance-2-5-260628',
@@ -3048,10 +3153,11 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   // Cloud gateway hides Provider row in Video Sidebar and supports 1..4 batch dispatch.
   const onCreated = vi.fn();
   generate.mockResolvedValue({ job: { id: 'batch-job-video' } });
-  await act(async () => root.render(<AssetComposer
+  await act(async () => root.render(<EditableComposer
     {...props}
+    key="video"
     onCreated={onCreated}
-    draft={{ ...props.draft, modality: 'video', prompt: 'Emerald neon orbit shot' }}
+    draft={{ ...props.draft, modality: 'video', prompt: '' }}
     studio={{
       catalog: { catalog: { models: [videoModel], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
       chooseModel: vi.fn(), remember: vi.fn(),
@@ -3061,6 +3167,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
 
   expect(container.querySelector('.om-hero-provider-row')).toBeNull();
   expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
+  await enterAssetPrompt('Emerald neon orbit shot');
   const videoBatch = container.querySelector('[role="group"][aria-label="Batch size"]')!;
   expect(videoBatch).not.toBeNull();
   expect(videoBatch.textContent).toContain('1/4');
@@ -3070,14 +3177,16 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
 
+  await checkBatch('video');
   // Cloud gateway also hides Provider trigger in Image Dock and exposes 1..4 output count choices.
   generate.mockReset();
   generate.mockResolvedValue({ job: { id: 'batch-job-image' } });
   onCreated.mockReset();
-  await act(async () => root.render(<AssetComposer
+  await act(async () => root.render(<EditableComposer
     {...props}
+    key="image"
     onCreated={onCreated}
-    draft={{ ...props.draft, modality: 'image', prompt: 'Sculpted emerald glass sculpture' }}
+    draft={{ ...props.draft, modality: 'image', prompt: '' }}
     studio={{
       catalog: { catalog: { models: [imageModel], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
       chooseModel: vi.fn(), remember: vi.fn(),
@@ -3086,6 +3195,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   />));
 
   expect(container.querySelector('button[aria-label="Provider"]')).toBeNull();
+  await enterAssetPrompt('Sculpted emerald glass sculpture');
   const settingsTrigger = await openImageSettings();
   const counts = imageOptions('Output count');
   expect(counts.map(option => option.textContent)).toEqual(['1', '2', '3', '4']);
@@ -3094,6 +3204,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
+  await checkBatch('image');
 });
 
 it('shows reference thumbnails inside the Image composer between the mode tabs and prompt and supports typed @ mentions', async () => {
@@ -3662,6 +3773,7 @@ it('signs in a known cloud guest directly before account resolves, preserves pre
 });
 
 it('persists and auto-submits a cloud library AI Create draft after direct sign-in', async () => {
+  const clicks = collectV2Clicks();
   const prompt = 'Retro pixel sword icon';
   const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
   const modal = vi.fn();
@@ -3672,10 +3784,11 @@ it('persists and auto-submits a cloud library AI Create draft after direct sign-
   setCloudAuthHint('guest');
   gatewayRequest.mockImplementation(() => new Promise(() => {}));
   try {
-    await act(async () => root.render(<AssetComposer
+    await act(async () => root.render(<EditableComposer
       {...props}
-      draft={{ modality: 'image', prompt, references: [] }}
+      draft={{ modality: 'image', prompt: '', references: [] }}
     />));
+    await enterAssetPrompt(prompt);
     await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
     expect(assign).toHaveBeenCalledOnce();
     expect(modal).not.toHaveBeenCalled();
@@ -3700,6 +3813,15 @@ it('persists and auto-submits a cloud library AI Create draft after direct sign-
       model: model.id,
     }));
     expect(hasPendingGuestStudioAutoSubmit('assets/create')).toBe(false);
+    const loginClicks = await clicks();
+    expect(loginClicks.map(event => event.properties.element)).toEqual(['sign_in']);
+    expect(loginClicks[0].properties.entry_id).toMatch(uuid);
+    expect(loginClicks[0].properties.option_value).toBe('send_draft');
+    expect(loginClicks[0]).toMatchObject({ studio: 'none', work_type: 'design' });
+    expect(loginClicks[0].trace_id).toBe(generate.mock.calls[0][0].requestId);
+    expect(loginClicks[0].trace_id).not.toBe(loginClicks[0].properties.entry_id);
+    const edits = await clicks('draft_edited');
+    expect(edits.map(edit => edit.properties)).toEqual([{ draft_id: loginClicks[0].trace_id, input_kind: 'text' }]);
   } finally {
     assign.mockRestore();
     unsubscribe();
@@ -3765,6 +3887,7 @@ it('keeps NB3 hub model unpinned and single-image when a cloud guest signs in di
 });
 
 it('shows an inline error banner with retry when generation submission is rejected', async () => {
+  const clicks = collectV2Clicks();
   const imageModel: Model = {
     id: 'opendesign:gpt-image-2',
     provider: 'opendesign',
@@ -3800,6 +3923,12 @@ it('shows an inline error banner with retry when generation submission is reject
   const retryBtn = [...alert!.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'Retry')!;
   await act(async () => retryBtn.click());
   expect(onCreated).toHaveBeenCalledWith({ id: 'retry-ok' });
+  const direct = (await clicks()).filter(event => event.properties.area === 'asset_create');
+  expect(direct.map(event => event.properties.element)).toEqual(['generate', 'retry_task']);
+  expect(direct.map(event => event.trace_id)).toEqual(generate.mock.calls.map(([input]) => input.requestId));
+  expect(direct[0].trace_id).toMatch(uuid);
+  expect(direct[1].trace_id).not.toBe(direct[0].trace_id);
+  expect(direct.every(event => !('entry_id' in event.properties))).toBe(true);
   expect(container.querySelector('.om-composer-submit-error')).toBeNull();
 });
 

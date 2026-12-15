@@ -389,6 +389,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
           rev: pathRevision || reqUrl.searchParams.get('revision') || reqUrl.searchParams.get('rev') || undefined,
           gameStartup: reqUrl.searchParams.get('gameStartup') === '1',
           omBridge: reqUrl.searchParams.get('omBridge'),
+          omInteraction: reqUrl.searchParams.get('omInteraction'),
           audioBridge: reqUrl.searchParams.get('audioBridge') === '1',
           omViewportGuard: reqUrl.searchParams.get('omViewportGuard') === '1',
           isIframeDest: c.req.header('sec-fetch-dest') === 'iframe',

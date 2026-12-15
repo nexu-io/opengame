@@ -9,6 +9,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatDuration } from '../components/sidebar/assetHelpers';
 import { formatTime } from '../utils/formatTime';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { libraryMediaExperience, useManualAudioExperience } from './artifactExperience';
 
 export interface SoundPlayableTrack {
   id: string;
@@ -50,6 +52,7 @@ export function useSoundPlayer({
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoplayRef = useRef(false);
+  const route = useV2RouteContext({ page: 'studio', scene: 'audio', studio: 'motion', workType: 'other' });
   const pendingSeekRatioRef = useRef<number | null>(null);
   const onVoiceErrorRef = useRef(onVoiceError);
   const onPlayStartRef = useRef(onPlayStart);
@@ -131,6 +134,11 @@ export function useSoundPlayer({
     };
   }, [track?.id, track?.src, track?.blobSource, track?.kind, loadNonce]);
 
+  const requestPlay = useManualAudioExperience(audioRef,
+    active && !route.suppressed && track?.kind === 'asset' && track.asset && track.version && resolvedSrc === track.src
+      ? libraryMediaExperience(track.asset, track.version, route.studio) : undefined,
+  );
+
   // Trigger playback cleanly once the resolved source is mounted on the <audio> element.
   useEffect(() => {
     const el = audioRef.current;
@@ -160,6 +168,7 @@ export function useSoundPlayer({
     const el = audioRef.current;
     if (!el || !resolvedSrc || error) return;
     if (el.paused) {
+      requestPlay(resolvedSrc);
       onPlayStartRef.current?.();
       if (el.ended) {
         el.currentTime = 0;
@@ -169,7 +178,7 @@ export function useSoundPlayer({
     } else {
       el.pause();
     }
-  }, [resolvedSrc, error]);
+  }, [resolvedSrc, error, requestPlay]);
 
   const seekTo = useCallback((seconds: number) => {
     const el = audioRef.current;
@@ -181,6 +190,7 @@ export function useSoundPlayer({
   }, [duration]);
 
   const playTrack = useCallback((next: SoundPlayableTrack, seekRatio?: number) => {
+    requestPlay(next.src);
     if (track?.id === next.id) {
       const el = audioRef.current;
       if (seekRatio !== undefined && el) {
@@ -211,7 +221,7 @@ export function useSoundPlayer({
     autoplayRef.current = true;
     setPlaying(false);
     setTrack(next);
-  }, [track?.id, duration, error, resolvedSrc, togglePlay]);
+  }, [track?.id, duration, error, resolvedSrc, togglePlay, requestPlay]);
 
   const currentIndex = track ? playlist.findIndex(item => item.id === track.id) : -1;
   const canStepPrev = currentIndex > 0;
@@ -225,10 +235,11 @@ export function useSoundPlayer({
 
   const retryLoad = useCallback(() => {
     if (!track) return;
+    requestPlay(track.src);
     autoplayRef.current = true;
     setError(false);
     setLoadNonce(n => n + 1);
-  }, [track]);
+  }, [track, requestPlay]);
 
   const close = useCallback(() => {
     audioRef.current?.pause();

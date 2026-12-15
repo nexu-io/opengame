@@ -387,6 +387,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     location: GameFileLocation,
     revision: string,
     rawReport: unknown,
+    validationPassed: boolean,
   ) {
     const parsed = validateSelfTestReportInput(rawReport);
     let shelfListing;
@@ -440,6 +441,8 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     const updated = await games.recordSelfTestReport(location.id, rawReport as GameSelfTestReport, {
       playableSourceDigest: playableDigest,
       shelfRevision: revision,
+      // A passing JSON report alone cannot establish that a playable file or non-blank image exists.
+      validatedWithScreenshot: validationPassed && parsed.outcome === 'verified' && parsed.screenshots.length > 0,
     });
     return {
       ...(updated.selfTestVerification ? { selfTestVerification: updated.selfTestVerification } : {}),
@@ -815,7 +818,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
             if (call.args.selfTestReport !== undefined) validateSelfTestReportInput(call.args.selfTestReport);
             const validation = await snapshot.service.validate(gameId);
             if (call.args.selfTestReport !== undefined) {
-              const recorded = await recordCloudSelfTest(games, location, revision, call.args.selfTestReport);
+              const recorded = await recordCloudSelfTest(games, location, revision, call.args.selfTestReport, validation.passed);
               return { ...validation, ...recorded, revision };
             }
             return { ...validation, revision };

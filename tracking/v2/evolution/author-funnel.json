@@ -1,0 +1,150 @@
+{
+  "schema_version": 2,
+  "product": "opendesign",
+  "framework_approval_ref": "sha256:9291c47ffbef9a783d5ac19bc8e26625a10bba892b728fcc3036aea74b55ab88",
+  "events": {
+    "draft_edited": {
+      "emitter": "client",
+      "private_params": {
+        "draft_id": {
+          "type": "uuid",
+          "required": "required"
+        },
+        "input_kind": {
+          "type": "enum",
+          "required": "required",
+          "enum": [
+            "text",
+            "attachment",
+            "selection"
+          ]
+        }
+      },
+      "priority": "P1",
+      "layer": "client_experience",
+      "allowed_emitters": [
+        "client"
+      ],
+      "authoritative_owner": "opendesign_client",
+      "event_id_keys": [
+        "draft_id"
+      ],
+      "dedup_rule": "hash(draft_id)",
+      "allows_lost_outcome": false,
+      "allows_money_fields": false,
+      "trigger_timing": "first effective manual input",
+      "samples": [
+        {
+          "draft_id": "00000000-0000-4000-8000-000000000001",
+          "input_kind": "text"
+        },
+        {
+          "draft_id": "00000000-0000-4000-8000-000000000002",
+          "input_kind": "selection"
+        },
+        {
+          "draft_id": "00000000-0000-4000-8000-000000000003",
+          "input_kind": "attachment"
+        }
+      ]
+    },
+    "artifact_experienced": {
+      "emitter": "client",
+      "private_params": {
+        "artifact_id": {
+          "type": "uuid",
+          "required": "required"
+        },
+        "artifact_kind": {
+          "type": "enum",
+          "required": "required",
+          "enum": [
+            "game",
+            "design",
+            "motion",
+            "image",
+            "video",
+            "audio"
+          ]
+        },
+        "evidence": {
+          "type": "enum",
+          "required": "required",
+          "enum": [
+            "visible",
+            "played",
+            "interacted"
+          ]
+        },
+        "experience_id": {
+          "type": "uuid",
+          "required": "required"
+        },
+        "version_id": {
+          "type": "string",
+          "required": "required",
+          "max_length": 128
+        }
+      },
+      "priority": "P1",
+      "layer": "client_experience",
+      "allowed_emitters": [
+        "client"
+      ],
+      "authoritative_owner": "opendesign_client",
+      "event_id_keys": [
+        "experience_id",
+        "artifact_id",
+        "version_id"
+      ],
+      "dedup_rule": "hash(experience_id,artifact_id,version_id)",
+      "allows_lost_outcome": false,
+      "allows_money_fields": false,
+      "trigger_timing": "first foreground evidence for this version and viewer",
+      "samples": [
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000001",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "19",
+          "artifact_kind": "game",
+          "evidence": "interacted"
+        },
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000002",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "19",
+          "artifact_kind": "design",
+          "evidence": "interacted"
+        },
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000003",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "00000000-0000-4000-8000-000000000009",
+          "artifact_kind": "image",
+          "evidence": "visible"
+        },
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000004",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "00000000-0000-4000-8000-000000000009",
+          "artifact_kind": "motion",
+          "evidence": "played"
+        },
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000005",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "00000000-0000-4000-8000-000000000009",
+          "artifact_kind": "video",
+          "evidence": "played"
+        },
+        {
+          "experience_id": "00000000-0000-4000-8000-000000000006",
+          "artifact_id": "00000000-0000-4000-8000-000000000008",
+          "version_id": "00000000-0000-4000-8000-000000000009",
+          "artifact_kind": "audio",
+          "evidence": "played"
+        }
+      ]
+    }
+  }
+}

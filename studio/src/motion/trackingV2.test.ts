@@ -25,6 +25,9 @@ import {
   readV2LastTouch,
   resetTrackingV2ForTests,
   setTrackingV2IdentityPending,
+  setTrackingV2SessionIdentity,
+  trackV2DraftEdited,
+  trackV2ArtifactExperienced,
   syncV2ActivePageContext,
   trackV2ElementClicked,
   trackV2ElementViewed,
@@ -293,7 +296,32 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     expect(postHandoffSpoof.deviceId).toBe(handoffUuid);
   });
 
-  it('queues and flushes all 5 v2 client events with per-visit element_viewed dedup, route dedup, and DNT/opt-out suppression', async () => {
+  it('deduplicates draft and experience evidence and requires a known member for experience', async () => {
+    configureTrackingV2(v2RuntimeConfig());
+    const draft = { draft_id: crypto.randomUUID(), input_kind: 'text' } as const;
+    const view = { experience_id: crypto.randomUUID(), artifact_kind: 'image', artifact_id: crypto.randomUUID(),
+      version_id: crypto.randomUUID(), evidence: 'visible' } as const;
+    const batches: { events: { properties: unknown }[] }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      batches.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true });
+    }));
+    setTrackingV2SessionIdentity({ signedIn: false });
+    expect(trackV2ArtifactExperienced(view)).toBe('disabled');
+    expect(trackV2DraftEdited({ ...draft, draft_id: 'mail@example.org' })).toBe('invalid');
+    expect(trackV2DraftEdited(draft)).toBe('queued');
+    expect(trackV2DraftEdited({ ...draft, input_kind: 'selection' })).toBe('duplicate');
+    await flushTrackingV2();
+    setTrackingV2SessionIdentity({ signedIn: true, accountId: 'acct_a', workspaceId: 'ws_a' });
+    expect(trackV2ArtifactExperienced({ ...view, evidence: 'played' })).toBe('invalid');
+    expect(trackV2ArtifactExperienced({ ...view, artifact_id: 'https://example.org' })).toBe('invalid');
+    expect(trackV2ArtifactExperienced(view)).toBe('queued');
+    await flushTrackingV2();
+    expect(trackV2ArtifactExperienced(view)).toBe('duplicate');
+    expect(batches.flatMap(b => b.events.map(e => e.properties))).toEqual([draft, view]);
+  });
+
+  it('queues and flushes the original 5 v2 client events with per-visit element_viewed dedup, route dedup, and DNT/opt-out suppression', async () => {
     const batches: Array<{ device_id: string; events: Array<Record<string, unknown>> }> = [];
     vi.stubGlobal(
       'fetch',

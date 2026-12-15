@@ -95,6 +95,8 @@ test('Pilot hooks settle a saved delivery once in PostgreSQL without extending T
     await hooks.onTurnStarted(actor, start);
     const [running] = await db.select().from(trackingTurnRuns);
     assert.equal(running?.status, 'running');
+    assert.equal(running.executionObservedAt, null);
+    assert.equal(running.deliveredProjectVersions, null);
     assert.equal(running.pilotExternal, true);
     assert.equal(running.accountId, actor.accountId);
     assert.equal(running.workspaceId, actor.externalWorkspaceId);
@@ -159,8 +161,68 @@ test('Pilot hooks settle a saved delivery once in PostgreSQL without extending T
     assert.deepEqual(recovered?.deliveredAt, savedAt);
     await cloudTracking.flush();
     assert.equal(events.filter(e => e.event === 'turn_finished' && e.properties.turn_id === start.turnId).length, 1);
+    await db.execute(sql`CREATE TEMP TABLE work_usable_milestones (LIKE public.work_usable_milestones INCLUDING ALL)`);
+    await db.execute(sql`CREATE TEMP TABLE tracking_works (LIKE public.tracking_works INCLUDING ALL)`);
+    const submitted = { ...start, turnId: randomUUID(), traceId: randomUUID() };
+    await hooks.onTurnStarted(actor, submitted);
+    const project = { workId: randomUUID(), versionId: 'revision-a', workType: 'game', studio: 'game' } as const;
+    const output = { studio: 'super_agent', modality: 'image', sizeBytes: 12, shelfLocationHash: 'a'.repeat(64) } as const;
+    const settled = {
+      ...finish, ...submitted, executionObservedAt: savedAt,
+      savedDelivery: { ...finish.savedDelivery, projects: [project, output] },
+    };
+    await hooks.onTurnFinished(actor, settled);
+    await hooks.onTurnFinished(actor, {
+      ...settled, executionObservedAt: later,
+      savedDelivery: { ...settled.savedDelivery, projects: [{ ...project, versionId: 'revision-b' }] },
+    });
+    const [tracked] = await db.select().from(trackingTurnRuns).where(sql`turn_id = ${submitted.turnId}`);
+    assert.equal(tracked.traceId, submitted.traceId);
+    assert.deepEqual(tracked.executionObservedAt, savedAt);
+    assert.deepEqual(tracked.deliveredProjectVersions, [project, output]);
+    await cloudTracking.flush();
+    assert.deepEqual(events.filter(e => e.properties.turn_id === submitted.turnId).map(e => e.event), ['turn_finished']);
+
+    const reattached = { ...submitted, turnId: randomUUID() };
+    await hooks.onTurnStarted(actor, reattached);
+    await hooks.onTurnFinished(actor, { ...settled, turnId: reattached.turnId, traceId: reattached.turnId });
+    const [restored] = await db.select().from(trackingTurnRuns).where(sql`turn_id = ${reattached.turnId}`);
+    assert.equal(restored.traceId, submitted.traceId);
+    assert.deepEqual(restored.deliveredProjectVersions, [project, output]);
+
+    // A colliding turn key from another workspace or trace cannot inherit the first submission's versions.
+    for (const mismatch of [{ traceId: randomUUID() }, { externalWorkspaceId: 'ws_ext_2' }]) {
+      const attempt = { ...submitted, turnId: randomUUID() };
+      await hooks.onTurnStarted(actor, attempt);
+      await hooks.onTurnFinished({ ...actor, externalWorkspaceId: mismatch.externalWorkspaceId ?? actor.externalWorkspaceId },
+        { ...settled, turnId: attempt.turnId, traceId: mismatch.traceId ?? submitted.traceId });
+      const [ignored] = await db.select().from(trackingTurnRuns).where(sql`turn_id = ${attempt.turnId}`);
+      assert.equal(ignored.executionObservedAt, null);
+      assert.equal(ignored.deliveredProjectVersions, null);
+    }
+
+    // Upgrade only the proof. The original milestone, event and sequence must stay unchanged.
+    const weak = {
+      workId: project.workId, workType: project.workType, studio: project.studio,
+      verification: 'status_set', dedupKey: 'shelf:revision-a',
+    } as const;
+    const verified = { ...weak, verification: 'playtest_passed', versionId: project.versionId } as const;
+    await hooks.onWorkUsableReached(actor, weak);
+    await Promise.all([hooks.onWorkUsableReached(actor, verified), hooks.onWorkUsableReached(actor, verified)]);
+    await cloudTracking.flush();
+    assert.deepEqual(events.filter(e => e.properties.work_id === weak.workId)
+      .map(e => [e.event, e.properties.verification]), [['work_usable_reached', 'status_set']]);
+    const { rows: proof } = await handle.pool.query(
+      'SELECT usable_seq, verified_version_id, verified_at FROM work_usable_milestones WHERE work_id = $1', [weak.workId]);
+    assert.equal(proof.length, 1);
+    assert.equal(proof[0].usable_seq, 1);
+    assert.equal(proof[0].verified_version_id, project.versionId);
+    assert.ok(proof[0].verified_at);
+
+    assert.ok(!JSON.stringify(events).includes(output.shelfLocationHash));
     for (const { properties } of events) {
       for (const key of Object.keys(properties)) {
+        assert.doesNotMatch(key, /^(execution_observed_at|delivered_project_versions|verified_at|verified_version_id|version_id)$/i);
         assert.doesNotMatch(key, /^(is_?pilot|pilot_?external|saved_?delivery|delivered_?at|delivery_?kinds|confirmed_?kinds|declared_?kinds|output_?role)$/i);
       }
     }

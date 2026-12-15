@@ -8,6 +8,9 @@ import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
   V2_AREAS,
+  V2_ARTIFACT_KINDS,
+  V2_EXPERIENCE_EVIDENCE,
+  V2_INPUT_KINDS,
   V2_ATTACHMENT_KINDS,
   V2_BILLING_CYCLES,
   V2_BILLING_ROUTES,
@@ -269,6 +272,19 @@ export interface V2WorkUsableReachedProps {
   since_created_ms: number;
 }
 
+export interface V2DraftEditedProps {
+  draft_id: string;
+  input_kind: (typeof V2_INPUT_KINDS)[number];
+}
+
+export interface V2ArtifactExperiencedProps {
+  experience_id: string;
+  artifact_kind: (typeof V2_ARTIFACT_KINDS)[number];
+  artifact_id: string;
+  version_id: string;
+  evidence: (typeof V2_EXPERIENCE_EVIDENCE)[number];
+}
+
 export interface V2WorkLoadFinishedProps {
   load_id: string;
   work_id: string;
@@ -424,6 +440,8 @@ export interface V2EventPropertiesMap {
   search_finished: V2SearchFinishedProps;
   work_created: V2WorkCreatedProps;
   work_usable_reached: V2WorkUsableReachedProps;
+  draft_edited: V2DraftEditedProps;
+  artifact_experienced: V2ArtifactExperiencedProps;
   work_load_finished: V2WorkLoadFinishedProps;
   turn_finished: V2TurnFinishedProps;
   tool_call_finished: V2ToolCallFinishedProps;
@@ -527,6 +545,27 @@ export const V2_SERVER_FORBIDDEN_CLIENT_FIELDS = [
 ] as const;
 
 export const V2_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A draft may never be submitted. An experience is an observation, not a load or a task.
+// Share the same validation and deterministic keys between the SDK and ingestion.
+export function observationEventId(
+  name: 'draft_edited' | 'artifact_experienced',
+  props: Record<string, unknown>,
+): string | undefined {
+  const uuid = (id: unknown): id is string => typeof id === 'string' && V2_UUID_RE.test(id);
+  if (name === 'draft_edited') {
+    if (uuid(props.draft_id) && V2_INPUT_KINDS.some(k => k === props.input_kind)) {
+      return deterministicV2EventId(name, props.draft_id);
+    }
+    return;
+  }
+  const { experience_id, artifact_id, artifact_kind, version_id, evidence } = props;
+  if (!uuid(experience_id) || !uuid(artifact_id) || !V2_ARTIFACT_KINDS.some(k => k === artifact_kind)) return;
+  const interactive = artifact_kind === 'game' || artifact_kind === 'design';
+  if (typeof version_id !== 'string' || !(uuid(version_id) || (interactive && /^(?:rev[_-])?(?:[1-9][0-9]{0,8}|[0-9a-f]{16,120})$/i.test(version_id)))) return;
+  if (evidence !== (interactive ? 'interacted' : artifact_kind === 'image' ? 'visible' : 'played')) return;
+  return deterministicV2EventId(name, experience_id, artifact_id, version_id);
+}
+
 export const V2_APP_COMMIT_RE = /^[0-9a-f]{7}$/;
 export const V2_ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 export const V2_COUNTRY_RE = /^[A-Z]{2}$/;
@@ -718,6 +757,31 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       chat_id: ID_FIELD,
       turn_id: ID_FIELD,
       since_created_ms: REQ_NONNEG_INT,
+    },
+  },
+  draft_edited: {
+    name: 'draft_edited',
+    priority: 'P1',
+    emitter: 'client',
+    owner: 'opendesign_client',
+    requireTraceId: false,
+    fields: {
+      draft_id: { type: 'uuid', required: true },
+      input_kind: { type: 'enum', required: true, enumValues: V2_INPUT_KINDS, enumGroup: 'input_kind' },
+    },
+  },
+  artifact_experienced: {
+    name: 'artifact_experienced',
+    priority: 'P1',
+    emitter: 'client',
+    owner: 'opendesign_client',
+    requireTraceId: false,
+    fields: {
+      experience_id: { type: 'uuid', required: true },
+      artifact_kind: { type: 'enum', required: true, enumValues: V2_ARTIFACT_KINDS, enumGroup: 'artifact_kind' },
+      artifact_id: { type: 'uuid', required: true },
+      version_id: { type: 'string', required: true, maxLength: 128 },
+      evidence: { type: 'enum', required: true, enumValues: V2_EXPERIENCE_EVIDENCE, enumGroup: 'evidence' },
     },
   },
   work_load_finished: {
@@ -1775,6 +1839,15 @@ export function validateV2Event(record: Record<string, unknown>): V2ValidationRe
         errors.push('work_usable_reached requires has_manual_edit when work_type=motion');
       }
       break;
+    case 'draft_edited':
+    case 'artifact_experienced': {
+      if (spec.name === 'artifact_experienced' && (!record.account_id || !record.workspace_id)) {
+        errors.push('artifact_experienced requires a signed-in workspace');
+      }
+      const expected = observationEventId(spec.name, record);
+      if (!expected || expected !== record.event_id) errors.push('Invalid observation or event key');
+      break;
+    }
     case 'work_load_finished':
       if (record.load_scene === 'share_page' && !record.share_id) {
         errors.push('work_load_finished requires share_id when load_scene=share_page');

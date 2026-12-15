@@ -88,7 +88,12 @@ export async function assetRequest<T>(args: Record<string, unknown>): Promise<T>
     invalidateAssetHistoryCache();
   }
   const epoch = getPrivateCacheEpoch();
-  const result = await gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : undefined);
+  // Picker provenance belongs to the browser request, outside public MCP arguments.
+  const { selectedReferenceVersions, ...toolArgs } = args;
+  const result = await gatewayRequest<T>('phase1/call', 'POST', {
+    name: 'openmotion_assets_use', arguments: toolArgs, channel: 'gui',
+    ...(action === 'generate' && Array.isArray(selectedReferenceVersions) ? { selectedReferenceVersions } : {}),
+  }, isRead ? { suppressAuthRecovery: true } : undefined);
   if (epoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
   return result;
 }

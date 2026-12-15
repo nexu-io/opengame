@@ -134,6 +134,7 @@ export interface McpDomainPorts {
       args: Record<string, unknown>,
       options: {
         compatAlias: boolean;
+        selectedReferenceVersions?: readonly string[];
         entrySurface?: MediaGenerationEntrySurface;
         hostContext?: HostContext;
       },
@@ -223,6 +224,7 @@ export interface McpDispatchContext {
   clientInfo?: { name?: string; version?: string };
   supportsMcpAppsUi: boolean;
   skipMcpToolTracking?: boolean;
+  selectedReferenceVersions?: readonly string[];
   clientName?: string;
   isInternalProbe?: boolean;
   traceId?: string;
@@ -1327,6 +1329,7 @@ export class McpToolDispatcher {
           {
             clientName: resolveAuthClientAppRaw(auth, explicitClientName),
             traceId: ctx.traceId,
+            selectedReferenceVersions: ctx.selectedReferenceVersions,
           },
         );
       }
@@ -1453,7 +1456,7 @@ export class McpToolDispatcher {
     args: Record<string, unknown>,
     compatAlias: boolean,
     hostContext?: HostContext,
-    meta?: { clientName?: string; traceId?: string },
+    meta?: { clientName?: string; traceId?: string; selectedReferenceVersions?: readonly string[] },
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -1670,6 +1673,7 @@ export class McpToolDispatcher {
     }
     return this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
+      ...(meta?.selectedReferenceVersions ? { selectedReferenceVersions: meta.selectedReferenceVersions } : {}),
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
     });

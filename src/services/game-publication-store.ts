@@ -1,11 +1,16 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { Database, DbExecutor } from '../db/client.ts';
-import { gameWebPublications as table } from '../db/schema/index.ts';
+import { gameWebPublications as table, webPublicationVersions } from '../db/schema/index.ts';
 
 export type GamePublication = typeof table.$inferSelect;
 export interface PublicationOwnerScope {
   workspaceId: string;
   ownerId: string;
+}
+export interface PublicationSource {
+  accountId: string;
+  externalWorkspaceId: string;
+  sourceRevision?: string;
 }
 export interface GamePublicationStore {
   byGame(id: string, owner?: PublicationOwnerScope): Promise<GamePublication | null>;
@@ -14,6 +19,7 @@ export interface GamePublicationStore {
     id: string,
     update: (previous: GamePublication | null) => Promise<GamePublication>,
     owner?: PublicationOwnerScope,
+    source?: PublicationSource,
   ): Promise<GamePublication>;
 }
 
@@ -29,7 +35,7 @@ export function pgGamePublications(db: Database, targetKind: 'game' | 'motion' |
     async bySlug(slug) {
       return (await db.select().from(table).where(and(eq(table.slug, slug), eq(table.targetKind, targetKind))))[0] ?? null;
     },
-    mutate: (id, update, owner) => db.transaction(async tx => {
+    mutate: (id, update, owner, source) => db.transaction(async tx => {
       // Serialize first publication as well as updates, stop, resume and link rotation.
       const lockKey = owner
         ? `${targetKind}-share:${owner.workspaceId}:${owner.ownerId}:${id}`
@@ -39,6 +45,16 @@ export function pgGamePublications(db: Database, targetKind: 'game' | 'motion' |
       const next = await update(previous);
       if (previous) await tx.update(table).set(next).where(eq(table.id, previous.id));
       else await tx.insert(table).values(next);
+      const sourceRevision = targetKind === 'game' && next.shelfProjectId ? next.frozenRevision : source?.sourceRevision;
+      if (source && sourceRevision && next.status === 'published' && next.version > (previous?.version ?? 0)) {
+        // A savepoint keeps a missing ledger during rollout from aborting publication.
+        await tx.transaction(async nested => {
+          await nested.insert(webPublicationVersions).values({
+            publicationId: next.id, publicationVersion: next.version, sourceRevision,
+            accountId: source.accountId, externalWorkspaceId: source.externalWorkspaceId,
+          }).onConflictDoNothing();
+        }).catch(() => undefined);
+      }
       return next;
     }),
   };

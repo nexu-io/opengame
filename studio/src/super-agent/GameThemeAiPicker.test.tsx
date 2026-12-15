@@ -102,6 +102,13 @@ describe('Draw a theme with AI', () => {
     await click(q('handoff-card'));
     await flush();
     expect(draw.calls.map(call => call.description)).toEqual(['Cyberpunk night market']);
+    const attempts = tracking.clicks.filter(args => args[0] === 'theme_ai_generate');
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0][2]).toBe('image');
+    const { drawTheme } = await import('../motion/game/themeDrawing');
+    const nextRequestId = vi.mocked(drawTheme).mock.calls.at(-1)?.[3]?.nextRequestId;
+    expect(nextRequestId?.()).toBe(`${attempts[0][4]}-0`);
+    expect(nextRequestId?.()).toBe(`${attempts[0][4]}-1`);
     const theme = Object.values(getRemixState().aiThemes)[0];
     expect(theme).toMatchObject({ templateId: 'gold-miner', name: 'Cyberpunk night market', prompt: 'Cyberpunk night market', thumb: 'data:image/webp;base64,THUMB', thumbFrom: 'pictures' });
     // Switched to the new theme; hero and numbers picked meanwhile stay.
@@ -172,7 +179,9 @@ describe('Draw a theme with AI', () => {
     await click(q('remix-theme-retry'));
     await flush();
     expect(draw.calls.at(-1)!.have).toEqual({ bg: 'data:bg', sky: 'data:sky' });
-    expect(tracking.clicks.some(args => args[0] === 'theme_ai_generate' && args[2] === 'retry')).toBe(true);
+    const attempts = tracking.clicks.filter(args => args[0] === 'theme_ai_generate');
+    expect(attempts.map(args => args[2])).toEqual(['image', 'retry']);
+    expect(attempts[0][4]).not.toBe(attempts[1][4]);
     expect(Object.keys(getRemixState().aiThemes)).toHaveLength(1);
   });
 

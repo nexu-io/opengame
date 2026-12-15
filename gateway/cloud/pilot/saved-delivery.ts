@@ -1,4 +1,5 @@
-import { designScenarioToV2WorkType, type PilotDeliveryKind } from '../../../shared/cloud-tracking-bridge.ts';
+import { createHash } from 'node:crypto';
+import { designScenarioToV2WorkType, type CloudBridgeDeliveryVersion, type PilotDeliveryKind } from '../../../shared/cloud-tracking-bridge.ts';
 import type { SuperAgentArtifact } from '../../../shared/super-agent.ts';
 import type { ShelfFileEntry } from '../shelf/client.ts';
 import { shelfFilesDigest, type ShelfDigestExclusions } from './delivery.ts';
@@ -16,6 +17,7 @@ interface SubmittedMedia {
 export interface PilotDeliveryEvidence {
   committed?: Readonly<Record<string, string>>;
   candidates: Map<string, string>;
+  committedDesignVersions?: Map<string, string>;
   media: Map<string, SubmittedMedia>;
   priorUrls: Set<string | undefined>;
   mediaOnlyGames?: Set<string>;
@@ -94,17 +96,27 @@ export function confirmGameMedia(
 /** Match only this turn's writes to the exact cards retained after trimming and conflict resolution. */
 export function savedPilotDeliveryKinds(evidence: PilotDeliveryEvidence, outputsProjectId: string | undefined, projectWork: boolean) {
   const kinds = new Set<PilotDeliveryKind>();
+  const projects: CloudBridgeDeliveryVersion[] = [];
   for (const card of evidence.savedArtifacts ?? []) {
     const token = evidence.candidates.get(card.id);
     if (!token) continue;
     if (card.kind === 'game-project') {
-      if (card.buildPhase === 'ready' && card.playableRevision === token && card.url) kinds.add('game');
+      if (card.buildPhase === 'ready' && card.playableRevision === token && card.url) {
+        kinds.add('game');
+        if (card.projectId && card.id === `game:${card.projectId}@${token}`) {
+          projects.push({ workId: card.projectId, versionId: token, workType: 'game', studio: 'game' });
+        }
+      }
     } else if (card.kind === 'design-project' && card.revision === token && card.url) {
       const type = designScenarioToV2WorkType(typeof card.scenario === 'string' ? card.scenario : undefined);
       kinds.add(type === 'ppt' || type === 'prototype' ? type : 'design');
+      if (card.projectId && evidence.committedDesignVersions?.get(card.projectId) === token) {
+        projects.push({ workId: card.projectId, versionId: token, workType: type, studio: 'design' });
+      }
     } else if (card.kind === 'motion-project' && card.projectId && card.revision === token) {
       kinds.add('motion');
     } else if (card.kind === 'motion-export' && card.jobId === token && card.downloadUrl) {
+      if (card.projectId) projects.push({ workId: card.projectId, versionId: token, workType: 'motion', studio: 'motion' });
       kinds.add('motion');
     }
   }
@@ -112,13 +124,24 @@ export function savedPilotDeliveryKinds(evidence: PilotDeliveryEvidence, outputs
   for (const { card, file, role, kind } of evidence.media.values()) {
     if (!card || !file || file.overwritten) continue;
     if (!(file.gameId ? file.committed : outputsProjectId && evidence.committed?.[outputsProjectId])) continue;
-    if (!evidence.savedArtifacts?.some(item => item.id === card.id && item.kind === `asset-${kind}` && item.url === card.url)) continue;
+    const saved = evidence.savedArtifacts?.find(item => item.id === card.id && item.kind === `asset-${kind}` && item.url === card.url);
+    if (!saved) continue;
     if (role === 'deliverable') {
       confirmed.add(kind);
       kinds.add(kind);
+      // The independent Shelf index can run after settlement. Match its pinned location without
+      // retaining the filename or URL. A missing, stale or ambiguous asset version remains unknown.
+      const revision = outputsProjectId && evidence.committed?.[outputsProjectId];
+      if (!revision || file.gameId || saved.projectId || kind === '3d' || !file.bytes || file.bytes <= 0
+        || saved.filePath !== file.path || saved.sizeBytes !== file.bytes) continue;
+      try {
+        if (new URL(card.url, 'http://localhost').searchParams.get('v') !== `rev-${revision}`) continue;
+      } catch { continue; }
+      const shelfLocationHash = createHash('sha256').update(JSON.stringify([outputsProjectId, revision, file.path])).digest('hex');
+      projects.push({ studio: 'super_agent', modality: kind, sizeBytes: file.bytes, shelfLocationHash });
     } else if (role === undefined && !file.gameId && !evidence.projectAttempted && !projectWork) {
       kinds.add(kind);
     }
   }
-  return { kinds: [...kinds], confirmedKinds: [...confirmed] };
+  return { kinds: [...kinds], confirmedKinds: [...confirmed], ...(projects.length ? { projects } : {}) };
 }

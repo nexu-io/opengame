@@ -145,7 +145,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     mode: 'publish' | 'new_link' | 'resume' | 'stop',
     expectedRevision?: string,
     expectedPublication?: string,
-    options?: { pinRevision?: boolean },
+    options?: { pinRevision?: boolean; explicitPublish?: boolean },
   ) {
     const game = await this.project(auth, id, true);
     const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
@@ -179,7 +179,9 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         frozenRevision: snapshot.revision, webSdkFallback: !game.playableAd, status: 'published', publishedAt: now, updatedAt: now,
         version: (previous?.version ?? 0) + 1, fileCount: snapshot.fileCount, totalBytes: snapshot.totalBytes,
       };
-    }, owner);
+    }, owner, options?.explicitPublish && auth.externalWorkspaceId ? {
+      accountId: auth.appUserId ?? auth.userId, externalWorkspaceId: auth.externalWorkspaceId,
+    } : undefined);
     const publication = publicationRecord(next, 'game', this.origin);
     if ((mode === 'publish' && !updated) || mode === 'new_link') {
       const caller: V2Caller =

@@ -364,7 +364,10 @@ export function WebPublishPopover({
     return false;
   }, [onCopyUrl, onNotify, reportPublish, status?.active?.name, status?.title, t, targetKind, title]);
 
-  const runMutation = useCallback(async (op: Exclude<ActiveOp, null>, copyOnSuccess = false) => {
+  const runMutation = useCallback(async (
+    op: Exclude<ActiveOp, null>,
+    { copyOnSuccess, explicitPublish }: { copyOnSuccess?: boolean; explicitPublish?: boolean } = {},
+  ) => {
     if (activeOp) return;
     statusGenerationRef.current += 1;
     setActiveOp(op);
@@ -387,6 +390,7 @@ export function WebPublishPopover({
         sourcePath,
         embedUrl,
         deployMode: op,
+        ...(explicitPublish ? { explicitPublish } : {}),
         ...(usesWebSession && outputRevision ? { revision: outputRevision, ...(shouldPinRevision ? { pinRevision: true } : {}) } : {}),
         name: title,
       });
@@ -445,7 +449,7 @@ export function WebPublishPopover({
       window.dispatchEvent(new Event('motion:account-changed'));
       if (deployAfterSignInTargetRef.current === currentTargetKey) {
         deployAfterSignInTargetRef.current = null;
-        void runMutation('publish', true);
+        void runMutation('publish', { copyOnSuccess: true });
       } else if (open) {
         void refreshStatus(false);
       }
@@ -511,7 +515,7 @@ export function WebPublishPopover({
       window.dispatchEvent(new Event('motion:account-changed'));
       if (action === 'login' && next.state === 'signed-in' && deployAfterSignInTargetRef.current === targetAtSignIn) {
         deployAfterSignInTargetRef.current = null;
-        void runMutation('publish', true);
+        void runMutation('publish', { copyOnSuccess: true });
       }
     } catch (err) {
       if (deployAfterSignInTargetRef.current === targetAtSignIn) deployAfterSignInTargetRef.current = null;
@@ -816,7 +820,7 @@ export function WebPublishPopover({
                     type="button"
                     className="om-button om-web-publish-full"
                     disabled={mutating}
-                    onClick={() => void runMutation('publish')}
+                    onClick={() => void runMutation('publish', { explicitPublish: true })}
                   >
                     <RemixIcon
                       name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'}
@@ -859,7 +863,7 @@ export function WebPublishPopover({
                       },
                       { studio: publishStudio, workType: publishWorkType },
                     );
-                    void runMutation('new_link', true);
+                    void runMutation('new_link', { copyOnSuccess: true, explicitPublish: true });
                   }}
                 >
                   <RemixIcon
@@ -877,7 +881,7 @@ export function WebPublishPopover({
                 className="om-button om-web-publish-full"
                 data-primary
                 disabled={mutating || loading || !prepublishEnabled || (usesWebSession && !status)}
-                onClick={() => void runMutation('publish', true)}
+                onClick={() => void runMutation('publish', { copyOnSuccess: true, explicitPublish: true })}
               >
                 <RemixIcon
                   name={activeOp === 'publish' ? 'loader-4-line' : 'upload-line'}

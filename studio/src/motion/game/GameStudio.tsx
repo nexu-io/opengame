@@ -1,3 +1,4 @@
+import { usePreviewExperience } from '../usePreviewExperience';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -1707,8 +1708,14 @@ function GameProject({
   const gameFrameKey = `${game.id}:${reload}:${url ?? ''}`;
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
+  const interactionToken = useMemo(() => globalThis.crypto?.randomUUID?.(), [gameFrameKey]);
+  const revision = game.deliveredShelfRevision ?? game.shelfRevision;
+  const observeOwner = cloud && mine && gameFrameActive && !game.external && revision && interactionToken && !url?.startsWith('blob:');
+  usePreviewExperience(frame, gameFrameKey, observeOwner && gameSourceReady && revision && interactionToken
+    ? { kind: 'game', id: game.id, revision, token: interactionToken, studio: 'game', workType: 'game' }
+    : undefined);
   const iframeUrl = url && !game.external && !url.startsWith('blob:')
-    ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`
+    ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1${observeOwner ? '&omInteraction=' + interactionToken : ''}`
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">

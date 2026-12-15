@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
 import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
@@ -632,7 +632,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
   try {
     // 1. Atomic claim with fencing token (ensures single worker ownership).
-    const now = new Date();
+    // Use the same database clock as jobs.created_at for persisted lifecycle times.
+    // All rows in the final transaction share its timestamp, even on a skewed worker.
+    const now = sql`now()`;
     const claimedRows = await deps.db
       .update(jobs)
       .set(
@@ -754,7 +756,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             remoteId,
             stage: 'submitted',
             progress: 25,
-            updatedAt: new Date(),
+            updatedAt: sql`now()`,
           }),
         )
         .where(
@@ -773,7 +775,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     } else if (claimedJob.remoteId !== remoteId) {
       await deps.db
         .update(jobs)
-        .set(asUpdate(jobs, { remoteId, stage: 'polling', updatedAt: new Date() }))
+        .set(asUpdate(jobs, { remoteId, stage: 'polling', updatedAt: sql`now()` }))
         .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
     }
 
@@ -783,6 +785,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     let pollResult: GatewayTaskPollResult | null = null;
     let transientErrors = 0;
     let pollAttempts = 0;
+    let observedRunning = false;
 
     while (Date.now() < pollDeadline) {
       if (abortController.signal.aborted) {
@@ -809,6 +812,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         continue;
       }
 
+      // A claimed job and a submission receipt can both precede provider rejection.
+      // Save retries only retrieve an existing result and cannot establish a new execution.
+      if (!observedRunning && !retrySave && pollResult.status === 'running') {
+        observedRunning = true;
+        try {
+          await deps.db.update(jobs)
+            .set(asUpdate(jobs, { executionObservedAt: sql`now()` }))
+            .where(and(
+              eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken),
+              eq(jobs.state, 'running'), isNull(jobs.executionObservedAt),
+            ));
+        } catch {
+          // A missing observation must never fail a paid generation.
+        }
+      }
       if (pollResult.status === 'succeeded') {
         break;
       }
@@ -833,7 +851,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             // Best-effort job state check; fall back to abort signal alone.
           }
         }
-        const terminalNow = new Date();
+        const terminalNow = sql`now()`;
         await deps.db
           .update(jobs)
           .set(
@@ -876,7 +894,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_FAILED';
         const errorMessage =
           pollResult.error?.message ?? `Upstream generation task failed (${errorCode})`;
-        const terminalNow = new Date();
+        const terminalNow = sql`now()`;
         const updatedFailed = await deps.db
           .update(jobs)
           .set(
@@ -1064,7 +1082,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         throw new Error('CLAIM_TOKEN_LOST');
       }
       if (currentRows[0].state === 'cancelling' || currentRows[0].state === 'cancelled' || abortController.signal.aborted) {
-        const cancelNow = new Date();
+        const cancelNow = sql`now()`;
         await tx
           .update(jobs)
           .set(
@@ -1080,7 +1098,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         return { cancelled: true, libraryAssets: [] };
       }
 
-      const commitNow = new Date();
+      const commitNow = sql`now()`;
       const libraryAssets: Array<{ assetId: string; versionId: string; sha256: string }> = [];
 
       for (const [index, item] of preparedOutputs.entries()) {
@@ -1194,7 +1212,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     if (claimedJob && !terminalHandled) {
       const isCancelled =
         abortController.signal.aborted || (error instanceof Error && error.message === 'COMMAND_CANCELLED');
-      const now = new Date();
+      const now = sql`now()`;
       if (isCancelled) {
         try {
           await deps.db

@@ -5,6 +5,7 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 // the look, drags numbers and drops in a hero picture before any Agent runs.
 // Trial choices can change immediately. The remix request persists confirmed choices in the game files.
 import { useSyncExternalStore } from 'react';
+import { V2_UUID_RE } from '../../../../tracking/v2/contract.ts';
 import type { GameCard, GameCustomization, GameRemixSpec, HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
 import { bundledGames } from './gameCatalog';
 import { hasUnsavedRemixChanges, reconcileRemixReopen, remixEditRevision, remixScope, resetRemixSaveQueues } from './remixSaveQueue';
@@ -237,6 +238,7 @@ type RemixState = {
   pendingMakeMine: string | null;
   /** The request for the new copy's Agent that waits with that click (AI drawing asked from the trial). */
   pendingFirstPrompt?: string | null;
+  pendingTurnRequestId?: string | null;
   /** Heroes the player uploaded or had drawn, per template, so they stay among the options. */
   heroLibrary: Record<string, Array<{ id: string; src: string; kind: 'upload' | 'ai' }>>;
   /** Themes the player had drawn, kept in local storage so a copy made with one still has it after a reload. */
@@ -271,6 +273,9 @@ const initialState = (): RemixState => {
   const session = typeof window === 'undefined'
     ? emptySession()
     : read('sessionStorage', SESSION_KEY, emptySession());
+  if (typeof session.pendingTurnRequestId !== 'string' || !V2_UUID_RE.test(session.pendingTurnRequestId)) {
+    session.pendingTurnRequestId = null;
+  }
   const copies = typeof window === 'undefined' ? {} : read<Record<string, GameCopyRecord>>('localStorage', COPIES_KEY, {});
   const aiThemes = typeof window === 'undefined' ? {} : read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {});
   return { ...session, copies, aiThemes, panelOpenRequest: null };
@@ -340,11 +345,19 @@ function refreshScope() {
   const guestIntent = activeScope === 'cloud:guest' && scope.startsWith('cloud:') ? state.pendingMakeMine : null;
   const selection = guestIntent ? state.selections[guestIntent] : undefined;
   const firstPrompt = guestIntent ? state.pendingFirstPrompt : null;
+  const turnRequestId = firstPrompt ? state.pendingTurnRequestId : null;
+  if (turnRequestId && selection) {
+    // A later sign-out must not expose this account's already-claimed guest turn to a new session.
+    const guest = read('sessionStorage', SESSION_KEY, emptySession());
+    if (guest.pendingTurnRequestId === turnRequestId) {
+      write('sessionStorage', SESSION_KEY, { ...guest, pendingMakeMine: null, pendingFirstPrompt: null, pendingTurnRequestId: null });
+    }
+  }
   activeScope = scope;
   keepThemeInMemory = null;
   state = initialState();
   if (guestIntent && selection) {
-    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null, selections: { ...state.selections, [guestIntent]: selection } };
+    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null, pendingTurnRequestId: turnRequestId ?? null, selections: { ...state.selections, [guestIntent]: selection } };
   }
   return state;
 }
@@ -361,10 +374,12 @@ export function requestRemixPanelOpen(gameId: string, publicationId?: string) {
   state = { ...refreshScope(), panelOpenRequest: { gameId, publicationId } };
   emit();
 }
-export function setPendingMakeMine(templateId: string | null, firstPrompt?: string) {
+export function setPendingMakeMine(templateId: string | null, firstPrompt?: string, turnRequestId?: string) {
   const pendingFirstPrompt = templateId ? firstPrompt ?? null : null;
-  if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt) {
-    setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt });
+  const pendingTurnRequestId = pendingFirstPrompt ? turnRequestId ?? null : null;
+  if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt
+      || (state.pendingTurnRequestId ?? null) !== pendingTurnRequestId) {
+    setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt, pendingTurnRequestId });
   }
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {

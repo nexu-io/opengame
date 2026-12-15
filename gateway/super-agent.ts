@@ -531,6 +531,7 @@ interface ActiveSuperAgentChat {
   seenCompactionIds?: Set<string>;
   /** Tracking v2 metadata captured at turn start for `turn_finished` & `lost` reconciliation. */
   v2TurnId?: string;
+  executionObservedAt?: Date;
   v2AttachmentCount?: number;
   v2AttachmentKinds?: V2AttachmentKind[];
   v2IsWorkUsableBeforeTurn?: boolean;
@@ -8909,6 +8910,11 @@ export class SuperAgentConversations {
           if (recorded?.contentChanged && version && project.shelfProjectId && detail.revision
             && (!version.revision || version.revision === revisions[project.shelfProjectId])) {
             active.pilotDelivery?.candidates.set(presented.id, detail.revision);
+            // The live design snapshot can advance after Pilot commits. Preserve legacy delivery
+            // kinds but attribute a version only when the card and the exact committed revision agree.
+            if (active.pilotDelivery && detail.revision === revisions[project.shelfProjectId]) {
+              (active.pilotDelivery.committedDesignVersions ??= new Map()).set(project.projectId, detail.revision);
+            }
           }
           if (bridge && deliveryActor) {
             const revisionKey = detail.revision || detail.versionId || 'delivered';
@@ -9087,6 +9093,13 @@ export class SuperAgentConversations {
 
     const handle = async (ev: AgentRunEvent) => {
       if (active.stopped) return;
+      // Pilot emits thinking on turn.start or confirmed processing. A session or queue receipt is insufficient.
+      // Retain the first observation until the existing settlement write, including failed or cancelled turns.
+      if (active.runtimeId === PILOT_RUNTIME_ID && !active.executionObservedAt
+        && ((ev.type === 'status.update' && ev.phase === 'thinking') || ev.type === 'tool.started'
+          || (ev.type === 'message.delta' && ev.delta?.trim()) || (ev.type === 'message.complete' && ev.text?.trim()))) {
+        active.executionObservedAt = new Date();
+      }
       if (ev.type === 'thread.started' && ev.threadId) {
         active.stage = 'session';
         const nextThreadId = String(ev.threadId).slice(0, 200);
@@ -13228,6 +13241,7 @@ export class SuperAgentConversations {
         (v2FailureStage !== 'runtime_start' ? 'unknown' : undefined);
 
       finishEvent = {
+        ...(active.executionObservedAt ? { executionObservedAt: active.executionObservedAt } : {}),
         isPilot: active.pilotDelivery !== undefined,
         ...(active.pilotDelivery ? { declaredKinds: declaredMediaKinds(active.pilotDelivery) } : {}),
         turnId,

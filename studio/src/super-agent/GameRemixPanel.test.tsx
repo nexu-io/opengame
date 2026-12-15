@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as trackingV2 from '../motion/trackingV2';
 import { I18nProvider } from '../i18n/I18n';
 import { claimAgentEdit, getRemixState, remixTemplateFor, resetGameSkinsForTest, startAgentEdit } from '../motion/game/gameSkins';
 
@@ -45,6 +46,7 @@ vi.mock('./ExecutionTimeline', () => ({
     <button data-testid="gate-action-card" data-kind={card.kind} data-entry={card.entry} onClick={() => onResume?.(card, { key: 'k' })}>top up</button>
   ),
 }));
+const { reportGameRemixClick } = await import('../motion/game/gameTracking');
 const { GameRemixPanel, GameSkinStrip } = await import('./GameRemixPanel');
 const { GameRemixChatNote } = await import('./GameRemixChatNote');
 type Props = import('./GameRemixPanel').GameRemixPanelProps;
@@ -66,11 +68,12 @@ const click = (el: Element | null) => act(() => { el!.dispatchEvent(new MouseEve
 
 describe('GameRemixPanel', () => {
   beforeEach(() => {
+    vi.spyOn(trackingV2, 'trackV2DraftEdited');
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ available: false })));
     sessionStorage.clear(); localStorage.clear(); resetGameSkinsForTest();
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   });
-  afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+  afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.mocked(trackingV2.trackV2DraftEdited).mockRestore(); });
 
   it('switches the look on one click and keeps a single make-it-mine button', () => {
     const onChangeSelection = vi.fn();
@@ -126,6 +129,7 @@ describe('GameRemixPanel', () => {
     draw.setup.account = 'sign-in';
     const onChangeSelection = vi.fn();
     show({ onChangeSelection });
+    vi.mocked(reportGameRemixClick).mockClear();
     await askForHero();
     expect(q('handoff-card')!.dataset.kind).toBe('sign_in');
     expect(q('handoff-card')!.dataset.entry).toBe('agent_media_signed_out');
@@ -133,6 +137,15 @@ describe('GameRemixPanel', () => {
     draw.setup.account = undefined;
     click(q('handoff-card'));
     await flush();
+    const clicks = vi.mocked(reportGameRemixClick).mock.calls.filter(([element]) => element === 'hero_ai_generate');
+    expect(clicks).toHaveLength(1);
+    const { drawHero } = await import('../motion/game/heroDrawing');
+    const requestId = vi.mocked(drawHero).mock.calls.at(-1)?.[2]?.requestId;
+    expect(requestId).toEqual(expect.any(String));
+    expect(clicks[0].slice(2)).toEqual(['image', undefined, requestId]);
+    expect(vi.mocked(trackingV2.trackV2DraftEdited).mock.calls.map(([props]) => props)).toEqual([
+      { draft_id: requestId, input_kind: 'selection' },
+    ]);
     expect(draw.prompts.at(-1)).toContain('A robot miner with a glowing helmet');
     expect(draw.prompts.at(-1)).toContain('Side view facing right');
     expect(onChangeSelection).toHaveBeenCalledWith({ skinId: 'original', params: {}, hero: 'data:image/png;base64,HERO' });
@@ -371,6 +384,26 @@ describe('GameRemixPanel', () => {
     expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'gameplay' });
   });
 
+  it.each(['hero', 'theme'])('links one real %s edit to the draw request without sending the text', async kind => {
+    const onSendPrompt = vi.fn();
+    show({ mode: 'copy', gameId: 'copy-1', onSendPrompt, drawWithAgent: true });
+    await act(async () => { q(`remix-${kind}-ai`)!.click(); });
+    const input = q(`remix-${kind}-prompt`) as HTMLInputElement;
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    type('  ');
+    expect(trackingV2.trackV2DraftEdited).not.toHaveBeenCalled();
+    type('日');
+    type('日落');
+    click(q(`remix-${kind}-generate`));
+    expect(onSendPrompt).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(trackingV2.trackV2DraftEdited).mock.calls).toEqual([[
+      { draft_id: onSendPrompt.mock.calls[0][1], input_kind: 'text' }, { studio: 'game', workType: 'game' },
+    ]]);
+  });
+
   it('hands AI drawing on a copy to the conversation Agent when the Agent draws', async () => {
     draw.prompts = [];
     const onSendPrompt = vi.fn();
@@ -379,22 +412,33 @@ describe('GameRemixPanel', () => {
     expect(q('remix-theme-cost')!.textContent).toContain("The Agent draws 3 pictures (scene, sky, hero) in this game's conversation");
     click(all('remix-theme-example')[0]);
     await act(async () => { q('remix-theme-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
-    expect(onSendPrompt).toHaveBeenCalledWith('Draw a new theme for this game with AI: Cyberpunk night market');
+    expect(onSendPrompt).toHaveBeenCalledWith('Draw a new theme for this game with AI: Cyberpunk night market', expect.any(String));
+    expect(reportGameRemixClick).toHaveBeenCalledWith('theme_ai_generate', 'copy-1', 'agent', undefined, onSendPrompt.mock.calls[0][1]);
     expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'draw', prompt: 'Draw a new theme for this game with AI: Cyberpunk night market' });
     expect(q('remix-theme-ai-panel')).toBeNull();
 
     await askForHero();
     expect(draw.prompts).toEqual([]);
-    expect(onSendPrompt).toHaveBeenLastCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+    expect(onSendPrompt).toHaveBeenLastCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /), expect.any(String));
+    expect(reportGameRemixClick).toHaveBeenCalledWith('hero_ai_generate', 'copy-1', 'agent', undefined, onSendPrompt.mock.calls[1][1]);
+    expect(onSendPrompt.mock.calls[0][1]).not.toBe(onSendPrompt.mock.calls[1][1]);
+    expect(vi.mocked(trackingV2.trackV2DraftEdited).mock.calls.map(([props]) => props)).toEqual([
+      { draft_id: onSendPrompt.mock.calls[0][1], input_kind: 'selection' },
+      { draft_id: onSendPrompt.mock.calls[1][1], input_kind: 'selection' },
+    ]);
   });
 
   it('keeps a trial as the player\'s copy before asking its Agent to draw', async () => {
+    vi.mocked(reportGameRemixClick).mockClear();
     const onMakeMine = vi.fn();
     show({ onMakeMine, drawWithAgent: true });
     await askForHero();
-    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /), expect.any(String));
     expect(getRemixState().agentEdits['gold-miner']).toBeUndefined();
+    const copyClicks = () => vi.mocked(reportGameRemixClick).mock.calls.filter(([element]) => element === 'make_mine');
+    expect(copyClicks()).toHaveLength(0);
     click(q('remix-make-mine'));
+    expect(copyClicks()).toHaveLength(1);
     expect(onMakeMine).toHaveBeenLastCalledWith();
   });
 

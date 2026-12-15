@@ -1,3 +1,5 @@
+import { usePreviewExperience } from '../motion/usePreviewExperience';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -1376,6 +1378,14 @@ export function DesignProjectEditor({
     return new URL(designPreviewHref(previewProject ?? project, relDir), window.location.origin).href;
   }, [project, previewProject, activeFile]);
   const srcDocValue = useMemo(() => (useSrcDoc ? buildBridgeSrcDoc(fileContent, baseHref, bridgeToken, false) : undefined), [useSrcDoc, fileContent, baseHref, bridgeToken]);
+
+  const visibleRevision = previewVersion ? previewVersion.revision : project?.revision;
+  usePreviewExperience(iframeRef, frameIdentity,
+    project?.previewBase && visibleRevision && !useSrcDoc && !awaitingSrcDoc && activeTool === 'none' &&
+    effectiveViewMode === 'preview' && previewFile === (previewVersion?.entry ?? project.entry)
+      ? { kind: 'design', id: project.id, revision: visibleRevision, token: bridgeToken,
+          studio: embedded ? 'super_agent' : 'design', workType: designScenarioToV2WorkType(project.scenario) }
+      : undefined);
 
   if (loading && !project) {
     return (

@@ -1,4 +1,8 @@
 import './assets.css';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { libraryMediaExperience, useMediaExperience } from './artifactExperience';
+import type { V2Studio } from '../../../tracking/v2/enums';
+import { trackV2ElementClicked } from './trackingV2';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -176,6 +180,7 @@ function formatDimensions(width?: number, height?: number) {
 }
 
 function GenerationLightbox({
+  experienceStudio,
   assets,
   activeId,
   models,
@@ -189,6 +194,7 @@ function GenerationLightbox({
   onOpenDetail,
   onDownload,
 }: {
+  experienceStudio?: V2Studio;
   assets: LibraryAsset[];
   activeId: string;
   models?: readonly Model[];
@@ -209,6 +215,13 @@ function GenerationLightbox({
   const asset = index >= 0 ? assets[index] : undefined;
   const [selectedVersionId, setSelectedVersionId] = useState(asset?.currentVersionId ?? '');
   const version = asset && (assetVersion(asset, selectedVersionId) ?? assetVersion(asset));
+  // Preserve this opening's key across ref detaches and library refreshes.
+  // Different assets and versions have distinct keys even within the same lightbox.
+  const [experienceId] = useState(() => globalThis.crypto?.randomUUID?.());
+  const observe = useMediaExperience(
+    asset && version && experienceStudio ? libraryMediaExperience(asset, version, experienceStudio) : undefined,
+    experienceId,
+  );
 
   useEffect(() => {
     setZoomed(false);
@@ -287,10 +300,11 @@ function GenerationLightbox({
             </Button>
           )}
           {asset.modality === 'video' ? (
-            <video key={src} src={src} controls autoPlay playsInline className="om-gen-lightbox-video" />
+            <video key={src} ref={observe} src={src} controls autoPlay playsInline className="om-gen-lightbox-video" />
           ) : (
             <img
               key={src}
+              ref={observe}
               src={src}
               alt={asset.name}
               className={`om-gen-lightbox-image${transparent ? ' motion-color-checkerboard' : ''}`}
@@ -459,6 +473,22 @@ export function MediaGenerationHistory({
   const [ratioFilter, setRatioFilter] = useState<RatioFilter>('all');
   const [previewId, setPreviewId] = useState<string>();
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
+  const route = useV2RouteContext({
+    page: 'studio',
+    scene: modality,
+    studio: modality === 'image' ? 'design' : 'motion',
+    workType: modality === 'image' ? 'design' : 'motion',
+  });
+  // Only the explicit open controls count. Hover, autoplay and slide changes are not opens.
+  const openPreview = (id: string) => {
+    if (active && !route.suppressed) {
+      trackV2ElementClicked(
+        { page: route.page, scene: route.scene, area: 'assets_library', element: 'preview_resource', option_value: modality },
+        { studio: route.studio, workType: route.workType },
+      );
+    }
+    setLightboxAssetId(id);
+  };
   const [openMenuAssetId, setOpenMenuAssetId] = useState<string | null>(null);
   const cardMenuHandle = useMemo(() => createMenuHandle<LibraryAsset>(), []);
   const [revealingJobIds, setRevealingJobIds] = useState<Set<string>>(() => new Set());
@@ -810,7 +840,7 @@ export function MediaGenerationHistory({
             variant="plain"
             className="om-gen-open"
             aria-label={asset.name}
-            onClick={() => setLightboxAssetId(asset.id)}
+            onClick={() => openPreview(asset.id)}
           >
             {asset.modality === 'video' ? (
               <>
@@ -860,7 +890,7 @@ export function MediaGenerationHistory({
             )}
             {asset.modality === 'image' && (
               <Tooltip label={t('Zoom preview')} wrap>
-                <Button variant="plain" className="om-gen-icon-pill" aria-label={t('Zoom preview')} onClick={() => setLightboxAssetId(asset.id)}>
+                <Button variant="plain" className="om-gen-icon-pill" aria-label={t('Zoom preview')} onClick={() => openPreview(asset.id)}>
                   <RemixIcon name="search-line" size={14} />
                 </Button>
               </Tooltip>
@@ -973,6 +1003,7 @@ export function MediaGenerationHistory({
     >
       {lightboxAssetId && (
         <GenerationLightbox
+          experienceStudio={active && !route.suppressed ? route.studio : undefined}
           assets={orderedAssets}
           activeId={lightboxAssetId}
           models={models}

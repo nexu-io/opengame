@@ -218,6 +218,6 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   });
 }
 /** Shared entry point for future property panels and other editor consumers. */
-export function generateAsset(input: GenerateInput) {
+export function generateAsset(input: GenerateInput & { requestId?: string }) {
   return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
 }

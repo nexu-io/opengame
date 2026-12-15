@@ -557,7 +557,7 @@ it('publishes with the hosted web session and refreshes an outdated game without
     expect(String(input)).toBe('/motion-api/web-publish/game/game-1');
     expect(init?.credentials).toBe('same-origin');
     methods.push(init?.method ?? 'GET');
-    if (init?.method === 'POST') expect(JSON.parse(String(init.body)).revision).toBe('2');
+    if (init?.method === 'POST') expect(JSON.parse(String(init.body))).toMatchObject({ revision: '2', explicitPublish: true });
     return jsonResponse(init?.method === 'POST' ? { publication, deployment: publication, url, updated: true }
       : { active: publication, accountSignedIn: true, publications: [publication], freshness: 'outdated' });
   }));

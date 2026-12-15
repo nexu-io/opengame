@@ -1541,10 +1541,12 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       },
     ];
 
-    const { db } = createScriptedDb({
+    const { db, ops: exportOps } = createScriptedDb({
       selectQueue: [
         [projectRow], // lock project
         liveProjectFiles, // live project_files
+        [], [], // max version and earlier export attempts
+        [projectRow], liveProjectFiles, // a second, authenticated Pilot export
       ],
       insertImpl(table, values) {
         if (table === projectVersionFiles) {
@@ -1587,6 +1589,20 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(enqueuedRenders.length, 1);
     assert.equal(enqueuedRenders[0].name, 'export_render');
     assert.deepEqual(enqueuedRenders[0].options, { attempts: 1 });
+
+    // An export observed by Pilot can be a simultaneous manual export. Only the signed turn
+    // that requested a new render belongs on the job, without changing idempotency or the queue.
+    const turnId = 'pilot-turn-123';
+    const pilotExport = await exportService.startExport(authFor({
+      authMethod: 'pilot_turn', pilotTurn: { chatId: 'pilot-chat', turnId },
+    }), PID_A, { expectedRevision: REV_1, format: 'mp4', exportRoute: 'mcp' });
+    const renders = exportOps.filter(op => op.op === 'insert' && op.table === jobs)
+      .map(op => op.values as { inputPayload: Record<string, unknown>; requestHash: string });
+    assert.equal(renders[0].inputPayload.turnId, undefined);
+    assert.equal(renders[1].inputPayload.turnId, turnId);
+    assert.equal(renders[1].inputPayload.caller, 'own_agent');
+    assert.equal(renders[0].requestHash, renders[1].requestHash);
+    assert.ok(!JSON.stringify([enqueuedRenders, pilotExport]).includes(turnId));
 
     // Stale expectedRevision rejects with 409 REVISION_CONFLICT.
     const { db: staleDb } = createScriptedDb({ selectQueue: [[projectRow]] });

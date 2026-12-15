@@ -13,6 +13,7 @@ import { communityGames } from '../motion/game/gameCatalog';
 import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
+import * as trackingV2 from '../motion/trackingV2';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
@@ -5712,6 +5713,8 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
 });
 
 it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s first turn', async () => {
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => click.mockRestore());
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
@@ -5726,7 +5729,7 @@ it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s f
     playUrl: '/api/games/trial-hero/play/index.html' };
   const copy = { ...card, id: 'my-hero-copy', title: 'My Trial Hero', status: 'draft', source: 'mine', templatePublicationId: undefined,
     remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234568', shelfRevision: '1' };
-  const turns: Array<{ prompt?: string; message?: string; attachments: { kind: string; id: string }[] }> = [];
+  const turns: Array<{ requestId?: string; prompt?: string; message?: string; attachments: { kind: string; id: string }[] }> = [];
   let chat: SuperAgentChat = { ...sampleChat, id: '5ae7bcbc-ae79-40bd-97d9-563f71df4795', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
   const fallback = globalThis.fetch;
   globalThis.fetch = vi.fn(async (input, init) => {
@@ -5773,6 +5776,11 @@ it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s f
   await flush();
   await flush();
   await vi.waitFor(() => expect(turns).toHaveLength(1));
+  const attempts = click.mock.calls.filter(([props]) => props.element === 'hero_ai_generate' || props.element === 'make_mine');
+  expect(attempts).toHaveLength(1);
+  expect(attempts[0][0]).toMatchObject({ area: 'game_remix', element: 'hero_ai_generate', option_value: 'agent' });
+  expect(turns[0].requestId).toEqual(expect.any(String));
+  expect(attempts[0][1]?.traceId).toBe(turns[0].requestId);
   expect(JSON.stringify(turns[0])).toContain('Draw a new hero for this game with AI: ');
   expect(turns[0].attachments).toEqual([expect.objectContaining({ kind: 'game-project', id: copy.id })]);
   expect(chat.artifacts[0].projectId).toBe(copy.id);
@@ -9039,6 +9047,8 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
   clearSuperAgentCache();
   localStorage.removeItem('hf-studio-ui-preferences');
   setFollowUpBehavior('steer');
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
   const STEER_CHAT_ID = '33333333-3333-4333-8333-333333333333';
   const steerReply = Promise.withResolvers<void>();
   const stopReply = Promise.withResolvers<void>();
@@ -9191,6 +9201,13 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
     await act(async () => stopReply.resolve());
     await flush();
     expect(stop()).toBeNull();
+    expect(click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent')).toMatchObject([
+      [{ area: 'composer', option_value: 'steer' }, { traceId: turnBodies[0].requestId }],
+      [{ area: 'composer', option_value: 'queue' }, { traceId: queueBodies[0].requestId }],
+    ]);
+    expect(turnBodies[0].requestId).toBeTruthy();
+    expect(queueBodies[0].requestId).toBeTruthy();
+    expect(turnBodies[0].requestId).not.toBe(queueBodies[0].requestId);
     expect(container.querySelector<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn')?.getAttribute('aria-label')).toBe('Send');
   } finally {
     setFollowUpBehavior('steer');
@@ -9202,6 +9219,8 @@ it('queues follow-ups with attachments and supports Edit backfill, Send Now, and
   clearSuperAgentCache();
   localStorage.removeItem('hf-studio-ui-preferences');
   setFollowUpBehavior('steer');
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
   const QUEUE_CHAT_ID = '44444444-4444-4444-8444-444444444444';
   const patchCalls: any[] = [];
   let seq = 0;
@@ -9387,6 +9406,7 @@ it('queues follow-ups with attachments and supports Edit backfill, Send Now, and
     await flush();
 
     expect(container.querySelector('.om-sa-queue-count')?.textContent).toBe('2');
+    const originalRequestIds = currentChat.queuedMessages!.map(item => item.requestId);
     const firstRow = container.querySelectorAll('.om-sa-queue-row')[0];
     expect(firstRow.textContent).toContain('Inspect attached resource first');
 
@@ -9419,6 +9439,8 @@ it('queues follow-ups with attachments and supports Edit backfill, Send Now, and
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Delete"]')!.click());
     await flush();
     expect(container.querySelector('.om-sa-queue-panel')).toBeNull();
+    expect(click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent').map(([, ctx]) => ctx?.traceId))
+      .toEqual(originalRequestIds);
   } finally {
     setFollowUpBehavior('steer');
     localStorage.removeItem('hf-studio-ui-preferences');

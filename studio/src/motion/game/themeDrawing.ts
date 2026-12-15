@@ -128,6 +128,8 @@ const ratioFor = (part: ThemeAiPart) => { const { width, height } = partSize(par
  */
 export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], description: string, options: {
   signal?: AbortSignal; have?: Record<string, string>; reference?: AssetReference; onProgress?: (progress: ThemeProgress) => void;
+  /** Allocate a child request only for a new draw, including a provider retry. */
+  nextRequestId?: () => string;
   /** Pictures the model already produced in an earlier attempt: read back, not drawn again. */
   saved?: Record<string, AssetReference>;
   /** Jobs whose picture was produced but not saved in an earlier attempt: saved, not drawn again. */
@@ -172,7 +174,7 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
     const parameters = drawingParameters(model, { transparent: isCutOut(part), ratio: ratioFor(part) });
     const references = withReference && reference && part.role !== 'scene' ? [reference] : undefined;
     const request = (refs?: AssetReference[]) => drawPicture(model, themePartPrompt(part, description), {
-      signal: options.signal, parameters, references: refs, title: `${description.trim().slice(0, 40)} · ${part.asset}`,
+      signal: options.signal, requestId: options.nextRequestId?.(), parameters, references: refs, title: `${description.trim().slice(0, 40)} · ${part.asset}`,
     });
     let picture: { blob: Blob; saved: AssetReference };
     try {

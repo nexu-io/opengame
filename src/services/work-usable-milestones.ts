@@ -27,6 +27,8 @@ export interface RecordWorkUsableInput {
   /** Deterministic per-version dedup key (e.g. exportId, revision hash, delivery id). */
   dedupKey: string;
   verification: V2UsableVerification;
+  /** Exact version, only when a strong technical check succeeded. */
+  verifiedVersionId?: string;
   hasManualEdit?: boolean;
   chatId?: string | null;
   turnId?: string | null;
@@ -139,6 +141,8 @@ export class WorkUsableMilestoneService {
 
       const [existing] = await tx
         .select({
+          id: workUsableMilestones.id,
+          verifiedVersionId: workUsableMilestones.verifiedVersionId,
           usableSeq: workUsableMilestones.usableSeq,
           sinceCreatedMs: workUsableMilestones.sinceCreatedMs,
         })
@@ -152,6 +156,13 @@ export class WorkUsableMilestoneService {
         .limit(1);
 
       if (existing) {
+        // The per-work transaction lock also serializes evidence upgrades. Keep the original
+        // verification, created_at and usable_seq intact for existing dashboards and reports.
+        if (input.verifiedVersionId && !existing.verifiedVersionId) {
+          await tx.update(workUsableMilestones)
+            .set(asUpdate(workUsableMilestones, { verifiedVersionId: input.verifiedVersionId, verifiedAt: now }))
+            .where(eq(workUsableMilestones.id, existing.id));
+        }
         return {
           inserted: false,
           usableSeq: existing.usableSeq,
@@ -188,6 +199,7 @@ export class WorkUsableMilestoneService {
         usableSeq,
         dedupKey: input.dedupKey,
         verification: input.verification,
+        ...(input.verifiedVersionId ? { verifiedVersionId: input.verifiedVersionId, verifiedAt: now } : {}),
         hasManualEdit: input.hasManualEdit ?? null,
         chatId: input.chatId ?? null,
         turnId: input.turnId ?? null,

@@ -946,6 +946,8 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     const isolatedRes = await app.request(`${resolved.url}&omBridge=omb_isolated1234&audioBridge=1`);
     assert.equal(isolatedRes.status, 200);
     const isolatedHtml = await isolatedRes.text();
+    assert.match(isolatedHtml, /data-om-interaction/);
+    assert.match(isolatedHtml, /revision:"rev-42"/);
     assert.ok(isolatedHtml.includes(`var PARENT_ORIGIN = "${APP_ORIGIN}";`));
     assert.ok(isolatedHtml.includes(`var parentOrigin="${APP_ORIGIN}";`));
     const bridgeScript = /<script data-om-preview-bridge>\s*([\s\S]*?)\s*<\/script>/.exec(isolatedHtml);
@@ -962,6 +964,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     );
     assert.equal(sameOriginRes.status, 200);
     const sameOriginHtml = await sameOriginRes.text();
+    assert.doesNotMatch(sameOriginHtml, /data-om-interaction/);
     assert.ok(sameOriginHtml.includes('var PARENT_ORIGIN = "";'));
     assert.ok(sameOriginHtml.includes('var parentOrigin="";'));
   });

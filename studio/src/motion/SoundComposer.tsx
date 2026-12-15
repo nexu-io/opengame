@@ -8,7 +8,7 @@ import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
+  consumeGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
 import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
@@ -44,6 +44,7 @@ import { setPendingAttribution } from './entitlementAttribution';
 import { handleMonetizationGateError, openBalanceGate } from './monetization/monetizationGateBus';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
+import { useAssetDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SoundAdvancedParameters, SoundParameters } from './SoundParameters';
@@ -276,8 +277,8 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, requestId?: string) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, requestId: string = crypto.randomUUID()) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -302,7 +303,7 @@ export function SoundComposer({
         : draft.prompt;
       const result = await assetRequest<{ job: GenerationJob }>({
         action: 'generate',
-        requestId: crypto.randomUUID(),
+        requestId,
         modality: 'audio',
         prompt: submittedPrompt,
         model: selected.id,
@@ -342,11 +343,11 @@ export function SoundComposer({
   submitRef.current = submit;
 
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
+  const draftEdit = useAssetDraftEdit(soundDraftKey, v2SoundCtx, active);
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit) return;
-    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey)) return;
-    clearGuestStudioAutoSubmit(soundDraftKey);
-    void submitRef.current();
+    const requestId = consumeGuestStudioAutoSubmit(soundDraftKey);
+    if (requestId) void submitRef.current(false, requestId);
   }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey]);
 
   const signInInFlightRef = useRef(false);
@@ -404,16 +405,16 @@ export function SoundComposer({
     };
   }, [soundDraftKey]);
 
-  const submitOrSignIn = async () => {
+  const signInOrUpgrade = async () => {
     if (!cloudGuestSubmit) {
       if (cloudFreeUpgradeSubmit) openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-      else await submit();
       return;
     }
     if (signInInFlightRef.current || busy) return;
     savePersistedStudioDraft(soundDraftKey, draft);
+    let requestId: string | undefined;
     if (draft.prompt.trim() && !promptTooLong && referencesReady) {
-      armGuestStudioAutoSubmit(soundDraftKey);
+      requestId = armGuestStudioAutoSubmit(soundDraftKey, draftEdit.takeRequestId());
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {
       clearGuestStudioAutoSubmit(soundDraftKey);
@@ -424,7 +425,13 @@ export function SoundComposer({
     const modality = 'audio';
     const workType = 'none';
     send('ui_click', { page_name: 'creative_studio', area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: studioId, modality });
-    trackV2ElementClicked({ page: 'studio', area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: studioId, workType });
+    trackV2ElementClicked(
+      {
+        page: 'studio', scene: 'audio', area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+        ...(requestId ? { option_value: 'send_draft' } : {}),
+      },
+      { ...v2SoundCtx, traceId: requestId },
+    );
     let keepLocked = false;
     signInInFlightRef.current = true;
     setBusy(true);
@@ -475,6 +482,7 @@ export function SoundComposer({
       v2SoundCtx,
     );
     clearGuestStudioAutoSubmit(soundDraftKey);
+    draftEdit.edit('selection');
     setDraft(current => ({ ...current, prompt: picked }));
     promptRef.current?.focus();
   };
@@ -634,14 +642,22 @@ export function SoundComposer({
             aria-label={t('Asset prompt')}
             placeholder={t(INPUT_PLACEHOLDER[effectiveTab])}
             value={draft.prompt}
+            onCompositionEnd={draftEdit.onCompositionEnd}
             onChange={event => {
+              draftEdit.onInput(event);
               clearGuestStudioAutoSubmit(soundDraftKey);
               setDraft(current => ({ ...current, prompt: event.target.value }));
             }}
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
-                void submitOrSignIn();
+                if (cloudGuestSubmit || cloudFreeUpgradeSubmit) return void signInOrUpgrade();
+                const requestId = draftEdit.takeRequestId() ?? crypto.randomUUID();
+                trackV2ElementClicked(
+                  { page: 'studio', scene: 'audio', area: 'asset_create', element: 'generate', option_value: 'keyboard' },
+                  { ...v2SoundCtx, traceId: requestId },
+                );
+                void submit(false, requestId);
               }
             }}
           />
@@ -670,6 +686,8 @@ export function SoundComposer({
                           },
                           v2SoundCtx,
                         );
+                        clearGuestStudioAutoSubmit(soundDraftKey);
+                        draftEdit.edit('selection');
                         setDraft(current => ({ ...current, prompt: localizedScript }));
                         promptRef.current?.focus();
                       }}
@@ -704,6 +722,8 @@ export function SoundComposer({
                           },
                           v2SoundCtx,
                         );
+                        clearGuestStudioAutoSubmit(soundDraftKey);
+                        if (!pressed) draftEdit.edit('selection');
                         setDraft(current => ({ ...current, prompt: togglePromptTag(current.prompt, phrase, cjkLocale) }));
                         promptRef.current?.focus();
                       }}
@@ -989,7 +1009,15 @@ export function SoundComposer({
           className="om-button om-creation-submit-button"
           data-primary
           disabled={!canSubmit}
-          onClick={() => void submitOrSignIn()}
+          onClick={() => {
+            if (cloudGuestSubmit || cloudFreeUpgradeSubmit) return void signInOrUpgrade();
+            const requestId = draftEdit.takeRequestId() ?? crypto.randomUUID();
+            trackV2ElementClicked(
+              { page: 'studio', scene: 'audio', area: 'asset_create', element: 'generate', option_value: 'audio' },
+              { ...v2SoundCtx, traceId: requestId },
+            );
+            void submit(false, requestId);
+          }}
         >
           <RemixIcon
             name={busy ? 'loader-4-line' : 'sparkling-fill'}

@@ -7,6 +7,7 @@ import { MotionTimelineMedia } from './MotionTimelineMedia';
 import { usePlayerStore } from '../player/store/playerStore';
 import { I18nProvider } from '../i18n/I18n';
 import type { GenerationJob, Model } from './gatewayClient';
+import * as trackingV2 from './trackingV2';
 import { MediaGenerator } from './MediaGenerator';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { Timeline } from '../player/components/Timeline';
@@ -75,6 +76,7 @@ it('hides the empty guide during generation, restores it on close, and removes i
 });
 
 it('generates for its own project while another project is globally active, then places at its selected range', async () => {
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
   vi.useFakeTimers(); usePlayerStore.setState({ timelineProjectId: 'native-project', rangeSelection: { t0: 2, t1: 7 } });
   const place = vi.fn().mockResolvedValue(undefined);
   const jobs: GenerationJob[] = []; let submitted: Record<string, unknown> | undefined;
@@ -98,6 +100,11 @@ it('generates for its own project while another project is globally active, then
   await act(async () => button('Generate').click());
   expect(submitted).toMatchObject({ projectId: 'native-project', model: model.id, modality: 'image', parameters: { aspect_ratio: '16:9' }, usage: { compositionId: 'main' } });
   expect(String(submitted?.idempotencyKey)).toMatch(/-0$/);
+  expect(submitted?.requestId).toEqual(expect.any(String));
+  expect(clicks).toHaveBeenCalledExactlyOnceWith({
+    page: 'studio', scene: 'video', area: 'media_generator', element: 'generate',
+    option_value: 'image', work_id: 'native-project',
+  }, { studio: 'motion', workType: 'motion', traceId: submitted?.requestId });
   expect(document.body.textContent).not.toContain('Place on timeline');
   jobs[0] = { ...jobs[0], state: 'completed', assets: [{ path: 'assets/generated/one.png', bytes: 1000, mimeType: 'image/png' }, { path: 'assets/generated/two.png', bytes: 1000, mimeType: 'image/png' }] };
   await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
@@ -107,6 +114,34 @@ it('generates for its own project while another project is globally active, then
   await act(async () => button('Place on timeline').click());
   expect(place).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).toContain('Could not place the asset on the timeline.');
+});
+
+it('keeps the gateway idempotency key on a manual retry and correlates each cloud request to its click', async () => {
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  const requests: Array<{ idempotencyKey: string; requestId: string }> = [];
+  usePlayerStore.setState({ timelineProjectId: 'native-project' });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('models/capabilities')) return Response.json({ providers: [{ id: 'codex', available: true }], routes: {} });
+    if (url.includes('/models?')) return Response.json({ models: [model], nextOffset: null });
+    if (url.includes('project/status')) return Response.json({ projectId: 'native-project' });
+    if (url.endsWith('/models/generate') && init?.method === 'POST') {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ error: 'Unavailable' }, { status: 503 });
+    }
+    return Response.json({ jobs: [] });
+  }));
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(<I18nProvider initialLocale="en"><MediaGatewayProvider><Trigger /></MediaGatewayProvider></I18nProvider>));
+  await act(async () => button('Open generator').click());
+  await act(async () => type('textarea[aria-label="Describe your media"]', 'test scene'));
+  await act(async () => button('Generate').click());
+  await act(async () => button('Generate').click());
+  expect(requests).toHaveLength(2);
+  expect(edit).toHaveBeenCalledExactlyOnceWith({ draft_id: requests[0].requestId, input_kind: 'text' }, expect.objectContaining({ studio: 'motion' }));
+  expect(requests[0].idempotencyKey).toBe(requests[1].idempotencyKey);
+  expect(requests[0].requestId).not.toBe(requests[1].requestId);
+  expect(clicks.mock.calls.map(([, ctx]) => ctx?.traceId)).toEqual(requests.map(req => req.requestId));
 });
 
 it('edits a reference with a supported model, preserves placement and applies only the explicitly chosen result', async () => {

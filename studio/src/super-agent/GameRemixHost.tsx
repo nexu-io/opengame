@@ -19,7 +19,7 @@ import {
 } from '../motion/game/gameSkins';
 import { REMIX_HOST_QUERY_PARAM } from '../../../shared/game-remix-inject';
 import { partFit } from '../motion/game/themeDrawing';
-import { reportGameRemixClick, reportGameRemixResult, reportGameRemixShown } from '../motion/game/gameTracking';
+import { reportGameRemixResult, reportGameRemixShown } from '../motion/game/gameTracking';
 import type { GameCard, GameCustomization } from '../../../shared/game-contract';
 import type { SuperAgentActionCard, SuperAgentArtifact } from '../../../shared/super-agent';
 import { GameRemixPanel } from './GameRemixPanel';
@@ -247,8 +247,8 @@ export function GameRemixHost({
   /** True when the game view is the feed stage with its side rail; the remix picture then goes inside it. */
   feedRail?: boolean;
   /** Copies the trial with these choices; `firstPrompt` is then sent to the new copy's conversation. */
-  onMakeMine?: (overrides: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
-  onSendPrompt?: (prompt: string) => void | Promise<unknown>;
+  onMakeMine?: (overrides: GameRemixOverrides, firstPrompt?: string, turnRequestId?: string) => void | Promise<GameCard | null | void>;
+  onSendPrompt?: (prompt: string, turnRequestId?: string) => void | Promise<unknown>;
   onShare?: () => void;
   onSignIn?: () => void;
   onOpenCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
@@ -390,12 +390,12 @@ export function GameRemixHost({
   }, [cloud, copy, gameId, metadata, template]);
 
   // `firstPrompt`: a request for the copy's Agent (AI drawing from the trial); across sign-in it waits with the pick.
-  const runMakeMine = useCallback(async (firstPrompt?: string) => {
+  const runMakeMine = useCallback(async (firstPrompt?: string, turnRequestId?: string) => {
     if (!template || !selection || !onMakeMine || replayBlocked) return;
     setMakeState('busy');
     setPendingMakeMine(null);
     try {
-      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt);
+      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt, turnRequestId);
       setMakeState(created === null ? 'error' : 'idle');
     } catch {
       setMakeState('error');
@@ -407,18 +407,19 @@ export function GameRemixHost({
     if (!pendingHere || makeState === 'busy' || replayBlocked || replayGuard.discovering) return;
     if (signedIn) {
       setResumed(true);
-      void runMakeMine(remix.pendingFirstPrompt ?? undefined);
+      void runMakeMine(remix.pendingFirstPrompt ?? undefined, remix.pendingTurnRequestId ?? undefined);
       return;
     }
     const timer = window.setInterval(() => {
       if (!forcedSignedOut && (getCachedCloudDisklessMode() ? getCloudAuthHint() === 'authenticated' : getMotionSignedIn() === true)) {
         window.clearInterval(timer);
         setResumed(true);
-        void runMakeMine(getRemixState().pendingFirstPrompt ?? undefined);
+        const pending = getRemixState();
+        void runMakeMine(pending.pendingFirstPrompt ?? undefined, pending.pendingTurnRequestId ?? undefined);
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [forcedSignedOut, makeState, pendingHere, remix.pendingFirstPrompt, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
+  }, [forcedSignedOut, makeState, pendingHere, remix.pendingFirstPrompt, remix.pendingTurnRequestId, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
 
   const touchedNow = Boolean(mode && template && selection && !isOriginalSelection(template, selection));
   useEffect(() => { if (touchedNow) setEngagedFor(gameId); }, [gameId, touchedNow]);
@@ -503,14 +504,13 @@ export function GameRemixHost({
       />
   ) : null;
 
-  const handleMakeMine = (firstPrompt?: string) => {
+  const handleMakeMine = (firstPrompt?: string, turnRequestId?: string) => {
     if (!template || makeState === 'busy' || replayBlocked) return;
-    reportGameRemixClick('make_mine', templateGame ?? gameId, selection?.skinId);
     if (!signedIn) {
-      setPendingMakeMine(template.id, firstPrompt);
+      setPendingMakeMine(template.id, firstPrompt, turnRequestId);
       return;
     }
-    void runMakeMine(firstPrompt);
+    void runMakeMine(firstPrompt, turnRequestId);
   };
 
   const reskinToggle = inFeed && template && !handedToAgent

@@ -29,6 +29,7 @@ import {
   triggerFetchDownload,
 } from './ArtifactDeliverableCard';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
+import { agentMediaExperience, useMediaExperience } from '../motion/artifactExperience';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 
 export type SupportingModalityFilter = 'all' | 'image' | '3d' | 'video' | 'audio';
@@ -742,6 +743,7 @@ function AudioAssetRow({
   }, [artifact.id, artifact.waveform]);
 
   const audio = useInlineAudioPlayer({
+    experience: agentMediaExperience(artifact),
     artifactId: artifact.id,
     enabled: Boolean(artifact.url),
     initialDuration: artifact.durationSec,
@@ -975,6 +977,7 @@ export function SupportingAssetLightbox({
   const { t } = useI18n();
   const [downloadBusy, setDownloadBusy] = useState(false);
 
+  const observe = useMediaExperience(artifact ? agentMediaExperience(artifact) : undefined);
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
   const hasNav = siblings.length > 1 && currentIdx >= 0;
 
@@ -1174,6 +1177,7 @@ export function SupportingAssetLightbox({
             ) : artifact.kind === 'asset-video' && artifact.url ? (
               <video
                 key={artifact.id}
+                ref={observe}
                 className="om-sa-lightbox-video"
                 src={artifact.url}
                 controls
@@ -1183,6 +1187,7 @@ export function SupportingAssetLightbox({
             ) : (
               <img
                 key={artifact.id}
+                ref={observe}
                 className={`om-sa-lightbox-img${artifact.transparent ? ' motion-color-checkerboard' : ''}`}
                 src={artifact.url}
                 alt={artifact.title}

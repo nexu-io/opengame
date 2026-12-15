@@ -19,6 +19,7 @@ import { buildOpenDesignPreviewModels } from '../../shared/opendesign-preview-ca
 const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 
 export interface MediaJobSubmissionContext {
+  readonly selectedReferenceVersions?: readonly string[];
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
 }

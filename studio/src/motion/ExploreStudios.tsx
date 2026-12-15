@@ -883,16 +883,6 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
         onStartGame={props.onBuildGameInSuperAgent}
         onSubmitCloudBrief={handoff => {
-          trackV2ElementClicked(
-            {
-              page: 'explore',
-              area: 'composer',
-              element: 'try_prompt',
-              option_value: sanitizeSnakeEnum(handoff.mode ?? 'agent'),
-              nav_target: 'home',
-            },
-            { studio: 'super_agent' },
-          );
           send('ui_click', {
             page_name: 'explore',
             area: 'explore_featured',

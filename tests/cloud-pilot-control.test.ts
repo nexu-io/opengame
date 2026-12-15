@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk, PilotApprovalLoop } from '../gateway/cloud/pilot/approvals.ts';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1626,6 +1627,27 @@ function trackPilotTurns(t: test.TestContext, directory: string, onGenerationFin
   return turns;
 }
 
+test('Pilot records the first real execution observation on settlement using the original request', t => fixture(async store => {
+  const pilot = new FakePilot();
+  const turns = trackPilotTurns(t, store.directory);
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ engine: 'codex' });
+    const input = { requestId: 'create', text: 'Create an opening slide' };
+    await service().start(chat.id, input, runtime);
+    const id = pilotInputRequestId(chat.id, input.requestId);
+    await until(() => pilot.inputs.has(id), 'Pilot received the input');
+    await service().start(chat.id, input, runtime);
+    pilot.emit({ v: 1, cursor: '1', type: 'turn.start' });
+    pilot.emit(reply('2', 'Ready.'));
+    pilot.finish(id, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0].traceId, input.requestId);
+    assert.ok(turns[0].executionObservedAt);
+    assert.ok(turns[0].executionObservedAt <= turns[0].occurredAt!);
+  });
+}));
+
 test('rejected Pilot inputs distinguish billing from throttling in tracking and metrics', t => fixture(async store => {
   resetMetricsForTests();
   const turns = trackPilotTurns(t, store.directory);
@@ -1638,6 +1660,7 @@ test('rejected Pilot inputs distinguish billing from throttling in tracking and 
       assert.equal((await service().waitForChat(chat.id)).state, 'failed');
       const turn = turns.at(-1);
       assert.equal(turn?.outcome, 'failure');
+      assert.equal(turn?.executionObservedAt, undefined, 'a rejected submission did not start executing');
       assert.deepEqual(turn?.savedDelivery?.kinds, []);
       assert.equal(turn?.failureCode, reason === 'rate_limited' ? 'rate_limited' : 'insufficient_balance');
     }
@@ -1736,6 +1759,10 @@ test('Pilot binds declared outputs to submitted jobs across polling, retries and
       assert.deepEqual(await turnSamples(), [['completed', 'none', turns.length]], 'count each saved turn once across media retries');
       return [saved?.kinds, turns.at(-1)?.declaredKinds, saved?.confirmedKinds];
     };
+    const output = (modality: string, path: string) => ({
+      studio: 'super_agent', modality, sizeBytes: 12,
+      shelfLocationHash: createHash('sha256').update(JSON.stringify(['outputs', 'batch', path])).digest('hex'),
+    });
     assert.deepEqual(await turn('failed', () => {
       submit('poster', 'deliverable');
       submit('sprite', 'component');
@@ -1752,6 +1779,7 @@ test('Pilot binds declared outputs to submitted jobs across polling, retries and
         { ...complete('jingle', 'jingle.mp3'), modality: 'audio' },
       ] });
     }), [['audio', 'video'], ['audio', 'video'], ['audio', 'video']]);
+    assert.deepEqual(turns.at(-1)?.savedDelivery?.projects, [output('audio', 'jingle.mp3'), output('video', 'clip.mp4')]);
     assert.deepEqual(await turn('invalid', () => {
       submit('unknown', 'not-a-role', complete('unknown'));
       submit('no-output', 'deliverable');
@@ -1787,6 +1815,8 @@ test('Pilot binds declared outputs to submitted jobs across polling, retries and
     assert.deepEqual(await turn('legacy', () => {
       submit('legacy', undefined, complete('legacy'));
     }), [['image'], [], []], 'request arguments alone do not declare a role');
+    assert.deepEqual(turns.filter(turn => turn.savedDelivery?.projects).map(turn => turn.traceId),
+      ['batch', 'retry'], 'old, overwritten, uncommitted, component and implicit deliveries have no version proof');
   });
 }));
 
@@ -1969,7 +1999,8 @@ test('cloud turn: a design project the Agent changed becomes one Agent version a
 
     // The Agent edited the mounted files: the turn records them and presents the project.
     await writeFile(path.join(designs.projectDir(project.id), project.entry), '<!doctype html><html><body><h1>Agent edit</h1></body></html>');
-    const edited = await turn('req-1', { 'shelf-d': 'r-1' });
+    const pinned = (await designs.state(project.id)).revision;
+    const edited = await turn('req-1', { 'shelf-d': pinned });
     assert.equal(edited.state, 'idle');
     assert.equal(await versions(), before + 3);
     const card = edited.artifacts.find(item => item.id === `design:${project.id}`);
@@ -1978,11 +2009,19 @@ test('cloud turn: a design project the Agent changed becomes one Agent version a
 
     // Pilot reported the project again but its files did not change: no version, and the card is not presented again.
     const presentedAt = card?.presentedAt;
-    const unchanged = await turn('req-2', { 'shelf-d': 'r-1' });
+    const unchanged = await turn('req-2', { 'shelf-d': pinned });
     assert.equal(await versions(), before + 3);
     assert.equal(unchanged.artifacts.find(item => item.id === `design:${project.id}`)?.presentedAt, presentedAt);
     assert.deepEqual(turns.map(turn => turn.savedDelivery?.kinds), [[], [], ['ppt'], []]);
+    assert.deepEqual(turns[2].savedDelivery?.projects, [{ workId: project.id, versionId: card?.revision, studio: 'design', workType: 'ppt' }]);
+    assert.equal(turns[3].savedDelivery?.projects, undefined);
     assert.ok(turns[2].savedDelivery!.savedAt >= turns[2].occurredAt!);
+
+    // The disk fixture has no version.revision. A concurrent write may advance its snapshot
+    // before delivery reads the files. Keep legacy kind semantics but withhold strict evidence.
+    await writeFile(path.join(designs.projectDir(project.id), project.entry), '<html><body>Concurrent edit</body></html>');
+    await turn('req-race', { 'shelf-d': pinned });
+    assert.equal(turns[4].savedDelivery?.projects, undefined);
   });
 }));
 
@@ -3664,6 +3703,7 @@ test('a completed cloud turn delivers every edited game of the conversation at t
     assert.deepEqual(recorded, [['game-a', 'ra'], ['game-b', 'rb']]);
     assert.deepEqual(listed, [['shelf-game-a', 'ra'], ['shelf-game-b', 'rb']]);
     assert.deepEqual(turns.map(turn => turn.savedDelivery?.kinds), [['game']], 'two committed ready games count as one kind');
+    assert.deepEqual(turns[0].savedDelivery?.projects?.map(p => 'workId' in p && [p.workId, p.versionId]).sort(), [['game-a', 'ra'], ['game-b', 'rb']]);
 
     await service().start(chat.id, { requestId: 'again', text: 'Show them again' }, runtime);
     const again = pilotInputRequestId(chat.id, 'again');
@@ -3672,6 +3712,7 @@ test('a completed cloud turn delivers every edited game of the conversation at t
     pilot.finish(again, 'completed', null, { 'shelf-game-a': 'ra', 'shelf-game-b': 'starter' });
     await service().waitForChat(chat.id);
     assert.deepEqual(turns[1].savedDelivery?.kinds, [], 'an old revision and a starter are not new games');
+    assert.equal(turns[1].savedDelivery?.projects, undefined);
     posterTurn = true;
     await service().start(chat.id, { requestId: 'poster', text: 'Create a poster for B',
       attachments: [{ id: 'game-a', kind: 'game-project', title: 'A' }] }, runtime);

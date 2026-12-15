@@ -109,6 +109,7 @@ export const webPublishClient = {
       filePath?: string;
       workspaceId?: string;
       deployMode?: WebPublishMode;
+      explicitPublish?: boolean;
       revision?: string;
       pinRevision?: boolean;
       name?: string;

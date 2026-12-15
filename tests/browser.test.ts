@@ -548,3 +548,58 @@ test('Chromium design preview bridges paginate stacked decks and preserve author
     await new Promise<void>(resolve => site.close(() => resolve()));
   }
 });
+
+test('only a foreground input with a visible response from the pinned author frame qualifies', { timeout: 40_000 }, async () => {
+  const { build } = await import('esbuild');
+  const { injectPreviewInteractionHtml } = await import('../shared/preview-bridge.ts');
+  const { outputFiles } = await build({
+    entryPoints: ['studio/src/motion/usePreviewExperience.ts'], bundle: true, write: false,
+    platform: 'browser', format: 'iife', globalName: 'observer', logLevel: 'silent',
+  });
+  const site = createServer((req, res) => {
+    if (req.url === '/observer.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      res.end(outputFiles[0].contents);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/entry') {
+      res.end(injectPreviewInteractionHtml(Buffer.from(`<!doctype html><body style="margin:0">
+        <button style="width:100px;height:80px" onclick="this.textContent+='!'">Play</button>
+        <button style="width:100px;height:80px">No response</button></body>`), 'omb_preview23', '19', true));
+      return;
+    }
+    res.end(`<!doctype html><body style="margin:0"><iframe style="border:0" width="360" height="200" src="/entry" sandbox="allow-scripts"></iframe>
+      <script src="/observer.js"></script><script>
+      window.hits=[];
+      const frame=document.querySelector('iframe');
+      for(const revision of ['19','18']) {
+        observer.observePreviewExperience(frame,{kind:'design',id:'test',revision,token:'omb_preview23'},()=>hits.push(revision));
+      }
+      </script>`);
+  });
+  await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(site.address() as {port: number}).port}`;
+  const browser = new WorkspaceBrowser(process.cwd());
+  try {
+    const tab = await browser.open('experience', 'version', base, { width: 800, height: 600, dpr: 1 });
+    await tab.page.waitForFunction(() => Array.isArray((window as any).hits));
+    const child = tab.page.frames().find(f => f.url() === base + '/entry')!;
+    await child.waitForSelector('button');
+    await child.evaluate(() => document.querySelector('button')!.click());
+    await tab.page.mouse.click(145, 48);
+    const frames = () => tab.page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    await frames();
+    assert.deepEqual(await tab.page.evaluate(() => (window as any).hits), []);
+    await tab.page.mouse.click(40, 48);
+    await tab.page.waitForFunction(() => (window as any).hits.length > 0, { timeout: 5_000 });
+    await tab.page.mouse.click(40, 48);
+    await frames();
+    assert.deepEqual(await tab.page.evaluate(() => (window as any).hits), ['19']);
+  } finally {
+    await browser.close();
+    site.closeAllConnections();
+    await new Promise<void>(resolve => site.close(() => resolve()));
+  }
+});

@@ -159,6 +159,7 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)?.linkToo).toBe(true);
     gamePublishActions.choose(input.artifactId, 'wechat');
     expect(publish).toHaveBeenCalledWith('game', 'abc12345', expect.objectContaining({ filePath: 'index.html', deployMode: 'publish' }));
+    expect(publish.mock.calls[0]?.[2]).not.toHaveProperty('explicitPublish');
     expect(handoff).not.toHaveBeenCalled();
     await settle();
     expect(gamePublishSessionFor(input.artifactId)?.linkUrl).toBe('https://play.opendesign.app/g/abc');
@@ -177,8 +178,8 @@ describe('gamePublishStore', () => {
 
   it('the OpenDesign link is published when the user picks it', async () => {
     gamePublishActions.open(input);
-    await gamePublishActions.publishLink(input.artifactId);
-    expect(publish).toHaveBeenCalledWith('game', 'abc12345', expect.objectContaining({ filePath: 'index.html', deployMode: 'publish' }));
+    await gamePublishActions.publishLink(input.artifactId, 'publish', { explicitPublish: true });
+    expect(publish).toHaveBeenCalledWith('game', 'abc12345', expect.objectContaining({ filePath: 'index.html', deployMode: 'publish', explicitPublish: true }));
     expect(gamePublishSessionFor(input.artifactId)?.linkUrl).toBe('https://play.opendesign.app/g/abc');
   });
 

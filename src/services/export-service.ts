@@ -8,7 +8,7 @@ import {
   projectPath,
   validateStableRequestId,
 } from '../../shared/project-validation.ts';
-import { normalizeClientApp, normalizeWorkspaceType, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import { canonicalV2TurnId, normalizeClientApp, normalizeWorkspaceType, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import { trackingWorks } from '../db/schema/tracking-v2.ts';
 import type { V2Caller, V2ClientApp, V2ExportFormat } from '../../tracking/v2/enums.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
@@ -483,6 +483,9 @@ export class ExportService {
         const hasManualEdit =
           preloadedHasManualEdit || includedStudioManifests.includes('.hyperframes/studio-manual-edits.json');
         const traceId = requestId ?? jobId;
+        // Preserve the requesting turn only on the original job. Looking at a render later
+        // (or replaying its request) cannot transfer ownership to the current Pilot turn.
+        const turnId = caller === 'own_agent' ? canonicalV2TurnId(ctx.pilotTurn?.turnId) : undefined;
 
         const inserted = await tx
           .insert(jobs)
@@ -513,6 +516,7 @@ export class ExportService {
                 attemptNo,
                 hasManualEdit,
                 ...(project.sessionId ? { chatId: project.sessionId } : {}),
+                ...(turnId ? { turnId } : {}),
                 caller,
                 ...(clientApp ? { clientApp } : {}),
                 studio: 'motion',

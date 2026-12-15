@@ -2,6 +2,8 @@ import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { usePreviewExperience, type VersionedPreview } from '../motion/usePreviewExperience';
+import { agentMediaExperience, useMediaExperience, type MediaExperience } from '../motion/artifactExperience';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
@@ -262,7 +264,8 @@ function searchWebUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
 }
 
-function ManagedMediaElement({ kind, src }: { kind: 'video' | 'audio'; src: string }) {
+function ManagedMediaElement({ kind, src, experience }: { kind: 'video' | 'audio'; src: string; experience?: MediaExperience }) {
+  const observe = useMediaExperience(experience);
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   useEffect(() => {
     const element = ref.current;
@@ -272,6 +275,7 @@ function ManagedMediaElement({ kind, src }: { kind: 'video' | 'audio'; src: stri
     element.load();
     return () => releaseMediaElement(element);
   }, [src, kind]);
+  useEffect(() => observe(ref.current), [observe, src, kind]);
   return kind === 'video'
     ? <video ref={ref} controls playsInline />
     : <audio ref={ref} controls />;
@@ -468,6 +472,7 @@ function ProjectPreviewCodeView({
   iframeRef,
   onIframeLoad,
   onFrameReady,
+  experience,
   onFrameFailed,
   fitTrialFrame = false,
   loadingBrand = false,
@@ -499,6 +504,7 @@ function ProjectPreviewCodeView({
   iframeRef?: RefObject<HTMLIFrameElement | null>;
   onIframeLoad?: () => void;
   onFrameReady?: () => void;
+  experience?: VersionedPreview;
   onFrameFailed?: (reason: 'startup_failed' | 'timeout') => void;
   fitTrialFrame?: boolean;
   loadingBrand?: boolean;
@@ -582,6 +588,7 @@ function ProjectPreviewCodeView({
     return () => window.clearTimeout(timer);
   }, [frameIdentity, startupState]);
   const frameLoaded = hasFrameSource && sourceReady && loadedFrameIdentity === frameIdentity && startupState !== 'loading' && startupState !== 'failed';
+  usePreviewExperience(effectiveIframeRef, frameIdentity, frameLoaded && mode === 'preview' ? experience : undefined);
   const frameRevealTimedOut = hasFrameSource && revealedFrameIdentity === frameIdentity;
 
   useEffect(() => {
@@ -2284,6 +2291,10 @@ function GameProjectArtifactView({
           focusGameFrame();
         }
       }}
+      experience={shouldTrackPreviewLoad && !annotateActive && !isTrial && !isExternalGame && !previewPublication &&
+        knownGameSource === 'mine' && projectId && previewRevision && canUsePreviewBridge
+        ? { kind: 'game', id: projectId, revision: previewRevision, token: bridge.bridgeToken, studio: 'super_agent', workType: 'game' }
+        : undefined}
       onFrameReady={() => settleV2PreviewLoad(frameKey, 'success')}
       onFrameFailed={reason => settleV2PreviewLoad(
         frameKey,
@@ -2784,7 +2795,8 @@ function WorkspaceFileArtifactView({
   );
 }
 
-function ImageArtifactView({ url, title }: { url: string; title: string }) {
+function ImageArtifactView({ url, title, experience }: { url: string; title: string; experience?: MediaExperience }) {
+  const observe = useMediaExperience(experience);
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [failed, setFailed] = useState(false);
@@ -2835,6 +2847,8 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
           </div>
         ) : (
           <img
+            key={url}
+            ref={observe}
             src={url}
             alt={title}
             style={{ transform: `scale(${zoom})` }}
@@ -2981,8 +2995,8 @@ export function ArtifactBrowserPane({
   onToggleExpand: () => void;
   onClosePane: () => void;
   onAttachArtifact: (artifact: SuperAgentArtifact) => void;
-  onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
-  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => void | Promise<GameCard | null | void>;
+  onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string, turnRequestId?: string) => Promise<boolean>;
+  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard, turnRequestId?: string) => void | Promise<GameCard | null | void>;
   pendingDeployArtifactId?: string | null;
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
@@ -3933,7 +3947,8 @@ export function ArtifactBrowserPane({
   const previewBuild = getGamePreviewBuildState(activeArtifact, gameSnapshot, chatId, chatRunning);
   const trialFeedGame = matchingFeedGame ?? gameSnapshot;
   const toolbarGameAction = isGameTrial && !isMultiplayerGame && !trialFeedGame?.multiplayer && !isPlayOnlyExternalGame && onUseGameInAgent
-    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => {
+    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string, turnRequestId?: string) => {
+      if (firstPrompt && turnRequestId) return onUseGameInAgent(artifact, trialPin, overrides, firstPrompt, undefined, turnRequestId);
       if (overrides || firstPrompt) return onUseGameInAgent(artifact, trialPin, overrides, firstPrompt);
       if (trialFeedGame) return onUseGameInAgent(artifact, trialPin, undefined, undefined, trialFeedGame);
       return trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact);
@@ -3967,6 +3982,7 @@ export function ArtifactBrowserPane({
     ? () => onOpenInGameStudio(activeGameProjectId)
     : undefined;
 
+  const mediaExperience = cloud && active && activeArtifact ? agentMediaExperience(activeArtifact) : undefined;
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
     ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
     : undefined;
@@ -5654,7 +5670,7 @@ export function ArtifactBrowserPane({
           />
         ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
+            <ManagedMediaElement kind="video" experience={mediaExperience} src={motionExportPlayUrl} />
           </div>
         ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ModelAssetPreview
@@ -5665,12 +5681,13 @@ export function ArtifactBrowserPane({
           />
         ) : activeArtifact.kind === 'asset-image' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <ImageArtifactView
+            experience={mediaExperience}
             url={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)}
             title={activeArtifact.title}
           />
         ) : activeArtifact.kind === 'asset-video' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="video" experience={mediaExperience} src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
           </div>
         ) : activeArtifact.kind === 'asset-audio' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
           <div className="om-sa-media-stage" data-kind="audio">
@@ -5678,7 +5695,7 @@ export function ArtifactBrowserPane({
               <RemixIcon name="music-2-line" size={26} />
             </span>
             <strong>{activeArtifact.title}</strong>
-            <ManagedMediaElement kind="audio" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="audio" experience={mediaExperience} src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
           </div>
         ) : activeArtifact.kind === 'brand-kit' ? (
           <BrandKitArtifactView artifact={activeArtifact} reloadKey={reloadKey} />
@@ -5707,8 +5724,8 @@ export function ArtifactBrowserPane({
             reloadKey={reloadKey}
             feedRail={hasTrialActionRail}
             audio={{ muted: gameAudioMuted, volume: gameAudioVolume }}
-            onMakeMine={toolbarGameAction ? (overrides, firstPrompt) => toolbarGameAction(activeArtifact, overrides, firstPrompt) : undefined}
-            onSendPrompt={onSendGamePrompt ? prompt => onSendGamePrompt(activeArtifact, prompt) : undefined}
+            onMakeMine={toolbarGameAction ? (overrides, firstPrompt, requestId) => toolbarGameAction(activeArtifact, overrides, firstPrompt, requestId) : undefined}
+            onSendPrompt={onSendGamePrompt ? (prompt, requestId) => onSendGamePrompt(activeArtifact, prompt, requestId) : undefined}
             onShare={() => openGameShareFromRemix(viewerRef.current?.querySelector<HTMLButtonElement>('.om-sa-share-trigger'))}
             onSignIn={() => void startDirectAccountSignIn('game_remix_signin', onOpenAccountSettings)}
             onOpenCardSettings={onOpenActionCardSettings}

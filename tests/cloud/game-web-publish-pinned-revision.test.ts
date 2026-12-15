@@ -4,7 +4,16 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { sql } from 'drizzle-orm';
+import { computeProjectRevision } from '../../shared/project-validation.ts';
+import { createDbHandle } from '../../src/db/client.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
+import { createDesignSourceLoader } from '../../src/services/design-share-source.ts';
+import { DesignWebPublishService } from '../../src/services/design-web-publish.ts';
+import { createMotionSourceLoader } from '../../src/services/motion-share-source.ts';
+import { MotionWebPublishService } from '../../src/services/motion-web-publish.ts';
+import { MotionShareStorage } from '../../src/services/motion-share-storage.ts';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
@@ -14,7 +23,7 @@ import { CloudError } from '../../src/contracts/errors.ts';
 import { gameFileRoutes, webPublicationRoutes } from '../../src/routes/games/publication.ts';
 import { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import type { GameProjectRecord } from '../../src/services/game-ports.ts';
-import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
+import { pgGamePublications, type GamePublication, type GamePublicationStore } from '../../src/services/game-publication-store.ts';
 import { GameWebPublishService } from '../../src/services/game-web-publish.ts';
 
 function memoryPublicationStore(): GamePublicationStore {
@@ -415,3 +424,112 @@ test('OPEND-6667: GameWebPublishService scopes publications by (workspaceId, own
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('browser publications retain source versions, exclude default links, and never count stop/resume or replays',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async t => {
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString, max: 1 });
+    const { db } = handle;
+    const workspaceId = randomUUID();
+    const userId = randomUUID();
+    const accountId = randomUUID();
+    const externalWorkspaceId = randomUUID();
+    const auth: AuthContext = {
+      workspaceId, userId, appUserId: accountId, externalWorkspaceId,
+      role: 'owner', authMode: 'oidc', authMethod: 'session_cookie', entry: 'web',
+      scopes: ['projects:read', 'projects:write'],
+    };
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'publication-versions-'));
+    t.after(async () => {
+      await db.execute(sql`DELETE FROM game_web_publications WHERE workspace_id=${workspaceId}`);
+      await db.execute(sql`DELETE FROM workspaces WHERE id=${workspaceId}`);
+      await db.execute(sql`DELETE FROM users WHERE id=${userId}`);
+      await handle.close();
+      await rm(dataDir, { recursive: true, force: true });
+    });
+    await db.execute(sql`INSERT INTO users(id,oidc_sub,display_name,app_user_id)
+      VALUES (${userId},${userId},'Owner',${accountId})`);
+    await db.execute(sql`INSERT INTO workspaces(id,owner_user_id,slug,name,external_workspace_id)
+      VALUES (${workspaceId},${userId},${workspaceId},'Workspace',${externalWorkspaceId})`);
+    const game: GameProjectRecord = {
+      id: randomUUID(), ownerUserId: userId, workspaceId, title: 'Game', genre: 'casual', description: '',
+      style: null, cover: null, status: 'ready', revision: '19', shelfProjectId: 'test', updatedAt: new Date().toISOString(),
+    };
+    const html = '<!doctype html><html><body><main data-composition-id="main" data-width="640" data-height="360" data-duration="4">Preview</main></body></html>';
+    const shelf = mockShelfForRevisions({ '18': { 'index.html': html + '18' }, '19': { 'index.html': html } }, '19');
+    const origin = 'https://app.example.test';
+    const gameService = new GameWebPublishService({
+      files: new GameBundleFiles(dataDir, shelf), origin, store: pgGamePublications(db),
+      projects: { async getProject() { return game; }, async searchProjects() { return []; } },
+    });
+    const app = new Hono<AuthEnv>();
+    let currentActor = auth;
+    const actor: MiddlewareHandler<AuthEnv> = async (c, next) => {
+      c.set('auth', currentActor);
+      await next();
+    };
+    app.route('/game', webPublicationRoutes(gameService, actor));
+    const publish = async (target: string, options: Record<string, unknown> = {}, headers = {}) => {
+      const res = await app.request(target, {
+        method: 'POST', headers, body: JSON.stringify({ explicitPublish: true, ...options }),
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      return (await res.json() as { publication: { slug: string } }).publication.slug;
+    };
+    const storage = new MotionShareStorage({ dataDir });
+    const designId = randomUUID();
+    await db.execute(sql`INSERT INTO design_projects(workspace_id,user_id,project_id,data)
+      VALUES (${workspaceId},${userId},${designId},'{"shelfProjectId":"test","title":"Design"}')`);
+    const designSource = createDesignSourceLoader({ db, shelf, appOrigin: origin, assets: {} as never });
+    const design = new DesignWebPublishService({ origin, store: pgGamePublications(db, 'design'), storage, source: designSource });
+    app.route('/design', webPublicationRoutes(design, actor));
+
+    const sessionId = randomUUID();
+    const motionId = randomUUID();
+    const hash = createHash('sha256').update(html).digest('hex');
+    const revision = computeProjectRevision([{ path: 'index.html', hash, size: html.length }]);
+    await db.execute(sql`INSERT INTO sessions(id,workspace_id,title) VALUES (${sessionId},${workspaceId},'Session')`);
+    await db.execute(sql`INSERT INTO projects(id,workspace_id,owner_user_id,session_id,title,revision)
+      VALUES (${motionId},${workspaceId},${userId},${sessionId},'Motion',${revision})`);
+    const motion = new MotionWebPublishService({
+      origin, store: pgGamePublications(db, 'motion'), storage,
+      source: createMotionSourceLoader({
+        db, assets: {} as never, appOrigin: origin,
+        files: {
+          async listFiles() { return [{ path: 'index.html', sizeBytes: html.length, sha256: hash }]; },
+          async readBinaryBlob() { return Buffer.from(html); },
+        } as never,
+      }),
+    });
+    app.route('/motion', webPublicationRoutes(motion, actor));
+    const gameUrl = '/game/' + game.id;
+    const pin = { revision: '18', pinRevision: true };
+    const slug = await publish(gameUrl, pin);
+    assert.equal(await publish(gameUrl, pin), slug);
+    assert.equal(await publish(gameUrl, { revision: '19' }), slug);
+    await gameService.change(auth, game.id, 'stop');
+    assert.equal(await publish(gameUrl, { deployMode: 'resume' }), slug);
+    await publish(gameUrl, { ...pin, explicitPublish: false });
+    await publish(gameUrl, { revision: '19' }, { Authorization: 'Bearer test' });
+    assert.notEqual(await publish(gameUrl, { ...pin, deployMode: 'new_link' }), slug);
+    currentActor = { ...auth, authMethod: 'pilot_turn' };
+    await publish(gameUrl, { revision: '19' });
+    currentActor = auth;
+    await assert.rejects(gameService.change({ ...auth, userId: randomUUID() }, game.id, 'publish'),
+      (e: unknown) => e instanceof CloudError && e.code === 'FORBIDDEN');
+    await assert.rejects(gameService.change(auth, game.id, 'publish', '18', undefined, { explicitPublish: true }),
+      (e: unknown) => e instanceof CloudError && e.code === 'REVISION_CONFLICT');
+
+    await publish('/design/' + designId);
+    await publish('/motion/' + motionId);
+
+    const { rows } = await handle.pool.query(`
+      SELECT g.target_kind,r.publication_version,r.source_revision
+      FROM web_publication_versions r JOIN game_web_publications g ON r.publication_id=g.id
+      WHERE g.workspace_id=$1 AND r.account_id=$2 AND r.external_workspace_id=$3
+      ORDER BY 1,2`, [workspaceId,accountId,externalWorkspaceId]);
+    assert.deepEqual(rows.map(r => [r.target_kind,r.publication_version,r.source_revision]), [
+      ['design', 1, '19'], ['game', 1, '18'], ['game', 2, '19'], ['game', 5, '18'], ['motion', 1, revision],
+    ]);
+  });

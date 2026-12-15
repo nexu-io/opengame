@@ -33,6 +33,7 @@ export interface GamePublishLinkError {
 export async function publishGameLink(
   target: GamePublishLinkTarget,
   deployMode: 'publish' | 'resume' = 'publish',
+  explicitPublish = false,
 ): Promise<{ url: string; updated: boolean }> {
   const revision = hasUnsavedRemixChanges(target.targetId)
     ? await resolveRemixOutputRevision(target.targetId, target.revision)
@@ -43,6 +44,7 @@ export async function publishGameLink(
     ...(revision ? { revision, ...(pinRevision ? { pinRevision: true } : {}) } : {}),
     embedUrl: target.embedUrl,
     deployMode,
+    ...(explicitPublish && deployMode === 'publish' ? { explicitPublish } : {}),
     name: target.title,
   });
   if (!published.url) throw new Error('Published, but no link came back');

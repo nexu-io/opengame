@@ -3,6 +3,8 @@
 // image models (motion/game/heroDrawing.ts) and the same account rules as media generation: when sign-in
 // or an upgrade stands in the way it shows the Super Agent's own card, then draws once that card resumes.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDraftEdit } from '../motion/useDraftEdit';
+import { newTurnRequestId } from './turnRequestId';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '../components/ui/Popover';
@@ -36,7 +38,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   /** The Super Agent's card settings handler: "use your own key" opens Model providers with the card's entry. */
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   /** In the cloud the conversation's Agent draws the hero into the game: the description is handed to it. */
-  onAskAgent?: (description: string) => void;
+  onAskAgent?: (description: string, turnRequestId: string) => void;
 }) {
   const { t } = useI18n();
   const remix = useRemixState();
@@ -44,11 +46,13 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   const [uploadFailed, setUploadFailed] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
+  const draftEdit = useDraftEdit(gameId, { studio: 'game', workType: 'game' });
   const [drawing, setDrawing] = useState<'idle' | 'checking' | 'busy'>('idle');
   const [failure, setFailure] = useState<Failure | null>(null);
   const [justDrawn, setJustDrawn] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const startedAtRef = useRef(0);
+  const pendingRequestId = useRef<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
   // The account step standing between the player and the drawing; the description stays in `prompt` meanwhile.
   const [gate, setGate] = useState<Gate | null>(null);
@@ -154,7 +158,10 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     setNow(Date.now());
     setDrawing('busy');
     try {
-      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { signal: controller.signal, title: sentence.slice(0, 60) });
+      // The sign-in check may resume this click. Once submitted, later retries need a fresh key.
+      const requestId = pendingRequestId.current;
+      pendingRequestId.current = undefined;
+      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { requestId, signal: controller.signal, title: sentence.slice(0, 60) });
       // Stopped, or the player moved to another game: the drawing is not used.
       if (controller.signal.aborted || stale()) return;
       addHeroToLibrary(template.id, result.hero, 'ai');
@@ -335,11 +342,12 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     placeholder={t('Describe your hero')}
                     aria-label={t('Describe your hero')}
                     data-testid="remix-hero-prompt"
-                    onChange={event => setPrompt(event.target.value)}
+                    onCompositionEnd={draftEdit.onCompositionEnd}
+                    onChange={event => { draftEdit.onInput(event); setPrompt(event.target.value); }}
                   />
                   <div className="om-remix-chips">
                     {EXAMPLES.map(example => (
-                      <Button key={example} variant="plain" type="button" className="om-remix-chip" data-testid="remix-hero-example" onClick={() => setPrompt(t(example))}>
+                      <Button key={example} variant="plain" type="button" className="om-remix-chip" data-testid="remix-hero-example" onClick={() => { draftEdit.edit('selection'); setPrompt(t(example)); }}>
                         {t(example)}
                       </Button>
                     ))}
@@ -351,13 +359,15 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     data-testid="remix-hero-generate"
                     disabled={!prompt.trim() || drawing !== 'idle'}
                     onClick={() => {
-                      reportGameRemixClick('hero_ai_generate', game ?? gameId);
+                      const requestId = draftEdit.takeRequestId() ?? (onAskAgent ? newTurnRequestId() : crypto.randomUUID());
+                      reportGameRemixClick('hero_ai_generate', game ?? gameId, onAskAgent ? 'agent' : 'image', undefined, requestId);
                       if (onAskAgent) {
-                        onAskAgent(prompt.trim());
+                        onAskAgent(prompt.trim(), requestId);
                         setPrompt('');
                         changeOpen(false);
                         return;
                       }
+                      pendingRequestId.current = requestId;
                       void start(prompt.trim());
                     }}
                   >

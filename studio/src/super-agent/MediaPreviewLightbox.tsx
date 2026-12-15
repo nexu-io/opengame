@@ -14,6 +14,7 @@ import { assetMediaUrl } from '../../../shared/asset-library';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { agentMediaExperience, useManualAudioExperience, useMediaExperience, type MediaExperience } from '../motion/artifactExperience';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 
 export const INLINE_AUDIO_EVENT = 'om-sa-inline-audio-play';
@@ -84,6 +85,7 @@ export type InlineAudioPlayerState = {
  * Keeps audio playback exclusive across cards and releases buffers on unmount.
  */
 export function useInlineAudioPlayer(options: {
+  experience?: MediaExperience;
   artifactId: string;
   enabled: boolean;
   initialDuration?: number;
@@ -93,6 +95,7 @@ export function useInlineAudioPlayer(options: {
 }): InlineAudioPlayerState {
   const { artifactId, enabled, initialDuration, autoPlay = false, onFallbackOpen, onPlaybackError } = options;
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const requestPlay = useManualAudioExperience(audioRef, enabled ? options.experience : undefined);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(() => (
@@ -162,6 +165,7 @@ export function useInlineAudioPlayer(options: {
     }
     window.dispatchEvent(new CustomEvent<string>(INLINE_AUDIO_EVENT, { detail: artifactId }));
     try {
+      requestPlay(el.getAttribute('src') ?? '');
       await el.play();
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -171,7 +175,7 @@ export function useInlineAudioPlayer(options: {
         onFallbackOpen?.();
       }
     }
-  }, [artifactId, enabled, onFallbackOpen, onPlaybackError]);
+  }, [artifactId, enabled, onFallbackOpen, onPlaybackError, requestPlay]);
 
   const seek = useCallback((nextSeconds: number, seekOptions?: { play?: boolean }) => {
     const el = audioRef.current;
@@ -186,9 +190,10 @@ export function useInlineAudioPlayer(options: {
     setTime(clamped);
     if (seekOptions?.play && el.paused) {
       window.dispatchEvent(new CustomEvent<string>(INLINE_AUDIO_EVENT, { detail: artifactId }));
+      requestPlay(el.getAttribute('src') ?? '');
       void el.play().catch(() => {});
     }
-  }, [artifactId, duration]);
+  }, [artifactId, duration, requestPlay]);
 
   const syncDuration = useCallback((event: SyntheticEvent<HTMLAudioElement>) => {
     const dur = event.currentTarget.duration;
@@ -293,6 +298,7 @@ export function MediaPreviewLightbox({
   const safeIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
   const activeItem = items[safeIndex] ?? artifact;
   const mediaUrl = resolveArtifactMediaUrl(activeItem);
+  const observe = useMediaExperience(open ? agentMediaExperience(activeItem) : undefined);
   const isImage = activeItem.kind === 'asset-image';
   const isVideo = activeItem.kind === 'asset-video';
   const hasGalleryNav = items.length > 1;
@@ -319,6 +325,8 @@ export function MediaPreviewLightbox({
     }
     return () => releaseMediaElement(video);
   }, [open, isVideo, activeItem.id, mediaUrl, retrySeq]);
+
+  useEffect(() => observe(videoRef.current), [observe, mediaUrl, retrySeq, failed]);
 
   const stepIndex = useCallback((delta: number) => {
     if (items.length <= 1) return;
@@ -535,6 +543,7 @@ export function MediaPreviewLightbox({
               <div className="om-sa-lightbox-image-frame motion-color-checkerboard">
                 <img
                   key={`${activeItem.id}:${retrySeq}`}
+                  ref={observe}
                   className="om-sa-lightbox-img"
                   src={mediaUrl}
                   alt={activeItem.title}

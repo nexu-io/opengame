@@ -12,6 +12,7 @@ export type GuestSignInIntent = {
   templateId?: string;
   instruction?: string;
   idempotencyKey?: string;
+  entryId?: string;
 };
 
 export type WorkspaceSurfaceKey =

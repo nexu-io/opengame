@@ -1,3 +1,4 @@
+import { V2_UUID_RE } from '../../../tracking/v2/contract.ts';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
@@ -67,6 +68,7 @@ export function markAuthenticatedSession(authenticated: boolean): void {
     if (authenticated) {
       window.sessionStorage.setItem(HAD_AUTH_SESSION_KEY, '1');
     } else {
+      clearGuestStudioAutoSubmit();
       window.sessionStorage.removeItem(HAD_AUTH_SESSION_KEY);
     }
   } catch {
@@ -373,13 +375,16 @@ const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
 interface GuestStudioAutoSubmitEntry {
   draftKey: string;
   savedAt: number;
+  requestId?: string;
 }
 
-export function armGuestStudioAutoSubmit(draftKey: string): void {
+export function armGuestStudioAutoSubmit(draftKey: string, reservedRequestId?: string): string | undefined {
   if (typeof window === 'undefined' || !draftKey) return;
   try {
-    const entry: GuestStudioAutoSubmitEntry = { draftKey, savedAt: Date.now() };
+    const requestId = reservedRequestId && V2_UUID_RE.test(reservedRequestId) ? reservedRequestId : crypto.randomUUID();
+    const entry: GuestStudioAutoSubmitEntry = { draftKey, savedAt: Date.now(), requestId };
     window.sessionStorage.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
+    return requestId;
   } catch {
     // Ignore storage quota / private mode failures.
   }
@@ -400,26 +405,39 @@ export function clearGuestStudioAutoSubmit(draftKey?: string): void {
   }
 }
 
-export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now()): boolean {
-  if (typeof window === 'undefined' || !draftKey) return false;
+function pendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now()): GuestStudioAutoSubmitEntry | undefined {
+  if (typeof window === 'undefined' || !draftKey) return undefined;
   try {
     const url = new URL(window.location.href);
     if (url.searchParams.get('auth_cancelled') === '1') {
       clearGuestStudioAutoSubmit(draftKey);
-      return false;
+      return undefined;
     }
     const raw = window.sessionStorage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-    if (!raw) return false;
+    if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
-    if (parsed.draftKey !== draftKey) return false;
+    if (parsed.draftKey !== draftKey) return undefined;
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
       window.sessionStorage.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
-      return false;
+      return undefined;
     }
-    return true;
+    return { draftKey, savedAt: parsed.savedAt, requestId: parsed.requestId };
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now()): boolean {
+  return Boolean(pendingGuestStudioAutoSubmit(draftKey, nowMs));
+}
+
+export function consumeGuestStudioAutoSubmit(draftKey: string): string | undefined {
+  const pending = pendingGuestStudioAutoSubmit(draftKey);
+  if (!pending) return;
+  clearGuestStudioAutoSubmit(draftKey);
+  // Older tabs may have saved a draft without a request ID. Never forward arbitrary storage values.
+  const id = pending.requestId;
+  return typeof id === 'string' && V2_UUID_RE.test(id) ? id : crypto.randomUUID();
 }
 
 export function classifyAuthHttpError(

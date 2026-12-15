@@ -24,6 +24,7 @@ import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
 import { assetRequest } from './assetClient';
 import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
+import { AssetDraftEdits, useAssetDraftEdit } from './useDraftEdit';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -489,6 +490,7 @@ export function SoundStudioWorkspace({
   const activeTab: SoundTabId = studio.soundTab ?? (studio.destination.scene.id === 'speech' ? 'speech' : 'music');
   const tabDef = findResolvedSoundTab(activeTab, studio.catalog.catalog?.capabilities) ?? SOUND_TABS[0];
   const isSoonTab = tabDef.status === 'soon';
+  const draftEdit = useAssetDraftEdit(studio.draftKey ?? `sound/${activeTab}`, { studio: 'motion', workType: 'other' }, active);
   const liveTab: SoundLiveTabId = activeTab === 'music' || activeTab === 'sfx' || activeTab === 'speech'
     ? activeTab
     : (tabDef.pivotTab ?? 'speech');
@@ -767,6 +769,7 @@ export function SoundStudioWorkspace({
   const showSourceFilter = browser.source !== 'all' || (seenSources.generated && seenSources.upload);
 
   const applyStarterPrompt = (targetTab: SoundLiveTabId, text: string, notice: string) => {
+    if (text.trim()) draftEdit.edit('selection');
     if (targetTab !== activeTab && studio.selectSoundTab) {
       studio.selectSoundTab(targetTab, { modality: 'audio', prompt: text, references: [] });
       setMobileView('create');
@@ -799,6 +802,7 @@ export function SoundStudioWorkspace({
 
   const applySfxStarter = (starter: SoundSfxStarter) => {
     const localizedPrompt = t(starter.prompt);
+    if (localizedPrompt.trim()) draftEdit.edit('selection');
     const targetModel = resolveSfxStarterModel();
     const nextValues: Record<string, unknown> = {
       duration_seconds: starter.durationSeconds,
@@ -868,6 +872,7 @@ export function SoundStudioWorkspace({
           ? 'music'
           : classified;
 
+    if (prompt.trim()) draftEdit.edit('selection');
     const sanitizedParams = sanitizeSpeechVoiceParameters(matchedModel, parameters, customVoiceIdEnabled);
 
     if (modelId && parameters && Object.keys(parameters).length > 0) {
@@ -1212,7 +1217,7 @@ export function SoundStudioWorkspace({
             edge="right"
             label={t('Resize creator')}
           >
-            <SoundComposer
+            <AssetDraftEdits.Provider value={draftEdit}><SoundComposer
               active={active}
               tabId={liveTab}
               capabilityTabId={activeTab}
@@ -1227,7 +1232,7 @@ export function SoundStudioWorkspace({
               onUploadReference={guestLibrary ? requestLibrarySignIn : onUploadReference}
               onCreated={handleCreated}
               onError={onError}
-            />
+            /></AssetDraftEdits.Provider>
           </ResizablePane>
         )}
 

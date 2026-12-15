@@ -18,6 +18,7 @@ import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openEntitlementModal } from './entitlementModalBus';
+import { useDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
 
@@ -63,6 +64,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const [replaced, setReplaced] = useState<string | null>(null);
   const active = useArtifactViewActive();
+  const draftEdit = useDraftEdit(request.id, { studio: 'motion', workType: 'motion' }, active);
   const popover = useMediaPopoverPosition(request.anchor, 640, active);
   const delivered = useRef(new Set<string>());
   const submission = useRef<{ hash: string; id: string } | null>(null);
@@ -131,7 +133,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
   const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  async function submit(autoRetry = false) {
+  async function submit(autoRetry = false, requestId: string = crypto.randomUUID()) {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest', hookId: 'studio_generate', preferPopup: true,
@@ -149,7 +151,12 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
-        const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
+        const { job } = await generateAsset({
+          ...input,
+          // Cloud jobs use requestId. Keep the gateway's existing idempotency key across retries.
+          requestId: count > 1 ? `${requestId}-${index}` : requestId,
+          idempotencyKey: `${submission.current.id}-${index}`,
+        });
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
@@ -244,12 +251,24 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       setCancelling([...cancellingRef.current]);
     }
   }
+  const onGenerateClick = () => {
+    if (cloudGuest) return void submit();
+    const requestId = draftEdit.takeRequestId() ?? crypto.randomUUID();
+    trackV2ElementClicked(
+      {
+        page: 'studio', scene: 'video', area: 'media_generator', element: 'generate',
+        option_value: mediaKind, work_id: projectId,
+      },
+      { studio: 'motion', workType: 'motion', traceId: requestId },
+    );
+    void submit(false, requestId);
+  };
   const nativeProjectId = request.target?.projectId;
   const visibleJobs = editing ? jobs.filter(job => job.reference?.path === request.selection?.path) : jobs;
   return <aside ref={popover.ref} className="motion-generator motion-media-surface" style={popover.style} role="dialog" aria-labelledby="media-generator-title" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
     <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
     {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
-    <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
+    <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => { draftEdit.onInput(event); setPrompt(event.target.value); }} onCompositionEnd={draftEdit.onCompositionEnd} rows={3} />
     <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => setSelected(event.target.value)} aria-label={t('Generation model')}>
       {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
     </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape} title={supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={ratio} onChange={event => setRatio(event.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>}
@@ -257,7 +276,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}<input type="number" disabled={editing} min={0.1} max={600} step={0.1} value={duration} onChange={event => setDuration(Math.max(0.1, Number(event.target.value)))} /></label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
-    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
+    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={onGenerateClick}>{busy ? t('Working…') : t('Generate')}</Button></footer>
     {accountNotIncluded ? (
       <StudioFreeGateCard
         pageName="studio"

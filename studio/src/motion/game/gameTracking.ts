@@ -172,9 +172,9 @@ export function reportGameClick(area: GameArea, element: Click['element'] | 'pla
 }
 
 /** One click in the remix panel (looks, numbers, make it mine, Agent hand-offs). `value` is a look or number id, never free text. */
-export function reportGameRemixClick(element: RemixElement, game?: GameCard | string | null, value?: string, position?: number) {
+export function reportGameRemixClick(element: RemixElement, game?: GameCard | string | null, value?: string, position?: number, traceId?: string) {
   send('ui_click', { ...studio, area: 'game_remix', element, ...(game && typeof game !== 'string' ? gameFields(game) : {}), ...(value ? optionId(value) : {}), ...(position ? { position } : {}) });
-  trackV2ElementClicked(gameElementProps('game_remix', element, game, value, position), v2GameContext);
+  trackV2ElementClicked(gameElementProps('game_remix', element, game, value, position), { ...v2GameContext, traceId });
 }
 
 /** A remix-aware game told the Studio it is playable (`remix_ready`, with the time since its frame was asked for) or that a level was cleared. */

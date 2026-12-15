@@ -229,14 +229,20 @@ describe('making a trial mine after signing in', () => {
     vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue(null);
     getRemixState();
     setSkinSelection('demo', { skinId: 'sea', params: {} });
-    setPendingMakeMine('demo', 'Draw a new hero for this game with AI: a cat');
+    const turnRequestId = crypto.randomUUID();
+    setPendingMakeMine('demo', 'Draw a new hero for this game with AI: a cat', turnRequestId);
     auth.mockReturnValue('authenticated');
     vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue('player-workspace');
     expect(getRemixState()).toMatchObject({
-      pendingMakeMine: 'demo', pendingFirstPrompt: 'Draw a new hero for this game with AI: a cat', selections: { demo: { skinId: 'sea' } },
+      pendingMakeMine: 'demo', pendingTurnRequestId: turnRequestId, pendingFirstPrompt: 'Draw a new hero for this game with AI: a cat', selections: { demo: { skinId: 'sea' } },
     });
     setPendingMakeMine(null);
     expect(getRemixState().pendingFirstPrompt).toBeNull();
+    expect(getRemixState().pendingTurnRequestId).toBeNull();
+    auth.mockReturnValue('guest');
+    vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue(null);
+    expect(getRemixState().pendingTurnRequestId).toBeNull();
+    expect(getRemixState().selections.demo.skinId).toBe('sea');
     vi.restoreAllMocks();
   });
 

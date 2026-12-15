@@ -6,10 +6,11 @@
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentChat, SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import * as trackingV2 from '../motion/trackingV2';
 import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -198,6 +199,64 @@ async function pickHomeCard(label: string) {
   expect(container!.querySelector('.om-sa-composer-top-bar, .om-sa-active-mode-pill')).toBeNull();
 }
 
+it('tracks the explicit starter Run button once with the turn ID, separate from filling a suggestion', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => { click.mockRestore(); edit.mockRestore(); });
+  const { sends } = renderHome();
+  await flush();
+  expect(edit).not.toHaveBeenCalled();
+  await pickHomeCard('Brand site');
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(sends).toHaveLength(0);
+  const runs = () => click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent');
+  expect(runs()).toHaveLength(0);
+  await act(async () => container!.querySelector<HTMLElement>('.om-sa-prompt-starter-go[data-ready="true"]')!.click());
+  await flush();
+  expect(sends).toHaveLength(1);
+  expect(sends[0].meta?.turnRequestId).toBeTruthy();
+  expect(edit.mock.calls.map(([props]) => props)).toEqual([{ draft_id: sends[0].meta?.turnRequestId, input_kind: 'selection' }]);
+  expect(runs()).toMatchObject([
+    [{ area: 'prompt_starters', option_value: 'immediate' }, { traceId: sends[0].meta?.turnRequestId }],
+  ]);
+});
+
+it('reserves the first game request suffix and reuses it only when retrying identical content', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [], counts: {} })));
+  setCachedCloudDisklessMode(true);
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  onTestFinished(() => { edit.mockRestore(); setCachedCloudDisklessMode(null); });
+  const { sends } = renderForSubmit({
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex', onSendResult: false,
+  });
+  await flush();
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const type = async (data: string) => {
+    await act(async () => {
+      editor.focus();
+      await Promise.resolve();
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', data);
+      editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await flush();
+  };
+  await type('Glider race');
+  expect(edit).toHaveBeenCalledTimes(1);
+  await clickSend();
+  await clickSend();
+  expect(edit).toHaveBeenCalledTimes(1);
+  await type(' at sunrise');
+  await clickSend();
+  expect(sends[2].text).toContain('sunrise');
+  expect(edit).toHaveBeenCalledTimes(2);
+  const [first, changed] = edit.mock.calls.map(([props]) => `og-first:${props.draft_id}`);
+  expect(first).not.toBe(changed);
+  expect(sends.map(send => send.meta?.requestId)).toEqual([first, first, changed]);
+});
+
 it('keeps manual text above one replaceable home example and retains files on cancellation', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
   const { sends } = renderHome('Keep my original draft.');
@@ -245,7 +304,41 @@ it('keeps manual text above one replaceable home example and retains files on ca
   expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
 });
 
+it.each([false, true])('records Send before waiting for the sample image, even if routing changes (%s)', async switchChat => {
+  const sample = Promise.withResolvers<Response>();
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
+  const fetch = vi.fn(async (input: RequestInfo | URL) =>
+    String(input).includes('speaker-studio') ? sample.promise : Response.json({}));
+  vi.stubGlobal('fetch', fetch);
+  const { sends } = renderForSubmit({
+    requestedMode: 'image',
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult: true,
+  });
+  await flush();
+  const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+    .find(button => button.textContent?.includes('From studio to living room'))!;
+  await act(async () => card.click());
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('speaker-studio'))).toBe(true);
+  await clickSend();
+  expect(sends).toHaveLength(0);
+  const runs = () => click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent');
+  expect(runs()).toHaveLength(1);
+  const trace = runs()[0][1]?.traceId;
+  expect(trace).toBeTruthy();
+  if (switchChat) renderHome('Another chat');
+  await act(async () => { sample.resolve(new Response(null, { status: 503 })); });
+  await flush();
+  expect(runs()).toHaveLength(1);
+  if (switchChat) expect(sends).toHaveLength(0);
+  else expect(sends[0].meta?.turnRequestId).toBe(trace);
+});
+
 it('keeps the entire draft when the template would exceed the attachment limit', async () => {
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
   const { sends, onError } = renderForSubmit({
     requestedMode: null,
@@ -258,6 +351,9 @@ it('keeps the entire draft when the template would exceed the attachment limit',
   await pickHomeCard('Launch film');
   await clickSend();
   expect(onError).toHaveBeenCalledWith('Remove an attachment to make room for the template.');
+  const runs = click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent');
+  expect(runs).toHaveLength(1);
+  expect(runs[0][1]?.traceId).toBeUndefined();
   expect(sends).toHaveLength(0);
   expect(container!.querySelectorAll('.om-sa-attachment-chip')).toHaveLength(31);
 });
@@ -277,6 +373,8 @@ it.each([
     }
     return Response.json({ games: [] });
   }));
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
   const { sends } = renderHome(undefined, false);
   await flush();
   await pickHomeCard('Launch film');
@@ -288,6 +386,10 @@ it.each([
   await clickSend();
   expect(remixes).toEqual([expect.stringContaining('/games/' + id + '/remix')]);
   expect(sends[0].text).toBe(text);
+  expect(sends[0].meta?.requestId).toBeTruthy();
+  expect(click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent')).toMatchObject([
+    [{ area: 'composer', option_value: 'immediate' }, { traceId: sends[0].meta?.requestId }],
+  ]);
   expect(sends[0].meta?.mode).toBe('game');
   expect(sends[0].meta?.overrideAttachments).toEqual([
     expect.objectContaining({ id: 'logo' }), expect.objectContaining({ kind: 'game-project' }),
@@ -1205,4 +1307,19 @@ it('retains original option sources and only replaces a manually edited field on
   expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
     saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
   ] }));
+});
+
+it('keeps a local game service fallback to a text turn under one manual click', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/remix')) return Response.json({ error: 'Unavailable' }, { status: 503 });
+    return Response.json({ games: [] });
+  }));
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  onTestFinished(() => { click.mockRestore(); });
+  const { sends } = renderHome(undefined, false);
+  await flush();
+  await pickHomeCard('Apex Drift 3D');
+  await clickSend();
+  expect(sends).toHaveLength(1);
+  expect(click.mock.calls.filter(([payload]) => payload.element === 'run_super_agent')).toHaveLength(1);
 });

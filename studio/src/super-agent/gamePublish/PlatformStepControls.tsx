@@ -210,7 +210,7 @@ export function OpenDesignLinkStrip({ session, accountState, onNotify }: {
               variant="plain"
               type="button"
               className="om-gp-secondary om-gp-btn-sm"
-              onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: resolvedAccountState })}
+              onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: resolvedAccountState, explicitPublish: true })}
             >
               {t('Try again')}
             </Button>
@@ -718,7 +718,7 @@ function LinkStepBody({ session, accountState, onNotify }: {
         type="button"
         className="om-gp-secondary om-gp-btn-full"
         disabled={session.linkPublishing}
-        onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: resolvedAccountState })}
+        onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: resolvedAccountState, explicitPublish: true })}
       >
         {session.linkPublishing ? t('Publishing on OpenDesign…') : session.linkError ? t('Try again') : t('Publish on OpenDesign')}
       </Button>

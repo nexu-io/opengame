@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import * as trackingV2 from './trackingV2';
+import { consumeSuperAgentHandoff } from './superAgentHandoff';
 import { MotionStudioPage } from './MotionStudioPage';
 import { TemplateLibraryDialog } from './TemplateLibraryDialog';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -61,6 +63,39 @@ afterEach(() => {
   clearAuthPendingDraft();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('traces typed Motion briefs on Enter and keeps empty template prefills separate', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ items: [] }));
+  const edit = vi.spyOn(trackingV2, 'trackV2DraftEdited');
+  const click = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <WorkspaceChromeContext.Provider value={{ workspace: { projects: [] } } as unknown as WorkspaceChrome}>
+        <MotionStudioPage active editorDisabled={false} onOpenEditor={vi.fn()} onOpenAgent={vi.fn()} />
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>,
+  ));
+  const input = host.querySelector<HTMLTextAreaElement>('.om-studio-prompt textarea')!;
+  const enter = () => act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  enter();
+  expect(consumeSuperAgentHandoff()).toMatchObject({ autoSend: false });
+  expect(edit).not.toHaveBeenCalled();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Launch video');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  enter();
+  const handoff = consumeSuperAgentHandoff();
+  expect(handoff).toMatchObject({ autoSend: true, prompt: 'Launch video', requestId: expect.any(String) });
+  expect(edit).toHaveBeenCalledExactlyOnceWith({ draft_id: handoff!.requestId, input_kind: 'text' }, expect.objectContaining({ studio: 'motion' }));
+  const calls = click.mock.calls.filter(([props]) => props.area === 'composer');
+  expect(calls).toHaveLength(2);
+  expect(calls[0][0].option_value).toBe('motion');
+  expect(calls[0][1]?.traceId).toBeUndefined();
+  expect(calls[1]).toMatchObject([
+    { page: 'studio', element: 'try_prompt', option_value: 'motion_brief' }, { studio: 'motion', traceId: handoff!.requestId },
+  ]);
 });
 
 describe('Guest creation entry points (OPEND-5648)', () => {

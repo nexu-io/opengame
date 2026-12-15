@@ -132,7 +132,13 @@ describe('drawTheme', () => {
 
   it('retries a picture once without the reference when the provider fails it', async () => {
     calls.flaky.add('sky');
-    const result = await drawTheme(model as never, parts, 'Night market', { finish });
+    const { drawPicture } = await import('./heroDrawing');
+    vi.mocked(drawPicture).mockClear();
+    const root = crypto.randomUUID();
+    let index = 0;
+    const result = await drawTheme(model as never, parts, 'Night market', { finish, nextRequestId: () => `${root}-${index++}` });
+    expect(vi.mocked(drawPicture).mock.calls.map(([, , options]) => options?.requestId))
+      .toEqual([0, 1, 2, 3].map(n => `${root}-${n}`));
     expect(Object.keys(result.assets).sort()).toEqual(['bg', 'car', 'sky']);
     const skies = calls.list.filter(call => call.prompt.includes('panoramic sky'));
     expect(skies).toHaveLength(2);

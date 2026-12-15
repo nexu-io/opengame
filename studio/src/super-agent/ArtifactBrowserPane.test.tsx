@@ -6,6 +6,7 @@ import { NEW_VIEWER_TAB_ID, type SuperAgentArtifact } from '../../../shared/supe
 import { I18nProvider } from '../i18n/I18n';
 import type { MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import * as diagnostics from '../motion/diagnostics';
+import { assetId, captureExperiences, priorVersionId, versionId } from '../motion/test-artifactExperience';
 import {
   ArtifactBrowserPane,
   EXTERNAL_IFRAME_REVEAL_TIMEOUT_MS,
@@ -2146,4 +2147,30 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       tracker.cleanup();
     }
   });
+});
+
+
+it('measures only the active Agent asset and exact Motion export, never a mismatched job URL', async () => {
+  const capture = captureExperiences();
+  const image: SuperAgentArtifact = { id: 'image', kind: 'asset-image', assetId, versionId, title: 'Private image', createdAt: 1, updatedAt: 1 };
+  const motion: SuperAgentArtifact = { id: 'motion', kind: 'motion-export', projectId: assetId, jobId: priorVersionId, title: 'Video', createdAt: 1, updatedAt: 1 };
+  const stale = { ...motion, id: 'stale', url: '/motion-api/exports/' + versionId + '/view' };
+  const viewer = await renderViewer([image, motion, stale]);
+  await capture.decode(container.querySelector('.om-sa-image-checkerboard img')!);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(await capture.read()).toEqual([expect.objectContaining({
+    artifact_kind: 'image', artifact_id: assetId, version_id: versionId, evidence: 'visible',
+  })]);
+  const video = () => container.querySelector<HTMLVideoElement>('.om-sa-media-stage video')!;
+  await viewer.selectTab(stale.id);
+  capture.show(video());
+  capture.play(video());
+  expect(await capture.read()).toHaveLength(1);
+  await viewer.selectTab(motion.id);
+  capture.show(video());
+  capture.play(video());
+  expect((await capture.read())[1]).toMatchObject({
+    artifact_kind: 'motion', artifact_id: assetId, version_id: priorVersionId, evidence: 'played',
+  });
+  expect(await capture.read()).toHaveLength(2);
 });

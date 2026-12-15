@@ -42,10 +42,12 @@ import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { useDraftEdit } from '../motion/useDraftEdit';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
+import { newTurnRequestId } from './turnRequestId';
 import { uploadSuperAgentFile } from './superAgentClient';
 import {
   ComposerMentionMenu,
@@ -660,6 +662,8 @@ export function ConversationStream({
       followUpBehavior?: SuperAgentFollowUpMode;
       /** One ID for creating the game, the conversation and the first turn, so a resend finds all three again. */
       requestId?: string;
+      /** Turn only. Do not change the chat's creation key for ordinary composer sends. */
+      turnRequestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
       interactionTrack?: SuperAgentInteractionTrack;
@@ -1239,16 +1243,23 @@ export function ConversationStream({
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
   const hasPendingApproval = pendingApprovals.length > 0;
-  useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
-    if (chat?.id !== conversationId || loading || hasPendingApproval) return;
-    focusModeComposer();
-    composerRef.current?.appendPrompt(prompt);
-  }, [chat?.id, loading, hasPendingApproval, focusModeComposer]);
   const approvalKey = pendingApprovals.map(item => item.id).join(',');
   const busy = chat?.state === 'running' || chat?.state === 'waiting';
   const isRunning = chat?.state === 'running' && !hasPendingApproval;
   const starterStudio = resolvePromptStarterStudio(activeMode?.id, modeOptions.audioType);
   const routeCtx = useV2RouteContext({ page: 'chat', studio: normalizeStudio(starterStudio) });
+  const draftEdit = useDraftEdit(
+    JSON.stringify([effectiveScopeKey, homeVisit, draftSeed?.id, editingQueuedId]),
+    { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+    active && !routeCtx.suppressed && !editingQueuedId,
+  );
+  useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
+    if (chat?.id !== conversationId || loading || hasPendingApproval) return;
+    focusModeComposer();
+    const editor = composerRef.current;
+    if (editor && prompt.trim() && !editor.getSnapshot().text.includes(prompt)) draftEdit.edit('selection');
+    editor?.appendPrompt(prompt);
+  }, [chat?.id, loading, hasPendingApproval, focusModeComposer, draftEdit]);
   const promptStarters = useMemo(
     () => (starterStudio ? getStudioPromptStarters(starterStudio, locale) : []),
     [starterStudio, locale],
@@ -1329,6 +1340,7 @@ export function ConversationStream({
     }, { studio: routeCtx.studio });
 
     setStarterHandDismissed(true);
+    if (!(isHomeComposer && selectedStarterId === starter.id)) draftEdit.edit('selection');
     if (isHomeComposer) {
       if (selectedStarterId === starter.id) cancelHomeStarter();
       else applyHomeExample(starter.prompt, starter.id);
@@ -1348,7 +1360,7 @@ export function ConversationStream({
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
-  }, [applyDraftExample, applyHomeExample, cancelHomeStarter, clearExampleContext, fillExampleDraft, focusModeComposer,
+  }, [draftEdit, applyDraftExample, applyHomeExample, cancelHomeStarter, clearExampleContext, fillExampleDraft, focusModeComposer,
     isHomeComposer, preserveStudioDraft, routeCtx.page, routeCtx.scene, routeCtx.studio, sending, scaffoldingGame, selectedStarterId, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
@@ -1365,6 +1377,7 @@ export function ConversationStream({
       { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
     );
     setStarterHandDismissed(true);
+    draftEdit.edit('selection');
     lastRandomPromptRef.current = picked;
     if (isHomeComposer) {
       applyHomeExample(picked, null);
@@ -1374,7 +1387,7 @@ export function ConversationStream({
     if (preserveStudioDraft) applyDraftExample(picked);
     else fillExampleDraft(picked);
     composerRef.current?.focus();
-  }, [applyDraftExample, applyHomeExample, fillExampleDraft, isHomeComposer, preserveStudioDraft, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame]);
+  }, [draftEdit, applyDraftExample, applyHomeExample, fillExampleDraft, isHomeComposer, preserveStudioDraft, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1445,6 +1458,7 @@ export function ConversationStream({
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
         area: 'composer',
         element: 'sign_in',
+        ...(hasDraft ? { option_value: 'send_draft' } : {}),
         hook_id: 'onboarding_signin',
         entry_id: entryId,
       },
@@ -1808,7 +1822,7 @@ export function ConversationStream({
       composerRef.current?.insertMention(item, { replaceTrigger });
       const key = resourceKey(item);
       if (!attachmentsRef.current.some(existing => resourceKey(existing) === key)) {
-        updatePickedResources([...attachmentsRef.current, item]);
+        if (updatePickedResources([...attachmentsRef.current, item]).includes(item)) draftEdit.edit('selection');
       }
       if (item.kind === 'motion-template') {
         if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
@@ -1818,7 +1832,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [updatePickedResources, activeModeId, updateModeOptions],
+    [draftEdit, updatePickedResources, activeModeId, updateModeOptions],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -1840,6 +1854,7 @@ export function ConversationStream({
       return false;
     }
     if (!updatePickedResources([...current, item]).includes(item)) return false;
+    draftEdit.edit('selection');
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -2127,20 +2142,33 @@ export function ConversationStream({
     editedOptionKeys.current = new Set(snapshot.editedKeys);
   };
 
-  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
+  const handleSubmit = async (
+    overrideBehavior?: SuperAgentFollowUpMode,
+    onManualSubmit?: (requestId?: string) => void,
+  ) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
-    const submittedDraftRequest = pendingDraftRequestIdRef.current;
+    // A new manual edit cannot be a replay of a previous handoff, even if the text happens
+    // to match after an attachment was added. Always consume a reservation at most once.
+    const reservedTurnId = !editingQueuedId ? draftEdit.takeRequestId() : undefined;
+    const submittedDraftRequest = reservedTurnId ? null : pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
-    const submittedBrief = pendingGameBrief.current;
+    const submittedBrief = reservedTurnId ? null : pendingGameBrief.current;
     pendingGameBrief.current = null;
     try {
-      if (pendingSampleUploadRef.current) {
-        await pendingSampleUploadRef.current;
+      const submitMode = findSuperAgentMode(homeStarter?.modeId ?? activeModeId);
+      const sampleUpload = pendingSampleUploadRef.current;
+      let onPreparedSubmit = editingQueuedId || sampleUpload ? undefined : onManualSubmit;
+      let sampleTurnId: string | undefined;
+      if (sampleUpload) {
+        // Capture the actual action before an upload or navigation can interrupt it. A game or
+        // restored draft may need a different key after the snapshot, so never guess that ID.
+        if (!editingQueuedId && !submittedDraftRequest && submitMode?.id !== 'game') sampleTurnId = reservedTurnId ?? newTurnRequestId();
+        if (!editingQueuedId) onManualSubmit?.(sampleTurnId);
+        await sampleUpload;
         if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
-      const submitMode = findSuperAgentMode(homeStarter?.modeId ?? activeModeId);
       const activeModeOptions = homeStarter?.options ?? modeOptionsRef.current;
       const gameFormatLabel = canChoosePlayableAd(activeModeOptions)
         ? t(activeModeOptions.gamePlayableAd ? 'Ad-revenue game' : 'Viral game')
@@ -2181,6 +2209,7 @@ export function ConversationStream({
         cappedAttachments = [homeStarter.attachment, ...cappedAttachments];
       }
       if (cappedAttachments.length > 30) {
+        onPreparedSubmit?.();
         onError(t('Remove an attachment to make room for the template.'));
         return;
       }
@@ -2217,6 +2246,8 @@ export function ConversationStream({
         cappedAttachments = cappedAttachments.filter(att => !(att.kind === 'game-project' && att.id === attachedCopy.id));
       }
       if (remixCopy) {
+        const turnRequestId = reservedTurnId ?? newTurnRequestId();
+        onPreparedSubmit?.(turnRequestId);
         let instruction = '';
         try {
           instruction = (await gameApi.handoff(remixCopy.id)).agentInstruction;
@@ -2279,6 +2310,7 @@ export function ConversationStream({
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
+          turnRequestId,
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           ...(hiddenInstructions ? { hiddenInstructions } : {}),
           contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, gameFormatLabel),
@@ -2308,7 +2340,7 @@ export function ConversationStream({
       if (canScaffoldGame) {
         const firstSendKey = JSON.stringify([snapText.trim(), activeModeOptions, outgoingSegments, cappedAttachments]);
         if (submittedBrief?.text === snapText.trim()) firstSendRef.current = { key: firstSendKey, id: submittedBrief.requestId };
-        gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey);
+        gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey, reservedTurnId);
       }
       if (
         canScaffoldGame
@@ -2320,11 +2352,15 @@ export function ConversationStream({
       ) {
         // The new game project also occupies an attachment slot.
         if (cappedAttachments.length === 30) {
+          onPreparedSubmit?.();
           onError(t('Remove an attachment to make room for the template.'));
           return;
         }
         const selectedTemplate = selectedGameTemplate;
         const firstSendId = gameFirstSendId!;
+        onPreparedSubmit?.(firstSendId);
+        // Local template creation can fall back to a text turn without another user action.
+        onPreparedSubmit = undefined;
         const pendingGameText = getCachedCloudDisklessMode() ? snapText.trim() || (selectedTemplate
           ? t('Remix · {title}', { title: localizedGameTitle(selectedTemplate, locale) }) : gameBrief) : '';
         if (pendingGameText) {
@@ -2565,6 +2601,12 @@ export function ConversationStream({
         ? communityRemixPrompt(selectedGameTemplate)
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
+      const matchedDraftRequestId = submittedDraftRequest && submittedDraftRequest.text.trim() === snapText.trim()
+        ? submittedDraftRequest.requestId
+        : undefined;
+      const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
+      const turnRequestId = effectiveRequestId ?? sampleTurnId ?? reservedTurnId ?? newTurnRequestId();
+      onPreparedSubmit?.(turnRequestId);
       const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
         || annotationSummary || cloneUrl || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
         || snap.mentions.map(item => `@${item.title}`).join(' ');
@@ -2815,10 +2857,6 @@ export function ConversationStream({
         });
         followRef.current = true;
       }
-      const matchedDraftRequestId = submittedDraftRequest && submittedDraftRequest.text.trim() === snapText.trim()
-        ? submittedDraftRequest.requestId
-        : undefined;
-      const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
@@ -2832,7 +2870,7 @@ export function ConversationStream({
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
-          ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
+          ...(effectiveRequestId ? { requestId: effectiveRequestId } : { turnRequestId }),
           ...(mergedChoiceCardResponse ? { choiceCardResponse: mergedChoiceCardResponse } : {}),
           interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: enableCreativeAlign,
@@ -2859,6 +2897,20 @@ export function ConversationStream({
       if (effectiveScopeKeyRef.current === scopeAtStart) submittingRef.current = false;
     }
   };
+
+  // Button and Enter activate the same composer control. Handoffs and automatic draft replays
+  // call handleSubmit directly, without a click callback.
+  const submitFromComposer = (overrideBehavior?: SuperAgentFollowUpMode) =>
+    handleSubmit(overrideBehavior, requestId => {
+      if (routeCtx.suppressed) return;
+      trackV2ElementClicked({
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'run_super_agent',
+        option_value: isRunning ? overrideBehavior ?? followUpBehavior : 'immediate',
+      }, { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio, ...(requestId ? { traceId: requestId } : {}) });
+    });
 
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   handleSubmitRef.current = () => handleSubmit();
@@ -2907,6 +2959,8 @@ export function ConversationStream({
           });
           if (attachment.kind === 'asset') uploadedMedia = true;
           if (uploadSessionRef.current !== sessionAtStart) break;
+          if (!attachmentsRef.current.some(item => resourceKey(item) === resourceKey(attachment))
+            && attachmentsRef.current.length < MAX_TURN_ATTACHMENTS) draftEdit.edit('attachment');
           added.push(attachment);
           composerRef.current?.insertMention(attachment, { replaceTrigger: false });
         } catch (error) {
@@ -3011,7 +3065,7 @@ export function ConversationStream({
               : t('Send')
       }
       disabled={signInToSend ? startingSignIn : !canSubmit}
-      onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit())}
+      onClick={() => void (signInToSend ? startSignInToSend() : submitFromComposer())}
       icon={
         <RemixIcon
           name={
@@ -3451,10 +3505,14 @@ export function ConversationStream({
                     preview={text.trim() || getModeComposerPlaceholder(activeMode, modeOptions, t)}
                     action={sendAction} />}
               designInspiration={designIntegratedComposer ? randomInspiration : null}
-              onApplyTemplate={handleApplyTemplate}
+              onApplyTemplate={options => {
+                if (options?.remix) draftEdit.edit('selection');
+                handleApplyTemplate(options);
+              }}
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
+                if (prompt.trim()) draftEdit.edit('selection');
                 if (preserveStudioDraft) {
                   applyDraftExample(prompt);
                 } else {
@@ -4118,6 +4176,7 @@ export function ConversationStream({
             mentionMenuOpen={mentionMenuOpen}
             onMenuKey={handleMenuKey}
             onChange={handleComposerSnapshotChange}
+            onTextEdited={() => draftEdit.edit('text')}
             onTriggerChange={handleComposerTriggerChange}
             onSubmit={oppositeMeta => {
               if (signInToSend) {
@@ -4128,7 +4187,7 @@ export function ConversationStream({
                 oppositeMeta && isRunning && !editingQueuedId
                   ? (followUpBehavior === 'queue' ? 'steer' : 'queue')
                   : undefined;
-              void handleSubmit(oppositeBehavior);
+              void submitFromComposer(oppositeBehavior);
             }}
             onCancelEdit={editingQueuedId ? handleCancelEditQueued : undefined}
             onPasteFiles={files => {
@@ -4141,7 +4200,8 @@ export function ConversationStream({
                   next.push(item);
                 }
               }
-              updatePickedResources(next);
+              const previous = attachmentsRef.current;
+              if (updatePickedResources(next).some(item => !previous.includes(item))) draftEdit.edit('selection');
             }}
             onOpenMention={item => onPreviewAttachment(item)}
           />
@@ -4340,7 +4400,21 @@ export function ConversationStream({
                 if (!isStarterActive || !starterRunReady) return;
                 event.stopPropagation();
                 event.preventDefault();
-                void (signInToSend ? startSignInToSend() : handleSubmit());
+                if (signInToSend) {
+                  void startSignInToSend();
+                  return;
+                }
+                void handleSubmit(undefined, requestId => {
+                  if (routeCtx.suppressed) return;
+                  trackV2ElementClicked({
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                    area: 'prompt_starters',
+                    element: 'run_super_agent',
+                    option_value: 'immediate',
+                    position: index + 1,
+                  }, { studio: routeCtx.studio, ...(requestId ? { traceId: requestId } : {}) });
+                });
               };
               return (
                 <PromptStarterCard

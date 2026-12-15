@@ -5,6 +5,8 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 // (GameRemixGate). The game keeps running while the pictures are drawn; once they are all in, the new theme
 // is kept among the player's themes and switched to.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDraftEdit } from '../motion/useDraftEdit';
+import { newTurnRequestId } from './turnRequestId';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '../components/ui/Popover';
@@ -35,12 +37,13 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   onOpenAccount?: () => void;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
   /** In the cloud the conversation's Agent draws the theme into the game: the description is handed to it. */
-  onAskAgent?: (description: string) => void;
+  onAskAgent?: (description: string, turnRequestId: string) => void;
 }) {
   const { t } = useI18n();
   const parts = template.themeAi?.parts ?? [];
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
+  const draftEdit = useDraftEdit(gameId, { studio: 'game', workType: 'game' });
   const [drawing, setDrawing] = useState<'idle' | 'checking' | 'busy'>('idle');
   const [progress, setProgress] = useState<ThemeProgress | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -51,6 +54,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   const [notStored, setNotStored] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const startedAtRef = useRef(0);
+  const nextRequestId = useRef<(() => string) | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
   // Pictures already drawn for this description: a retry only draws the missing ones.
   const partialRef = useRef<{ prompt: string; assets: Record<string, string>; reference?: AssetReference; saved?: Record<string, AssetReference>; unsaved?: Record<string, string>; running?: Record<string, string> } | null>(null);
@@ -98,7 +102,12 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     return () => window.clearInterval(timer);
   }, [drawing]);
 
-  const start = useCallback(async (sentence: string) => {
+  const start = useCallback(async (sentence: string, requestId?: string) => {
+    // A gate resume continues the same batch. A new click owns a fresh sequence of child requests.
+    if (requestId) {
+      let index = 0;
+      nextRequestId.current = () => `${requestId}-${index++}`;
+    }
     setGate(null);
     setFailure(null);
     setJustDrawn(null);
@@ -129,6 +138,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('busy');
     try {
       const result = await drawTheme(model, parts, sentence, {
+        nextRequestId: nextRequestId.current,
         signal: controller.signal, have: partial.assets, reference: partial.reference, saved: partial.saved, unsaved: partial.unsaved, running: partial.running,
         onProgress: next => { if (!stale()) setProgress(next); },
       });
@@ -187,8 +197,9 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     : '';
   const waited = t('Waited {seconds} s', { seconds: Math.max(0, Math.round((now - startedAtRef.current) / 1000)) });
   const retry = () => {
-    reportGameRemixClick('theme_ai_generate', game ?? gameId, 'retry');
-    void start((partialRef.current?.prompt ?? prompt).trim());
+    const requestId = crypto.randomUUID();
+    reportGameRemixClick('theme_ai_generate', game ?? gameId, 'retry', undefined, requestId);
+    void start((partialRef.current?.prompt ?? prompt).trim(), requestId);
   };
 
   return (
@@ -270,11 +281,12 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 placeholder={t('Describe a theme, e.g. cyberpunk night market')}
                 aria-label={t('Describe a theme')}
                 data-testid="remix-theme-prompt"
-                onChange={event => setPrompt(event.target.value)}
+                onCompositionEnd={draftEdit.onCompositionEnd}
+                onChange={event => { draftEdit.onInput(event); setPrompt(event.target.value); }}
               />
               <div className="om-remix-chips">
                 {EXAMPLES.map(example => (
-                  <Button key={example} variant="plain" type="button" className="om-remix-chip" data-testid="remix-theme-example" onClick={() => setPrompt(t(example))}>
+                  <Button key={example} variant="plain" type="button" className="om-remix-chip" data-testid="remix-theme-example" onClick={() => { draftEdit.edit('selection'); setPrompt(t(example)); }}>
                     {t(example)}
                   </Button>
                 ))}
@@ -286,14 +298,15 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 data-testid="remix-theme-generate"
                 disabled={!prompt.trim() || drawing !== 'idle'}
                 onClick={() => {
-                  reportGameRemixClick('theme_ai_generate', game ?? gameId);
+                  const requestId = draftEdit.takeRequestId() ?? (onAskAgent ? newTurnRequestId() : crypto.randomUUID());
+                  reportGameRemixClick('theme_ai_generate', game ?? gameId, onAskAgent ? 'agent' : 'image', undefined, requestId);
                   if (onAskAgent) {
-                    onAskAgent(prompt.trim());
+                    onAskAgent(prompt.trim(), requestId);
                     setPrompt('');
                     setOpen(false);
                     return;
                   }
-                  void start(prompt.trim());
+                  void start(prompt.trim(), requestId);
                 }}
               >
                 <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw this theme')}</span>

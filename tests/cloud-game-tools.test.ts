@@ -1576,6 +1576,15 @@ describe('cloud game tools', () => {
       status(422, 'GAME_BLANK_SCREEN'),
     );
 
+    // A self-report without verified screenshot bytes still follows the existing product policy,
+    // but cannot supply strict analytics evidence, even if the caller adds similarly named fields.
+    const reportOnly = await kernelCall('opendesign_verify', {
+      verifier: 'validate',
+      params: { selfTestReport: { outcome: 'verified', checks: [{ name: 'boot', pass: true }] } },
+    }, revWithShots);
+    assert.equal(reportOnly.selfTestVerification.outcome, 'verified');
+    assert.equal((await games.readMetadata(gameId)).validatedScreenshotRevision, undefined);
+
     // Kernel MCP opendesign_verify(verifier="validate") normalizes screenshotPaths + legacy screenshotPath, deduplicating and capping to 3.
     const verified = await kernelCall('opendesign_verify', {
       verifier: 'validate',
@@ -1604,6 +1613,8 @@ describe('cloud game tools', () => {
 
     const reloaded = await games.get(gameId);
     assert.equal(reloaded.selfTestVerification?.outcome, 'verified');
+    assert.equal((await games.readMetadata(gameId)).validatedScreenshotRevision, revWithShots);
+    assert.ok(!('validatedScreenshotRevision' in reloaded));
     assert.deepEqual(reloaded.gameplayScreenshots, [
       'assets/playtest-shot-1.png',
       'assets/playtest-shot-2.png',

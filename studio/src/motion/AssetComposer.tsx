@@ -24,7 +24,7 @@ import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
+  consumeGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
 import { startAccountLogin } from './accountLogin';
@@ -65,11 +65,13 @@ import { saveUpgradeIntent } from './upgradeIntent';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
+import { useAssetDraftEdit } from './useDraftEdit';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { selectedVersions, consumeSelections } from './referenceSelection';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraftSource { hubId?: string; templateId?: string; promptEdited?: boolean; initialPrompt?: string }
@@ -149,6 +151,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     studio: v2StudioCtx.studio,
     workType: v2StudioCtx.workType,
   });
+  // The asset library can generate images or video without entering either Studio.
+  const submissionContext = { studio: studio ? routeCtx.studio : 'none', workType: v2StudioCtx.workType };
+  const draftEdit = useAssetDraftEdit(
+    JSON.stringify([studio?.draftKey, draft.modality, draft.target?.versionId]),
+    submissionContext, active && !routeCtx.suppressed,
+  );
   const v2Page: V2Page = routeCtx.page;
   const v2Scene: V2PageScene = routeCtx.scene ?? fallbackV2Scene;
   const handlePickRandomMediaStarter = () => {
@@ -166,6 +174,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       v2StudioCtx,
     );
     if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
+    draftEdit.edit('selection');
     setDraft(current => ({ ...current, prompt: picked }));
     promptRef.current?.focus();
   };
@@ -477,8 +486,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [showCurrentJob, latest?.id]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, requestId?: string) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, requestId: string = crypto.randomUUID(), fromButton = false) => {
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
     if (nb3FreeContext && !isModelRunnableOnProvider(selected, gateway?.status.providers ?? [])) {
@@ -561,8 +570,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const runCount = !nb3SingleImage && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
         ? Math.max(1, Math.min(4, batchCount))
         : 1;
+      const selections = fromButton ? selectedVersions(draft.references, submittedReferences) : [];
       const baseRequest = {
         action: 'generate' as const,
+        ...(selections.length ? { selectedReferenceVersions: selections } : {}),
         modality: draft.modality,
         prompt,
         model: selected.id,
@@ -574,7 +585,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         references: submittedReferences,
       };
       if (runCount <= 1) {
-        const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() });
+        const result = await assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
+        consumeSelections(draft.references);
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
@@ -584,7 +596,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
       } else {
         const settled = await Promise.allSettled(
-          Array.from({ length: runCount }, () => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: crypto.randomUUID() })),
+          Array.from({ length: runCount }, (_, index) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId: `${requestId}-${index}` })),
         );
         const createdJobs = settled
           .filter((item): item is PromiseFulfilledResult<{ job: GenerationJob }> => item.status === 'fulfilled')
@@ -594,6 +606,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           .map(item => item.reason);
         const primaryFailure = rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
         if (createdJobs.length > 0) {
+          consumeSelections(draft.references);
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
             setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
@@ -694,6 +707,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const signInToGenerate = async () => {
     if (signInInFlightRef.current || busy) return;
     const draftKey = !draft.target ? autoSubmitDraftKey : undefined;
+    let requestId: string | undefined;
     if (draftKey) {
       const draftToPersist: AssetDraft = {
         ...draft,
@@ -701,7 +715,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       savePersistedStudioDraft(draftKey, draftToPersist);
       if (promptReady && draft.references.length >= minimumReferences) {
-        armGuestStudioAutoSubmit(draftKey);
+        requestId = armGuestStudioAutoSubmit(draftKey, draftEdit.takeRequestId());
         armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
       } else {
         clearGuestStudioAutoSubmit(draftKey);
@@ -712,7 +726,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
     const workType = draft.modality === 'video' ? 'motion' : draft.modality === 'image' ? 'design' : 'none';
     send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
-    trackV2ElementClicked({ page: v2Page, scene: v2Scene, area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: effectiveStudioId, workType });
+    trackV2ElementClicked(
+      {
+        page: v2Page, scene: v2Scene, area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+        ...(requestId ? { option_value: 'send_draft' } : {}),
+      },
+      { ...submissionContext, traceId: requestId },
+    );
     let keepLocked = false;
     signInInFlightRef.current = true;
     setBusy(true);
@@ -754,9 +774,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     }
     if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
-    if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
-    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-    void submitRef.current();
+    const requestId = consumeGuestStudioAutoSubmit(autoSubmitDraftKey);
+    if (requestId) void submitRef.current(false, requestId);
   }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
@@ -769,6 +788,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const studioModelHeading = <span className="om-eyebrow">{t('Generation model')}</span>;
   const speechPrompt = scene?.id === 'speech' || selected?.mode === 'text-to-speech';
   const insertReferenceMention = (name: string) => {
+    draftEdit.edit('selection');
     const token = `@${name} `;
     setDraft(current => {
       const textarea = promptRef.current;
@@ -804,7 +824,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     'aria-label': mediaWorkspace ? undefined : t('Asset prompt'),
     placeholder: t(promptOptional ? 'Optional: add anything the model should know.' : defaultVideoHint ?? scene?.hint ?? (speechPrompt ? 'Write the words you want spoken.' : kind.hint)),
     value: draft.prompt,
+    onCompositionEnd: draftEdit.onCompositionEnd,
     onChange: event => {
+      draftEdit.onInput(event);
       if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
       const nextValue = event.target.value;
       setDraft({ ...draft, prompt: nextValue });
@@ -1140,9 +1162,25 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
+  const onGenerateClick = () => {
+    const requestId = draftEdit.takeRequestId() ?? crypto.randomUUID();
+    trackV2ElementClicked(
+      { page: v2Page, scene: v2Scene, area: 'asset_create', element: 'generate', option_value: draft.modality },
+      { ...submissionContext, traceId: requestId },
+    );
+    void submit(false, requestId, true);
+  };
+  const onRetryClick = () => {
+    const requestId = draftEdit.takeRequestId() ?? crypto.randomUUID();
+    trackV2ElementClicked(
+      { page: v2Page, scene: v2Scene, area: 'asset_create', element: 'retry_task', option_value: draft.modality },
+      { ...submissionContext, traceId: requestId },
+    );
+    void submit(false, requestId, true);
+  };
   const generateAction = hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
-    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
+    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: onGenerateClick };
   const generateLabel = t(!hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
   const generate = !hostedGuest && !mediaWorkspace && setupProvider ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
@@ -1560,7 +1598,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={onRetryClick}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>
@@ -1688,7 +1726,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={onRetryClick}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>

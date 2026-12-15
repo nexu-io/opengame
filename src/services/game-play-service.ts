@@ -36,6 +36,7 @@ import {
   injectAudioGuardHtml,
   injectGameAudioBridgeHtml,
   injectPreviewBridgeHtml,
+  injectPreviewInteractionHtml,
   injectViewportGuardHtml,
   isValidPreviewBridgeToken,
 } from '../../shared/preview-bridge.ts';
@@ -650,6 +651,7 @@ export interface ServeGamePlayFileInput {
     readonly rev?: string;
     readonly gameStartup?: boolean;
     readonly omBridge?: string | null;
+    readonly omInteraction?: string | null;
     readonly audioBridge?: boolean;
     readonly omViewportGuard?: boolean;
     readonly isIframeDest?: boolean;
@@ -1118,6 +1120,9 @@ export class GamePlayService {
       const bridgeParentOrigin = input.isolatedPreview ? this.appOrigin : undefined;
       if (hasBridge && bridgeToken) {
         payload = injectPreviewBridgeHtml(payload, bridgeToken, false, bridgeParentOrigin);
+      }
+      if (resolved.entry.kind === 'project' && readRevision && readRevision === file.revision) {
+        payload = injectPreviewInteractionHtml(payload, bridgeToken ?? input.query.omInteraction, file.revision, false, bridgeParentOrigin);
       }
       if (wantsAudioBridge) {
         payload = injectGameAudioBridgeHtml(payload, bridgeParentOrigin);

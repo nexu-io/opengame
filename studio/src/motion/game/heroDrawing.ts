@@ -165,12 +165,12 @@ export type DrawnPicture = { blob: Blob; saved: AssetReference; jobId: string; d
  * (sign-in, plan, balance) is rethrown as it came.
  */
 export async function drawPicture(model: HeroDrawModel, prompt: string, options: {
-  signal?: AbortSignal; title?: string; parameters?: Record<string, unknown>; references?: AssetReference[];
+  signal?: AbortSignal; title?: string; parameters?: Record<string, unknown>; references?: AssetReference[]; requestId?: string;
 } = {}): Promise<DrawnPicture> {
   const startedAt = Date.now();
   if (options.signal?.aborted) throw new HeroDrawError('cancelled');
   const submitted = await assetRequest<{ job: GenerationJob }>({
-    action: 'generate', requestId: crypto.randomUUID(), modality: 'image', prompt, model: model.id, mode: model.mode,
+    action: 'generate', requestId: options.requestId ?? crypto.randomUUID(), modality: 'image', prompt, model: model.id, mode: model.mode,
     parameters: options.parameters ?? drawingParameters(model), ...(options.title ? { name: options.title } : {}),
     ...(options.references?.length ? { references: options.references } : {}),
   });
@@ -234,7 +234,7 @@ async function finishJob(first: GenerationJob, startedAt: number, signal?: Abort
 }
 
 /** Submits one hero drawing and waits for it. Rejects with a HeroDrawError on failure, timeout or cancellation. */
-export async function drawHero(model: HeroDrawModel, prompt: string, options: { signal?: AbortSignal; title?: string } = {}): Promise<HeroDrawResult> {
+export async function drawHero(model: HeroDrawModel, prompt: string, options: { signal?: AbortSignal; title?: string; requestId?: string } = {}): Promise<HeroDrawResult> {
   const startedAt = Date.now();
   const picture = await drawPicture(model, prompt, { ...options, parameters: drawingParameters(model) });
   const hero = await heroPictureFrom(picture.blob);

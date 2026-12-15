@@ -1820,7 +1820,10 @@ function createCloudMediaJobsPort(deps: {
     }
 
     const jobId = randomUUID();
+    const selected = new Set(caller === 'user' ? context?.selectedReferenceVersions : []);
+    const selectedReferenceVersions = [...new Set(resolvedRefs.map(ref => ref.versionId).filter(id => selected.has(id)))];
     const inputPayload: Record<string, unknown> = {
+      ...(selectedReferenceVersions.length ? { selectedReferenceVersions } : {}),
       modality,
       mode,
       modelId,
@@ -3333,6 +3336,7 @@ export function createMcpDomainPorts(deps: {
         if (['generate', 'jobs', 'status', 'cancel', 'resume', 'retry_save'].includes(action)) {
           return deps.mediaJobs.handleMediaAction(auth, args, {
             entrySurface: options.entrySurface,
+            selectedReferenceVersions: options.selectedReferenceVersions,
             hostContext: options.hostContext,
           });
         }
@@ -3436,7 +3440,7 @@ export interface Phase1CallHandlerDeps {
 export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
   return async (c: Context<AuthEnv>) => {
     const auth = deps.getAuth(c);
-    let body: { name?: unknown; arguments?: unknown };
+    let body: { name?: unknown; arguments?: unknown; channel?: unknown; selectedReferenceVersions?: unknown };
     try {
       const parsed = await c.req.json();
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -3481,7 +3485,15 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
       }
     }
 
+    // Keep browser picker provenance outside the MCP schema and idempotency hash.
+    const selection = body.selectedReferenceVersions;
+    const selectedReferenceVersions = toolName === 'openmotion_assets_use' && body.channel === 'gui'
+      && auth.authMethod === 'session_cookie' && auth.entry !== 'mcp' && !c.req.header('Authorization')
+      && Array.isArray(selection) && selection.length <= 64
+      ? selection.filter((id): id is string => typeof id === 'string' && isUuid(id))
+      : [];
     const result = await deps.dispatch(toolName, body.arguments ?? {}, {
+      ...(selectedReferenceVersions.length ? { selectedReferenceVersions } : {}),
       auth,
       supportsMcpAppsUi: false,
       skipMcpToolTracking: true,
@@ -3718,6 +3730,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           workType: event.workType,
           dedupKey: event.dedupKey,
           verification: event.verification,
+          ...(event.versionId ? { verifiedVersionId: event.versionId } : {}),
           hasManualEdit: event.hasManualEdit,
           chatId: event.chatId ?? null,
           turnId: event.turnId ?? null,
@@ -3808,8 +3821,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
         kind => kind === 'image' || kind === 'video' || kind === 'audio' || kind === '3d',
       ) : [];
       const confirmed = declared.filter(kind => saved?.kinds.includes(kind) && saved.confirmedKinds?.includes(kind));
+      // A resumed turn may use its canonical turn id as a trace fallback. Keep the original trace.
+      const sameTurn = sql`${trackingTurnRuns.status} <> 'settled'
+        AND ${trackingTurnRuns.chatId} = excluded.chat_id
+        AND ${trackingTurnRuns.accountId} IS NOT DISTINCT FROM excluded.account_id
+        AND ${trackingTurnRuns.workspaceId} IS NOT DISTINCT FROM excluded.workspace_id
+        AND (${trackingTurnRuns.traceId} = excluded.trace_id OR excluded.trace_id = excluded.turn_id)`;
       const delivery = saved ? {
         deliveryKinds: [...saved.kinds],
+        ...(saved.kinds.length && saved.projects?.length ? { deliveredProjectVersions: [...saved.projects] } : {}),
         ...(confirmed.length ? { confirmedKinds: confirmed } : {}),
         ...(saved.kinds.length ? { deliveredAt: saved.savedAt } : {}),
       } : {};
@@ -3833,6 +3853,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             status: 'settled',
             startedAt: startedAtFallback,
             pilotExternal,
+            ...(event.isPilot && event.executionObservedAt ? { executionObservedAt: event.executionObservedAt } : {}),
             ...delivery,
             ...(declared.length ? { declaredKinds: declared } : {}),
             heartbeatAt: now,
@@ -3844,6 +3865,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
               status: 'settled',
               // Freeze all facts on the first real settlement. Watchdog loss is provisional. A replay cannot
               // move a successful delivery past the 24h boundary or relabel it as a new job.
+              ...(event.isPilot && event.executionObservedAt ? {
+                executionObservedAt: sql`CASE WHEN ${sameTurn} THEN excluded.execution_observed_at ELSE ${trackingTurnRuns.executionObservedAt} END`,
+              } : {}),
+              ...(saved?.projects?.length ? {
+                deliveredProjectVersions: sql`CASE WHEN ${sameTurn} THEN excluded.delivered_project_versions ELSE ${trackingTurnRuns.deliveredProjectVersions} END`,
+              } : {}),
               ...(declared.length ? {
                 declaredKinds: sql`CASE WHEN ${trackingTurnRuns.status} <> 'settled' THEN excluded.declared_kinds ELSE ${trackingTurnRuns.declaredKinds} END`,
               } : {}),

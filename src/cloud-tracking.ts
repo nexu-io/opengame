@@ -32,6 +32,7 @@ import {
   V2_FORBIDDEN_PROPERTY_KEYS,
   V2_UUID_RE,
   deterministicV2EventId,
+  observationEventId,
   generateRandomUuid,
   normalizeHookId,
   normalizeStudio,
@@ -865,7 +866,14 @@ export function createCloudTracking(
 
         const distinctId = accountId ?? deviceId;
         let eventId = sanitizeV2Uuid(typeof item.event_id === 'string' ? item.event_id : undefined);
-        if (!eventId) {
+        if (eventName === 'artifact_experienced' || eventName === 'draft_edited') {
+          const expected = observationEventId(eventName, privateProps);
+          if (!expected || (item.event_id !== undefined && item.event_id !== expected)) {
+            options.onDroppedEvent?.('validation_failed', { event: eventName });
+            continue;
+          }
+          eventId = expected;
+        } else if (!eventId) {
           if (eventName === 'search_finished' && typeof privateProps.search_id === 'string') {
             eventId = deterministicV2EventId('search_finished', privateProps.search_id);
           } else if (eventName === 'work_load_finished' && typeof privateProps.load_id === 'string') {

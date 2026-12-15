@@ -17,6 +17,7 @@ import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import { createLogger } from '../../src/infra/logger.ts';
+import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { cancelChannel, jobChannel } from '../../src/infra/redis.ts';
 import { ShutdownCoordinator } from '../../src/infra/shutdown.ts';
 import {
@@ -1622,9 +1623,17 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
       const optedOutOkDb = createFakeRenderDb(snapshotRows, () => [
         { id: JID_OK, inputPayload: { telemetryOptOut: true }, workId: null },
       ]);
+      const milestones = new WorkUsableMilestoneService();
+      const versions: Array<string | undefined> = [];
+      const record = milestones.recordUsableReached.bind(milestones);
+      milestones.recordUsableReached = input => {
+        versions.push(input.verifiedVersionId);
+        return record(input);
+      };
       const optedOutOk = await processExportRenderJob(
         {
           db: optedOutOkDb,
+          workUsableMilestones: milestones,
           storage,
           eventBus,
           logger: SILENT_LOGGER,
@@ -1660,6 +1669,8 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
         },
       );
       assert.equal(optedOutOk.state, 'completed');
+      assert.deepEqual(versions, [JID_OK]);
+      assert.ok(recorded.every(event => !('version_id' in event.props)));
       assert.deepEqual(
         recorded.map((entry) => entry.kind),
         ['export_finished', 'work_usable_reached'],

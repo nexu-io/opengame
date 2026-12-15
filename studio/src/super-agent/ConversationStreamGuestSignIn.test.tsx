@@ -137,13 +137,24 @@ it('lets a cloud guest press send to sign in, keeping the prompt for the return 
       page: 'chat',
       area: 'composer',
       element: 'sign_in',
+      option_value: 'send_draft',
       hook_id: 'onboarding_signin',
       entry_id: loginArgs?.entryId,
     },
     { studio: 'game', workType: 'game' },
   );
+  expect(trackV2ElementClicked).toHaveBeenCalledTimes(1);
   expect(onSend).not.toHaveBeenCalled();
   expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({ text: 'Make a game like Turbo Kart', example: false });
+});
+
+it('does not attach a send intent to empty guest login', async () => {
+  const { onSend } = render();
+  await flush();
+  await act(async () => sendButton()!.click());
+  expect(onSend).not.toHaveBeenCalled();
+  expect(trackV2ElementClicked).toHaveBeenCalledTimes(1);
+  expect(trackV2ElementClicked.mock.calls[0][0]).not.toHaveProperty('option_value');
 });
 
 it('keeps the picked template and its replaceable example prompt across the sign-in', async () => {
@@ -300,6 +311,7 @@ it('restores the saved prompt and requires an explicit Send even for legacy auto
 
   expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
   expect(onSend).not.toHaveBeenCalled();
+  expect(trackV2ElementClicked).not.toHaveBeenCalled();
   expect(container!.textContent).toContain('Make a retro arcade shooter');
   expect(sendButton()!.disabled).toBe(false);
   await act(async () => sendButton()!.click());

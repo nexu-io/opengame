@@ -5,6 +5,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -12,6 +13,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import type { CloudBridgeDeliveryVersion } from '../../../shared/cloud-tracking-bridge.ts';
 
 export const workUsableMilestones = pgTable(
   'work_usable_milestones',
@@ -22,6 +24,8 @@ export const workUsableMilestones = pgTable(
     usableSeq: integer('usable_seq').notNull(),
     dedupKey: varchar('dedup_key', { length: 200 }).notNull(),
     verification: varchar('verification', { length: 32 }).notNull(),
+    verifiedVersionId: text('verified_version_id'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
     hasManualEdit: boolean('has_manual_edit'),
     chatId: varchar('chat_id', { length: 128 }),
     turnId: varchar('turn_id', { length: 128 }),
@@ -114,7 +118,9 @@ export const trackingTurnRuns = pgTable(
     heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }).notNull().defaultNow(),
     settledAt: timestamp('settled_at', { withTimezone: true }),
     pilotExternal: boolean('pilot_external'),
+    executionObservedAt: timestamp('execution_observed_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    deliveredProjectVersions: jsonb('delivered_project_versions').$type<CloudBridgeDeliveryVersion[]>(),
     deliveryKinds: text('delivery_kinds').array(),
     declaredKinds: text('declared_kinds').array(),
     confirmedKinds: text('confirmed_kinds').array(),

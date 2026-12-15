@@ -19,7 +19,10 @@ import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './gam
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, hasSavedGeneration, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { AssetDraftEdits, useDraftEdit } from './useDraftEdit';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { selectedReference } from './referenceSelection';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
@@ -103,6 +106,10 @@ function hasUnseenJobOutput(
   return false;
 }
 
+// A community choice follows the exact in-memory draft through a scene change.
+// Serialized drafts, account switches and later remounts must not replay a choice.
+const pendingCommunityChoices = new WeakMap<AssetDraft, number>();
+
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
   const cloudWeb = useCloudWebMode();
@@ -182,6 +189,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   }
   const [conversations, setConversations] = useState<AssetChatSummary[]>(() => initialHistory?.conversations ?? []), [historyLoading, setHistoryLoading] = useState(() => !initialHistory), [historyError, setHistoryError] = useState<string>(), [historyRetry, setHistoryRetry] = useState(0), [selectingTask, setSelectingTask] = useState(false);
   const studioForm = studio && !selected ? studio : undefined;
+  const workType = draft.modality === 'image' ? 'design' : draft.modality === 'video' ? 'motion' : 'other';
+  const draftRoute = useV2RouteContext({ page: studio ? 'studio' : 'home', studio: draft.modality === 'image' ? 'design' : 'motion', workType });
+  const draftEdit = useDraftEdit(
+    JSON.stringify([draftKeyState, taskEpoch, draft.modality, draft.target?.versionId, studio?.soundTab]),
+    { studio: studio ? draftRoute.studio : 'none', workType },
+    active && !draftRoute.suppressed,
+  );
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
@@ -267,6 +281,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     }
   }, []);
   const applyPrompt = (prompt: string) => {
+    if (prompt.trim()) draftEdit.edit('selection');
     setDraft(current => ({ ...current, prompt, source: undefined }));
     if (!studio) { setMode('direct'); setCreating(true); }
     setMobileView('create');
@@ -614,6 +629,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (nextMode === 'agent') setAgentReferences([]);
     setTaskIds(current => ({ ...current, [nextMode]: undefined })); setTaskEpoch(value => value + 1); setPromptAppliedToken(0); setCreating(true);
   };
+  // Use as reference starts a new task. Bind the action only to that exact committed
+  // draft, never to the previous editor, a history snapshot or an unrelated remount.
+  const pendingSelection = useRef<AssetDraft | null>(null);
+  const startReferenceDraft = (next: AssetDraft) => {
+    pendingSelection.current = next;
+    startDraft(next);
+  };
+  useLayoutEffect(() => {
+    const communityEpoch = pendingCommunityChoices.get(draft);
+    pendingCommunityChoices.delete(draft);
+    if (pendingSelection.current === draft || communityEpoch === getPrivateCacheEpoch()) draftEdit.edit('selection');
+    pendingSelection.current = null;
+  }, [draft, draftEdit]);
   const edit = () => {
     if (!selected || !version || selected.modality === '3d') return;
     tracking.reportAssetsClick('asset_detail', 'edit_version', { modality: selected.modality });
@@ -890,6 +918,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             if (afterUpload.count >= afterUpload.attachLimit) { hitLimit = true; continue; }
             attachedInBatch.add(itemKey);
           }
+          if (!alreadyPresent && afterUpload.attachLimit > 0) draftEdit.edit('attachment');
           setDraft(current => ({
             ...current,
             references: mergeDraftReference(current.references, item, resolvedRole, draftContextRef.current.attachLimit),
@@ -932,6 +961,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (extendingVideoId) return;
     const targetVersion = assetVersion(asset, targetVersionId) ?? assetVersion(asset);
     if (!targetVersion || asset.modality !== 'video') return;
+    const origin = draftContextRef.current;
+    const epoch = getPrivateCacheEpoch();
     setExtendingVideoId(asset.id);
     try {
       const frameFile = await captureVideoLastFrame(assetMediaUrl(asset.id, targetVersion.id), asset.name);
@@ -942,7 +973,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         reference: { assetId: uploaded.id, versionId: uploaded.currentVersionId, role: 'first_frame' as const },
         name: uploaded.name,
       };
+      const live = draftContextRef.current;
+      const sameDraft = epoch === getPrivateCacheEpoch() && origin.draftKey === live.draftKey
+        && origin.taskEpoch === live.taskEpoch && origin.sceneId === live.sceneId;
       if (studio?.destination.scene.modality === 'video') {
+        if (sameDraft) draftEdit.edit('selection');
         if (selected) closePreview();
         setDraft(current => ({
           ...current,
@@ -955,7 +990,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         studio.useAsFirstFrame({ reference: { assetId: uploaded.id, versionId: uploaded.currentVersionId }, name: uploaded.name });
       } else {
         if (selected) closePreview();
-        startDraft({
+        (sameDraft ? startReferenceDraft : startDraft)({
           modality: 'video',
           prompt: targetVersion.prompt ?? '',
           references: [firstFrameItem],
@@ -983,10 +1018,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       onError(t('Reference limit reached.'));
       return;
     }
+    draftEdit.edit('selection');
     setDraft(current => {
       if (current.references.length >= draftContextRef.current.attachLimit) return current;
       if (current.references.some(existing => existing.reference.assetId === item.reference.assetId && existing.reference.versionId === item.reference.versionId)) return current;
-      return { ...current, references: [...current.references, item] };
+      return { ...current, references: [...current.references, selectedReference(item)] };
     });
     setMobileView('create');
     setDockCollapsedState(false);
@@ -1082,6 +1118,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       parameters: version.parameters,
       references: [],
     };
+    if (nextDraft.prompt.trim()) draftEdit.edit('selection');
     closePreview();
     if (studio.selectSoundTab) {
       if (targetTab === (studio.soundTab ?? (studio.destination.scene.id === 'speech' ? 'speech' : 'music'))) setDraft(nextDraft);
@@ -1173,6 +1210,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         promptEdited,
       },
     };
+    if (trimmedPrompt) pendingCommunityChoices.set(nextDraft, getPrivateCacheEpoch());
     if (!sameScene && studio.reuseInScene) {
       studio.reuseInScene(targetScene.id, nextDraft, nextModelId ?? null);
       setMobileView('create');
@@ -1229,7 +1267,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       />
     </div>
   ) : undefined;
-  return <div ref={pageRef} className="om-assets-page" style={isImageDockStudio || isVideoStudio ? mediaStudioMaterial.tokens as CSSProperties : undefined} data-community={communityView || undefined} data-scene={studio?.destination.scene.id} data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined}
+  return <AssetDraftEdits.Provider value={draftEdit}><div ref={pageRef} className="om-assets-page" style={isImageDockStudio || isVideoStudio ? mediaStudioMaterial.tokens as CSSProperties : undefined} data-community={communityView || undefined} data-scene={studio?.destination.scene.id} data-scene-layout={layout} data-image-dock={inImageDock && creating ? 'true' : undefined} data-dock-collapsed={canCollapseDock && dockCollapsed ? 'true' : undefined}
     data-studio-tab={studio && (communityView ? 'community' : guide ? 'guide' : 'library')}
     data-create-video-layout={(studio && usesCreateVideoLayout(studio.destination)) || undefined}
     data-video-panels={videoPanels || undefined} data-video-studio={isVideoStudio ? 'true' : undefined} data-creating={creating} data-previewing={Boolean(selected)} data-mobile-view={mobileView}>
@@ -1249,7 +1287,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         const invalidReason = validateLibraryReference(selected, versionId, true);
         if (invalidReason) { onError(invalidReason); return; }
         tracking.reportAssetsClick('asset_detail', 'use_as_reference', { modality: 'image' });
-        startDraft({ modality: 'image', prompt: '', references: [{ reference: { assetId: selected.id, versionId }, name: selected.name }] });
+        startReferenceDraft({ modality: 'image', prompt: '', references: [selectedReference({ reference: { assetId: selected.id, versionId }, name: selected.name })] });
       } : undefined}
       onFirstFrame={studio?.useAsFirstFrame && selected.modality === 'image' && version ? () => {
         const invalidReason = validateLibraryReference(selected, version.id, true);
@@ -1372,12 +1410,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     <input ref={soundReferenceUpload} type="file" accept="audio/*,video/*" hidden onChange={event => {
       const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
       if (!file) return;
+      const origin = draftContextRef.current;
       void importFiles([file], false, 'library_button', asset => {
         if (asset.modality !== 'audio' && asset.modality !== 'video') {
           onError(t('Choose an audio or video asset.'));
           return;
         }
         const item = { reference: { assetId: asset.id, versionId: asset.currentVersionId }, name: asset.name };
+        const live = draftContextRef.current;
+        if (origin.draftKey === live.draftKey && origin.taskEpoch === live.taskEpoch && origin.sceneId === live.sceneId
+          && live.references.filter(r => r.reference.assetId !== asset.id).length < live.attachLimit
+          && !live.references.some(r => r.reference.assetId === asset.id && r.reference.versionId === asset.currentVersionId)) {
+          draftEdit.edit('attachment');
+        }
         setDraft(current => {
           const filtered = current.references.filter(r => r.reference.assetId !== item.reference.assetId);
           if (filtered.length >= draftContextRef.current.attachLimit) {
@@ -1424,12 +1469,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             if (invalidReason) { validationErrors.add(invalidReason); continue; }
             if (existingKeys.size >= live.attachLimit) { hitLimit = true; break; }
             existingKeys.add(key);
-            additions.push({
+            additions.push(selectedReference({
               reference: pickerRole === 'reference' ? { ...reference, role: 'reference' } : reference,
               name: asset.name,
-            });
+            }));
           }
           if (additions.length) {
+            draftEdit.edit('selection');
             setDraft(current => {
               const seen = new Set(current.references.map(r => `${r.reference.assetId}/${r.reference.versionId}`));
               const next = [...current.references];
@@ -1459,17 +1505,24 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           }
           if (isFrameSlot) {
             const nextRefs = mergeDraftReference(draft.references, { reference, name: asset.name }, pickerRole, studioForm ? studioAttachableReferences : Infinity);
+            const picked = nextRefs.find(r => r.reference.role === pickerRole && r.reference.versionId === reference.versionId);
+            if (picked) selectedReference(picked);
+            if (picked
+              && !draft.references.some(r => r.reference.role === pickerRole && r.reference.versionId === reference.versionId)) {
+              draftEdit.edit('selection');
+            }
             setDraft({ ...draft, references: nextRefs }); setPicking(false); setPickerRole(undefined); return;
           }
           if (studioForm && !alreadyAttached && draft.references.length >= studioAttachableReferences) {
             onError(t('Reference limit reached.')); setPicking(false); setPickerRole(undefined); return;
           }
+          if (!alreadyAttached) draftEdit.edit('selection');
           const taggedRef = pickerRole === 'reference' ? { ...reference, role: 'reference' as const } : reference;
-          const references = [...draft.references.filter(r => r.reference.assetId !== reference.assetId || r.reference.versionId !== reference.versionId), { reference: taggedRef, name: asset.name }];
+          const references = [...draft.references.filter(r => r.reference.assetId !== reference.assetId || r.reference.versionId !== reference.versionId), selectedReference({ reference: taggedRef, name: asset.name })];
           setDraft({ ...draft, references }); setPicking(false); setPickerRole(undefined);
         }}
       />;
     })()}
     <StudioToastViewport {...toast} />
-  </div>;
+  </div></AssetDraftEdits.Provider>;
 }

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { AssetLibrary } from '../../gateway/asset-library.ts';
 import { buildPublishBundle, MAX_PUBLISH_BYTES, MAX_PUBLISH_FILES } from '../../gateway/web-publish-bundle.ts';
 import { cloudDataDir, cloudDataKey, listCloudDataOwners } from '../../shared/cloud-data-dir.ts';
-import { isUuid } from '../../shared/project-validation.ts';
+import { computeProjectRevision, isUuid } from '../../shared/project-validation.ts';
 import { WorkspaceStore } from '../../workspace.ts';
 import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -17,6 +17,7 @@ import type { ProjectFilesService } from './project-files-service.ts';
 type MotionAsset = { data: Buffer; filename: string; mimeType: string };
 type MotionFile = { path: string; size: number; read(): Promise<Buffer> };
 export interface MotionShareSource {
+  readonly sourceRevision?: string;
   title: string;
   appOrigin?: string;
   files(): Promise<MotionFile[]>;
@@ -38,12 +39,20 @@ export function createMotionSourceLoader(deps: {
     if (project) {
       if (project.owner !== auth.userId || project.workspace !== auth.workspaceId) throw forbidden();
       if (project.trashed) throw missing();
+      let sourceFiles: Awaited<ReturnType<ProjectFilesService['listFiles']>> | undefined;
       return {
         title: project.title, appOrigin: deps.appOrigin,
-        files: async () => (await deps.files.listFiles(auth, id, { allowTrashed: false })).map(file => ({
-          path: file.path, size: file.sizeBytes,
-          read: () => deps.files.readBinaryBlob(auth.workspaceId, file.blobScope, file.sha256, MAX_PUBLISH_BYTES),
-        })),
+        // Derive the hash lazily from the very same immutable blobs used to build this bundle.
+        get sourceRevision() {
+          return sourceFiles && computeProjectRevision(sourceFiles.map(f => ({ path: f.path, size: f.sizeBytes, hash: f.sha256 })));
+        },
+        files: async () => {
+          sourceFiles = await deps.files.listFiles(auth, id, { allowTrashed: false });
+          return sourceFiles.map(file => ({
+            path: file.path, size: file.sizeBytes,
+            read: () => deps.files.readBinaryBlob(auth.workspaceId, file.blobScope, file.sha256, MAX_PUBLISH_BYTES),
+          }));
+        },
         resolveAsset: async (assetId, versionId) => {
           if (!hasScope(auth, 'assets:read')) throw forbidden();
           const { metadata, body } = await deps.assets.openAssetVersionFile(auth, { assetId, versionId }, {

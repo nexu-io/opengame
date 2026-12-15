@@ -584,7 +584,7 @@ export const gamePublishActions = {
   async publishLink(
     artifactId: string,
     deployMode: 'publish' | 'resume' = 'publish',
-    options?: { accountState?: AccountSummary['state'] },
+    options?: { accountState?: AccountSummary['state']; explicitPublish?: boolean },
   ): Promise<void> {
     const session = sessions.get(artifactId);
     if (!session || session.linkPublishing) return;
@@ -595,7 +595,7 @@ export const gamePublishActions = {
     }
     update(artifactId, { linkPublishing: true, linkDeferred: false, linkError: undefined });
     try {
-      const { url } = await publishGameLink(session.link, deployMode);
+      const { url } = await publishGameLink(session.link, deployMode, options?.explicitPublish);
       update(artifactId, { linkUrl: url, linkPublishing: false });
       send('web_publish_result', {
         publish_target: 'game',

@@ -56,6 +56,7 @@ function renderEditor(props: Partial<React.ComponentProps<typeof ComposerPromptE
           ref={ref}
           ariaLabel="Message Super Agent"
           placeholder="Ask Super Agent…"
+          onTextEdited={props.onTextEdited}
           onChange={snap => {
             snapshots.push(snap);
             props.onChange?.(snap);
@@ -113,6 +114,33 @@ describe('ComposerPromptEditor', () => {
       ref.current!.setPlainText('Build a clean prototype');
     });
     expect(ref.current!.getSnapshot().text).toBe('Build a clean prototype');
+  });
+
+  it('detects committed manual text but excludes focus, hydration, inserted mentions and whitespace', async () => {
+    const onTextEdited = vi.fn();
+    const { ref, editable } = renderEditor({ onTextEdited });
+    const file: SuperAgentResourceAttachment = { id: 'hero', kind: 'file', title: 'hero.png', filePath: 'hero.png' };
+    await act(async () => ref.current!.setPlainText('Prefill'));
+    await act(async () => ref.current!.focus());
+    await act(async () => ref.current!.setStructuredContent('Restored'));
+    await act(async () => ref.current!.insertMention(file));
+    await act(async () => ref.current!.removeMentionByKey('file:hero:'));
+    await act(async () => setDomEditableText(editable, ref, '   '));
+    expect(onTextEdited).not.toHaveBeenCalled();
+    await act(async () => setDomEditableText(editable, ref, '创作一张海报'));
+    expect(onTextEdited).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      ref.current!.clear();
+      ref.current!.focus();
+      await Promise.resolve();
+      const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { getData: (format: string) => format === 'text/plain' ? 'Pasted request' : '', files: [], items: [] },
+      });
+      editable.dispatchEvent(paste);
+    });
+    expect(ref.current!.getSnapshot().text).toContain('Pasted request');
+    expect(onTextEdited).toHaveBeenCalledTimes(2);
   });
 
   it('detects @ triggers for ASCII & CJK while ignoring email addresses', async () => {

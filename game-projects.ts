@@ -2389,6 +2389,8 @@ function currentGameVisualRevision(game: Pick<StoredGame, 'visualRevision' | 'cr
 type TemplateBrief = Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>;
 type LocalSelfTestGate = { checkId: string; passed: boolean };
 type StoredGame = GameCard & {
+  /** Server-side checks for the exact Shelf revision. Never accepted from a user-supplied self-test JSON. */
+  validatedScreenshotRevision?: string;
   originSurface?: 'studio' | 'external_mcp';
   sidebarHidden?: boolean;
   rawPrompt?: string;
@@ -2666,7 +2668,7 @@ async function galleryCard(metadata: StoredGame, dir: string, id: string, source
   const api = runtimeEnv.deploymentMode() === 'cloud' ? '/motion-api' : '/api';
   const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId, source === 'mine' ? metadata.updatedAt : undefined);
   const shelfProjectId = await verifyShelf?.(metadata);
-  const { rawPrompt: _rawPrompt, kit: _kit, starterKits: _starterKits, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, localSelfTestGate: _localSelfTestGate, selfTestVerification: rawSelfTest, visualRevision: _visualRevision, visualVerification: _visualVerification, gameplayScreenshots: rawScreenshots, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
+  const { rawPrompt: _rawPrompt, kit: _kit, starterKits: _starterKits, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, localSelfTestGate: _localSelfTestGate, selfTestVerification: rawSelfTest, validatedScreenshotRevision: _validatedShot, visualRevision: _visualRevision, visualVerification: _visualVerification, gameplayScreenshots: rawScreenshots, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
   if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
   const editableKind = shelfProjectId ? stored.editableKind : await detectGameEditableKindFromDir(dir);
   const gameplayScreenshots = Array.isArray(rawScreenshots) ? normalizeGameplayScreenshots(rawScreenshots) : [];
@@ -3755,6 +3757,8 @@ export class GameProjects {
           workType: 'game',
           studio: 'game',
           dedupKey: `shelf:${revision}`.slice(0, 200),
+          ...(verification === 'playtest_passed' && stored.validatedScreenshotRevision === revision
+            && stored.selfTestVerification?.shelfRevision === revision ? { versionId: revision } : {}),
           verification,
           hasManualEdit: false,
           ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
@@ -4271,6 +4275,7 @@ export class GameProjects {
     delete game.deliveredShelfRevision;
     delete game.gameplayScreenshots;
     delete game.selfTestVerification;
+    delete game.validatedScreenshotRevision;
     delete game.localSelfTestGate;
     if (overrides.cleanScaffold) {
       game.remixOf = null;
@@ -5652,7 +5657,7 @@ server.listen(port, '127.0.0.1', () => {
   async recordSelfTestReport(
     id: string,
     rawReport: GameSelfTestReport | unknown,
-    options: { playableSourceDigest?: string; shelfRevision?: string } = {},
+    options: { playableSourceDigest?: string; shelfRevision?: string; validatedWithScreenshot?: boolean } = {},
   ): Promise<GameCard> {
     const parsed = validateSelfTestReportInput(rawReport);
     return this.mutate(async () => {
@@ -5671,6 +5676,11 @@ server.listen(port, '127.0.0.1', () => {
         playableDigest = playableFilesDigest(entries, { cover: game.cover, gameplayScreenshots: screenshots });
       }
       const now = new Date().toISOString();
+      if (options.validatedWithScreenshot && options.shelfRevision && parsed.outcome === 'verified' && parsed.screenshots.length) {
+        game.validatedScreenshotRevision = options.shelfRevision;
+      } else {
+        delete game.validatedScreenshotRevision;
+      }
       game.selfTestVerification = {
         playableSourceDigest: playableDigest,
         shelfRevision: options.shelfRevision ?? game.deliveredShelfRevision ?? game.shelfRevision ?? 'local',
@@ -5957,6 +5967,7 @@ server.listen(port, '127.0.0.1', () => {
           workType: 'game',
           studio: 'game',
           dedupKey,
+          ...(selfTestRev && game.validatedScreenshotRevision === selfTestRev && verification === 'playtest_passed' ? { versionId: selfTestRev } : {}),
           verification,
           ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
           ...(bridge.actor.turnId ? { turnId: bridge.actor.turnId } : {}),
@@ -6000,6 +6011,7 @@ server.listen(port, '127.0.0.1', () => {
         workType: 'game',
         studio: 'game',
         dedupKey,
+        ...(selfTestRev && game.validatedScreenshotRevision === selfTestRev && verification === 'playtest_passed' ? { versionId: selfTestRev } : {}),
         verification,
         ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
         ...(bridge.actor.turnId ? { turnId: bridge.actor.turnId } : {}),
