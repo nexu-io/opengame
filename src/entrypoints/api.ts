@@ -6223,10 +6223,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     );
   });
 
-  // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments, exports and
-  // export downloads. Comment preview images, verification and desktop-only actions stay deferred, and so does all of
-  // Design Studio without its storage (OPEND-6489).
-  const CLOUD_DESIGN_ROUTE_RE = /^\/motion-api\/design\/(?:catalog\/.+|projects|exports\/[^/]+|projects\/[^/]+(?:\/(?:state|duplicate|trash|restore|versions|versions\/[^/]+\/restore|files\/.+|write|import-asset|comments|comments\/[^/]+|export|exports\/[^/]+))?)$/;
+  // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments (including
+  // viewport preview snapshots), exports and export downloads. Verification and desktop-only actions stay deferred,
+  // and so does all of Design Studio without its storage (OPEND-6489).
+  const CLOUD_DESIGN_ROUTE_RE = /^\/motion-api\/design\/(?:catalog\/.+|projects|exports\/[^/]+|projects\/[^/]+(?:\/(?:state|duplicate|trash|restore|versions|versions\/[^/]+\/restore|files\/.+|write|import-asset|comments|comments\/[^/]+(?:\/preview)?|export|exports\/[^/]+))?)$/;
   app.all('/motion-api/design', authMiddleware, sendDeferredP2('design_studio'));
   app.all('/motion-api/design/*', authMiddleware, async c => (
     designStudioEnabled && CLOUD_DESIGN_ROUTE_RE.test(c.req.path) ? guardedCloudBridge(c) : sendDeferredP2('design_studio')(c)

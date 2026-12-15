@@ -8685,7 +8685,6 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
       // computer stay deferred.
       for (const [method, url] of [
         ['GET', `/motion-api/design/raw/${PROJECT_ID}/index.html`],
-        ['GET', `/motion-api/design/projects/${PROJECT_ID}/comments/${OTHER_PROJECT_ID}/preview`],
         ['POST', `/motion-api/design/projects/${PROJECT_ID}/verify`],
         ['POST', '/motion-api/design/import'],
       ] as const) {
@@ -8699,6 +8698,7 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
         ['POST', `/motion-api/design/projects/${PROJECT_ID}/write`],
         ['POST', `/motion-api/design/projects/${PROJECT_ID}/import-asset`],
         ['GET', `/motion-api/design/projects/${PROJECT_ID}/comments`],
+        ['GET', `/motion-api/design/projects/${PROJECT_ID}/comments/${OTHER_PROJECT_ID}/preview`],
         ['PATCH', `/motion-api/design/projects/${PROJECT_ID}/comments/${OTHER_PROJECT_ID}`],
         ['POST', `/motion-api/design/projects/${PROJECT_ID}/export`],
         ['GET', `/motion-api/design/projects/${PROJECT_ID}/exports/${OTHER_PROJECT_ID}`],

@@ -69,12 +69,17 @@ test('PostgreSQL design records: projects and versions per person, receipts and 
       assert.equal((await b.read(landed.id))?.id, landed.id);
       await a.remove(landed.id);
 
-      // Comments live on the project row; another replica reads what one wrote.
+      // Comments live in their own table (design_project_comments); another replica reads what one wrote,
+      // and saving the project row never overwrites them.
       assert.deepEqual(await a.comments(id), []);
       const comment = { id: 'c1', projectId: id, text: 'Bigger', status: 'open', anchor: { filePath: 'index.html', viewport: { id: 'desktop', width: 1280, height: 800 } }, sourceRevision: '1', author: 'user', createdAt: 1, updatedAt: 1, commentRevision: 1 };
       await a.setComments(id, [comment as never]);
       assert.deepEqual(await b.comments(id), [comment]);
       assert.deepEqual(await theirs.comments(id), [], 'comments are per person');
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      await a.saveCommentPreview?.(id, 'c1', png);
+      assert.deepEqual(await b.readCommentPreview?.(id, 'c1'), png);
+      assert.equal(await theirs.readCommentPreview?.(id, 'c1'), null, 'comment previews are per person');
       await b.save({ ...record, title: 'Saved again' } as never);
       assert.deepEqual(await a.comments(id), [comment], 'saving the record keeps its comments');
 

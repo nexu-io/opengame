@@ -228,8 +228,9 @@ test('cloud comments are kept in the record store and count as open comments', a
     assert.deepEqual((await service.listComments(created.id)).comments.map(item => item.id), [comment.id]);
     await service.updateComment(created.id, comment.id, { status: 'resolved', expectedCommentRevision: comment.commentRevision });
     assert.equal((await service.state(created.id)).openComments, 0);
-    await assert.rejects(service.renderCommentPreview(created.id, comment.id),
-      (error: unknown) => error instanceof DesignError && error.status === 501, 'the cloud renders no comment snapshots');
+    const preview = await service.renderCommentPreviewDetails(created.id, comment.id);
+    assert.equal(preview.contentType, 'image/svg+xml', 'the cloud serves a sandboxed SVG fallback when no PNG snapshot was captured');
+    assert.match(preview.image.toString('utf8'), /<svg[\s\S]*index\.html/);
     await service.deleteComment(created.id, comment.id);
     assert.deepEqual((await service.listComments(created.id)).comments, []);
   } finally {

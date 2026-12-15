@@ -1,4 +1,4 @@
-import { bigint, index, integer, jsonb, pgTable, primaryKey, timestamp, uuid, varchar, foreignKey } from 'drizzle-orm/pg-core';
+import { bigint, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid, varchar, foreignKey } from 'drizzle-orm/pg-core';
 import { users, workspaces } from './auth.ts';
 
 /**
@@ -80,5 +80,40 @@ export const designExports = pgTable(
       foreignColumns: [designProjects.workspaceId, designProjects.userId, designProjects.projectId],
     }).onDelete('cascade'),
     index('idx_design_exports_project_format').on(t.workspaceId, t.userId, t.projectId, t.format, t.createdAt),
+  ],
+);
+
+/**
+ * Dedicated review-comment rows for cloud Design Studio projects, decoupled from `design_projects` to prevent
+ * concurrent JSONB overwrites with project metadata writes. Each comment is bound to the `source_revision` it was
+ * authored against and may retain its original viewport PNG snapshot (`preview_png`) so stale anchors remain inspectable.
+ */
+export const designProjectComments = pgTable(
+  'design_project_comments',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    projectId: varchar('project_id', { length: 64 }).notNull(),
+    commentId: varchar('comment_id', { length: 64 }).notNull(),
+    sourceRevision: varchar('source_revision', { length: 128 }).notNull(),
+    status: varchar('status', { length: 16 }).notNull().default('open'),
+    author: varchar('author', { length: 16 }).notNull().default('user'),
+    filePath: varchar('file_path', { length: 512 }).notNull(),
+    commentRevision: integer('comment_revision').notNull().default(1),
+    /** Optional base64-encoded PNG viewport thumbnail captured when the annotation was created (<= 512 KiB decoded). */
+    previewPng: text('preview_png'),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'pk_design_project_comments', columns: [t.workspaceId, t.userId, t.projectId, t.commentId] }),
+    foreignKey({
+      name: 'fk_design_project_comments_project',
+      columns: [t.workspaceId, t.userId, t.projectId],
+      foreignColumns: [designProjects.workspaceId, designProjects.userId, designProjects.projectId],
+    }).onDelete('cascade'),
+    index('idx_design_project_comments_project_status').on(t.workspaceId, t.userId, t.projectId, t.status, t.createdAt),
+    index('idx_design_project_comments_revision').on(t.workspaceId, t.userId, t.projectId, t.sourceRevision),
   ],
 );

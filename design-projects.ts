@@ -714,7 +714,60 @@ function mapDeployError(error: unknown): never {
 type ProjectCatalogFile = { schemaVersion: 1; projects: StoredProject[] };
 type VersionFile = { schemaVersion: 1; currentVersionId: string | null; versions: DesignVersion[] };
 type CommentFile = { schemaVersion: 1; comments: DesignComment[] };
-type CommentPreview = { image: Buffer; slideIndex?: number };
+type CommentPreview = { image: Buffer; slideIndex?: number; contentType?: 'image/png' | 'image/svg+xml' };
+const MAX_COMMENT_PREVIEW_PNG_BYTES = 512 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function decodeCommentPreviewDataUrl(dataUrl: unknown): Buffer | null {
+  if (typeof dataUrl !== 'string' || !dataUrl.trim()) return null;
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
+  if (!match) throw new DesignError('INVALID_ARGUMENT', 'previewDataUrl must be a base64 PNG data URL');
+  const raw = Buffer.from(match[1]!.replace(/\s+/g, ''), 'base64');
+  if (raw.length < PNG_MAGIC.length || !raw.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+    throw new DesignError('INVALID_ARGUMENT', 'previewDataUrl does not contain a valid PNG image');
+  }
+  if (raw.length > MAX_COMMENT_PREVIEW_PNG_BYTES) {
+    throw new DesignError('INVALID_ARGUMENT', `Comment preview snapshot exceeds ${MAX_COMMENT_PREVIEW_PNG_BYTES} bytes`);
+  }
+  return raw;
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderCloudCommentFallbackSvg(
+  comment: DesignComment,
+  viewport: { width: number; height: number },
+): Buffer {
+  const vw = Math.max(1, viewport.width);
+  const vh = Math.max(1, viewport.height);
+  const box = comment.anchor.region ?? comment.anchor.element?.box;
+  const label = comment.anchor.element?.label
+    || (comment.anchor.slideIndex !== undefined ? `Slide ${comment.anchor.slideIndex + 1}` : comment.anchor.filePath);
+  const rectSvg = box
+    ? `<rect x="${Math.max(0, box.x)}" y="${Math.max(0, box.y)}" width="${Math.max(4, box.width)}" height="${Math.max(4, box.height)}" rx="6" fill="rgba(99, 254, 19, 0.14)" stroke="#63fe13" stroke-width="3" />`
+    : '';
+  const strokesSvg = comment.anchor.annotation?.marks
+    ?.map((mark) => {
+      if (mark.kind !== 'pen' || !mark.points.length) return '';
+      const pts = mark.points.map((pt) => `${(pt.x * vw).toFixed(1)},${(pt.y * vh).toFixed(1)}`).join(' ');
+      return `<polyline points="${pts}" fill="none" stroke="#63fe13" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />`;
+    })
+    .join('') ?? '';
+  const slideTag = comment.anchor.slideIndex !== undefined ? ` · Slide ${comment.anchor.slideIndex + 1}` : '';
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}" width="${Math.min(vw, 960)}" height="${Math.min(vh, 600)}">`,
+    `<rect width="${vw}" height="${vh}" fill="#14161a" />`,
+    `<rect x="16" y="16" width="${Math.max(1, vw - 32)}" height="${Math.max(1, vh - 32)}" rx="10" fill="#1c2026" stroke="#2d333d" stroke-width="2" />`,
+    `<text x="36" y="54" fill="#9ca3af" font-family="system-ui, sans-serif" font-size="18">${escapeXml(`${comment.anchor.filePath}${slideTag} · rev ${comment.sourceRevision}`)}</text>`,
+    `<text x="36" y="84" fill="#e5e7eb" font-family="system-ui, sans-serif" font-size="22" font-weight="600">${escapeXml(label.slice(0, 64))}</text>`,
+    rectSvg,
+    strokesSvg,
+    `</svg>`,
+  ].join('');
+  return Buffer.from(svg, 'utf8');
+}
 type RequestReceipt = { inputHash: string; result: unknown };
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -2477,8 +2530,9 @@ export class DesignProjects {
     return { comments: await this.records.comments(detail.id), sourceRevision: detail.revision };
   }
 
-  async createComment(id: string, input: { requestId: string; text: string; anchor: DesignCommentAnchor; expectedRevision: string; author?: 'user' | 'agent' }): Promise<{ comment: DesignComment; comments: DesignComment[] }> {
+  async createComment(id: string, input: { requestId: string; text: string; anchor: DesignCommentAnchor; expectedRevision: string; author?: 'user' | 'agent'; previewDataUrl?: string }): Promise<{ comment: DesignComment; comments: DesignComment[] }> {
     const pid = validateId(id);
+    const previewPng = decodeCommentPreviewDataUrl(input.previewDataUrl);
     return this.lock(() => this.idempotent(`comment:${pid}`, input.requestId, { text: input.text, anchor: input.anchor, expectedRevision: input.expectedRevision }, async () => {
       const detail = await this.get(pid);
       if (input.expectedRevision !== detail.revision) {
@@ -2525,9 +2579,18 @@ export class DesignProjects {
         sourceRevision: detail.revision,
         author: input.author === 'agent' ? 'agent' : 'user',
         createdAt: now, updatedAt: now, commentRevision: 1,
+        ...(previewPng ? { hasPreview: true } : {}),
       };
       comments.push(comment);
       await this.records.setComments(pid, comments);
+      if (previewPng) {
+        await this.records.saveCommentPreview?.(pid, comment.id, previewPng);
+        this.commentPreviews.set(`${pid}:${comment.id}`, {
+          image: previewPng,
+          contentType: 'image/png',
+          slideIndex: comment.anchor.slideIndex,
+        });
+      }
       return { comment, comments };
     }));
   }
@@ -2575,7 +2638,6 @@ export class DesignProjects {
 
   async renderCommentPreviewDetails(id: string, commentId: string): Promise<CommentPreview> {
     const pid = validateId(id);
-    this.requireLocal('Comment preview images');
     const comments = await this.records.comments(pid);
     const comment = comments.find(item => item.id === commentId);
     const viewport = comment && commentPreviewViewport(comment.anchor);
@@ -2590,6 +2652,25 @@ export class DesignProjects {
       this.commentPreviews.set(key, cached);
       return cached;
     }
+
+    // Stored viewport PNG snapshot (works in cloud without Chromium and preserves historical view after edits).
+    const storedPng = await this.records.readCommentPreview?.(pid, comment.id);
+    if (storedPng && storedPng.length > 0) {
+      const preview: CommentPreview = { image: storedPng, contentType: 'image/png', slideIndex: comment.anchor.slideIndex };
+      this.commentPreviews.set(key, preview);
+      return preview;
+    }
+
+    // Cloud fallback when no client snapshot was captured: return a lightweight sandboxed SVG anchor card instead of 501.
+    if (!this.local) {
+      const preview: CommentPreview = {
+        image: renderCloudCommentFallbackSvg(comment, viewport),
+        contentType: 'image/svg+xml',
+        slideIndex: comment.anchor.slideIndex,
+      };
+      return preview;
+    }
+
     const pending = this.pendingCommentPreviews.get(key);
     if (pending) return pending;
     if (this.pendingCommentPreviews.size >= MAX_PENDING_COMMENT_PREVIEWS) {
@@ -4585,7 +4666,7 @@ export async function designHttp(
       const id = commentsMatch[1];
       if (req.method === 'GET') return sendJson(200, await service.listComments(id));
       if (req.method === 'POST') {
-        const body = await input(req, 256 * 1024);
+        const body = await input(req, 1024 * 1024);
         return sendJson(200, await service.createComment(id, { ...body, requestId: body?.requestId || randomUUID() }));
       }
     }
@@ -4593,11 +4674,12 @@ export async function designHttp(
     const commentPreview = /^projects\/([^/]+)\/comments\/([^/]+)\/preview$/.exec(sub);
     if (commentPreview && (req.method === 'GET' || req.method === 'HEAD')) {
       const [, id, commentId] = commentPreview;
-      const { image, slideIndex } = await service.renderCommentPreviewDetails(id, commentId);
+      const { image, slideIndex, contentType = 'image/png' } = await service.renderCommentPreviewDetails(id, commentId);
       res.writeHead(200, {
-        'Content-Type': 'image/png',
+        'Content-Type': contentType,
         'Content-Length': image.length,
         ...(slideIndex !== undefined ? { 'X-OpenMotion-Slide-Index': String(slideIndex) } : {}),
+        ...(contentType === 'image/svg+xml' ? { 'Content-Security-Policy': "sandbox; default-src 'none'" } : {}),
         'Cache-Control': 'private, max-age=3600',
         'Cross-Origin-Resource-Policy': 'same-origin',
         'X-Content-Type-Options': 'nosniff',

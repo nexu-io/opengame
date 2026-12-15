@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, notInArray, sql, type SQL } from 'drizzle-orm';
 import type {
   DesignExportIndex, DesignExportRecord, DesignRecordsByOwner, DesignRecordStore, DesignReceipt, StoredDesignExport,
   StoredDesignProject, DesignOwner,
@@ -6,7 +6,7 @@ import type {
 import type { DesignComment, DesignVersion } from '../../shared/design-project.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { designExports, designProjects, designProjectVersions } from '../db/schema/design-projects.ts';
+import { designExports, designProjectComments, designProjects, designProjectVersions } from '../db/schema/design-projects.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import { jsonbText } from './agent-conversations.ts';
 import { sessionAdvisoryLocks } from './pg-held-lock.ts';
@@ -36,6 +36,11 @@ export function createPgDesignRecords(pool: Database): DesignRecordsByOwner {
         eq(designProjectVersions.workspaceId, owner.workspaceId),
         eq(designProjectVersions.userId, owner.userId),
         eq(designProjectVersions.projectId, id),
+      )!;
+      const commentRows = (id: string) => and(
+        eq(designProjectComments.workspaceId, owner.workspaceId),
+        eq(designProjectComments.userId, owner.userId),
+        eq(designProjectComments.projectId, id),
       )!;
       // Receipts are kept per workspace; the scope keeps each person's request keys apart.
       const scope = `og-design:${owner.userId}`;
@@ -97,14 +102,87 @@ export function createPgDesignRecords(pool: Database): DesignRecordsByOwner {
         },
 
         async comments(id) {
-          const [row] = await db().select({ comments: designProjects.comments }).from(designProjects).where(projectRow(id));
-          return (row?.comments ?? []) as DesignComment[];
+          const rows = await db()
+            .select({
+              data: designProjectComments.data,
+              hasPreview: sql<boolean>`${designProjectComments.previewPng} IS NOT NULL`,
+            })
+            .from(designProjectComments)
+            .where(commentRows(id))
+            .orderBy(asc(designProjectComments.createdAt), asc(designProjectComments.commentId));
+          if (rows.length > 0) {
+            return rows.map((row) => {
+              const item = row.data as unknown as DesignComment;
+              return row.hasPreview && !item.hasPreview ? { ...item, hasPreview: true } : item;
+            });
+          }
+          // Rolling-deploy fallback for legacy rows before backfill completes.
+          const [legacy] = await db().select({ comments: designProjects.comments }).from(designProjects).where(projectRow(id));
+          return (legacy?.comments ?? []) as DesignComment[];
         },
 
         async setComments(id, comments) {
-          await db().update(designProjects)
-            .set(asUpdate(designProjects, { comments: jsonb(comments), updatedAt: sql`now()` }))
-            .where(projectRow(id));
+          // Writes solely to `design_project_comments`, never touching the `design_projects` row so comment mutations
+          // cannot collide with concurrent project metadata/version updates.
+          await db().transaction(async (tx) => {
+            if (comments.length === 0) {
+              await tx.delete(designProjectComments).where(commentRows(id));
+              return;
+            }
+            const keepIds = comments.map((c) => c.id);
+            await tx.delete(designProjectComments).where(
+              and(commentRows(id), notInArray(designProjectComments.commentId, keepIds)),
+            );
+            for (const c of comments) {
+              const createdAt = Number.isFinite(c.createdAt) ? new Date(c.createdAt) : new Date();
+              const updatedAt = Number.isFinite(c.updatedAt) ? new Date(c.updatedAt) : new Date();
+              await tx.insert(designProjectComments).values(asInsert(designProjectComments, {
+                ...owner,
+                projectId: id,
+                commentId: c.id,
+                sourceRevision: c.sourceRevision || '0',
+                status: c.status || 'open',
+                author: c.author || 'user',
+                filePath: c.anchor?.filePath || 'index.html',
+                commentRevision: c.commentRevision || 1,
+                data: jsonb(c),
+                createdAt,
+                updatedAt,
+              })).onConflictDoUpdate({
+                target: [
+                  designProjectComments.workspaceId,
+                  designProjectComments.userId,
+                  designProjectComments.projectId,
+                  designProjectComments.commentId,
+                ],
+                set: asUpdate(designProjectComments, {
+                  sourceRevision: c.sourceRevision || '0',
+                  status: c.status || 'open',
+                  author: c.author || 'user',
+                  filePath: c.anchor?.filePath || 'index.html',
+                  commentRevision: c.commentRevision || 1,
+                  data: jsonb(c),
+                  updatedAt,
+                }),
+              });
+            }
+          });
+        },
+
+        async readCommentPreview(id, commentId) {
+          const [row] = await db()
+            .select({ previewPng: designProjectComments.previewPng })
+            .from(designProjectComments)
+            .where(and(commentRows(id), eq(designProjectComments.commentId, commentId)));
+          if (!row?.previewPng) return null;
+          return Buffer.from(row.previewPng, 'base64');
+        },
+
+        async saveCommentPreview(id, commentId, png) {
+          await db()
+            .update(designProjectComments)
+            .set(asUpdate(designProjectComments, { previewPng: png.toString('base64'), updatedAt: sql`now()` }))
+            .where(and(commentRows(id), eq(designProjectComments.commentId, commentId)));
         },
 
         async readReceipt(key) {

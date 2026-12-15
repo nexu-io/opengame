@@ -155,6 +155,8 @@ export type DesignComment = {
   id: string; projectId: string; text: string; status: 'open' | 'resolved';
   anchor: DesignCommentAnchor; sourceRevision: string; author: 'user' | 'agent';
   createdAt: number; updatedAt: number; commentRevision: number;
+  /** True when a captured PNG viewport snapshot is stored with this comment (for cloud & stale-anchor viewing). */
+  hasPreview?: boolean;
 };
 
 export type DesignTemplateSummary = {

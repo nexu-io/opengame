@@ -35,6 +35,10 @@ export interface DesignRecordStore {
   comments(id: string): Promise<DesignComment[]>;
   /** Replaces the project's review comments; callers hold the lock. */
   setComments(id: string, comments: DesignComment[]): Promise<void>;
+  /** Optional stored PNG viewport snapshot for a comment (used in cloud & stale-anchor fallback). */
+  readCommentPreview?(id: string, commentId: string): Promise<Buffer | null>;
+  /** Persists a PNG viewport snapshot alongside a comment row. */
+  saveCommentPreview?(id: string, commentId: string, png: Buffer): Promise<void>;
   readReceipt(key: string): Promise<DesignReceipt | null>;
   writeReceipt(key: string, receipt: DesignReceipt): Promise<void>;
   /** Runs `work` while no other request changes this person's design projects. */
