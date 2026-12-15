@@ -132,16 +132,16 @@ export function SidebarUpgradeCard({
   const heading = (() => {
     switch (strategy) {
       case 'annual-max':
-        return isYearEndActive ? t('Upgrade to Annual Ultra · 60% Off') : t('Upgrade to Annual Ultra');
+        return t('Upgrade to Annual Ultra');
       case 'annual-pro':
-        return isYearEndActive ? t('Upgrade to Annual Max · 50% Off') : t('Upgrade to Annual Max');
+        return t('Upgrade to Annual Max');
       case 'annual-low':
-        return isYearEndActive ? t('Upgrade to Annual Pro · 40% Off') : t('Upgrade to Annual Pro');
+        return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Switch to Annual · Up to 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Go Annual · Up to 60% Off') : t('Upgrade to Annual');
+        return t('Upgrade Plan');
     }
   })();
 
@@ -150,7 +150,7 @@ export function SidebarUpgradeCard({
       case 'annual-max':
         return isYearEndActive
           ? [
-              t('**Annual 60% off** · from $200/mo'),
+              t('**From $200/mo** · up to $8,000/mo pool'),
               t('**Nano Banana 3 4K & HappyWan** unlimited'),
               t('**High-speed queue** & max concurrency'),
             ]
@@ -164,7 +164,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Annual 50% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
@@ -176,7 +176,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**10 flagships unlimited** up to 365 days'),
               t('**Unlock high-speed queue** & HD output'),
-              t('**Annual 40% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**10 flagships unlimited** up to 365 days'),
@@ -184,29 +184,23 @@ export function SidebarUpgradeCard({
               t('**Images, video, SFX & 3D** accelerated'),
             ];
       case 'non-annual-paid':
-        return isYearEndActive
-          ? [
-              t('**Save up to 60%** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ]
-          : [
-              t('**Save more** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ];
+        return [
+          t('**Lock in annual pricing** · prorated credit'),
+          t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+          t('**High-speed queue** on Pro & above'),
+        ];
       case 'non-annual-free':
       default:
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
               t('**10 flagships unlimited** for art, video & 3D'),
-              t('**Annual up to 60% off** · Go from $7/mo'),
+              t('**Go from $7/mo** · instant cloud access'),
             ]
           : [
-              t('**Images, video, SFX & 3D** in one annual plan'),
+              t('**Images, video, SFX & 3D** in one plan'),
               t('**High-speed queue** on Pro & above'),
-              t('**Save more** with annual billing'),
+              t('**Go from $7/mo** · save more annually'),
             ];
     }
   })();
@@ -220,10 +214,10 @@ export function SidebarUpgradeCard({
       case 'annual-low':
         return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Upgrade to Annual · 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Claim Annual 60% Off') : t('View annual plans');
+        return isYearEndActive ? t('Upgrade Now') : t('View Plans');
     }
   })();
 
@@ -391,7 +385,6 @@ export function SidebarUpgradeCard({
         }}
       >
         <span>{ctaLabel}</span>
-        <RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
       </a>
     </section>
   );
