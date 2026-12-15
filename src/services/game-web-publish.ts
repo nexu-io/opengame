@@ -1,3 +1,4 @@
+import { readCloudModule } from '../../shared/game-sdk/cloud-esm.ts';
 import { cloudPublicationDigest } from './publish-approval.ts';
 import { randomUUID } from 'node:crypto';
 import { injectWebFallbackSdkHtml, type WebFallbackAnalyticsOptions } from '../../shared/game-sdk/web-fallback-script.ts';
@@ -52,6 +53,9 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   private readonly retire?: (projectId: string) => Promise<void>;
   private readonly cloudTracking?: CloudTrackingHandle;
   private readonly analytics?: WebFallbackAnalyticsOptions;
+  private readonly runtimeOrigin?: string;
+  private readonly shellOrigin?: string;
+  private readonly resolveCreatorId?: (authUserId: string) => Promise<string>;
   private readonly assetCache = new Map<string, { data: Buffer; etag: string }>();
   private assetCacheBytes = 0;
   private readonly inFlightAssetReads = new Map<string, Promise<{ data: Buffer; etag: string }>>();
@@ -60,7 +64,11 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     origin: string; retire?: (projectId: string) => Promise<void>;
     cloudTracking?: CloudTrackingHandle;
     analytics?: WebFallbackAnalyticsOptions;
+    runtimeOrigin?: string;
+    shellOrigin?: string;
+    resolveCreatorId?: (authUserId: string) => Promise<string>;
   }) {
+    this.resolveCreatorId = options.resolveCreatorId;
     this.files = options.files;
     this.projects = options.projects;
     this.store = options.store;
@@ -68,6 +76,29 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     this.retire = options.retire;
     this.cloudTracking = options.cloudTracking;
     this.analytics = options.analytics;
+    this.runtimeOrigin = options.runtimeOrigin ? new URL(options.runtimeOrigin).origin : undefined;
+    this.shellOrigin = options.shellOrigin ? new URL(options.shellOrigin).origin : undefined;
+  }
+
+  private publishedRecord(row: GamePublication): WebPublicationRecord {
+    const record = publicationRecord(row, 'game', this.origin);
+    if (record.url && this.runtimeOrigin && this.shellOrigin && row.cloud && row.webSdkFallback) {
+      return { ...record, url: this.shellOrigin + '/play/' + row.slug };
+    }
+    return record;
+  }
+
+  private async cloudSettings(game: GameProjectRecord, auth: AuthContext): Promise<GamePublication['cloud']> {
+    const cloudSaveEnabled = game.cloud?.cloudSave === true;
+    const authEnabled = cloudSaveEnabled || game.cloud?.auth === true;
+    if (game.playableAd || (!authEnabled && !cloudSaveEnabled)) return null;
+    // A standard OIDC session can have a verified subject without a local AMR projection.
+    let creatorUserId = auth.appUserId;
+    if (!creatorUserId && auth.authMode === 'oidc' && auth.authMethod === 'session_cookie' && auth.authUserId) {
+      creatorUserId = await this.resolveCreatorId?.(auth.authUserId);
+    }
+    if (!creatorUserId) throw new CloudError('FORBIDDEN', 'A linked creator account is required for cloud games.');
+    return { creatorUserId, authEnabled, cloudSaveEnabled };
   }
 
   async project(auth: AuthContext | null | undefined, id: string, write = false) {
@@ -85,10 +116,12 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
     const row = await this.store.byGame(id, owner);
     if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
-    const active = row ? publicationRecord(row, 'game', this.origin) : null;
+    const active = row ? this.publishedRecord(row) : null;
     const list = active ? [active] : [];
     const latest = row ? await this.files.inspect(game, false, 'web', undefined, revision) : null;
     const current = row && latest && row.frozenRevision === latest.revision
+      && Boolean(row.cloud?.authEnabled) === (!game.playableAd && (game.cloud?.auth === true || game.cloud?.cloudSave === true))
+      && Boolean(row.cloud?.cloudSaveEnabled) === (!game.playableAd && game.cloud?.cloudSave === true)
       && (row.webSdkFallback == null || row.webSdkFallback === !game.playableAd)
       && row.shelfProjectId === (game.shelfProjectId ?? null);
     return {
@@ -136,7 +169,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const revision = mode === 'publish' || mode === 'new_link'
       ? (await this.files.inspect(game, false, 'web', undefined, pinnedRevision)).revision
       : undefined;
-    return { digest: cloudPublicationDigest(row), revision, publication: row ? publicationRecord({ ...row, status: 'published' }, 'game', this.origin).url ?? undefined : undefined };
+    return { digest: cloudPublicationDigest(row), revision, publication: row ? this.publishedRecord({ ...row, status: 'published' }).url ?? undefined : undefined };
   }
 
   async change(
@@ -149,6 +182,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
   ) {
     const game = await this.project(auth, id, true);
     const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const cloud = mode === 'publish' || mode === 'new_link' ? await this.cloudSettings(game, auth) : null;
     let updated = false;
     const next = await this.store.mutate(id, async previous => {
       if (previous && (previous.ownerId !== auth.userId || previous.workspaceId !== auth.workspaceId)) throw forbidden();
@@ -162,6 +196,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         const status = mode === 'stop' ? 'stopped' : 'published';
         return previous.status === status ? previous : { ...previous, status, updatedAt: now };
       }
+      if (previous?.cloud && cloud && previous.cloud.creatorUserId !== cloud.creatorUserId) throw forbidden();
       const pinned = Boolean(options?.pinRevision && expectedRevision);
       const snapshot = await this.freeze(game, pinned ? expectedRevision : undefined);
       if (!pinned && expectedRevision && expectedRevision !== snapshot.revision) {
@@ -171,16 +206,18 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       const shelfProjectId = this.files.shelf ? game.shelfProjectId ?? null : null;
       if (mode === 'publish' && expectedRevision && previous?.status === 'published'
         && previous.frozenRevision === snapshot.revision && previous.shelfProjectId === shelfProjectId
+        && previous.cloud?.authEnabled === cloud?.authEnabled && previous.cloud?.cloudSaveEnabled === cloud?.cloudSaveEnabled
+        && previous.cloud?.creatorUserId === cloud?.creatorUserId
         && previous.webSdkFallback === !game.playableAd && previous.title === game.title) return previous;
       return {
         id: previous?.id ?? randomUUID(), gameId: id, ownerId: auth.userId, workspaceId: auth.workspaceId,
-        targetKind: 'game', title: game.title, shelfProjectId,
+        targetKind: 'game', title: game.title, shelfProjectId, cloud,
         slug: mode === 'new_link' ? randomUUID() : previous?.slug ?? randomUUID(),
         frozenRevision: snapshot.revision, webSdkFallback: !game.playableAd, status: 'published', publishedAt: now, updatedAt: now,
         version: (previous?.version ?? 0) + 1, fileCount: snapshot.fileCount, totalBytes: snapshot.totalBytes,
       };
     }, owner);
-    const publication = publicationRecord(next, 'game', this.origin);
+    const publication = this.publishedRecord(next);
     if ((mode === 'publish' && !updated) || mode === 'new_link') {
       const caller: V2Caller =
         auth.authMethod === 'pilot_turn'
@@ -223,6 +260,10 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       slug, gameId: row.gameId, title: row.title, description: '', coverUrl: null, revision: row.frozenRevision,
       version: row.version,
       webSdkFallback: row.webSdkFallback,
+      // The publication UUID survives link rotation and is globally unique across owner-scoped project names.
+      cloud: row.cloud && row.webSdkFallback && this.runtimeOrigin && this.shellOrigin
+        ? { ...row.cloud, gameId: row.id }
+        : null,
       status: row.status === 'published' ? 'active' as const : 'revoked' as const, updatedAt: row.updatedAt.toISOString(),
       location: { id: row.gameId, ownerUserId: row.ownerId, workspaceId: row.workspaceId, shelfProjectId: row.shelfProjectId },
     };
@@ -232,7 +273,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     const snapshot = await this.getShareSnapshot(slug);
     if (!snapshot || snapshot.status !== 'active' || (options?.revision && snapshot.revision !== options.revision)) return null;
     return { id: slug, kind: this.kind, revision: snapshot.revision, title: snapshot.title,
-      externalUrl: `${this.origin}/share/game/${slug}/index.html` };
+      externalUrl: snapshot.cloud ? `${this.shellOrigin}/play/${slug}` : `${this.origin}/share/game/${slug}/index.html` };
   }
 
   private readCachedFrozenAsset(location: { id: string; workspaceId: string; ownerUserId: string; shelfProjectId?: string | null }, asset: string, revision: string): Promise<{ data: Buffer; etag: string }> {
@@ -285,17 +326,31 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     if (snapshot.location.shelfProjectId && !this.files.shelf) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.');
     const asset = normalizeGamePlayAssetPath(path);
     if (!isGameWebFile(asset)) throw notFound();
+    const sdkModule = snapshot.webSdkFallback && await readCloudModule(asset, snapshot.revision);
+    if (sdkModule) return { ...sdkModule, gameId: snapshot.gameId, etag: undefined };
     const { data: rawData, etag: rawEtag } = await this.readCachedFrozenAsset(snapshot.location, asset, snapshot.revision);
     const shouldInjectFallback = asset === 'index.html' && snapshot.webSdkFallback;
     const data = shouldInjectFallback
       ? injectWebFallbackSdkHtml(rawData, {
+          localCloudModule: !snapshot.cloud,
           gameId: snapshot.gameId,
-          ...(this.analytics
+          ...(this.analytics || (snapshot.cloud && this.shellOrigin) ? {
+            publicationId: snapshot.slug,
+            publishVersion: `v${snapshot.version}`,
+            channel: 'web_publish' as const,
+          } : {}),
+          ...(this.analytics ? { analytics: this.analytics } : {}),
+          ...(snapshot.cloud && this.shellOrigin
             ? {
-                publicationId: snapshot.slug,
-                publishVersion: `v${snapshot.version}`,
-                channel: 'web_publish',
-                analytics: this.analytics,
+                runtime: {
+                  runtimeOrigin: `${this.shellOrigin}/play/${snapshot.slug}/api`,
+                  shellOrigin: this.shellOrigin,
+                  gameId: snapshot.cloud.gameId,
+                  authEnabled: snapshot.cloud.authEnabled,
+                  cloudSaveEnabled: snapshot.cloud.cloudSaveEnabled,
+                  slug: snapshot.slug,
+                  mode: 'official',
+                },
               }
             : {}),
         })

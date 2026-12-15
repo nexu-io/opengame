@@ -287,6 +287,7 @@ import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
   gameRequestContext,
+  publicPlayShellRoutes,
   publicPreviewRoutes,
   tracertRelayRoutes,
   webPublicationRoutes,
@@ -4068,11 +4069,24 @@ export function createApiApp(deps: CreateApiAppDeps): {
         environment: (config.GAME_RUNTIME_TRACERT_ENVIRONMENT ?? (config.NODE_ENV === 'production' ? 'prod' : 'test')) as 'prod' | 'test',
       }
     : undefined;
+  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
+    config,
+    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
+  );
   const publication = bundleFiles && shelfGames ? new GameWebPublishService({
+    resolveCreatorId: bridgeAmrPilotAuth
+      ? async authUserId => (await bridgeAmrPilotAuth.resolveIdentity(authUserId)).actor
+      : undefined,
     projects: deps.gameProjectReadPort ?? shelfGames, files: bundleFiles, store: deps.gamePublicationStore ?? pgGamePublications(db),
     origin: shareOrigin.origin,
     retire: fleetRetireWorkspace(),
     cloudTracking,
+    ...(config.GAME_RUNTIME_ORIGIN && config.OG_RT_INTERNAL_TOKEN
+      ? {
+          runtimeOrigin: config.GAME_RUNTIME_ORIGIN,
+          shellOrigin: appOriginUrl.origin,
+        }
+      : {}),
     ...(gameRuntimeAnalytics
       ? {
           analytics: {
@@ -4482,6 +4496,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!shareHost) return c.notFound();
     } else if (c.req.path.startsWith('/share/game/')) {
       if (!shareHost || !publication) return c.notFound();
+    } else if (c.req.path.startsWith('/play/')) {
+      if (!publication || normalizeHostForOrigin(resolveIncomingRequestHost(c.req.raw, config.TRUST_PROXY_HOPS), appOriginUrl) !== appOriginUrl.host.toLowerCase()) return c.notFound();
     } else if (c.req.path === GAME_RUNTIME_ANALYTICS_RELAY_PATH) {
       if (!shareHost || !gameRuntimeAnalytics) return c.notFound();
     } else if (shareHost && shareOrigin.host !== appOriginUrl.host && shareOrigin.host !== previewOriginUrl?.host) {
@@ -4515,6 +4531,19 @@ export function createApiApp(deps: CreateApiAppDeps): {
       publicPreviewRoutes('game', publication, appOriginUrl.origin, {
         ...sharePreviewTrackingOptions,
         analyticsEndpoint: gameRuntimeAnalytics?.relayUrl,
+        runtimeOrigin: config.GAME_RUNTIME_ORIGIN && config.OG_RT_INTERNAL_TOKEN ? appOriginUrl.origin : undefined,
+      }),
+    );
+    app.route(
+      '/play',
+      publicPlayShellRoutes(publication, {
+        shareOrigin: shareOrigin.origin,
+        appOrigin: appOriginUrl.origin,
+        runtimeOrigin: config.GAME_RUNTIME_ORIGIN,
+        internalToken: config.OG_RT_INTERNAL_TOKEN,
+        rateLimiter: requestRateLimiter,
+        trustProxyHops: config.TRUST_PROXY_HOPS,
+        auth: authMiddleware,
       }),
     );
   }
@@ -5869,10 +5898,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //     with one data directory per workspace and user. Without a data disk they return 503.
   // -------------------------------------------------------------------------
 
-  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
-    config,
-    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
-  );
   const publicOriginForBridge = (() => {
     try {
       return new URL(config.APP_PUBLIC_ORIGIN).origin;

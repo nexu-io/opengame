@@ -22,6 +22,26 @@ export {
   type GameAdsLintStats,
 } from './lint.ts';
 export {
+  lintGameCloudSafety,
+  type CloudLintCode,
+  type CloudLintDiagnostic,
+  type CloudLintInput,
+  type CloudLintResult,
+  type CloudLintSeverity,
+  type CloudLintStats,
+} from './cloud-lint.ts';
+export {
+  PLAY_SHELL_BRIDGE_CHANNEL,
+  buildPlayShellHtml,
+  createIframeShellBridge,
+  createPlayShellHostHandler,
+  isValidPlayShellRequest,
+  type BuildPlayShellHtmlOptions,
+  type PlayShellBridgeRequest,
+  type PlayShellBridgeResponse,
+  type PlayShellMessagePortLike,
+} from './play-shell.ts';
+export {
   buildGameAdsMockScript,
   injectGameAdsMockHtml,
   type PreviewAdsMockOptions,

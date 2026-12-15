@@ -53,6 +53,9 @@ import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
+import { bindStudioCloudPreview } from './studio-cloud-preview';
+import { CloudPreviewSelfCheckBar } from './CloudPreviewSelfCheckBar';
+import { createPreviewSelfCheckBridge } from '../../../../packages/opengame-sdk/src/cloud/preview-bridge';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import {
@@ -1707,6 +1710,18 @@ function GameProject({
   const gameFrameKey = `${game.id}:${reload}:${url ?? ''}`;
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
+  const cloudCapabilities = game.cloud;
+  const hasCloudPreviewCapabilities = Boolean(
+    cloudCapabilities && (cloudCapabilities.auth || cloudCapabilities.cloudSave || cloudCapabilities.customAnalytics),
+  );
+  const previewSelfCheckBridge = useMemo(
+    () => (hasCloudPreviewCapabilities ? createPreviewSelfCheckBridge() : null),
+    [game.id, hasCloudPreviewCapabilities],
+  );
+  useEffect(() => {
+    if (!gameFrameActive || game.external || !previewSelfCheckBridge) return;
+    return bindStudioCloudPreview(window, () => frame.current?.contentWindow ?? null, game.id, previewSelfCheckBridge);
+  }, [game.id, game.external, gameFrameActive, previewSelfCheckBridge]);
   const iframeUrl = url && !game.external && !url.startsWith('blob:')
     ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`
     : url;
@@ -1877,6 +1892,17 @@ function GameProject({
           <Button variant="ghost" className="om-button h-auto" disabled={!url} onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open external')}</Button>
         </span>
       </header>
+      {playable && view === 'preview' && !game.external && cloudCapabilities && previewSelfCheckBridge && (
+        <CloudPreviewSelfCheckBar
+          key={game.id}
+          enabledCapabilities={cloudCapabilities}
+          bridge={previewSelfCheckBridge}
+          onReloadPreview={() => {
+            setSource(null);
+            setReload(value => value + 1);
+          }}
+        />
+      )}
       <div ref={stage} className="om-game-stage" data-orientation={game.orientation === 'portrait' && playable && view === 'preview' ? 'portrait' : undefined}>
         {!playable && game.multiplayer ? <div className="om-game-waiting"><strong>{t('Game generation only supports single-player games.')}</strong></div>
           : !playable && game.status !== 'building' ? <GameHandoff game={game} notify={notify} onContinueInSuperAgent={onContinueInSuperAgent} />

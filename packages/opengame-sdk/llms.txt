@@ -1,0 +1,115 @@
+# @opendesignai/game-sdk/cloud — Agent Integration Reference (llms.txt)
+
+> Compact, machine-readable contract for AI coding agents integrating OpenGame Phase 1 Full-Stack capabilities (OPEND-6750): Account Sign-In, Cross-Device Cloud Save, and Conversational Custom Analytics.
+
+## Hard Rules (NEVER Violate)
+1. **Guest-First Boot**: NEVER block the title screen or first gameplay frame behind a login wall. Call `await cloud.auth.ready()` and start gameplay immediately; offer sign-in on demand (e.g., after Level 1 or via an optional "Sync Progress" button).
+2. **Wait for Hydration**: ALWAYS await `cloud.auth.ready()` (or `cloud.storage.hydrate()`) before reading or writing saves so an empty initial state can never overwrite existing cloud saves.
+3. **Fixed Slot Keys Only (<= 32 keys)**: ALWAYS use literal static slot keys like `'progress'`, `'inventory'`, `'settings'`. NEVER generate dynamic keys like `` `frame_${tick}` `` or `` `level_${n}` ``.
+4. **No Loop Writes**: NEVER call `cloud.storage.setJson()` inside `requestAnimationFrame`, `setInterval`, `update()`, `tick()`, or `render()`. Save only at discrete checkpoints (level complete, purchase, round end, pause).
+5. **Private by Default**: Omit `visibility` (defaults to `'private'`). Only set `visibility: 'public'` for intentionally public player cards/ghosts.
+6. **Zero Credential Forms**: NEVER render `<input type="password">` or custom email/password forms inside game HTML/JS. Always delegate authentication to `cloud.auth.signIn()`.
+7. **Plain-Text Summaries**: Keep `summary` plain text (`<= 120` chars, zero HTML tags), e.g. `"Level 5 · 420 coins"`.
+8. **Silent Degradation**: Restricted hosts and preview use local storage only. An official share may retry failed network requests. Inspect the result before showing a cloud confirmation.
+
+---
+
+## Paradigm 1: Guest-First Boot, On-Demand Sign-In & Shared-Device Sign-Out
+
+```ts
+import { createCloudClient } from '@opendesignai/game-sdk/cloud';
+
+import type { GameBridgeAnalytics } from '@opendesignai/game-sdk/analytics';
+
+// The official shell injects gameId, runtimeOrigin and shellBridge via
+// window.__OPENGAME_RUNTIME_CONFIG__. Never hard-code a project slug or account token.
+const sdk = (globalThis as { OpenDesignGameSDK?: { analytics?: GameBridgeAnalytics } }).OpenDesignGameSDK;
+const cloud = createCloudClient({ analytics: sdk?.analytics });
+const emptySave = () => ({ bestScore: 0 });
+const player = await cloud.auth.ready();
+const save = await cloud.storage.getJson('progress', emptySave());
+
+// Replace all in-memory game state on identity changes, including shell button actions.
+cloud.auth.onAuthChange(async (nextPlayer) => {
+  const next = await cloud.storage.getJson('progress', emptySave());
+  if (cloud.auth.getPlayer()?.playerId === nextPlayer?.playerId) {
+    updateAccountBadge(nextPlayer);
+    applyLoadedState(next);
+  }
+});
+
+async function onClickSyncButton() {
+  const result = await cloud.auth.signIn();
+  if (!result.ok) showSyncError(result.code);
+}
+
+async function onClickSignOut() {
+  const result = await cloud.auth.signOut();
+  if (!result.ok) {
+    // UNSYNCED_PROGRESS leaves the current account active. Retry after reconnecting.
+    showSyncError(result.code);
+  }
+}
+```
+
+---
+
+## Paradigm 2: Cross-Device Cloud Save and Game-Defined Conflicts
+
+```ts
+// This game has a single monotonic high score. Never apply this rule to
+// spendable balances, mutually exclusive story branches or unknown schemas.
+cloud.auth.onMergeConflict(({ cloud: remote, guest: local }) => {
+  const a = remote.progress?.value as { bestScore?: unknown } | undefined;
+  const b = local.progress?.value as { bestScore?: unknown } | undefined;
+  if (Object.keys(remote).length !== 1 || Object.keys(local).length !== 1 ||
+      !a || !b || Object.keys(a).length !== 1 || Object.keys(b).length !== 1 ||
+      typeof a.bestScore !== 'number' || typeof b.bestScore !== 'number') {
+    return null; // Ask the host to choose. Unresolved local writes stay pending.
+  }
+  return { strategy: a.bestScore >= b.bestScore ? 'keep_cloud' : 'keep_guest' };
+});
+
+async function onRoundComplete(bestScore: number) {
+  const result = await cloud.storage.setJson('progress', { bestScore }, {
+    summary: `Best score ${bestScore}`,
+    immediate: true,
+  });
+  if (!result.ok || result.provider !== 'opengame-runtime' || result.data?.version === undefined) {
+    showSyncError(result.code);
+  }
+}
+```
+
+Default writes are debounced. A queued write does not confirm server persistence. Use `immediate: true` for a checkpoint requiring acknowledgement. Call `cloud.dispose()` when tearing down the game.
+
+---
+
+## Paradigm 3: Conversational Custom Analytics (<= 10 Declared Metrics)
+
+```ts
+// 1. Emit flat primitive custom events (snake_case <= 48 chars, <= 16 primitive keys)
+sdk?.analytics?.track('weapon_selected', { weapon_id: 'plasma_bow', stage: 3 });
+
+// 2. Emit genre-agnostic funnel steps (stepIndex: integer 1..100)
+sdk?.analytics?.trackFunnel('level_progression', 1, 'stage_1_clear', { attempts: 2 });
+
+// 3. Declarative metric JSON stored in game metadata (hard cap: <= 10 metrics per game)
+// Allowed chartType: 'line' | 'funnel' | 'pie'
+export const CUSTOM_METRICS = [
+  {
+    metricKey: 'level_funnel',
+    title: 'Level Clear Funnel',
+    eventName: 'funnel_step',
+    chartType: 'funnel',
+    steps: ['stage_1_clear', 'stage_2_clear', 'stage_3_clear'],
+  },
+  {
+    metricKey: 'weapon_distribution',
+    title: 'Weapon Pick Share',
+    eventName: 'weapon_selected',
+    chartType: 'pie',
+    groupByField: 'weapon_id',
+  },
+] as const;
+```

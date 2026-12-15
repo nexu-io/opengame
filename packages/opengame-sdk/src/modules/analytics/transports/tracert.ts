@@ -63,7 +63,7 @@ export function buildTracertEnvelope(
     occurred_at: item.occurredAt,
     identity: {
       anonymous_id: meta.anonymousId,
-      user_id: null,
+      user_id: typeof meta.userId === 'string' && meta.userId.length > 0 ? meta.userId : null,
       session_id: meta.sessionId,
     },
     context: {
