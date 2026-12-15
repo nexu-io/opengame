@@ -1327,7 +1327,7 @@ export async function runPilotTurn(
         built = await buildInput(session);
       } catch (error) {
         checkStopped();
-        return fail(handOverErrorMessage(error), true);
+        return fail(handOverErrorMessage(error), true, errorCode(error));
       }
       checkStopped();
       result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy, control);

@@ -1626,6 +1626,34 @@ function trackPilotTurns(t: test.TestContext, directory: string, onGenerationFin
   return turns;
 }
 
+for (const [phase, reason, code] of [
+  ['session', 'rate_limited', 'rate_limited'],
+  ['session', 'insufficient_balance', 'insufficient_balance'],
+  ['session', 'model_not_entitled', 'entitlement_required'],
+  ['submit', 'model_not_entitled', 'entitlement_required'],
+  ['terminal', 'model_not_entitled', 'entitlement_required'],
+] as const) {
+  test(`Pilot preserves ${reason} before progress at ${phase}`, t => fixture(async store => {
+    const turns = trackPilotTurns(t, store.directory);
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ engine: 'codex' });
+      const requestId = pilotInputRequestId(chat.id, 'early');
+      const reject = async () => { throw sdkError(reason); };
+      if (phase === 'session') pilot.createSession = () => ({ requestId, execute: reject });
+      if (phase === 'submit') pilot.sendInput = () => ({ requestId, execute: reject });
+      if (phase === 'terminal') pilot.finish(requestId, 'failed', reason);
+      await service().start(chat.id, { requestId: 'early', text: 'Create a slide deck' }, runtime);
+      const chatAfter = await service().waitForChat(chat.id);
+      assert.equal(chatAfter.state, 'failed');
+      assert.deepEqual(turns.map(turn => [turn.outcome, turn.failureStage, turn.failureCode, turn.failureCategory]),
+        [['failure', 'model', code, 'user']]);
+      if (reason === 'rate_limited') assert.equal(chatAfter.error, PILOT_MESSAGES.rateLimited);
+      if (reason === 'insufficient_balance') assert.equal(chatAfter.pilotFailure?.guidance, 'top_up');
+    });
+  }));
+}
+
 test('rejected Pilot inputs distinguish billing from throttling in tracking and metrics', t => fixture(async store => {
   resetMetricsForTests();
   const turns = trackPilotTurns(t, store.directory);

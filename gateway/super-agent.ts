@@ -13190,6 +13190,11 @@ export class SuperAgentConversations {
           v2FailureStage = 'model';
           v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
           v2FailureCategory = 'user';
+        } else if (options?.pilotFailure?.code === 'model_not_entitled') {
+          // Pilot can reject the plan before the first progress event advances the stage.
+          v2FailureStage = 'model';
+          v2FailureCode = 'entitlement_required';
+          v2FailureCategory = 'user';
         } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
           v2FailureStage = 'runtime_start';
           v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
@@ -13198,7 +13203,7 @@ export class SuperAgentConversations {
           v2FailureStage = 'timeout';
           v2FailureCode = 'timeout';
           v2FailureCategory = 'infra';
-        } else if (options?.pilotFailure?.code === 'model_not_entitled' || rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
+        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
           v2FailureStage = 'model';
           v2FailureCode = 'entitlement_required';
           v2FailureCategory = 'user';

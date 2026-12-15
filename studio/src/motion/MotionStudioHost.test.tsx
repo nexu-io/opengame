@@ -304,11 +304,12 @@ it('shows the workspace without a separate rail on direct editor links', async (
   history.replaceState(null, '', '/?embed=1#project/demo');
   localStorage.setItem('motion.workspace.navigation.v1', 'collapsed');
   render();
-  await waitForMount(() => container.querySelector('.om-home-topnav button[aria-label="账户菜单"]'), 'home top bar account menu');
+  await waitForMount(() => container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]'), 'workspace sidebar account menu');
   expect(container.querySelector('.om-app-sidebar-toggle')).toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
-  expect(container.querySelector('.om-home-topnav button[aria-label="账户菜单"]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
 });
 
 it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
@@ -383,14 +384,19 @@ it.each([[1440, '探索'], [800, '探索'], [1440, '返回'], [800, '返回']] a
   expect(container.querySelector('[data-testid="settings-center"]')).not.toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
   if (label !== '返回' && width >= 1024) {
-    await waitForMount(() => container.querySelector('.om-home-topnav'), 'home top bar');
+    await waitForMount(() => container.querySelector('.om-app-sidebar-back-explore'), 'workspace sidebar Explore button');
   }
   await act(async () => {
     if (label === '返回') {
       button(label).click();
       await new Promise(resolve => setTimeout(resolve, 0));
+    } else if (width >= 1024) {
+      container.querySelector<HTMLButtonElement>('.om-app-sidebar-back-explore')!.click();
     } else {
-      [...container.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label)!.click();
+      const openBtn = container.querySelector<HTMLButtonElement>('[aria-label="打开侧边栏"]');
+      openBtn?.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      [...document.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label || el.getAttribute('aria-label') === label)!.click();
     }
   });
   expect(container.querySelector('[data-testid="settings-center"]')).toBeNull();
@@ -743,15 +749,11 @@ it('renders non-overlapping desktop window controls while the app sidebar is exp
   } as unknown as typeof window.__OPENMOTION_DESKTOP__;
   try {
     render();
-    await waitForMount(() => container.querySelector('.om-home-topnav [role="group"][aria-label="窗口控制"]'), 'desktop window controls');
+    await waitForMount(() => container.querySelector('.om-app-floating-window-controls [role="group"][aria-label="窗口控制"]'), 'desktop window controls');
     expect(container.querySelector('aside.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
-    const topNav = container.querySelector<HTMLElement>('.om-home-topnav')!;
-    const shellBody = container.querySelector<HTMLElement>('.om-app-shell-body')!;
-    expect(topNav).not.toBeNull();
-    expect(topNav.parentElement).toBe(shellBody.parentElement);
-    expect(Boolean(topNav.compareDocumentPosition(shellBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    const controls = topNav.querySelector('[role="group"][aria-label="窗口控制"]');
+    const controls = container.querySelector('.om-app-floating-window-controls [role="group"][aria-label="窗口控制"]');
     expect(controls).not.toBeNull();
     act(() => controls!.querySelector<HTMLButtonElement>('[aria-label="最小化窗口"]')!.click());
     act(() => controls!.querySelector<HTMLButtonElement>('[aria-label="最大化窗口"]')!.click());
@@ -792,18 +794,13 @@ it('reserves a non-overlapping titlebar strip on Windows desktop while the app s
   try {
     render();
     await waitForMount(
-      () => container.querySelector('.om-home-topnav') && !container.querySelector('.om-home-topnav [role="group"][aria-label="窗口控制"]'),
-      'Windows desktop top bar',
+      () => container.querySelector('aside.om-app-sidebar .om-app-sidebar-head') && !container.querySelector('[role="group"][aria-label="窗口控制"]'),
+      'Windows desktop workspace sidebar',
     );
     expect(container.querySelector('aside.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
-    const topNav = container.querySelector<HTMLElement>('.om-home-topnav')!;
-    const shellBody = container.querySelector<HTMLElement>('.om-app-shell-body')!;
-    expect(topNav).not.toBeNull();
-    expect(topNav.parentElement).toBe(shellBody.parentElement);
-    expect(Boolean(topNav.compareDocumentPosition(shellBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(getComputedStyle(topNav).flexShrink).toBe('0');
-    expect(topNav.querySelector('[role="group"][aria-label="窗口控制"]')).toBeNull();
+    expect(container.querySelector('[role="group"][aria-label="窗口控制"]')).toBeNull();
   } finally {
     window.__OPENMOTION_DESKTOP__ = prevDesktop;
   }

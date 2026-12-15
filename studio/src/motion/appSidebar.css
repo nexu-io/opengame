@@ -136,7 +136,30 @@
 }
 
 .om-app-sidebar-head-workspace {
-  padding: 0 var(--motion-space-8) 0 var(--motion-space-14);
+  padding: 0 var(--motion-space-8) 0 var(--motion-space-8);
+}
+
+.om-app-sidebar-workspace-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore {
+  width: var(--motion-control-sm);
+  height: var(--motion-control-sm);
+  min-width: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--motion-radius-md);
+  color: var(--motion-muted);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-back-explore:hover {
+  color: var(--motion-strong);
 }
 
 .om-app-sidebar-drawer-title {
@@ -152,10 +175,6 @@
 
 .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-primary {
   padding-top: var(--motion-space-4);
-}
-
-.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-upgrade {
-  padding-bottom: var(--motion-space-12);
 }
 
 /* Scrollable nav + tasks body */
@@ -718,7 +737,7 @@
 }
 
 /* Desktop titlebar drag regions & macOS traffic-light inset alignment */
-[data-desktop='true'] .om-app-sidebar-head:not(.om-app-sidebar-head-workspace) {
+[data-desktop='true'] .om-app-sidebar-head {
   -webkit-app-region: drag;
   user-select: none;
   padding-inline-start: calc(var(--motion-space-12) + var(--om-desktop-inset-left, 0px));
