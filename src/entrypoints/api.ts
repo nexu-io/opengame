@@ -1632,17 +1632,16 @@ function createCloudMediaJobsPort(deps: {
       return { job: serializeJob(existing), replayed: true };
     }
 
-    let cachedCatalogState: { models: Model[]; available: boolean } | null = null;
-    const loadCatalogModels = async (propagateError = false): Promise<{ models: Model[]; available: boolean }> => {
-      if (cachedCatalogState !== null) return cachedCatalogState;
+    let cachedCatalogModels: Model[] | null = null;
+    const loadCatalogModels = async (propagateError = false): Promise<Model[]> => {
+      if (cachedCatalogModels !== null) return cachedCatalogModels;
       try {
-        const models = await deps.gateway.listMediaModels(gatewayCallContextFromAuth(auth));
-        cachedCatalogState = { models, available: true };
+        cachedCatalogModels = await deps.gateway.listMediaModels(gatewayCallContextFromAuth(auth));
       } catch (error) {
         if (propagateError) throw error;
-        cachedCatalogState = { models: [], available: false };
+        cachedCatalogModels = [];
       }
-      return cachedCatalogState;
+      return cachedCatalogModels;
     };
 
     if (modality === 'video' && resolvedRefs.some(ref => ref.role)) {
@@ -1658,7 +1657,7 @@ function createCloudMediaJobsPort(deps: {
           status: 400, applied: false,
         });
       }
-      const { models } = await loadCatalogModels(true);
+      const models = await loadCatalogModels(true);
       const model = models.find(m => m.modality === 'video' && m.modelId === modelId);
       const video = model && modelCapabilities(model).video;
       if (!video || resolvedRefs.length > video.maxReferences || (frames && resolvedRefs.length === 2 && !video.lastFrame)) {
@@ -1677,7 +1676,7 @@ function createCloudMediaJobsPort(deps: {
 
     // Pre-flight model parameter & reference-limit validation (OPEND-7004): reject invalid inputs
     // synchronously with HTTP 400 before creating a job row or enqueuing doomed media worker runs.
-    const { models: catalogModels, available: catalogAvailable } = await loadCatalogModels();
+    const catalogModels = await loadCatalogModels();
     const matchedCatalogModel =
       catalogModels.find((m) => m.modelId === modelId && m.modality === modality && m.mode === mode) ??
       catalogModels.find((m) => m.modelId === modelId && m.modality === modality);
@@ -1715,11 +1714,10 @@ function createCloudMediaJobsPort(deps: {
     const isProfileDependentUnmatchedImage =
       modality === 'image' &&
       !matchedCatalogModel &&
-      (!catalogAvailable ||
-        ((parameters.aspect_ratio !== undefined) !== (parameters.resolution !== undefined) &&
-          parameters.size === undefined &&
-          parameters.output === undefined &&
-          !/^(?:gpt-image-2\.6-|seedream-5\.(?:0(?:-(?:flash|pro))?|5)$)/.test(modelId)));
+      (parameters.aspect_ratio !== undefined) !== (parameters.resolution !== undefined) &&
+      parameters.size === undefined &&
+      parameters.output === undefined &&
+      !/^(?:gpt-image-2\.6-|seedream-5\.(?:0(?:-(?:flash|pro))?|5)$)/.test(modelId);
     try {
       if (isProfileDependentUnmatchedImage) {
         assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);

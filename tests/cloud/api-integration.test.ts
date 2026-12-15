@@ -2516,6 +2516,30 @@ describe('Cloud media generation and library save', () => {
     });
     assert.equal(outageRes.status, 200, await outageRes.clone().text());
     assert.equal(outageEnqueued, 1);
+
+    // Static fixed-shape checks (e.g. seedream-5.0) must STILL reject invalid parameters with 400
+    // even when catalog lookup is unavailable.
+    const outageFixedInvalidRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-fixed-invalid-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+      }),
+    });
+    assert.equal(outageFixedInvalidRes.status, 400);
+    const outageFixedBody = (await outageFixedInvalidRes.json()) as { code?: string; message?: string; applied?: unknown };
+    assert.equal(outageFixedBody.code, 'INVALID_ARGUMENT');
+    assert.equal(outageFixedBody.applied, false);
+    assert.match(outageFixedBody.message ?? '', /does not support aspect_ratio, resolution/i);
+    assert.equal(outageEnqueued, 1);
   });
 
   it('returns 400 INVALID_ARGUMENT with applied=false when openmotion_media_use retry_save omits requestId', async () => {
