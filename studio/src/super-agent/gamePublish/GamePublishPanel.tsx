@@ -1,4 +1,5 @@
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
@@ -388,7 +389,8 @@ function GameComplianceBanner({
       window.clearTimeout(sentResetRef.current);
       sentResetRef.current = null;
     }
-    if (!gameId || typeof fetch !== 'function') {
+    const fetchImpl = getGameFetch();
+    if (!gameId || !fetchImpl) {
       setPhase('idle');
       return;
     }
@@ -402,7 +404,7 @@ function GameComplianceBanner({
     const query = params.toString();
     const url = `/motion-api/games/${encodeURIComponent(gameId)}/compliance-audit${query ? `?${query}` : ''}`;
 
-    void fetch(url, { signal: controller.signal })
+    void fetchImpl(url, { signal: controller.signal })
       .then(async res => {
         if (!res.ok) return null;
         try {

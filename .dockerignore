@@ -4,6 +4,12 @@
 .git
 .github
 .agents
+.claude
+.codex
+.harness
+.oxlintrc.json
+oxlint-suppressions.json
+knip.json
 .codex-plugin
 .vscode
 .idea

@@ -1,3 +1,4 @@
+import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import {
   renderRoutePreloadHints,
@@ -44,7 +45,7 @@ import { commitCaptionCommand } from '../mcp/caption-mutations.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { CloudBridgeRequestHandler } from '../contracts/cloud-bridge-request.ts';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -334,7 +335,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -648,12 +649,8 @@ export type ApiEventBusPort = StudioEventBusPort &
     checkHealth?: () => Promise<boolean>;
   };
 
-// ---------------------------------------------------------------------------
-// Cloud bridge: conversations, games and Agent runtime directories (OPEND-5989)
-// ---------------------------------------------------------------------------
-
 /** Shape of `gateway/cloud-bridge.ts`; declared here so the strict cloud type check never loads it. */
-interface CloudBridge {
+interface CloudBridge extends CloudBridgeRequestHandler {
   createOwnedGame: CreateOwnedGame;
   refreshGameDelivery(
     owner: CloudDataOwner,
@@ -669,14 +666,6 @@ interface CloudBridge {
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
    */
   previewDesignFile(owner: CloudDataOwner, projectId: string, filePath: string, params: URLSearchParams): Promise<{ body: Buffer; headers: Record<string, string> }>;
-  handleRequest(
-    req: IncomingMessage,
-    res: ServerResponse,
-    owner: CloudDataOwner,
-    session?: AmrPilotSession,
-    trackingActor?: CloudTrackingBridgeActor,
-    requestOptions?: { oauthRestricted?: boolean },
-  ): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game; 503 while shutting down. */
   isPilotTurnActive(claims: PilotTurnClaims): Promise<boolean>;
@@ -1099,6 +1088,7 @@ export interface CreateApiAppDeps {
   readonly catalogFilmstripBakeState?: CatalogFilmstripBakeStatePort;
   readonly rateLimiter?: RateLimiter;
   readonly authStore?: AuthStore;
+  readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
   readonly oidc?: OidcService;
   readonly amrIdentity?: AmrIdentityClient;
@@ -4285,8 +4275,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     sources: gameContentSources,
     tokenSecret: previewTokenSecret,
     tokenTtlSec: config.PREVIEW_TOKEN_TTL_SEC,
-    appOrigin: config.APP_PUBLIC_ORIGIN,
-    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    ...gamePlayOrigins(config),
     projects: deps.gameProjectReadPort ?? shelfGames ?? undefined,
     draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'owner-only' : undefined,
     shares: deps.gameShareSnapshotPort ?? publication,
@@ -4468,6 +4457,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>();
+  installGameBoundary(app, {
+    config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
+    bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
+  });
 
   // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
   // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
@@ -6787,6 +6780,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     storage.close();
   });
 
+  const gameReplayStore = config.gameTestVerifier ? await connectReplayStore(config.REDIS_URL) : undefined;
+  if (gameReplayStore) shutdown.register('game-replay', async () => { gameReplayStore.disconnect(); });
   const redisCmd: Redis = createRedisClient(config.REDIS_URL, 'command');
   shutdown.register('redis-cmd', async () => {
     await redisCmd.quit();
@@ -6834,6 +6829,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const { app, services, cloudTracking, unregisterShelfBridge } = createApiApp({
     config,
     db: dbHandle.db,
+    gameReplayStore,
     storage,
     queues,
     eventBus,

@@ -3,7 +3,9 @@ import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-s
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from '../swrCache';
-import { apiUrl } from '../../../../shared/api-paths';
+import { apiRelativePath, apiUrl } from '../../../../shared/api-paths';
+import { gameFetch, gameResourceUrl } from '../../gameHostBoundary/api';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
@@ -12,11 +14,7 @@ import { readV2ShareReferral } from '../trackingV2';
 import { injectGameAudioBridgeText } from './gameAudioPref';
 import { isLocalGamePreviewUrl } from '../../../../shared/local-game-preview';
 import type { BrowserPickedElement } from '../../../../shared/browser';
-import {
-  sanitizePickedElement,
-  sanitizePreviewBridgeText,
-  sanitizePreviewPageUrl,
-} from '../../../../shared/preview-bridge';
+import { sanitizePickedElement, sanitizePreviewBridgeText, sanitizePreviewPageUrl } from '../../../../shared/preview-bridge';
 
 export const genreLabels: Record<GameGenre, string> = gameGenreLabels;
 export const styleLabels: Record<GameStyle, string> = { pixel: 'Pixel art', minimal: 'Minimalist', ascii: 'ASCII art', voxel: 'Voxel', anime: 'Anime', '3d': '3D' };
@@ -94,11 +92,11 @@ export function rememberInstruction(id: string, instruction: string) {
     writeSwrCache('private', `${instructionKey}:${id}`, instruction);
     return;
   }
-  try { const all = JSON.parse(localStorage.getItem(instructionKey) || '{}'); all[id] = instruction; localStorage.setItem(instructionKey, JSON.stringify(all)); } catch { /* storage may be unavailable */ }
+  try { const all = JSON.parse(readStorage('local', instructionKey) || '{}'); all[id] = instruction; writeStorage('local', instructionKey, JSON.stringify(all)); } catch { /* storage may be unavailable */ }
 }
 export function storedInstruction(id: string): string | null {
   if (getCachedCloudDisklessMode()) return readSwrCache('private', `${instructionKey}:${id}`);
-  try { return JSON.parse(localStorage.getItem(instructionKey) || '{}')[id] ?? null; } catch { return null; }
+  try { return JSON.parse(readStorage('local', instructionKey) || '{}')[id] ?? null; } catch { return null; }
 }
 
 /** Links that only open on this computer must not be presented as shareable. */
@@ -288,7 +286,7 @@ function applyPreviewOrigin(originHref: string | null, path: string): string {
       preview.searchParams.set(key, value);
     }
     preview.hash = original.hash;
-    return isIsolatedGameFrame(originHref) ? preview.href : `${preview.pathname}${preview.search}${preview.hash}`;
+    return isIsolatedGameFrame(originHref) ? preview.href : gameResourceUrl(`${preview.pathname}${preview.search}${preview.hash}`);
   }
   return path;
 }
@@ -529,7 +527,7 @@ export interface GameLoadStatus {
 export async function fetchGameLoadStatus(id: string): Promise<GameLoadStatus | null> {
   if (!id) return null;
   try {
-    const response = await fetch(apiUrl(`games/${encodeURIComponent(id)}/load-status`), {
+    const response = await gameFetch(apiUrl(`games/${encodeURIComponent(id)}/load-status`), {
       cache: 'no-store',
     });
     if (!response.ok) return null;
@@ -554,19 +552,19 @@ export async function fetchGameLoadStatus(id: string): Promise<GameLoadStatus | 
 export async function resetGameLoad(id: string): Promise<void> {
   if (!id) return;
   try {
-    await fetch(apiUrl(`games/${encodeURIComponent(id)}/load-reset`), { method: 'POST' });
+    await gameFetch(apiUrl(`games/${encodeURIComponent(id)}/load-reset`), { method: 'POST' });
   } catch {
     /* Ignore transient reset failures when retrying locally. */
   }
 }
 
 export function gameTrialPath(id: string, templatePublicationId?: string) {
-  const path = `/motion-api/games/${encodeURIComponent(id)}/play/index.html`;
+  const path = gameResourceUrl(`/motion-api/games/${encodeURIComponent(id)}/play/index.html`);
   return templatePublicationId ? `${path}?templatePublicationId=${encodeURIComponent(templatePublicationId)}` : path;
 }
 
 export function gameTrialPublication(url?: string) {
-  if (!url || !/^\/(?:motion-api|cloud-api)\/games\//.test(url)) return undefined;
+  if (!url || !apiRelativePath(url)?.startsWith('/games/')) return undefined;
   return new URL(url, 'https://studio.invalid').searchParams.get('templatePublicationId') || undefined;
 }
 
@@ -583,7 +581,7 @@ export async function playableUrl(game: GameCard) {
     if (needsGameService(html)) throw new Error('Start the local game service to play this template.');
     return URL.createObjectURL(new Blob([injectGameAudioBridgeText(html)], { type: 'text/html' }));
   }
-  const path = game.templatePublicationId ? gameTrialPath(game.id, game.templatePublicationId) : game.playUrl.replace(/^\/api\//, '/motion-api/');
+  const path = game.templatePublicationId ? gameTrialPath(game.id, game.templatePublicationId) : gameResourceUrl(game.playUrl.replace(/^\/api\//, '/motion-api/'));
   return game.source === 'template' && !game.multiplayer ? resolveGameFrameUrl(game.id, path) : path;
 }
 
@@ -593,14 +591,15 @@ export async function gameSource(game: GameCard) {
     const { loadBundledGameHtml } = await import('./gameBundledCatalog');
     return (await loadBundledGameHtml(game.id)) ?? '';
   }
-  const response = await fetch(game.playUrl.replace(/^\/api\//, '/motion-api/'));
+  const response = await gameFetch(game.playUrl.replace(/^\/api\//, '/motion-api/'));
   if (!response.ok) throw new Error(String(response.status));
   return response.text();
 }
 
 // A relative cover is a file inside the game folder, served next to the game.
 export const coverUrl = (game: Pick<GameCard, 'id' | 'cover'>) => game.cover && !game.cover.startsWith('/') && !/^(blob|data|https?):/.test(game.cover)
-  ?`/motion-api/games/${encodeURIComponent(game.id)}/play/${game.cover}` : game.cover?.replace(/^\/api\//, '/motion-api/') ?? null;
+  ? gameResourceUrl(`/motion-api/games/${encodeURIComponent(game.id)}/play/${game.cover}`)
+  : game.cover == null ? null : gameResourceUrl(game.cover.replace(/^\/api\//, '/motion-api/'));
 
 export interface GameInteractionSummary {
   id: string;

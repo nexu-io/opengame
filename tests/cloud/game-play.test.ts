@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { Hono, type MiddlewareHandler } from 'hono';
+import { apiUrl, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import type { AuthEnv } from '../../src/auth/index.ts';
 import {
   GAME_PREVIEW_TOKEN_HEADER,
@@ -13,6 +14,7 @@ import {
 } from '../../src/auth/game-preview-token.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 import { createGamesRouter } from '../../src/routes/games/index.ts';
 import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import {
@@ -27,6 +29,8 @@ import type {
   GamePlayResolvedFile,
 } from '../../src/services/game-ports.ts';
 
+const legacyGames = `${LEGACY_API_PREFIX}/games`;
+const gamePrefixes = [legacyGames, apiUrl('games')];
 const SECRET = 'test-game-preview-secret-0123456789abcdef';
 const APP_ORIGIN = 'https://app.opengame.test';
 const PREVIEW_ORIGIN = 'https://preview.opengame.test';
@@ -185,7 +189,7 @@ function mountPlayApp(play: GamePlayService) {
     return c.json({ code: 'INTERNAL_ERROR', error: String(err) }, 500);
   });
   app.route(
-    '/motion-api/games',
+    legacyGames,
     createGamePlayRoutes({
       play,
       optionalAuth,
@@ -194,6 +198,106 @@ function mountPlayApp(play: GamePlayService) {
   );
   return app;
 }
+
+describe('Published template frame ancestors', () => {
+  const pin = '12345678-1234-1234-1234-123456789abc';
+  const shell = 'https://shell.example.test';
+  const template: GamePlayContentSource = {
+    kind: 'template',
+    async resolveEntry(id, options) {
+      if (id !== 'sample-arcade') return null;
+      return { id, kind: 'template', revision: pin, templatePublicationId: options?.templatePublicationId };
+    },
+    async readFile(_id, path) {
+      return { path, data: Buffer.from('<html></html>'), mime: 'text/html', revision: pin };
+    },
+  };
+
+  function createApp(extra?: string) {
+    const config = parseConfig({
+      NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost',
+      GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: extra,
+    });
+    return mountPlayApp(new GamePlayService({
+      sources: [template, new FakeDraftSource(), new FakeShareSource()],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+      publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+    }));
+  }
+
+  it('rejects invalid entries at startup even alongside valid origins', () => {
+    for (const value of [
+      '*', 'https://*.example.test', 'http://example.test', 'example.test', 'https://',
+      shell + '/path', shell + '/', shell + '/..', shell + '?x', shell + '#x', shell + ':65536',
+      shell + ':', shell + ':0', 'https://.', 'https://..',
+      'https://user@example.test', shell + ';script-src', shell + ' https://other.test', '',
+    ]) {
+      const invalid = /INVALID_CONFIG: GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS/;
+      assert.throws(() => createApp(shell + ',' + value), invalid);
+      assert.throws(() => new GamePlayService({
+        sources: [template], tokenSecret: SECRET, appOrigin: APP_ORIGIN,
+        publicTemplateExtraFrameAncestors: [shell, value],
+      }), invalid);
+    }
+  });
+
+  it('appends origins only to isolated publication entry HTML after the signed redirect, including warm loads', async () => {
+    const gamePath = `${legacyGames}/sample-arcade`;
+    const path = `${gamePath}/play/.publication/${pin}/index.html`;
+    async function policy(app: ReturnType<typeof createApp>, url: string) {
+      const res = await app.request(url);
+      assert.equal(res.status, 200);
+      const csp = res.headers.get('content-security-policy');
+      assert.ok(csp);
+      return csp;
+    }
+    const baseline = createApp();
+    const original = await policy(baseline, PREVIEW_ORIGIN + path);
+    assert.ok(original.endsWith('frame-ancestors ' + APP_ORIGIN));
+    const unpinned = await baseline.request(`${APP_ORIGIN}${gamePath}/preview-url`);
+    assert.equal(await policy(baseline, (await unpinned.json()).url), original);
+    for (const empty of ['', '   ']) {
+      assert.equal(await policy(createApp(empty), PREVIEW_ORIGIN + path), original);
+    }
+    const configured = createApp([shell, APP_ORIGIN, shell.toUpperCase(), 'https://second.test:8443'].join(', '));
+    for (const warm of ['', '&warm=1']) {
+      const res = await configured.request(`${APP_ORIGIN}${gamePath}/preview-url?kind=template&templatePublicationId=${pin}${warm}`);
+      assert.equal(res.status, 200);
+      const redirect = await configured.request((await res.json()).url);
+      assert.equal(redirect.status, 302);
+      assert.equal(redirect.headers.get('location'), path);
+      assert.equal(await policy(configured, PREVIEW_ORIGIN + path), original + ' ' + shell + ' https://second.test:8443');
+    }
+
+    for (const url of [
+      APP_ORIGIN + path,
+      PREVIEW_ORIGIN + path.replace('index.html', 'nested.html'),
+      PREVIEW_ORIGIN + path.replace('index.html', 'sub/index.html'),
+    ]) {
+      assert.equal(await policy(configured, url), await policy(baseline, url));
+    }
+    for (const id of ['draft-game-a', 'shared-neon', 'sample-arcade']) {
+      const res = await configured.request(`${APP_ORIGIN}${legacyGames}/${id}/preview-url`, {
+        headers: { 'x-test-user': 'user-a' },
+      });
+      assert.equal(res.status, 200);
+      const { url } = await res.json();
+      assert.equal(await policy(configured, url), await policy(baseline, url));
+      const signedPin = new URL(url);
+      signedPin.pathname = signedPin.pathname.replace(/index\.html$/, `.publication/${pin}/index.html`);
+      if (id === 'sample-arcade') {
+        assert.equal(await policy(configured, signedPin.href), original);
+      } else {
+        assert.equal((await configured.request(signedPin.href)).status, 403);
+        const forged = PREVIEW_ORIGIN + path.replace('sample-arcade', id);
+        assert.equal((await configured.request(forged)).status, 404);
+      }
+    }
+  });
+});
 
 describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
   it('TC-SC-05: signs and verifies HS256 preview tokens and blocks tampered, expired, or mismatched tokens', () => {
@@ -543,10 +647,10 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     // Mount identically to src/entrypoints/api.ts (parent -> createGamesRouter -> child play sub-router)
     const parent = new Hono<AuthEnv>();
     const gamesRouter = createGamesRouter({ play });
-    parent.route('/motion-api/games', gamesRouter);
+    parent.route(legacyGames, gamesRouter);
     parent.route('/cloud-api/games', gamesRouter);
 
-    for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+    for (const prefix of gamePrefixes) {
       const missingFile = await parent.request(`${APP_ORIGIN}${prefix}/missing-game/play/assets/cover.png`);
       assert.equal(missingFile.status, 404);
       assert.equal((await missingFile.json()).code, 'NOT_FOUND');
@@ -640,9 +744,9 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
         isIsolatedPreviewRequest: (req) => new URL(req.url).origin === PREVIEW_ORIGIN,
         fallbackToNextOnNotFound: true,
       });
-      app.route('/motion-api/games', gamesRouter);
+      app.route(legacyGames, gamesRouter);
       app.route('/cloud-api/games', gamesRouter);
-      for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+      for (const prefix of gamePrefixes) {
         app.all(`${prefix}/*`, (c) =>
           c.json({ handledBy: 'cloud-bridge', path: new URL(c.req.url).pathname }, 200),
         );
@@ -650,7 +754,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
 
       // Every game prefix keeps identical behavior, including the platform-neutral `/cloud-api/games`
       // mount that falls through to Cloud Bridge exactly like `/motion-api/games`.
-      for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+      for (const prefix of gamePrefixes) {
         // Workspace/remixed game missing from BuiltinTemplateGameSource falls through on main origin (even with gameStartup=1)
         const remixRes = await app.request(
           `${APP_ORIGIN}${prefix}/workspace-remix-9/play/index.html?gameStartup=1`,

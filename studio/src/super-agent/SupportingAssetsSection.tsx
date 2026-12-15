@@ -1,10 +1,9 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
+  useCallback, useEffect, useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -973,6 +972,7 @@ export function SupportingAssetLightbox({
   onOpenInAssets,
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [downloadBusy, setDownloadBusy] = useState(false);
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
@@ -1056,7 +1056,7 @@ export function SupportingAssetLightbox({
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop forceRender className="om-sa-lightbox-backdrop" />
         <Dialog.Popup
           data-feedback-modal

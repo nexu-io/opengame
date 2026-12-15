@@ -17,3 +17,20 @@
 /src/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
 /server.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
 /gateway/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
+
+# Use the existing build owners for harness configuration and generated hooks.
+/.harness/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.node-version @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.oxlintrc.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/oxlint-suppressions.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/knip.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.gitattributes @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/CLAUDE.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.agents/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.codex/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.codex/rules/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.claude/settings.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.agents/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.agents/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.claude/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.claude/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao

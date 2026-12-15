@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
@@ -328,7 +329,7 @@ export function appendDownloadParam(rawUrl: string): string {
 }
 
 export async function triggerFetchDownload(url: string, fallbackFilename: string): Promise<string> {
-  const res = await fetch(url);
+  const res = await gameFetch(url);
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
     try {
@@ -433,7 +434,7 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   const candidates: string[] = [];
   const pushUnique = (raw?: string | null) => {
     if (!raw) return;
-    const normalized = raw.trim().replace(/^\/api\//, '/motion-api/');
+    const normalized = gameResourceUrl(raw.trim().replace(/^\/api\//, '/motion-api/'));
     if (normalized && !candidates.includes(normalized)) {
       candidates.push(normalized);
     }
@@ -541,11 +542,9 @@ export function ArtifactDeliverableCard({
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
   const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
-    ? (artifact.kind === 'motion-export'
-        ? (cloud
-            ? resolveMotionExportPlayUrl(artifact, true)
-            : (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/'))
-        : (artifact.url || artifact.downloadUrl)?.replace(/^\/api\//, '/motion-api/')) ?? null
+    ? (artifact.kind === 'motion-export' && cloud
+        ? resolveMotionExportPlayUrl(artifact, true)
+        : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
     : null;
   const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);
   const isPortraitCover = Boolean(thumbUrl && artifact.kind === 'game-project' && artifact.scenario === 'portrait');

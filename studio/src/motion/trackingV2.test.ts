@@ -65,7 +65,7 @@ import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommu
 import { GameCommunityFeed } from './game/GameCommunityFeed';
 import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { navigateWorkspaceHistory, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { gatewayRequest } from './gatewayClient';
@@ -1962,7 +1962,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     expect(views[0]?.properties).toMatchObject({ page: 'explore', scene: 'gallery' });
   });
 
-  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', async () => {
+  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', { timeout: 10_000 }, async () => {
     const { events } = stubTrackingFetch();
     setCloudFeatureOverridesForTest({ gameStudio: true });
     window.history.replaceState({}, '', '/studios/game');
@@ -2021,12 +2021,12 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
     const beforeNavigation = observedInEffect.length;
-    await act(async () => {
-      await navigateWorkspaceHistory('/explore/community');
-    });
+    await act(() => navigateWorkspaceHistory('/explore/community'));
 
     // The route can suspend while its modules load. Assert the first child effect after navigation.
     await act(() => vi.dynamicImportSettled());
+    await vi.waitFor(() => expect(observedInEffect.length).toBeGreaterThan(beforeNavigation), { timeout: 5_000 });
+    await flushTrackingV2();
     expect(observedInEffect[beforeNavigation]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',

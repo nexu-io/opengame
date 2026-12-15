@@ -1,3 +1,4 @@
+import { gameFetch } from '../gameHostBoundary/api';
 import { listAssetsCached } from '../motion/assetClient';
 import { assetAttachments } from './composerCatalog';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -28,7 +29,7 @@ function brandCatalogEntryToAttachment(entry: BrandCatalog['entries'][number]): 
 }
 
 async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
-  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
+  const res = await gameFetch('/motion-api/brand-kits/catalog', { signal });
   if (!res.ok) return [];
   const data = (await res.json()) as Partial<BrandCatalog> | null;
   const entries = Array.isArray(data?.entries) ? data.entries : [];

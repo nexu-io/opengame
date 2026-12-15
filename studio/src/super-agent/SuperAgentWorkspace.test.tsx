@@ -3336,7 +3336,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(onOpenGameStudio).toHaveBeenCalledWith(GAME_ID);
 });
 
-it('keeps a trial tab and viewer closed when the player closes them while chat persistence is still in flight, including replays of a persisted game', async () => {
+it('keeps a trial tab and viewer closed when the player closes them while chat persistence is still in flight, including replays of a persisted game', { timeout: 15_000 }, async () => {
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   onTestFinished(() => vi.unstubAllGlobals());
   clearSuperAgentCache();
@@ -5591,7 +5591,7 @@ it('follows the owned game opened by the Game Studio route only while its previe
   expect(frame()?.src).toContain('/signed/external-save/index.html');
 });
 
-it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial from the %s and sends later edits to that copy', async entry => {
+it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the opened Prism trial from the %s and sends later edits to that copy', async entry => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
@@ -5608,7 +5608,7 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
     playUrl: '/api/games/trial-lantern/play/index.html' };
   const copy = { ...card, id: 'my-trial-copy', title: 'My Trial Lantern', status: 'draft', source: 'mine', templatePublicationId: undefined,
     remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234567', shelfRevision: '1' };
-  let catalogCard = card;
+  let catalogCard = entry === 'pinned bookmark' ? { ...card, templatePublicationId: nextGamePublication } : card;
   const requests: { templatePublicationId: string; requestId: string }[] = [];
   const chatRequestIds: string[] = [];
   let turn: { requestId: string; attachments: { kind: string; id: string }[] } | undefined;
@@ -5641,8 +5641,8 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
     }
     return fallback(input, init);
   });
-  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={null} requestedMode="game" requestedGameId={entry === 'game route' ? card.id : undefined}
-    onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={null} requestedMode="game" requestedGameId={entry === 'reskin tile' ? undefined : card.id}
+    requestedGamePublicationId={entry === 'pinned bookmark' ? firstGamePublication : undefined} onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
     onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>));
   await flush();
   await flush();

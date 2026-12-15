@@ -7,6 +7,7 @@ import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '
 import type { SuperAgentEngine } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -100,8 +101,7 @@ export function resolveReasoningForModel(
 
 function readFavoriteModels(): FavoriteModelEntry[] {
   try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+    const raw = readStorage('local', FAVORITES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -115,8 +115,7 @@ function readFavoriteModels(): FavoriteModelEntry[] {
 
 function writeFavoriteModels(items: FavoriteModelEntry[]): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
+    writeStorage('local', FAVORITES_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
   } catch {
     // Ignore storage quota / private mode failures
   }
@@ -124,8 +123,7 @@ function writeFavoriteModels(items: FavoriteModelEntry[]): void {
 
 function readAgentMemory(): Record<string, AgentMemoryEntry> {
   try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(AGENT_MEMORY_STORAGE_KEY);
+    const raw = readStorage('local', AGENT_MEMORY_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -137,8 +135,7 @@ function readAgentMemory(): Record<string, AgentMemoryEntry> {
 
 function writeAgentMemory(map: Record<string, AgentMemoryEntry>): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(AGENT_MEMORY_STORAGE_KEY, JSON.stringify(map));
+    writeStorage('local', AGENT_MEMORY_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // Ignore storage quota / private mode failures
   }

@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from 'react-router';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
+import { gameBookmarkRedirect } from '../../../shared/spa-routes';
 import { findLandingScene } from '../../../shared/studio-catalog';
 import { peekCachedGateway } from '../motion/gatewayClient';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
@@ -60,13 +61,8 @@ export function resolveLegacyQueryRedirect(
   const origin = 'http://workspace.local';
   const current = `${normalizedPath}${search}${hash}`;
   const query = new URLSearchParams(search);
-  if (normalizedPath !== '/') {
-    if (!/^\/(?:studios\/)?game\/?$/.test(normalizedPath)) return null;
-    if (!query.has('id') || !query.get(query.has('game') ? 'game' : 'id')) return null;
-    const canonical = workspacePageHref(`${origin}${current}`, {}, capabilities);
-    const target = new URL(canonical, origin);
-    return target.pathname === '/studios/game' && target.searchParams.has('game') ? canonical : null;
-  }
+  const gameTarget = gameBookmarkRedirect(normalizedPath, search, hash);
+  if (gameTarget || normalizedPath !== '/') return gameTarget;
 
   const rawPage = query.get('page');
   if (rawPage !== null) {

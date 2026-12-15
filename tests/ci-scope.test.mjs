@@ -47,12 +47,21 @@ test('presentation documents and game template content skip product regressions'
 
 test('code, dependency and analysis configuration changes retain maintainability checks', () => {
   for (const file of ['server.ts', 'studio/src/App.tsx', 'scripts/runtime-assets.mjs',
-    'package.json', 'package-lock.json', 'studio/tsconfig.json',
+    'package.json', 'package-lock.json', 'knip.json', 'studio/tsconfig.json',
     '.github/maintainability/jscpd.json', '.github/workflows/ci.yml']) {
     assert.equal(classifyChanges([file]).maintainability, true, file);
   }
   assert.equal(classifyChanges(['skills/openmotion-video/SKILL.md']).maintainability, false);
   assert.equal(classifyChanges(['docs/readme/live-product/manifest.json']).maintainability, false);
+});
+
+test('Harness compares the checked-out merge with its first parent and cancels superseded PR runs', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/harness.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('group: harness-pr-${{ github.event.pull_request.number }}'));
+  assert.ok(workflow.includes('cancel-in-progress: true'));
+  assert.ok(workflow.includes('base=$(git rev-parse HEAD^1)'));
+  assert.ok(workflow.includes('npm run verify -- --ci --base "$base"'));
+  assert.ok(!workflow.includes('github.event.pull_request.base.sha'));
 });
 
 test('documentation checks validate real local references and reject product inputs', async () => {
@@ -114,6 +123,45 @@ const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
 const jobBody = (ci, job) => ci.split(`  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
 const stepBody = (job, name) => job.split(`      - name: ${name}\n`)[1].split('      - name:')[0];
 
+test('Harness verifies pull requests into main and pilot/mfe', async () => {
+  const harness = await readFile(new URL('harness.yml', ciPath), 'utf8');
+  assert.match(harness, /^on:\n  pull_request:\n    branches: \[main, pilot\/mfe\]$/m);
+});
+
+test('Windows installs only the locked public connector for forks and integration targets', async () => {
+  const workflow = await readFile(new URL('connector-windows.yml', ciPath), 'utf8');
+  assert.doesNotMatch(workflow, /\benvironment\s*:|\bsecrets\b/);
+  const steps = jobBody(workflow, 'connector').split(/^      - /m);
+  const installs = steps.filter(step => step.includes('cloud-npm-ci.sh') || step.includes('npm install --prefix'));
+  assert.equal(installs.length, 2);
+  const [privateInstall, publicInstall] = installs;
+  const head = 'github.event.pull_request.head.repo.full_name';
+  const targets = ['main', 'cloud/main', 'pilot/mfe'];
+  const privateGuard = [`${head} == github.repository`, ...targets.map(ref => `github.base_ref != '${ref}'`)].join(' && ');
+  const publicGuard = [`${head} != github.repository`, ...targets.map(ref => `github.base_ref == '${ref}'`)].join(' || ');
+  const guard = step => step.match(/^ *if: (.+)$/m)?.[1];
+  assert.equal(guard(privateInstall), privateGuard);
+  assert.match(jobCommands(privateInstall), /^sh scripts\/cloud-npm-ci\.sh --include=optional$/m);
+  assert.equal(guard(publicInstall), publicGuard);
+  assert.ok(publicInstall.includes("require('./package-lock.json').packages['node_modules/@powerformer/vela-cli'].version"));
+  assert.ok(jobCommands(publicInstall).includes('"@powerformer/vela-cli@$version"'));
+  assert.doesNotMatch(publicInstall, /OPENGAME_NPM_REGISTRY/);
+});
+
+test('CI uses the locked Studio and Game installs for the Game contract tests', async () => {
+  const ci = await readFile(ciPath, 'utf8');
+  assert.ok(ci.includes('\n  game:\n'), 'Missing Game package CI job');
+  const game = jobBody(ci, 'game');
+  assert.equal(classifyChanges(['packages/game/src/App.tsx']).full, true);
+  assert.match(game, /^    needs: policy$/m);
+  assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true'\n"));
+  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
+  assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
+  assert.doesNotMatch(game, /secrets\./);
+  assert.match(game, /environment: \*ci-environment[\s\S]*- \*warp-tarballs[\s\S]*env: \*ci-install-env\n        run: \*ci-install\n      - name: Install locked Game dependencies/);
+  assert.match(jobCommands(game), /^npm ci --prefix packages\/game\nnpm run test:game\nnpm run build:game:hosted\nnode --test packages\/game\/hosted\.test\.mjs$/m);
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');
@@ -135,7 +183,7 @@ test('CI computes scope once without credentials and gates each full job before 
     assert.equal(validate(full, docs), 1, `${full}, ${docs}`);
   }
 
-  for (const job of ['checks', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
+  for (const job of ['checks', 'game', 'windows-agent-launch', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert.match(lane, /^    needs: policy$/m, job);
     const platform = job === 'platform-reliability' ? "github.event_name != 'pull_request' && " : '';
@@ -144,6 +192,10 @@ test('CI computes scope once without credentials and gates each full job before 
     assert(!lane.includes('steps.scope.'), job);
   }
   const checks = jobBody(ci, 'checks');
+  const installEnv = checks.split('env: &ci-install-env\n')[1].split('        run: &ci-install')[0];
+  assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
+    "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
+  ]);
   const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
@@ -272,7 +324,7 @@ test('CI timing budget fails pull_request jobs over 10 minutes and stays informa
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));

@@ -34,7 +34,7 @@ export function classifyChanges(files) {
     full,
     maintainability: files.length === 0 || productFiles.some(file =>
       /\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)
-      || ['package.json', 'package-lock.json'].includes(file) || file.startsWith('.github/maintainability/')
+      || ['package.json', 'package-lock.json', 'knip.json'].includes(file) || file.startsWith('.github/maintainability/')
       || file === '.github/workflows/ci.yml'),
     documents: files.filter(file => presentationDocs.has(file)),
     gameRules: files.some(file => /^templates\/games\/.*\.(?:html?|[cm]?js|ts)$/.test(file)),

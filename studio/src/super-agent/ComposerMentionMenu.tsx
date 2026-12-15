@@ -1,10 +1,9 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  forwardRef,
-  useCallback,
-  useEffect,
+  forwardRef, useCallback, useEffect,
   useId,
   useImperativeHandle,
   useMemo,
@@ -438,6 +437,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const [child, setChild] = useState<Flyout | null>(null);
   const optionId = useId();
   const { t, locale } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const isDesignMenu = source === 'design-attachments';
   const [submenu, setSubmenu] = useState<ComposerSubmenuKind | null>(null);
   const isAttachmentMenu = source === 'attachments' || source === 'motion-attachments' || isDesignMenu;
@@ -999,7 +999,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   let runningFlatIndex = -1;
 
   return (
-      <BasePopover.Portal>
+      <BasePopover.Portal container={portalContainer}>
         <BasePopover.Positioner
           anchor={flyout ? undefined : anchorRef}
           positionMethod="fixed"

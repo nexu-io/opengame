@@ -59,6 +59,16 @@ describe('createAppRouter semantic route handles', () => {
     ['/audio', 'studio', false, true],
     ['/audio/sfx', 'studio', false, true],
     ['/studios/game', 'game', false, true],
+    ['/studios/game/text-to-video', 'studio', false, true],
+    ['/game/app', 'game', false, true],
+    ['/studios/game/app/explore', 'explore', true, true],
+    ['/studios/game/explore', 'explore', true, true],
+    ['/game/app/editor/book-1', 'editor', true, false],
+    ['/studios/game/editor/book-1', 'editor', true, false],
+    ['/game/play/lantern', 'game', false, true],
+    ['/studios/game/play/lantern', 'game', false, true],
+    ['/game/app/unknown', 'not-found', false, true],
+    ['/Game/app', 'not-found', false, true],
     ['/studios/3d', 'skills', false, true],
     ['/studios/3d/text-to-video', 'studio', false, true],
     ['/scenarios', 'scenarios', false, true],
@@ -582,6 +592,8 @@ describe('LegacyQueryRedirect', () => {
       '/studios/3d?skill=three-js&community=3d-motion',
     );
     expect(resolveLegacyQueryRedirect('/', '?page=3d&scene=text-to-video')).toBe('/studios/3d/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=text-to-video')).toBe('/studios/game/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=image-to-video')).toBe('/studios/game/image-to-video');
     expect(resolveLegacyQueryRedirect('/', '?page=game&game=done')).toBe('/studios/game?game=done');
     expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 
@@ -620,6 +632,24 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/mcp-setup', '?host=claude')).toBeNull();
   });
 
+  it('replaces the bookmark and returns to the previous entry on Back', async () => {
+    let current = '';
+    function Probe() {
+      current = useLocation().pathname;
+      return null;
+    }
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}>
+        <Probe />
+      </StudioRouterProvider>,
+    ));
+    await act(() => navigateWorkspaceHistory('/studios/game/app/editor/pinned'));
+    expect(current).toBe('/editor/pinned');
+    expect(workspaceHistoryIndex()).toBe(1);
+    await act(async () => { expect(restoreWorkspaceSource({ href: '/settings', index: 0 })).toBe(true); });
+    expect(current).toBe('/settings');
+  });
+
   it('replaces a legacy query URL in place on mount without growing the history stack', async () => {
     let observed = '';
     function Probe() {
@@ -644,6 +674,16 @@ describe('LegacyQueryRedirect', () => {
   });
 
   it.each([
+    ['/game/app/', '/studios/game'],
+    ['/studios/game/app?embed=1#preview', '/studios/game?embed=1#preview'],
+    ['/game/app/explore/?lang=ja&tag=one&tag=two#list', '/explore?lang=ja&tag=one&tag=two#list'],
+    ['/studios/game/explore', '/explore'],
+    ['/studios/game/app/editor/my%20game/?embed=1#project/my%20game', '/editor/my%20game?embed=1#project/my%20game'],
+    ['/game/app/editor/p1', '/editor/p1'],
+    ['/game/play/lantern?mobile=1&lang=de#start', '/studios/game?mobile=1&lang=de&game=lantern#start'],
+    ['/studios/game/play/lantern/?mobile=1&lang=de#start', '/studios/game?mobile=1&lang=de&game=lantern#start'],
+    ['/game/app?game=&id=old&id=other', '/studios/game?game=old'],
+    ['/?page=game&id=X&tab=a&tab=b&next=%2F#play', '/studios/game?tab=a&tab=b&next=%2F&game=X#play'],
     ['/game?id=game-123', '/studios/game?game=game-123'],
     ['/studios/game?id=game-123', '/studios/game?game=game-123'],
     ['/?page=game&id=game-123', '/studios/game?game=game-123'],

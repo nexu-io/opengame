@@ -9,7 +9,7 @@ import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
-import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
+import { notifyUpgradePlansOpened, runUpgradeHandoff, useAccountLifetime } from '../gameHostBoundary/account';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -17,7 +17,7 @@ import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandof
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
 const autoOpenedEntries = new Set<string>();
-/** Test-only: forget which sign-ins already opened the plans dialog. */
+/** Forget which sign-ins already opened the plans dialog when the account is released. */
 export function resetAccountHandoffAutoOpen() { autoOpenedEntries.clear(); }
 
 export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings, copy }: {
@@ -31,6 +31,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
 }) {
   const { locale, t } = useI18n();
   const cloud = useCloudWebMode();
+  useAccountLifetime(resetAccountHandoffAutoOpen);
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const {
@@ -100,12 +101,11 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       openPlans(clickPricingUrl);
       return;
     }
-    routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
+    runUpgradeHandoff(() => routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
       context: { studioId: 'game', modality: 'all' },
       signedIn: true,
       report: destination => { reportAgentGateClickV2('open_pricing', hookId, entryId); reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: entryId, destination, ...campaignFields }); },
-    });
-    openPlans(pricingUrl);
+    }), () => openPlans(pricingUrl));
   };
   // A sign-in this card just finished on Free or Go goes straight on to the plans dialog, the way an upgrade click
   // does (#347): the visitor asked for media, and Free/Go cannot generate it. Once per entry.
@@ -117,17 +117,12 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (autoOpenedEntries.has(entryId)) return;
     autoOpenedEntries.add(entryId);
     const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' });
-    // Start the upgrade wait first: it lives in the shared handoff session, so a card remounted while the dialog is
-    // opening keeps waiting and still resumes after payment. "Continue in browser" reopens the dialog if it did not open.
     // This card owns the upgrade now: an older remembered upgrade must not open a second dialog for the same sign-in.
     clearUpgradeIntent();
-    openPlans(pricingUrl);
-    void openPlansDialogWith(attribution).then(() => {
+    runUpgradeHandoff(() => openPlansDialogWith(attribution), () => openPlans(pricingUrl), () => {
       reportUpgradeResumeOpen(attribution, 'agent_card_sign_in');
-      window.dispatchEvent(new CustomEvent<UpgradePlansOpenedDetail>(UPGRADE_PLANS_OPENED_EVENT, {
-        detail: { hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId },
-      }));
-    }, () => { /* the card's Continue in browser link opens it */ });
+      notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
+    });
   }, [state.status, entryId, pricingUrl, openPlans]);
   let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
   let description = t(publish

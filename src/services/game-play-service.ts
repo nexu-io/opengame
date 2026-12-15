@@ -20,7 +20,7 @@ import {
 } from '../../shared/cocos-preview.ts';
 import { compareGameCatalogOrder, isListedGameTemplate, type GameCard, type GameCatalogIssue } from '../../shared/game-contract.ts';
 import { gameCardUrls, templateGalleryCard } from '../../shared/game-gallery.ts';
-import { GAME_CDN_ORIGINS, gameScriptAndStylePolicy } from '../../shared/game-preview-policy.ts';
+import { buildGamePlayCsp, normalizeTemplateFrameAncestors } from '../infra/game-play-csp.ts';
 import { HostedGameTemplates } from '../../shared/hosted-game-templates.ts';
 import { activePrismGameIds, cloudPrismGameCacheDir, getPrismGameRelease, unpreparedPrismCard, withPinnedPrismGame } from '../../shared/prism-game-templates.ts';
 import {
@@ -666,6 +666,7 @@ export interface GamePlayServiceOptions {
   readonly sources: readonly GamePlayContentSource[];
   readonly tokenSecret: string;
   readonly appOrigin: string;
+  readonly publicTemplateExtraFrameAncestors?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly projects?: GameProjectReadPort;
   readonly shares?: GameShareSnapshotPort;
@@ -683,6 +684,7 @@ export class GamePlayService {
   private readonly sources = new Map<GamePlayKind, GamePlayContentSource>();
   private readonly tokenSecret: string;
   private readonly appOrigin: string;
+  private readonly publicTemplateFrameAncestors: string;
   private readonly previewOrigin: string | null;
   private readonly projects?: GameProjectReadPort;
   private readonly shares?: GameShareSnapshotPort;
@@ -699,6 +701,8 @@ export class GamePlayService {
     }
     this.tokenSecret = options.tokenSecret;
     this.appOrigin = new URL(options.appOrigin).origin;
+    const extra = normalizeTemplateFrameAncestors(options.publicTemplateExtraFrameAncestors ?? []);
+    this.publicTemplateFrameAncestors = [...new Set([this.appOrigin, ...extra])].join(' ');
     this.previewOrigin = options.previewOrigin ? new URL(options.previewOrigin).origin : null;
     this.projects = options.projects;
     this.shares = options.shares;
@@ -1130,27 +1134,16 @@ export class GamePlayService {
       }
     }
 
-    const encodedId = encodeURIComponent(gameId);
-    // Derive CSP play origin strictly from trusted configured origins (never raw X-Forwarded-* headers).
-    const trustedPlayOrigin =
-      input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin;
-    const playOrigins = `${trustedPlayOrigin}/api/games/${encodedId}/play/ ${trustedPlayOrigin}/motion-api/games/${encodedId}/play/ ${trustedPlayOrigin}/cloud-api/games/${encodedId}/play/`;
     const executable = /^(?:text\/html|image\/svg\+xml)/.test(file.mime);
-    const sandbox = input.isolatedPreview ? ' allow-same-origin' : '';
-    const csp = [
-      `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}`,
-      `default-src 'self' data: blob: ${playOrigins}`,
-      `connect-src 'self' blob: data: ${playOrigins} ${GAME_CDN_ORIGINS}`,
-      gameScriptAndStylePolicy(playOrigins, isEntry),
-      `img-src 'self' data: blob: ${playOrigins}`,
-      `media-src 'self' data: blob: ${playOrigins}`,
-      `font-src 'self' data: blob: ${playOrigins}`,
-      `form-action 'none'`,
-      `worker-src 'none'`,
-      `object-src 'none'`,
-      `base-uri 'none'`,
-      `frame-ancestors ${this.appOrigin}`,
-    ].join('; ');
+    // The signed preview redirects to a tokenless, publication-pinned document.
+    const isPublicTemplatePreview = input.isolatedPreview && !input.previewToken && isEntry
+      && file.mime.startsWith('text/html') && resolved.entry.kind === 'template'
+      && isPinnedPublicTemplateRequest && resolved.entry.templatePublicationId === input.templatePublicationId;
+    const csp = buildGamePlayCsp({
+      gameId, isEntry, isolatedPreview: input.isolatedPreview,
+      playOrigin: input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin,
+      frameAncestors: isPublicTemplatePreview ? this.publicTemplateFrameAncestors : this.appOrigin,
+    });
 
     // Public, tokenless, publication-pinned non-HTML template subresources are content-immutable
     // and safe to cache at the CDN edge. Unpinned non-isolated public template assets keep PR #1001's
