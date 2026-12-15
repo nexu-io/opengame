@@ -579,7 +579,8 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     expect(leftHeadRule).toContain('min-height: 44px');
     expect(leftHeadRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
     expect(rightBarRule).toContain('min-height: 44px');
-    expect(rightBarRule).toContain('background: var(--motion-panel)');
+    expect(leftHeadRule).toContain('background: var(--motion-bg)');
+    expect(rightBarRule).toContain('background: light-dark(var(--motion-panel), var(--motion-bg))');
     expect(rightBarRule).toContain('border-bottom: 1px solid var(--motion-border-subtle)');
   });
 });

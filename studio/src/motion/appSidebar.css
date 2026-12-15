@@ -41,7 +41,7 @@
   overflow: hidden;
   display: flex;
   border-right: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: var(--design-shell);
   contain: layout style;
 }
 
@@ -59,7 +59,7 @@
   width: min(296px, 86vw);
   z-index: 70;
   display: flex;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   border-right: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
 }
@@ -72,7 +72,7 @@
   min-width: 248px;
   min-height: 0;
   height: 100%;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   color: var(--motion-text);
 }
 
@@ -262,12 +262,12 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
 }
@@ -284,11 +284,11 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 11%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-item-icon {
@@ -396,7 +396,7 @@
   display: flex;
   flex-direction: column;
   padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-app-sidebar-foot {
@@ -410,7 +410,7 @@
   justify-content: space-between;
   gap: var(--motion-space-4);
   padding: 0 var(--motion-space-8);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-app-sidebar-foot-account {
@@ -452,7 +452,7 @@
 }
 
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -508,7 +508,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-account-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-account-copy {
@@ -839,11 +839,11 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row:is(:hover, :has(> .om-sa-chat-more[data-popup-open])) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row-btn {
@@ -1032,11 +1032,11 @@
 }
 
 .om-app-sidebar-split:is(:hover, [data-open='true']) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-split[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-new-task-wrap {
@@ -1044,11 +1044,11 @@
 }
 
 .om-app-sidebar-new-task-wrap:is(:hover, [data-open='true']) {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-new-task-wrap[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 11%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-split:has(.om-app-sidebar-subitem) {
@@ -1235,12 +1235,12 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sidebar-studio-card:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sidebar-studio-card[aria-current='page'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
