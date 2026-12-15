@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
-import { evaluateBudget } from '../.github/scripts/ci-timing.mjs';
+import { evaluateBudget, evaluateWorkflowBudget, fetchWorkflowAttemptJobs } from '../.github/scripts/ci-timing.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
   const before = '# Overview\nOriginal copy\n## Install\nChoose your host.\n### Manual\nKeep the configuration.\n## Showcase\nA film.\n```sh\nnpm ci\n```\n';
@@ -270,12 +270,127 @@ test('CI timing budget fails pull_request jobs over 10 minutes and stays informa
   assert.equal(missing.exceeded, false);
 });
 
+test('workflow critical-path budget excludes runner queue wait and enforces PR ceilings', async () => {
+  const mkJob = (name, createdAt, startedAt, completedAt, conclusion = 'success', status = 'completed') => ({
+    name,
+    status,
+    conclusion,
+    created_at: createdAt,
+    started_at: startedAt,
+    completed_at: completedAt,
+  });
+
+  // Heavy queue wait (5m queued before starting), but pure execution critical path = 110s + 440s = 550s <= 600s.
+  const queuedButFast = evaluateWorkflowBudget({
+    eventName: 'pull_request',
+    criticalPathBudgetSeconds: 600,
+    totalRunnerBudgetSeconds: 2700,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:01:00Z', '2026-12-15T07:02:50Z'), // 110s exec, 60s queue
+      mkJob('OpenGame regression (runtime)', '2026-12-15T07:02:50Z', '2026-12-15T07:08:50Z', '2026-12-15T07:16:10Z'), // 440s exec, 360s queue
+      mkJob('Studio regression (1/2)', '2026-12-15T07:02:50Z', '2026-12-15T07:07:50Z', '2026-12-15T07:12:50Z'), // 300s exec
+      mkJob('Workspace reliability (macos-15)', '2026-12-15T07:02:50Z', '2026-12-15T07:02:50Z', '2026-12-15T07:02:50Z', 'skipped'),
+      mkJob('standalone', '2026-12-15T07:16:10Z', '2026-12-15T07:16:11Z', null, null, 'in_progress'),
+    ],
+  });
+  assert.equal(queuedButFast.skipped, false);
+  assert.equal(queuedButFast.policySeconds, 110);
+  assert.equal(queuedButFast.slowestDownstream?.name, 'OpenGame regression (runtime)');
+  assert.equal(queuedButFast.criticalPathSeconds, 550);
+  assert.equal(queuedButFast.totalRunnerSeconds, 850);
+  assert.equal(queuedButFast.exceeded, false);
+  assert(queuedButFast.summaryMarkdown.includes('within budget'));
+  assert(queuedButFast.summaryMarkdown.includes('6m 0s (360s)'));
+
+  // Critical path exceeds 600s (120s policy + 481s runtime = 601s) -> must fail pull_request.
+  const slowCriticalPath = evaluateWorkflowBudget({
+    eventName: 'pull_request',
+    criticalPathBudgetSeconds: 600,
+    totalRunnerBudgetSeconds: 2700,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:00:00Z', '2026-12-15T07:02:00Z'), // 120s
+      mkJob('OpenGame regression (runtime)', '2026-12-15T07:02:00Z', '2026-12-15T07:02:00Z', '2026-12-15T07:10:01Z'), // 481s
+    ],
+  });
+  assert.equal(slowCriticalPath.criticalPathSeconds, 601);
+  assert.equal(slowCriticalPath.criticalPathExceeded, true);
+  assert.equal(slowCriticalPath.totalRunnerExceeded, false);
+  assert.equal(slowCriticalPath.exceeded, true);
+  assert(slowCriticalPath.summaryMarkdown.includes('EXCEEDED'));
+
+  // Many parallel lanes keep critical path under 600s (100s + 300s = 400s), but total runner time exceeds 2700s -> must fail pull_request.
+  const runnerBloat = evaluateWorkflowBudget({
+    eventName: 'pull_request',
+    criticalPathBudgetSeconds: 600,
+    totalRunnerBudgetSeconds: 2700,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:00:00Z', '2026-12-15T07:01:40Z'), // 100s
+      ...Array.from({ length: 9 }, (_, i) =>
+        mkJob(`Parallel lane ${i + 1}`, '2026-12-15T07:01:40Z', '2026-12-15T07:01:40Z', '2026-12-15T07:06:40Z'), // 300s each = 2700s
+      ),
+    ],
+  });
+  assert.equal(runnerBloat.criticalPathSeconds, 400);
+  assert.equal(runnerBloat.criticalPathExceeded, false);
+  assert.equal(runnerBloat.totalRunnerSeconds, 2800);
+  assert.equal(runnerBloat.totalRunnerExceeded, true);
+  assert.equal(runnerBloat.exceeded, true);
+
+  // Push runs remain informational even when over PR budgets.
+  const pushInformational = evaluateWorkflowBudget({
+    eventName: 'push',
+    criticalPathBudgetSeconds: 600,
+    totalRunnerBudgetSeconds: 2700,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:00:00Z', '2026-12-15T07:03:00Z'),
+      mkJob('OpenGame regression (export)', '2026-12-15T07:03:00Z', '2026-12-15T07:03:00Z', '2026-12-15T07:25:00Z'),
+    ],
+  });
+  assert.equal(pushInformational.exceeded, false);
+  assert(pushInformational.summaryMarkdown.includes('informational'));
+
+  // Docs-only PR skips downstream lanes and counts policy only.
+  const docsOnly = evaluateWorkflowBudget({
+    eventName: 'pull_request',
+    criticalPathBudgetSeconds: 600,
+    totalRunnerBudgetSeconds: 2700,
+    jobs: [
+      mkJob('Source policy checks', '2026-12-15T07:00:00Z', '2026-12-15T07:00:00Z', '2026-12-15T07:01:15Z'),
+      mkJob('Source checks', '2026-12-15T07:01:15Z', '2026-12-15T07:01:15Z', '2026-12-15T07:01:15Z', 'skipped'),
+    ],
+  });
+  assert.equal(docsOnly.criticalPathSeconds, 75);
+  assert.equal(docsOnly.slowestDownstream, null);
+  assert.equal(docsOnly.exceeded, false);
+
+  // fetchWorkflowAttemptJobs queries attempt-scoped jobs endpoint with auth headers.
+  const requestedUrls = [];
+  const fetched = await fetchWorkflowAttemptJobs({
+    apiUrl: 'https://api.github.com',
+    repository: 'nexu-io/opengame',
+    runId: '12345',
+    runAttempt: '2',
+    token: 'tok-test',
+    fetchImpl: async (url, init) => {
+      requestedUrls.push({ url, auth: init.headers.Authorization });
+      return { ok: true, status: 200, json: async () => ({ total_count: 1, jobs: [{ name: 'Source policy checks' }] }) };
+    },
+  });
+  assert.equal(fetched.length, 1);
+  assert.equal(requestedUrls[0].url, 'https://api.github.com/repos/nexu-io/opengame/actions/runs/12345/attempts/2/jobs?per_page=100&page=1');
+  assert.equal(requestedUrls[0].auth, 'Bearer tok-test');
+});
+
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
   const jobs = ['policy', 'checks', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
+  assert(gate.includes('actions: read'));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
+  assert(gate.includes("PR_CRITICAL_PATH_BUDGET_SECONDS: '600'"));
+  assert(gate.includes("PR_TOTAL_RUNNER_BUDGET_SECONDS: '2700'"));
+  assert(gate.includes('node .github/scripts/ci-timing.mjs --workflow-budget'));
   const script = gate.split("node --input-type=module <<'NODE'\n")[1].split('          NODE')[0];
   const run = (results, event, target = { ref: 'refs/heads/main', baseRef: 'main' }) => spawnSync(process.execPath, ['--input-type=module'], {
     input: script, encoding: 'utf8',

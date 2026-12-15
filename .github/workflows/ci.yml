@@ -751,6 +751,9 @@ jobs:
   standalone:
     if: ${{ always() }}
     needs: [policy, checks, cloud, cloud-unit, platform-reliability, studio, distribution]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -781,3 +784,19 @@ jobs:
             }
           }
           NODE
+      - name: Checkout CI timing script
+        if: always()
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ci-timing.mjs
+          sparse-checkout-cone-mode: false
+      - name: Write workflow timing summary and enforce PR critical-path budget
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_CRITICAL_PATH_BUDGET_SECONDS: '600'
+          PR_TOTAL_RUNNER_BUDGET_SECONDS: '2700'
+        run: node .github/scripts/ci-timing.mjs --workflow-budget
