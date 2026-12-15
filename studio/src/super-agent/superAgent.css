@@ -6775,8 +6775,8 @@
   padding: var(--motion-space-8) var(--motion-space-10);
   margin-bottom: var(--motion-space-6);
   border-radius: var(--motion-radius-md);
-  border: 1px solid var(--motion-border-subtle);
-  background: var(--motion-floating-surface);
+  border: 0;
+  background: var(--motion-inset);
   font-size: var(--motion-text-xs);
   color: var(--motion-text);
 }
@@ -6816,8 +6816,8 @@
   gap: var(--motion-space-4);
   padding: var(--motion-space-2) var(--motion-space-8);
   border-radius: var(--motion-radius-pill);
-  border: 1px solid var(--motion-border);
-  background: transparent;
+  border: 0;
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-text);
   font-size: var(--motion-text-xs);
   line-height: 1.4;
@@ -6826,8 +6826,7 @@
 
 .om-sa-upload-status-retry:hover:not(:disabled),
 .om-sa-upload-status-item-retry:hover:not(:disabled) {
-  border-color: var(--motion-border-strong);
-  background: var(--motion-media-action-bg);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-chrome-active));
 }
 
 .om-sa-upload-status-dismiss {
