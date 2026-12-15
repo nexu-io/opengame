@@ -282,7 +282,7 @@ describe('Cloud Phase 1 feature gates', () => {
 
     const footer = container.querySelector('.om-capability-index')!;
     expect(footer.textContent).not.toContain('Workflows');
-    expect(footer.textContent).toContain('OpenAds');
+    expect(footer.textContent).toContain('Ad Studio');
     expect(footer.textContent).not.toContain('Design Studio');
     expect(footer.textContent).not.toContain('Game Studio');
     expect(footer.textContent).not.toContain('Brand Kit');
@@ -565,7 +565,7 @@ describe('Cloud Phase 1 feature gates', () => {
   });
 
   it('hides Model providers and Manage providers across /explore footer, story cards, /mcp-setup footer, and /models overview when modelProviders is disabled, and restores them when enabled (OPEND-6658)', async () => {
-    // 1. /explore footer Workspace column & expandable MediaModelChoices dropdown (OPEND-6658 GAP-1.3)
+    // 1. /explore unified SiteFooter Workspace column (OPEND-6658 GAP-1.3)
     await mountApp('/explore');
     await act(() => vi.dynamicImportSettled());
     const gatedFooter = container.querySelector('.om-capability-index')!;
@@ -574,25 +574,17 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(gatedFooterButtons).toContain('Workspace assets');
     expect(gatedFooterButtons).not.toContain('Model providers');
 
-    const imageModelsToggle = gatedFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
-    await act(async () => imageModelsToggle.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    const gatedModelsPanel = gatedFooter.querySelector('#om-explore-models')!;
-    expect(gatedModelsPanel).not.toBeNull();
-    expect(gatedModelsPanel.textContent).not.toContain('Manage providers');
-    expect(gatedModelsPanel.textContent).not.toContain('Connect a provider');
-
     // 2. /explore?medium=video ModelCollection empty fallback hides Manage providers
     await mountApp('/explore?medium=video', 1);
     await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('.om-model-feature')?.textContent).not.toContain('Manage providers');
 
-    // 3. /mcp-setup site footer hides Manage providers
+    // 3. /mcp-setup unified SiteFooter hides Model providers
     await mountApp('/mcp-setup', 2);
     await act(() => vi.dynamicImportSettled());
-    const gatedMcpFooter = container.querySelector('.om-mcp-site-footer')!;
+    const gatedMcpFooter = container.querySelector('.om-capability-index')!;
     expect(gatedMcpFooter).not.toBeNull();
-    expect(gatedMcpFooter.textContent).not.toContain('Manage providers');
+    expect(gatedMcpFooter.textContent).not.toContain('Model providers');
 
     // 4. /models/:id ModelOverview hides Manage providers (unavailable) and Model providers (available)
     await mountApp('/models/opendesign:seedream-5.5', 3);
@@ -635,10 +627,6 @@ describe('Cloud Phase 1 feature gates', () => {
     const enabledFooter = container.querySelector('.om-capability-index')!;
     const enabledFooterButtons = [...enabledFooter.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(enabledFooterButtons).toContain('Model providers');
-    const enabledImageToggle = enabledFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
-    await act(async () => enabledImageToggle.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(enabledFooter.querySelector('#om-explore-models')?.textContent).toContain('Manage providers');
 
     await mountApp('/explore?medium=video', 6);
     await act(() => vi.dynamicImportSettled());
@@ -646,7 +634,7 @@ describe('Cloud Phase 1 feature gates', () => {
 
     await mountApp('/mcp-setup', 7);
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('.om-mcp-site-footer')?.textContent).toContain('Manage providers');
+    expect(container.querySelector('.om-capability-index')?.textContent).toContain('Model providers');
 
     await mountApp('/models/opendesign:seedream-5.5', 8);
     await act(() => vi.dynamicImportSettled());
