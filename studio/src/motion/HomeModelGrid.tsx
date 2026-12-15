@@ -8,7 +8,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { ModelAvatar } from './settingsPrimitives';
 import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
-import { providerReady } from './imageMenuModels';
+import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   YEAR_END_CAMPAIGN,
@@ -34,7 +34,7 @@ const GRID_MODELS: { modelId: string; medium: 'image' | 'video'; label?: string;
   { modelId: 'gpt-image-2.6-sunburst', medium: 'image', note: 'High-fidelity images, up to 16 references' },
   { modelId: 'doubao-seedance-2-5-flash-261115', medium: 'video', note: 'Fast, budget-friendly 720p video' },
   { modelId: 'seedream-5.5', medium: 'image', note: 'Latest Seedream, low-cost 1K/2K images' },
-  // Not in the official label table yet; the catalogue only carries the raw ID as its label.
+  // Offline fallback label used only before the live catalogue loads.
   { modelId: 'nano-banana-2', medium: 'image', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
 ];
 
@@ -184,11 +184,12 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, onExpireCa
       <div className="om-home-model-grid-tiles">
         {GRID_MODELS.map((entry, index) => {
           const served = cloudModel(availableModels, entry.modelId);
+          const label = served ? modelFamilyLabel(served) : officialLabel(entry);
           return (
             <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
               onClick={() => open(entry, index + 1)}>
               <span className="om-home-model-tile-head">
-                <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: served?.provider ?? 'account', custom: false }} />
+                <ModelAvatar name={label} modelId={entry.modelId} provider={{ id: served?.provider ?? 'account', custom: false }} />
                 {entry.badge && (
                   <em className="om-home-model-tile-badge" data-tone={entry.badge.tone}>
                     {entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}
@@ -197,7 +198,7 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, onExpireCa
               </span>
               <span className="om-home-model-tile-body">
                 <span className="om-home-model-tile-name">
-                  <strong>{officialLabel(entry)}</strong>
+                  <strong>{label}</strong>
                 </span>
                 <span className="om-home-model-tile-note" title={t(entry.note)}>{t(entry.note)}</span>
               </span>

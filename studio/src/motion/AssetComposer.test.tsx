@@ -3873,7 +3873,7 @@ it('falls back cleanly with an inline notice when a paid user opens Nano Banana 
   expect(container.querySelector('button[aria-label="Generation model"]')?.textContent).toContain('Seedance 2.5');
   expect(translate).toHaveBeenCalledWith(
     '{requested} is not currently available for this workspace. Using {fallback} instead.',
-    { requested: 'Happywan', fallback: 'Seedance 2.5' },
+    { requested: 'HappyWan', fallback: 'Seedance 2.5' },
   );
 });
 

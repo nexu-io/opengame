@@ -50,8 +50,8 @@ it.each(['/templates', '/?templates=1&embed=1'])('lets a guest open and navigate
 it.each([
   ['/create/text-to-image', 'GPT Image', 'Generation settings', 'design', 'design'],
   ['/create/text-to-video', 'Seedance', 'Generation settings', null, 'motion'],
-  ['/audio/music', 'Eleven Music', 'Duration', null, null],
-  ['/audio/speech', 'Eleven v3', 'Voice', null, null],
+  ['/audio/music', 'ElevenLabs Music V2', 'Duration', null, null],
+  ['/audio/speech', 'ElevenLabs V3', 'Voice', null, null],
 ])('signs in directly from the public generation preview at %s', async (path, model, parameter, studio, workType) => {
   setCachedCloudDisklessMode(true);
   history.replaceState(null, '', path);
