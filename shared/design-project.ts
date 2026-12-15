@@ -151,13 +151,59 @@ export type DesignCommentAnchor = {
   region?: { x: number; y: number; width: number; height: number };
   annotation?: ReviewAnnotation;
 };
+export type DesignCommentStatus = 'open' | 'pending_review' | 'resolved';
+export const DESIGN_COMMENT_STATUSES = ['open', 'pending_review', 'resolved'] as const;
+export const isDesignCommentStatus = (value: unknown): value is DesignCommentStatus =>
+  value === 'open' || value === 'pending_review' || value === 'resolved';
+
 export type DesignComment = {
-  id: string; projectId: string; text: string; status: 'open' | 'resolved';
+  id: string; projectId: string; text: string; status: DesignCommentStatus;
   anchor: DesignCommentAnchor; sourceRevision: string; author: 'user' | 'agent';
   createdAt: number; updatedAt: number; commentRevision: number;
   /** True when a captured PNG viewport snapshot is stored with this comment (for cloud & stale-anchor viewing). */
   hasPreview?: boolean;
 };
+
+/**
+ * Shared Domain 1 <-> Domain 4 handoff payload when one or more canvas annotations are packaged for AI revision.
+ * AI agents read these anchors, commit a new revision, and transition addressed comments to `pending_review`.
+ */
+export type DesignCommentBatchHandoff = {
+  projectId: string;
+  projectRevision: string;
+  commentIds: string[];
+  items: Array<{
+    commentId: string;
+    commentRevision: number;
+    text: string;
+    status: DesignCommentStatus;
+    sourceRevision: string;
+    anchor: DesignCommentAnchor;
+    previewUrl?: string;
+  }>;
+};
+
+export function buildDesignCommentBatchHandoff(
+  project: Pick<DesignProject, 'id' | 'revision'>,
+  comments: DesignComment[],
+): DesignCommentBatchHandoff {
+  const actionable = comments.filter(c => c.status !== 'resolved');
+  const target = actionable.length > 0 ? actionable : comments;
+  return {
+    projectId: project.id,
+    projectRevision: project.revision,
+    commentIds: target.map(c => c.id),
+    items: target.map(c => ({
+      commentId: c.id,
+      commentRevision: c.commentRevision,
+      text: c.text,
+      status: c.status,
+      sourceRevision: c.sourceRevision,
+      anchor: c.anchor,
+      ...(c.hasPreview ? { previewUrl: designRoutes.commentPreview(project.id, c.id) } : {}),
+    })),
+  };
+}
 
 export type DesignTemplateSummary = {
   id: string; title: string; description: string; scenario: DesignScenarioId; category: string;
@@ -360,15 +406,15 @@ export function designBriefPrompt(input: {
   ].filter(line => line !== null).join('\n');
 }
 
-/** Iteration hand-off: open annotations become a hard-scoped edit request for the Agent. */
+/** Iteration hand-off: selected or unresolved annotations become a hard-scoped edit request for the Agent. */
 export function designCommentsPrompt(
   project: Pick<DesignProject, 'id' | 'title' | 'revision'>,
   comments: DesignComment[],
   note?: string,
   options?: { integration?: DesignPromptIntegration | null; language?: string | null },
 ) {
-  const open = comments.filter(comment => comment.status === 'open');
-  const lines = open.map((comment, index) => {
+  const active = comments.filter(comment => comment.status !== 'resolved');
+  const lines = active.map((comment, index) => {
     const anchor = comment.anchor, element = anchor.element, annotation = anchor.annotation;
     return [
       `${index + 1}. [${comment.id}] file=${anchor.filePath} viewport=${anchor.viewport.id} ${anchor.viewport.width}×${anchor.viewport.height}${anchor.slideIndex !== undefined ? ` slide=${anchor.slideIndex + 1}` : ''}`,
@@ -401,7 +447,7 @@ export function designCommentsPrompt(
     'Workflow:',
     `1. openmotion_design_comments action=list projectId=${project.id} for full anchors; openmotion_design_edit action=read_file for the affected files.`,
     '2. Apply the changes with openmotion_design_edit action=write (expectedRevision above, summary listing the comment IDs).',
-    '3. Mark each addressed comment resolved with openmotion_design_comments action=update status=resolved.',
+    '3. Mark each addressed comment pending review with openmotion_design_comments action=update status=pending_review (or status=resolved when explicitly confirmed).',
     '4. Call openmotion_design_project action=open to show the updated design.',
   ].filter(line => line !== null).join('\n');
 }

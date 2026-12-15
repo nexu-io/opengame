@@ -7,7 +7,7 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import {
   designCommentsPrompt, designPreviewHref, designPreviewRenewAfterMs, designProjectPrompt, designRoutes, designViewports, findDesignScenario,
-  type DesignComment, type DesignCommentAnchor, type DesignExportFormat, type DesignProjectDetail, type DesignViewportId,
+  type DesignComment, type DesignCommentAnchor, type DesignCommentStatus, type DesignExportFormat, type DesignProjectDetail, type DesignViewportId,
 } from '../../../shared/design-project';
 import type { ReviewAnnotation, ReviewPoint } from '../../../shared/review-comments';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -41,10 +41,13 @@ import {
   canRedoVisualHistory,
   canUndoVisualHistory,
   createVisualHistory,
+  inspectElementInHtml,
   isVisualHistoryDirty,
+  materializeStagedVisualAssets,
   pushVisualSnapshot,
   redoVisualHistory,
   undoVisualHistory,
+  type StagedVisualAsset,
   type VisualEditHistory,
   type VisualElementPatch,
   type VisualSelectedElement,
@@ -405,7 +408,8 @@ export function DesignProjectEditor({
 
   const [sidebarOpen, setSidebarOpen] = useState(!embedded);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('files');
-  const [commentFilter, setCommentFilter] = useState<'open' | 'all' | 'resolved'>('open');
+  const [commentFilter, setCommentFilter] = useState<'open' | 'pending_review' | 'all' | 'resolved'>('open');
+  const [checkedCommentIds, setCheckedCommentIds] = useState<string[]>([]);
   const [annotationTool, setActiveTool] = useState<AnnotationTool>(() =>
     externalAnnotateActive ? externalToolToDesignTool(externalAnnotTool) : 'none',
   );
@@ -443,6 +447,8 @@ export function DesignProjectEditor({
   const [savingVisual, setSavingVisual] = useState(false);
   const [visualSyncOverrideHtml, setVisualSyncOverrideHtml] = useState<string | null>(null);
   const [visualSyncNonce, setVisualSyncNonce] = useState(0);
+  const stagedVisualAssetsRef = useRef<Map<string, StagedVisualAsset>>(new Map());
+  const pendingVisualReselectRef = useRef<{ selector: string; elementId?: string } | null>(null);
   const [pendingVisualGuard, setPendingVisualGuard] = useState<{ action: () => void } | null>(null);
   const visualDirty = Boolean(visualEditActive && visualHistory && isVisualHistoryDirty(visualHistory));
 
@@ -877,23 +883,60 @@ export function DesignProjectEditor({
     });
   }, [visualSelected, visualEditActive, savingVisual, agentBusy, visualHistory, fileContent, bridgeToken]);
 
+  const stageVisualImageUpload = useCallback(async (file: File): Promise<string | null> => {
+    if (!file.type.startsWith('image/')) {
+      showToast(t('Please choose an image file.'), 'error', 'feedback');
+      return null;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast(t('Image must be 5 MB or smaller.'), 'error', 'feedback');
+      return null;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read image'));
+      reader.readAsDataURL(file);
+    });
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return null;
+    const base64 = dataUrl.slice(commaIdx + 1).trim();
+    const extByMime: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+      'image/avif': 'avif',
+      'image/svg+xml': 'svg',
+    };
+    const ext = extByMime[file.type.toLowerCase()] ?? 'png';
+    const rawStem = file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'image';
+    const assetPath = `assets/visual-${Date.now()}-${rawStem}.${ext}`;
+    stagedVisualAssetsRef.current.set(dataUrl, { path: assetPath, base64, dataUrl });
+    return dataUrl;
+  }, [showToast, t]);
+
   const undoVisualEdit = useCallback(() => {
     if (!visualHistory || !canUndoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
     const next = undoVisualHistory(visualHistory);
+    const restored = inspectElementInHtml(next.present, visualSelected);
+    pendingVisualReselectRef.current = restored ? { selector: restored.selector, elementId: restored.elementId } : null;
     setVisualHistory(next);
-    setVisualSelected(null);
+    setVisualSelected(restored);
     setVisualSyncOverrideHtml(next.present);
     setVisualSyncNonce(n => n + 1);
-  }, [visualHistory, savingVisual, agentBusy]);
+  }, [visualHistory, visualSelected, savingVisual, agentBusy]);
 
   const redoVisualEdit = useCallback(() => {
     if (!visualHistory || !canRedoVisualHistory(visualHistory) || savingVisual || agentBusy) return;
     const next = redoVisualHistory(visualHistory);
+    const restored = inspectElementInHtml(next.present, visualSelected);
+    pendingVisualReselectRef.current = restored ? { selector: restored.selector, elementId: restored.elementId } : null;
     setVisualHistory(next);
-    setVisualSelected(null);
+    setVisualSelected(restored);
     setVisualSyncOverrideHtml(next.present);
     setVisualSyncNonce(n => n + 1);
-  }, [visualHistory, savingVisual, agentBusy]);
+  }, [visualHistory, visualSelected, savingVisual, agentBusy]);
 
   // Keyboard Undo/Redo shortcuts while in visual edit mode
   useEffect(() => {
@@ -919,16 +962,25 @@ export function DesignProjectEditor({
     if (!isVisualHistoryDirty(visualHistory)) return true;
     setSavingVisual(true);
     try {
+      const { html: finalHtml, assetFiles } = materializeStagedVisualAssets(
+        visualHistory.present,
+        stagedVisualAssetsRef.current.values(),
+      );
       const { project: updated } = await designClient.writeFiles(project.id, {
         expectedRevision: overwrite ? project.revision : (visualBaseRevision ?? project.revision),
-        files: [{ path: effectiveFile, content: visualHistory.present }],
+        files: [
+          { path: effectiveFile, content: finalHtml },
+          ...assetFiles,
+        ],
         summary: `Visual manual edit to ${effectiveFile}`,
         source: 'manual',
       });
+      stagedVisualAssetsRef.current.clear();
+      pendingVisualReselectRef.current = null;
       setProject(updated);
-      setFileContent(visualHistory.present);
-      setCodeDraft(visualHistory.present);
-      setVisualHistory(createVisualHistory(visualHistory.present));
+      setFileContent(finalHtml);
+      setCodeDraft(finalHtml);
+      setVisualHistory(createVisualHistory(finalHtml));
       setVisualBaseRevision(updated.revision);
       setVisualConflict(false);
       setVisualSyncOverrideHtml(null);
@@ -950,6 +1002,8 @@ export function DesignProjectEditor({
   }, [project, effectiveFile, visualHistory, savingVisual, agentBusy, visualBaseRevision, setProject, refresh, showToast, t]);
 
   const discardVisualEdits = useCallback(() => {
+    stagedVisualAssetsRef.current.clear();
+    pendingVisualReselectRef.current = null;
     if (visualConflict && project && effectiveFile) {
       void discardAndReloadLatest().then(() => {
         setVisualHistory(null);
@@ -982,9 +1036,14 @@ export function DesignProjectEditor({
       : action === 'next' ? Math.min(total - 1, activeSlide + 1)
       : action === 'prev' ? Math.max(0, activeSlide - 1)
       : action === 'last' ? total - 1 : 0;
+    if (visualEditActive && target !== activeSlide) {
+      setVisualSelected(null);
+      pendingVisualReselectRef.current = null;
+      try { iframeRef.current?.contentWindow?.postMessage({ type: 'om:design-visual-clear', token: bridgeToken }, '*'); } catch { /* ignore */ }
+    }
     setActiveSlide(target);
     try { iframeRef.current?.contentWindow?.postMessage({ type: 'od:slide', action: 'go', index: target }, '*'); } catch { /* ignore */ }
-  }, [activeSlide, slideCount, deckSlides.length]);
+  }, [activeSlide, slideCount, deckSlides.length, visualEditActive, bridgeToken]);
 
   const copyPrompt = useCallback(async (text: string) => {
     try {
@@ -1342,11 +1401,12 @@ export function DesignProjectEditor({
     }
   };
 
-  const attachOpenCommentsToSuperAgent = async (sendImmediately: boolean) => {
-    if (!project || !onAttachToChat || !openComments.length || attachingChat) return;
+  const attachCommentsToSuperAgent = async (targetComments: DesignComment[], sendImmediately: boolean) => {
+    if (!project || !onAttachToChat || !targetComments.length || attachingChat) return;
     setChatSubmission('comments');
     try {
-      for (const [idx, c] of openComments.slice(0, 8).entries()) {
+      const batch = targetComments.slice(0, 8);
+      for (const [idx, c] of batch.entries()) {
         const attachment = await designCommentToAttachment({
           project,
           comment: c,
@@ -1354,12 +1414,17 @@ export function DesignProjectEditor({
           chatId,
           slideCount: isDeck ? Math.max(1, slideCount || deckSlides.length) : undefined,
         });
-        const isLast = idx === Math.min(openComments.length, 8) - 1;
+        const isLast = idx === batch.length - 1;
         onAttachToChat(attachment, sendImmediately && isLast);
       }
+      if (sendImmediately) setCheckedCommentIds([]);
     } finally {
       setChatSubmission(null);
     }
+  };
+
+  const attachOpenCommentsToSuperAgent = async (sendImmediately: boolean) => {
+    await attachCommentsToSuperAgent(openComments, sendImmediately);
   };
 
   const handleAttachCodeSelection = () => {
@@ -1425,17 +1490,28 @@ export function DesignProjectEditor({
     }
   };
 
-  const toggleCommentStatus = async (comment: DesignComment) => {
+  const setCommentStatus = async (comment: DesignComment, nextStatus: DesignCommentStatus) => {
     if (!project) return;
     try {
-      const nextStatus = comment.status === 'open' ? 'resolved' : 'open';
       const { comment: updated } = await designClient.updateComment(project.id, comment.id, {
         status: nextStatus, expectedCommentRevision: comment.commentRevision,
       });
       setComments(comments.map(c => (c.id === updated.id ? updated : c)));
+      if (nextStatus === 'resolved') {
+        setCheckedCommentIds(prev => prev.filter(id => id !== comment.id));
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Could not update annotation'), 'error', 'feedback');
     }
+  };
+
+  const toggleCommentStatus = async (comment: DesignComment) => {
+    const nextStatus: DesignCommentStatus = comment.status === 'resolved' ? 'open' : 'resolved';
+    await setCommentStatus(comment, nextStatus);
+  };
+
+  const toggleCommentChecked = (commentId: string) => {
+    setCheckedCommentIds(prev => (prev.includes(commentId) ? prev.filter(id => id !== commentId) : [...prev, commentId]));
   };
 
   const removeComment = async (commentId: string) => {
@@ -1508,11 +1584,23 @@ export function DesignProjectEditor({
   };
 
   const openComments = useMemo(() => comments.filter(c => c.status === 'open'), [comments]);
+  const pendingReviewComments = useMemo(() => comments.filter(c => c.status === 'pending_review'), [comments]);
+  const actionableComments = useMemo(() => comments.filter(c => c.status !== 'resolved'), [comments]);
+  const checkedComments = useMemo(
+    () => comments.filter(c => checkedCommentIds.includes(c.id)),
+    [comments, checkedCommentIds],
+  );
   const visibleComments = useMemo(() => {
     if (commentFilter === 'open') return openComments;
+    if (commentFilter === 'pending_review') return pendingReviewComments;
     if (commentFilter === 'resolved') return comments.filter(c => c.status === 'resolved');
     return comments;
-  }, [comments, openComments, commentFilter]);
+  }, [comments, openComments, pendingReviewComments, commentFilter]);
+
+  useEffect(() => {
+    const valid = new Set(comments.map(c => c.id));
+    setCheckedCommentIds(prev => (prev.some(id => !valid.has(id)) ? prev.filter(id => valid.has(id)) : prev));
+  }, [comments]);
 
   useEffect(() => {
     if (sidebarOpen && sidebarTab === 'comments') selectedCommentCardRef.current?.scrollIntoView({ block: 'nearest' });
@@ -1535,12 +1623,12 @@ export function DesignProjectEditor({
 
   const pinComments = useMemo(() => {
     if (previewVersion) return [];
-    return openComments.filter(comment => {
+    return actionableComments.filter(comment => {
       const slideIndex = commentSlideIndexes.get(`${projectId}:${comment.id}`) ?? comment.anchor.slideIndex;
       return comment.anchor.filePath === effectiveFile
         && (!isDeck || slideIndex === undefined || slideIndex === activeSlide);
     });
-  }, [previewVersion, openComments, commentSlideIndexes, projectId, effectiveFile, isDeck, activeSlide]);
+  }, [previewVersion, actionableComments, commentSlideIndexes, projectId, effectiveFile, isDeck, activeSlide]);
 
   const pendingElement = pendingDraft?.element;
   const trackedElements = useMemo(() => {
@@ -2220,42 +2308,93 @@ export function DesignProjectEditor({
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <div className="om-design-segmented">
-                      {(['open', 'resolved', 'all'] as const).map(f => (
+                      {(['open', 'pending_review', 'resolved', 'all'] as const).map(f => (
                         <Button key={f} type="button" size="sm" variant={commentFilter === f ? 'secondary' : 'ghost'} onClick={() => setCommentFilter(f)}>
-                          {t(f === 'open' ? 'Open' : f === 'resolved' ? 'Resolved' : 'All')}
+                          {f === 'open'
+                            ? t('Open')
+                            : f === 'pending_review'
+                              ? `${t('Pending review')}${pendingReviewComments.length > 0 ? ` (${pendingReviewComments.length})` : ''}`
+                              : f === 'resolved'
+                                ? t('Resolved')
+                                : t('All')}
                         </Button>
                       ))}
                     </div>
-                    {openComments.length > 0 && (
+                    {visibleComments.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const visibleIds = visibleComments.map(c => c.id);
+                          const allChecked = visibleIds.every(id => checkedCommentIds.includes(id));
+                          setCheckedCommentIds(allChecked ? [] : visibleIds);
+                        }}
+                      >
+                        {visibleComments.every(c => checkedCommentIds.includes(c.id)) ? t('Clear selection') : t('Select all')}
+                      </Button>
+                    )}
+                    {(checkedComments.length > 0 || actionableComments.length > 0) && (
                       embedded && onAttachToChat ? (
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="plain"
-                            className="om-design-tonal-btn"
-                            disabled={attachingChat}
-                            icon={<RemixIcon name="add-line" size={13} />}
-                            onClick={() => void attachOpenCommentsToSuperAgent(false)}
-                          >
-                            {t('Attach open comments')}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="plain"
-                            className="om-design-tonal-primary-btn"
-                            disabled={attachingChat}
-                            icon={<RemixIcon name="sparkling-line" size={13} />}
-                            onClick={() => requestGuardedAction(() => void attachOpenCommentsToSuperAgent(true))}
-                          >
-                            {t('Send all to Agent')}
-                          </Button>
+                          {checkedComments.length > 0 ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="plain"
+                                className="om-design-tonal-btn"
+                                disabled={attachingChat}
+                                icon={<RemixIcon name="add-line" size={13} />}
+                                onClick={() => void attachCommentsToSuperAgent(checkedComments, false)}
+                              >
+                                {t('Attach selected ({count})', { count: checkedComments.length })}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="plain"
+                                className="om-design-tonal-primary-btn"
+                                disabled={attachingChat}
+                                icon={<RemixIcon name="sparkling-line" size={13} />}
+                                onClick={() => requestGuardedAction(() => void attachCommentsToSuperAgent(checkedComments, true))}
+                              >
+                                {t('Send selected ({count}) to Agent', { count: checkedComments.length })}
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="plain"
+                                className="om-design-tonal-btn"
+                                disabled={attachingChat}
+                                icon={<RemixIcon name="add-line" size={13} />}
+                                onClick={() => void attachOpenCommentsToSuperAgent(false)}
+                              >
+                                {t('Attach open comments')}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="plain"
+                                className="om-design-tonal-primary-btn"
+                                disabled={attachingChat}
+                                icon={<RemixIcon name="sparkling-line" size={13} />}
+                                onClick={() => requestGuardedAction(() => void attachOpenCommentsToSuperAgent(true))}
+                              >
+                                {t('Send all to Agent')}
+                              </Button>
+                            </>
+                          )}
                         </div>
                       ) : (
                         <Button type="button" size="sm" variant="primary" icon={<RemixIcon name="plug-line" size={13} />}
-                          onClick={() => void copyPrompt(designCommentsPrompt(project, openComments, undefined, promptOptions))}>
-                          {t('Copy for Agent')}
+                          onClick={() => void copyPrompt(designCommentsPrompt(project, checkedComments.length > 0 ? checkedComments : actionableComments, undefined, promptOptions))}>
+                          {checkedComments.length > 0
+                            ? t('Copy selected ({count}) for Agent', { count: checkedComments.length })
+                            : t('Copy for Agent')}
                         </Button>
                       )
                     )}
@@ -2298,6 +2437,14 @@ export function DesignProjectEditor({
                       >
                         <div className="om-design-comment-heading">
                           <span className="om-design-comment-location">
+                            <input
+                              type="checkbox"
+                              className="om-design-comment-check"
+                              aria-label={t('Select annotation')}
+                              checked={checkedCommentIds.includes(comment.id)}
+                              onClick={e => e.stopPropagation()}
+                              onChange={() => toggleCommentChecked(comment.id)}
+                            />
                             <RemixIcon name={kindIcon} size={13} />
                             <span>#{idx + 1} · {kindLabel}</span>
                             {slideIndex === undefined ? (
@@ -2312,7 +2459,11 @@ export function DesignProjectEditor({
                             {comment.sourceRevision !== project.revision && (
                               <span className="om-design-comment-stale-badge">{t('Based on earlier version')}</span>
                             )}
-                            <span className="om-design-muted">{t(comment.status === 'open' ? 'Unresolved' : 'Resolved')}</span>
+                            {comment.status === 'pending_review' ? (
+                              <span className="om-design-comment-review-badge">{t('Pending review')}</span>
+                            ) : (
+                              <span className="om-design-muted">{t(comment.status === 'open' ? 'Unresolved' : 'Resolved')}</span>
+                            )}
                           </span>
                         </div>
                         {targetText && <p className="om-design-comment-target" title={targetText}>{targetText}</p>}
@@ -2326,9 +2477,20 @@ export function DesignProjectEditor({
                         />
                         <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>{comment.text}</p>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => void toggleCommentStatus(comment)}>
-                            {comment.status === 'open' ? t('Resolve') : t('Reopen')}
-                          </Button>
+                          {comment.status === 'pending_review' ? (
+                            <>
+                              <Button type="button" size="sm" variant="secondary" onClick={() => void setCommentStatus(comment, 'resolved')}>
+                                {t('Accept & resolve')}
+                              </Button>
+                              <Button type="button" size="sm" variant="ghost" onClick={() => void setCommentStatus(comment, 'open')}>
+                                {t('Reopen')}
+                              </Button>
+                            </>
+                          ) : (
+                            <Button type="button" size="sm" variant="ghost" onClick={() => void toggleCommentStatus(comment)}>
+                              {comment.status === 'open' ? t('Resolve') : t('Reopen')}
+                            </Button>
+                          )}
                           {embedded && onAttachToChat ? (
                             <>
                               <Button
@@ -2447,6 +2609,15 @@ export function DesignProjectEditor({
                         win.postMessage({ type: 'om:design-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
                         win.postMessage({ type: 'om:preview-mode', token: bridgeToken, pick: !visualOn && activeTool === 'comment' }, '*');
                         win.postMessage({ type: 'om:design-visual-mode', token: bridgeToken, enabled: visualOn }, '*');
+                        if (visualOn && pendingVisualReselectRef.current) {
+                          win.postMessage({
+                            type: 'om:design-visual-select-selector',
+                            token: bridgeToken,
+                            selector: pendingVisualReselectRef.current.selector,
+                            elementId: pendingVisualReselectRef.current.elementId,
+                          }, '*');
+                          pendingVisualReselectRef.current = null;
+                        }
                         win.postMessage({ type: 'om:design-request-scroll', token: bridgeToken }, '*');
                         configureDeck();
                         trackAnnotations();
@@ -2796,6 +2967,7 @@ export function DesignProjectEditor({
             conflict={visualConflict}
             agentBusy={agentBusy}
             onApplyPatch={applyVisualPatch}
+            onUploadImage={stageVisualImageUpload}
             onUndo={undoVisualEdit}
             onRedo={redoVisualEdit}
             onSave={overwrite => { void saveVisualEdits(Boolean(overwrite)); }}

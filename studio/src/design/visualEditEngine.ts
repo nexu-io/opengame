@@ -230,3 +230,74 @@ export function applyVisualPatchToHtml(
 
   return { html: serializeDocument(doc, sourceHtml), applied: true };
 }
+
+/**
+ * Re-inspect a previously selected element inside updated source HTML (used after Undo/Redo so
+ * the right-side property panel stays synced to the restored DOM state without forcing a re-click).
+ */
+export function inspectElementInHtml(
+  sourceHtml: string,
+  previous: VisualSelectedElement | null,
+): VisualSelectedElement | null {
+  if (!previous) return null;
+  const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
+  const target = resolveTarget(doc, previous.selector, previous.elementId);
+  if (!target || target === doc.documentElement || target === doc.body) return null;
+  const tagName = target.tagName.toLowerCase();
+  const isImage = tagName === 'img';
+  const link = tagName === 'a' ? target : target.closest('a');
+  const isLinkOrButton = tagName === 'a' || tagName === 'button' || Boolean(link);
+  let text = '';
+  if (target.children.length > 0) {
+    const firstText = Array.from(target.childNodes).find(n => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length > 0);
+    text = (firstText?.nodeValue ?? target.textContent ?? '').trim();
+  } else {
+    text = (target.textContent ?? '').trim();
+  }
+  const htmlEl = target as HTMLElement;
+  return {
+    ...previous,
+    tagName,
+    label: text.slice(0, 48) || previous.label,
+    text,
+    hasElementChildren: target.children.length > 0,
+    isImage,
+    ...(isImage ? { imageSrc: target.getAttribute('src') ?? '', imageAlt: target.getAttribute('alt') ?? '' } : {}),
+    isLinkOrButton,
+    ...(isLinkOrButton ? { href: link ? (link.getAttribute('href') ?? '') : (target.getAttribute('data-href') ?? '') } : {}),
+    styles: {
+      color: htmlEl.style.color || previous.styles.color,
+      backgroundColor: htmlEl.style.backgroundColor || previous.styles.backgroundColor,
+      fontSize: htmlEl.style.fontSize || previous.styles.fontSize,
+      padding: htmlEl.style.padding || previous.styles.padding,
+      margin: htmlEl.style.margin || previous.styles.margin,
+      borderRadius: htmlEl.style.borderRadius || previous.styles.borderRadius,
+      opacity: htmlEl.style.opacity || previous.styles.opacity,
+    },
+  };
+}
+
+export type StagedVisualAsset = {
+  path: string;
+  base64: string;
+  dataUrl: string;
+};
+
+/**
+ * Rewrite staged local uploaded image data URLs referenced in the edited HTML into clean
+ * project-relative asset paths (`assets/...`) and return only the assets still referenced so
+ * discarded or replaced uploads are never written to storage.
+ */
+export function materializeStagedVisualAssets(
+  html: string,
+  staged: Iterable<StagedVisualAsset>,
+): { html: string; assetFiles: Array<{ path: string; content: string; encoding: 'base64' }> } {
+  let nextHtml = html;
+  const assetFiles: Array<{ path: string; content: string; encoding: 'base64' }> = [];
+  for (const item of staged) {
+    if (!item.dataUrl || !nextHtml.includes(item.dataUrl)) continue;
+    nextHtml = nextHtml.split(item.dataUrl).join(item.path);
+    assetFiles.push({ path: item.path, content: item.base64, encoding: 'base64' });
+  }
+  return { html: nextHtml, assetFiles };
+}

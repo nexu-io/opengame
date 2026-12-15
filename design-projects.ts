@@ -56,8 +56,8 @@ import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gate
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
 import {
-  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
-  type DesignComment, type DesignCommentAnchor, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
+  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignCommentStatus, isDesignScenario, normalizeDesignScenario,
+  type DesignComment, type DesignCommentAnchor, type DesignCommentStatus, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
   type DesignFile, type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignVersion,
 } from './shared/design-project.ts';
 import {
@@ -1907,7 +1907,7 @@ export class DesignProjects {
     const { revision, files } = snapshot ?? await this.files.snapshot(stored);
     const log = await this.records.versions(stored.id);
     const current = log.versions.find(v => v.id === log.currentVersionId) ?? log.versions.at(-1) ?? null;
-    const openComments = (await this.records.comments(stored.id)).filter(c => c.status === 'open').length;
+    const openComments = (await this.records.comments(stored.id)).filter(c => c.status !== 'resolved').length;
     const previewBase = this.previewBase?.(stored.id);
     const previewPath = previewBase ? `${previewBase}${stored.entry}` : designRoutes.raw(stored.id, stored.entry);
     const editorPath = designEditorHref(stored.id);
@@ -1997,7 +1997,7 @@ export class DesignProjects {
     const stored = await this.stored(id);
     const [revision, log, comments] = await Promise.all([this.files.revision(stored), this.records.versions(stored.id), this.records.comments(stored.id)]);
     const current = log.versions.find(v => v.id === log.currentVersionId) ?? log.versions.at(-1) ?? null;
-    return { revision, versionId: current?.id ?? null, openComments: comments.filter(c => c.status === 'open').length, updatedAt: stored.updatedAt };
+    return { revision, versionId: current?.id ?? null, openComments: comments.filter(c => c.status !== 'resolved').length, updatedAt: stored.updatedAt };
   }
 
   async create(input: { requestId: string; scenario?: string; title?: string; templateId?: string | null; designSystemId?: string | null }, origin = ''): Promise<DesignProjectDetail> {
@@ -2205,7 +2205,7 @@ export class DesignProjects {
   }
 
   async write(id: string, input: {
-    requestId: string; expectedRevision: string; files?: { path: string; content: string }[]; deletes?: string[];
+    requestId: string; expectedRevision: string; files?: { path: string; content: string; encoding?: 'utf8' | 'base64' }[]; deletes?: string[];
     summary?: string; prompt?: string; source?: 'agent' | 'manual'; entry?: string;
   }, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion; preservationWarnings?: PreservationWarning[] }> {
     const pid = validateId(id);
@@ -2221,9 +2221,24 @@ export class DesignProjects {
       const puts = new Map<string, Buffer>();
       for (const item of writes) {
         const safe = cleanDesignPath(item.path);
-        if (!isTextFile(safe)) throw new DesignError('INVALID_ARGUMENT', `Only text files can be written via edit: ${safe}`);
         if (typeof item.content !== 'string') throw new DesignError('INVALID_ARGUMENT', `File content must be a string: ${safe}`);
-        const bytes = Buffer.from(item.content, 'utf8');
+        let bytes: Buffer;
+        if (item.encoding === 'base64') {
+          if (fileKind(safe) !== 'image') {
+            throw new DesignError('INVALID_ARGUMENT', `Base64 write is only supported for image assets: ${safe}`);
+          }
+          const cleaned = item.content.replace(/\s+/g, '');
+          if (!cleaned || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+            throw new DesignError('INVALID_ARGUMENT', `Invalid base64 image payload: ${safe}`);
+          }
+          bytes = Buffer.from(cleaned, 'base64');
+          if (!bytes.length || bytes.length > 5 * 1024 * 1024) {
+            throw new DesignError('INVALID_ARGUMENT', `Image asset must be 1 byte to 5 MB: ${safe}`);
+          }
+        } else {
+          if (!isTextFile(safe)) throw new DesignError('INVALID_ARGUMENT', `Only text files can be written via edit: ${safe}`);
+          bytes = Buffer.from(item.content, 'utf8');
+        }
         totalBytes += bytes.length;
         if (totalBytes > MAX_WRITE_BYTES) throw new DesignError('INVALID_ARGUMENT', 'Write batch exceeds 8 MB limit');
         puts.set(safe, bytes);
@@ -2595,7 +2610,7 @@ export class DesignProjects {
     }));
   }
 
-  async updateComment(id: string, commentId: string, input: { status?: 'open' | 'resolved'; text?: string; expectedCommentRevision?: number }): Promise<{ comment: DesignComment }> {
+  async updateComment(id: string, commentId: string, input: { status?: DesignCommentStatus; text?: string; expectedCommentRevision?: number }): Promise<{ comment: DesignComment }> {
     const pid = validateId(id);
     return this.lock(async () => {
       const comments = await this.records.comments(pid);
@@ -2605,7 +2620,7 @@ export class DesignProjects {
         throw new DesignError('COMMENT_CONFLICT', `Expected commentRevision ${input.expectedCommentRevision}, current is ${comment.commentRevision}`);
       }
       if (input.status !== undefined) {
-        if (input.status !== 'open' && input.status !== 'resolved') throw new DesignError('INVALID_ARGUMENT', 'Invalid comment status');
+        if (!isDesignCommentStatus(input.status)) throw new DesignError('INVALID_ARGUMENT', 'Invalid comment status');
         comment.status = input.status;
       }
       if (input.text !== undefined) {
@@ -2617,6 +2632,28 @@ export class DesignProjects {
       comment.updatedAt = Date.now();
       await this.records.setComments(pid, comments);
       return { comment };
+    });
+  }
+
+  async updateCommentsStatus(id: string, commentIds: string[], status: DesignCommentStatus): Promise<{ comments: DesignComment[]; updatedIds: string[] }> {
+    const pid = validateId(id);
+    if (!isDesignCommentStatus(status)) throw new DesignError('INVALID_ARGUMENT', 'Invalid comment status');
+    const uniqueIds = Array.from(new Set(commentIds.filter(Boolean)));
+    if (!uniqueIds.length) throw new DesignError('INVALID_ARGUMENT', 'Provide at least one commentId');
+    return this.lock(async () => {
+      const comments = await this.records.comments(pid);
+      const now = Date.now();
+      const updatedIds: string[] = [];
+      for (const cid of uniqueIds) {
+        const comment = comments.find(c => c.id === cid);
+        if (!comment) throw new DesignError('NOT_FOUND', `Comment ${cid} not found`);
+        comment.status = status;
+        comment.commentRevision += 1;
+        comment.updatedAt = now;
+        updatedIds.push(cid);
+      }
+      await this.records.setComments(pid, comments);
+      return { comments, updatedIds };
     });
   }
 
@@ -5150,6 +5187,10 @@ export async function dispatchDesignTool(
         });
       }
       case 'update': {
+        if (Array.isArray(args.commentIds) && args.commentIds.length > 0) {
+          if (!args.status) throw new DesignError('INVALID_ARGUMENT', 'status is required for batch commentIds update');
+          return service.updateCommentsStatus(args.projectId, args.commentIds, args.status);
+        }
         if (!args.commentId) throw new DesignError('INVALID_ARGUMENT', 'commentId is required');
         return service.updateComment(args.projectId, args.commentId, {
           status: args.status, text: args.text, expectedCommentRevision: args.expectedCommentRevision,

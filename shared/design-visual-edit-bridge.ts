@@ -171,6 +171,23 @@ export const DESIGN_VISUAL_EDIT_BRIDGE = `
       visualSelectBox.style.display = 'none';
       return;
     }
+    if (m.type === 'om:design-visual-select-selector' && visualEditEnabled) {
+      const target = findVisualTarget(m.selector, m.elementId);
+      if (target && !isVisualOverlay(target)) {
+        visualSelectedEl = target;
+        visualHoverBox.style.display = 'none';
+        visualBoxFor(visualSelectBox, target);
+        window.parent.postMessage({
+          type: 'om:design-visual-select',
+          token: TOKEN,
+          element: describeVisualElement(target),
+        }, '*');
+      } else {
+        visualSelectedEl = null;
+        visualSelectBox.style.display = 'none';
+      }
+      return;
+    }
     if (m.type === 'om:design-visual-apply' && m.patch && typeof m.patch === 'object') {
       const target = findVisualTarget(m.selector, m.elementId) || visualSelectedEl;
       if (!target) return;

@@ -1,6 +1,6 @@
 import {
   designRoutes,
-  type DesignComment, type DesignCommentAnchor, type DesignEditorApp, type DesignExportFormat,
+  type DesignComment, type DesignCommentAnchor, type DesignCommentStatus, type DesignEditorApp, type DesignExportFormat,
   type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignSkillSummary,
   type DesignSystemSummary, type DesignTemplateSummary, type DesignVersion,
 } from '../../../shared/design-project';
@@ -212,7 +212,7 @@ export const designClient = {
     requestJson<{ path: string; content: string; revision: string; size: number; nextOffset: number | null }>(
       `${designRoutes.file(id, path)}${offset ? `?offset=${offset}` : ''}`,
     ),
-  writeFiles: (id: string, input: { expectedRevision: string; files: { path: string; content: string }[]; deletes?: string[]; summary?: string; source?: 'manual' | 'agent'; requestId?: string }) =>
+  writeFiles: (id: string, input: { expectedRevision: string; files: { path: string; content: string; encoding?: 'utf8' | 'base64' }[]; deletes?: string[]; summary?: string; source?: 'manual' | 'agent'; requestId?: string }) =>
     requestJson<{ project: DesignProjectDetail; version: DesignVersion }>(designRoutes.write(id), {
       method: 'POST',
       body: JSON.stringify({ ...input, source: input.source ?? 'manual', requestId: input.requestId ?? makeRequestId('write') }),
@@ -243,7 +243,7 @@ export const designClient = {
       method: 'POST',
       body: JSON.stringify({ ...input, requestId: input.requestId ?? makeRequestId('comment') }),
     }),
-  updateComment: (id: string, commentId: string, input: { status?: 'open' | 'resolved'; text?: string; expectedCommentRevision: number }) =>
+  updateComment: (id: string, commentId: string, input: { status?: DesignCommentStatus; text?: string; expectedCommentRevision: number }) =>
     requestJson<{ comment: DesignComment }>(designRoutes.comment(id, commentId), {
       method: 'PATCH',
       body: JSON.stringify(input),

@@ -1475,13 +1475,15 @@ describe('DesignProjectEditor', () => {
     expect(container.querySelector<HTMLTextAreaElement>('#om-vis-text')!.value).toBe('Start free');
     expect(container.querySelector<HTMLInputElement>('#om-vis-href')!.value).toBe('https://new.example/signup');
 
-    // Undo reverts last change (href); Redo restores it.
+    // Undo reverts last change (href) and keeps the property panel synced; Redo restores it.
     const undoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
     const redoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
     await act(async () => { undoBtn.click(); });
+    expect(container.querySelector<HTMLInputElement>('#om-vis-href')?.value).toBe('https://old.example');
     expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).toContain('https://old.example');
     expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).not.toContain('https://new.example/signup');
     await act(async () => { redoBtn.click(); });
+    expect(container.querySelector<HTMLInputElement>('#om-vis-href')?.value).toBe('https://new.example/signup');
     expect(container.querySelector<HTMLIFrameElement>('.om-design-iframe')?.getAttribute('srcdoc')).toContain('https://new.example/signup');
 
     // Switching to Code with unsaved edits opens the two-option guard dialog.
@@ -1561,5 +1563,77 @@ describe('DesignProjectEditor', () => {
     const snapshotImg = container.querySelector<HTMLImageElement>('.om-design-annotation-snapshot-image');
     expect(snapshotImg).toBeTruthy();
     expect(snapshotImg!.getAttribute('src')).toContain(`/comments/${staleWithPreview.id}/preview`);
+  });
+
+  it('supports multi-select comment batch send to Agent and pending_review review lifecycle', async () => {
+    const c1: DesignComment = { ...mockComment, id: '77777777-7777-4777-8777-777777777771', text: 'Fix header alignment', status: 'open' };
+    const c2: DesignComment = { ...mockComment, id: '77777777-7777-4777-8777-777777777772', text: 'Increase footer contrast', status: 'open' };
+    const c3: DesignComment = { ...mockComment, id: '77777777-7777-4777-8777-777777777773', text: 'Updated CTA color', status: 'pending_review' };
+
+    const onAttachToChat = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url.includes('/comments') && !url.includes('/preview')) {
+        return Response.json({ comments: [c1, c2, c3], sourceRevision: mockProject.revision });
+      }
+      if (url.includes('/editors')) return Response.json({ editors: [] });
+      return Response.json({});
+    });
+    vi.spyOn(designClient, 'getProject').mockResolvedValue({ project: { ...mockProject, openComments: 3 } });
+    vi.spyOn(designClient, 'getState').mockResolvedValue({
+      revision: mockProject.revision,
+      versionId: mockProject.versionId,
+      openComments: 3,
+      updatedAt: mockProject.updatedAt,
+    });
+    vi.spyOn(designClient, 'readFile').mockResolvedValue({
+      path: 'index.html',
+      content: '<h1>Page</h1>',
+      revision: mockProject.revision,
+      size: 13,
+      nextOffset: null,
+    });
+    const updateSpy = vi.spyOn(designClient, 'updateComment').mockResolvedValue({
+      comment: { ...c3, status: 'resolved', commentRevision: 2 },
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DesignProjectEditor projectId={projectId} onBack={() => {}} embedded onAttachToChat={onAttachToChat} />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    // Open the sidebar drawer in embedded mode, then switch to Comments tab
+    const toggleSidebar = container.querySelector<HTMLButtonElement>('button[aria-label="Toggle panel"]');
+    if (toggleSidebar) {
+      await act(async () => { toggleSidebar.click(); await Promise.resolve(); });
+    }
+    const commentsTab = Array.from(container.querySelectorAll('[role="tablist"] button')).find(b => b.textContent?.includes('Comments')) as HTMLButtonElement;
+    await act(async () => { commentsTab.click(); await Promise.resolve(); });
+
+    // Select only the second open comment and send selected batch to Agent
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[aria-label="Select annotation"]'));
+    expect(checkboxes.length).toBe(2);
+    await act(async () => { checkboxes[1]!.click(); });
+
+    const sendSelectedBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Send selected (1) to Agent'))!;
+    expect(sendSelectedBtn).toBeTruthy();
+    await act(async () => { sendSelectedBtn.click(); await Promise.resolve(); });
+
+    expect(onAttachToChat).toHaveBeenCalledTimes(1);
+    expect(onAttachToChat.mock.calls[0]?.[0]?.annotation?.commentId).toBe(c2.id);
+    expect(onAttachToChat.mock.calls[0]?.[1]).toBe(true);
+
+    // Switch to Pending review tab -> shows pending_review badge -> Accept & resolve updates to resolved
+    const reviewTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Pending review'))!;
+    await act(async () => { reviewTab.click(); });
+    expect(container.querySelector('.om-design-comment-review-badge')?.textContent).toContain('Pending review');
+
+    const acceptBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Accept & resolve'))!;
+    await act(async () => { acceptBtn.click(); await Promise.resolve(); });
+    expect(updateSpy).toHaveBeenCalledWith(projectId, c3.id, { status: 'resolved', expectedCommentRevision: 1 });
   });
 });

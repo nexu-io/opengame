@@ -6,7 +6,9 @@ import {
   canUndoVisualHistory,
   createVisualHistory,
   cssColorToHex,
+  inspectElementInHtml,
   isVisualHistoryDirty,
+  materializeStagedVisualAssets,
   pushVisualSnapshot,
   redoVisualHistory,
   sanitizeVisualHref,
@@ -108,5 +110,38 @@ describe('visualEditEngine', () => {
     expect(cssColorToHex('rgba(255, 0, 128, 0.5)')).toBe('#ff0080');
     expect(cssColorToHex('#abc')).toBe('#aabbcc');
     expect(cssColorToHex('transparent', '#ffffff')).toBe('#ffffff');
+  });
+
+  it('re-inspects the selected element from restored HTML after undo/redo', () => {
+    const prev = {
+      selector: '#cta-link',
+      elementId: 'cta-link',
+      tagName: 'a',
+      label: 'a#cta-link',
+      text: 'Edited',
+      hasElementChildren: false,
+      isImage: false,
+      isLinkOrButton: true,
+      href: 'https://new.example',
+      styles: { color: '#111111', backgroundColor: 'transparent', fontSize: '16px', padding: '0px', margin: '0px', borderRadius: '0px', opacity: '1' },
+      rect: { x: 0, y: 0, width: 100, height: 32 },
+    };
+    const restored = inspectElementInHtml(SAMPLE_HTML, prev);
+    expect(restored?.text).toBe('Start Now');
+    expect(restored?.href).toBe('https://open-design.ai');
+    expect(inspectElementInHtml('<!doctype html><html><body></body></html>', prev)).toBeNull();
+  });
+
+  it('materializes only referenced staged image assets into relative assets/ paths', () => {
+    const dataA = 'data:image/png;base64,AAA=';
+    const dataB = 'data:image/png;base64,BBB=';
+    const html = `<!doctype html><html><body><img src="${dataA}" /><img src="${dataA}" /></body></html>`;
+    const result = materializeStagedVisualAssets(html, [
+      { path: 'assets/visual-1-hero.png', base64: 'AAA=', dataUrl: dataA },
+      { path: 'assets/visual-2-unused.png', base64: 'BBB=', dataUrl: dataB },
+    ]);
+    expect(result.html).toContain('src="assets/visual-1-hero.png"');
+    expect(result.html).not.toContain(dataA);
+    expect(result.assetFiles).toEqual([{ path: 'assets/visual-1-hero.png', content: 'AAA=', encoding: 'base64' }]);
   });
 });
