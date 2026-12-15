@@ -1489,5 +1489,9 @@
   "Run": "Lancer",
   "Request temporarily limited": "Requête temporairement limitée",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "Cela peut arriver en cas de fort trafic sur le modèle ou lorsque le quota de votre forfait est atteint. Réessayez maintenant ou vérifiez votre forfait et vos crédits.",
-  "Check plan & credits": "Voir le forfait et les crédits"
+  "Check plan & credits": "Voir le forfait et les crédits",
+  "A message can carry {max} files; {count} more were not added: {files}": "Un message peut contenir {max} fichiers ; {count} de plus n’ont pas été ajoutés : {files}",
+  "Upload status": "État du téléversement",
+  "Not added": "Non ajouté",
+  "Limit of {max} files reached": "Limite de {max} fichiers atteinte"
 }

@@ -1483,5 +1483,9 @@
   "Run": "開始",
   "Request temporarily limited": "リクエストが一時的に制限されています",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "モデルのアクセス集中や現在のプランの上限到達により発生する場合があります。再試行するか、プランとクレジットをご確認ください。",
-  "Check plan & credits": "プランとクレジットを確認"
+  "Check plan & credits": "プランとクレジットを確認",
+  "A message can carry {max} files; {count} more were not added: {files}": "1 つのメッセージに添付できるファイルは {max} 件までです。残りの {count} 件は追加されませんでした：{files}",
+  "Upload status": "アップロード状況",
+  "Not added": "未追加",
+  "Limit of {max} files reached": "{max} 件の上限に達しました"
 }

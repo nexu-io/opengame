@@ -1483,5 +1483,9 @@
   "Run": "开始",
   "Request temporarily limited": "当前请求受限或额度不足",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "可能是模型高峰限流或当前套餐额度已达上限，可立即重试或查看套餐与额度。",
-  "Check plan & credits": "查看套餐与额度"
+  "Check plan & credits": "查看套餐与额度",
+  "A message can carry {max} files; {count} more were not added: {files}": "一条消息最多带 {max} 个文件，另有 {count} 个没有添加：{files}",
+  "Upload status": "上传状态",
+  "Not added": "未添加",
+  "Limit of {max} files reached": "已达单次 {max} 个文件上限"
 }

@@ -1483,5 +1483,9 @@
   "Run": "Başlat",
   "Request temporarily limited": "İstek geçici olarak sınırlandı",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "Bu durum model trafiği yüksek olduğunda veya mevcut plan kotanıza ulaşıldığında oluşabilir. Şimdi tekrar deneyin veya plan ve kredilerinizi kontrol edin.",
-  "Check plan & credits": "Plan ve kredileri kontrol et"
+  "Check plan & credits": "Plan ve kredileri kontrol et",
+  "A message can carry {max} files; {count} more were not added: {files}": "Bir mesaj en fazla {max} dosya taşıyabilir; {count} dosya daha eklenmedi: {files}",
+  "Upload status": "Yükleme durumu",
+  "Not added": "Eklenmedi",
+  "Limit of {max} files reached": "{max} dosya sınırına ulaşıldı"
 }

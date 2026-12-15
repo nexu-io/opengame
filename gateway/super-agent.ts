@@ -4912,6 +4912,111 @@ export class SuperAgentConversations {
     return { ...meta, relativePath: meta.relativePath || path.basename(meta.name) };
   }
 
+  /**
+   * Lists uploaded files belonging to `chatId` for `+` / `@` file lookup, preserving each file's
+   * relative path so files uploaded from nested folders remain searchable and distinguishable across
+   * sessions and devices (OPEND-6386).
+   */
+  async listUploadedFiles(
+    chatId: string,
+    options: { query?: string; limit?: number; chat?: SuperAgentChat | null } = {},
+  ): Promise<SuperAgentResourceAttachment[]> {
+    const normalizedChatId = chatId.trim().toLowerCase();
+    if (!isSuperAgentId(normalizedChatId)) return [];
+    const query = typeof options.query === 'string' ? options.query.trim().toLowerCase() : '';
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+    const limit = Number.isFinite(Number(options.limit))
+      ? Math.max(1, Math.min(200, Math.floor(Number(options.limit))))
+      : 80;
+
+    const ordered: UploadMeta[] = [];
+    const seenIds = new Set<string>();
+    const addMeta = (raw: UploadMeta | null | undefined) => {
+      if (!raw || typeof raw.id !== 'string' || !isSuperAgentId(raw.id)) return;
+      const id = raw.id.toLowerCase();
+      if (seenIds.has(id)) return;
+      if (raw.chatId && raw.chatId.toLowerCase() !== normalizedChatId) return;
+      seenIds.add(id);
+      ordered.push({
+        ...raw,
+        id,
+        relativePath: raw.relativePath || path.basename(raw.name || 'uploaded-file.txt'),
+      });
+    };
+
+    const stored = await this.stores.uploads.listByChat?.(normalizedChatId).catch(() => []) ?? [];
+    for (const item of stored) {
+      addMeta(item as unknown as UploadMeta);
+    }
+
+    // Also include upload attachments already recorded on historical messages in this conversation,
+    // in case an older upload predated explicit chatId binding.
+    const messages = options.chat?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const attachments = messages[i]?.attachments ?? [];
+      for (let j = attachments.length - 1; j >= 0; j -= 1) {
+        const att = attachments[j];
+        if (att.kind !== 'file' || att.rootKey !== 'upload' || !isSuperAgentId(att.id)) continue;
+        if (seenIds.has(att.id.toLowerCase())) continue;
+        const meta = await this.uploadMeta(att.id).catch(() => null);
+        addMeta(meta);
+      }
+    }
+
+    // Keep the newest upload per normalized relative path so re-uploads don't duplicate entries,
+    // while same-named files in different subdirectories (e.g. a/color.json vs b/color.json) stay distinct.
+    const seenPaths = new Set<string>();
+    const candidates: Array<{ item: SuperAgentResourceAttachment; score: number; order: number }> = [];
+    for (let index = 0; index < ordered.length; index += 1) {
+      const meta = ordered[index];
+      const relPath = uploadRelativePath(meta.relativePath, meta.name || 'uploaded-file.txt');
+      const pathKey = relPath.toLowerCase();
+      if (seenPaths.has(pathKey)) continue;
+      seenPaths.add(pathKey);
+
+      const baseName = path.posix.basename(relPath);
+      const lowerBase = baseName.toLowerCase();
+      const lowerRel = relPath.toLowerCase();
+      const hay = `${lowerBase} ${lowerRel}`;
+      if (terms.length > 0 && !terms.every(term => hay.includes(term))) continue;
+
+      const dotIdx = lowerBase.lastIndexOf('.');
+      const stem = dotIdx > 0 ? lowerBase.slice(0, dotIdx) : lowerBase;
+      const depth = Math.max(0, relPath.split('/').length - 1);
+      const score = terms.length === 0
+        ? index
+        : lowerBase === query || stem === query || lowerRel === query
+          ? 0 + depth * 0.15
+          : lowerBase.startsWith(query) || lowerRel.startsWith(query)
+            ? 1 + depth * 0.15
+            : lowerBase.includes(terms[0])
+              ? 2 + depth * 0.15
+              : 4 + depth * 0.1;
+
+      candidates.push({
+        score,
+        order: index,
+        item: {
+          id: meta.id,
+          kind: 'file',
+          title: relPath,
+          subtitle: 'Uploaded file',
+          filePath: meta.filePath || relPath,
+          rootKey: 'upload',
+          sizeBytes: meta.sizeBytes,
+          mimeType: meta.mimeType,
+          ...(meta.assetId ? { assetId: meta.assetId } : {}),
+          ...(meta.versionId ? { versionId: meta.versionId } : {}),
+          ...(meta.modality ? { modality: meta.modality } : {}),
+          previewUrl: `${SUPER_AGENT_API}/uploads/${encodeURIComponent(meta.id)}`,
+        },
+      });
+    }
+
+    candidates.sort((a, b) => a.score - b.score || a.order - b.order || a.item.title.localeCompare(b.item.title));
+    return candidates.slice(0, limit).map(entry => entry.item);
+  }
+
   async readUploadedFile(uploadId: string): Promise<{
     meta: UploadMeta;
     buffer: Buffer;

@@ -362,6 +362,14 @@ type MinimalFsEntry = {
 
 /** A file to upload with its path inside the picked or dropped folder (its name when it was not in one). */
 type PendingUpload = { file: File; path: string };
+type UploadBatchItemStatus = 'uploaded' | 'failed' | 'skipped';
+type UploadBatchItem = {
+  key: string;
+  name: string;
+  status: UploadBatchItemStatus;
+  reason?: string;
+  upload?: PendingUpload;
+};
 
 /** Files a turn can carry at most; the server refuses more. */
 const MAX_TURN_ATTACHMENTS = 30;
@@ -377,10 +385,10 @@ function pendingUploads(input: File[] | FileList): PendingUpload[] {
 
 /**
  * The files of a drop, folders walked recursively, keeping each file's folder path. Only the first
- * `MAX_TURN_ATTACHMENTS` are read; `skipped` counts the rest so the user can be told.
+ * `MAX_TURN_ATTACHMENTS` are read; `skipped` and `skippedNames` record the rest so the user can be told.
  */
-async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{ uploads: PendingUpload[]; skipped: number }> {
-  if (!dataTransfer) return { uploads: [], skipped: 0 };
+async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{ uploads: PendingUpload[]; skipped: number; skippedNames: string[] }> {
+  if (!dataTransfer) return { uploads: [], skipped: 0, skippedNames: [] };
   const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
   const entryGetters = items
     .map(item => (typeof (item as unknown as { webkitGetAsEntry?: () => MinimalFsEntry | null }).webkitGetAsEntry === 'function'
@@ -390,6 +398,7 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
 
   if (entryGetters.length > 0) {
     const collected: PendingUpload[] = [];
+    const skippedNames: string[] = [];
     let skipped = 0;
     let scanned = 0;
     const readEntry = async (entry: MinimalFsEntry, prefix = ''): Promise<void> => {
@@ -398,6 +407,7 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
       if (entry.isFile && typeof entry.file === 'function') {
         if (collected.length >= MAX_TURN_ATTACHMENTS) {
           skipped += 1;
+          skippedNames.push(prefix ? `${prefix}/${entry.name}` : entry.name);
           return;
         }
         const file = await new Promise<File | null>(resolve => {
@@ -419,11 +429,16 @@ async function collectDroppedFiles(dataTransfer: DataTransfer | null): Promise<{
       }
     };
     for (const entry of entryGetters) await readEntry(entry);
-    if (collected.length > 0) return { uploads: collected, skipped };
+    if (collected.length > 0 || skipped > 0) return { uploads: collected, skipped, skippedNames };
   }
 
   const files = dataTransfer.files ? pendingUploads(dataTransfer.files) : [];
-  return { uploads: files.slice(0, MAX_TURN_ATTACHMENTS), skipped: Math.max(0, files.length - MAX_TURN_ATTACHMENTS) };
+  const overflow = files.slice(MAX_TURN_ATTACHMENTS);
+  return {
+    uploads: files.slice(0, MAX_TURN_ATTACHMENTS),
+    skipped: overflow.length,
+    skippedNames: overflow.map(item => item.path),
+  };
 }
 
 /** True when composer game parameters differ from a game's own genre, style, setting or layout. */
@@ -754,6 +769,9 @@ export function ConversationStream({
   const [inlineMentions, setInlineMentions] = useState<SuperAgentResourceAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadBatchItems, setUploadBatchItems] = useState<UploadBatchItem[]>([]);
+  const uploadBatchItemsRef = useRef<UploadBatchItem[]>([]);
+  uploadBatchItemsRef.current = uploadBatchItems;
   const mountedRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -984,6 +1002,7 @@ export function ConversationStream({
     pendingSampleUploadRef.current = null;
     activeUploadIdRef.current = null;
     setUploading(false);
+    setUploadBatchItems([]);
     if (uploadInputRef.current) uploadInputRef.current.value = '';
     if (folderInputRef.current) folderInputRef.current.value = '';
   }, []);
@@ -2874,11 +2893,14 @@ export function ConversationStream({
 
   /**
    * Uploads picked or dropped files. Only as many as still fit the message are added, and one failed file does
-   * not stop the others; the user is told which files were left out.
+   * not stop the others; the user is shown every omitted or failed file and can retry failures in place.
    */
-  const handleFilesUpload = async (input: File[] | FileList | null, dropped?: { uploads: PendingUpload[]; skipped: number }) => {
+  const handleFilesUpload = async (
+    input: File[] | FileList | null,
+    dropped?: { uploads: PendingUpload[]; skipped: number; skippedNames?: string[] },
+  ) => {
     const all = dropped?.uploads ?? (input ? pendingUploads(input) : []);
-    if (!all.length || activeUploadIdRef.current !== null) return;
+    if ((!all.length && !(dropped?.skipped)) || activeUploadIdRef.current !== null) return;
     const sessionAtStart = uploadSessionRef.current;
     const uploadChatId = activeUploadChatIdRef.current;
     const uploadId = ++uploadSeqRef.current;
@@ -2887,14 +2909,24 @@ export function ConversationStream({
     activeUploadIdRef.current = uploadId;
     const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
     const batch = all.slice(0, room);
-    const notAdded = all.length - batch.length + (dropped?.skipped ?? 0);
+    const omittedFromBatch = all.slice(room);
+    const droppedSkippedNames = dropped?.skippedNames ?? [];
+    const omittedNames = [
+      ...omittedFromBatch.map(item => item.path),
+      ...droppedSkippedNames,
+    ];
+    const notAdded = omittedFromBatch.length + (dropped?.skipped ?? 0);
     const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
     setUploading(true);
     try {
       const added: SuperAgentResourceAttachment[] = [];
       const failed: { name: string; reason: string }[] = [];
+      const uploadedItems: UploadBatchItem[] = [];
+      const failedItems: UploadBatchItem[] = [];
       let uploadedMedia = false;
-      for (const { file, path } of batch) {
+      for (let idx = 0; idx < batch.length; idx += 1) {
+        const entry = batch[idx];
+        const { file, path } = entry;
         if (uploadSessionRef.current !== sessionAtStart) break;
         try {
           const attachment = await uploadSuperAgentFile(file, path, {
@@ -2904,10 +2936,23 @@ export function ConversationStream({
           if (attachment.kind === 'asset') uploadedMedia = true;
           if (uploadSessionRef.current !== sessionAtStart) break;
           added.push(attachment);
+          uploadedItems.push({
+            key: `${uploadId}-ok-${idx}-${path}`,
+            name: path,
+            status: 'uploaded',
+          });
           composerRef.current?.insertMention(attachment, { replaceTrigger: false });
         } catch (error) {
           if (uploadSessionRef.current !== sessionAtStart) break;
-          failed.push({ name: path, reason: t(error instanceof Error && error.message ? error.message : 'Could not upload file') });
+          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
+          failed.push({ name: path, reason });
+          failedItems.push({
+            key: `${uploadId}-fail-${idx}-${path}`,
+            name: path,
+            status: 'failed',
+            reason,
+            upload: entry,
+          });
         }
       }
       if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
@@ -2919,16 +2964,31 @@ export function ConversationStream({
         }
       }
       if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      const skippedReason = t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS });
+      const skippedItems: UploadBatchItem[] = omittedNames.map((name, idx) => ({
+        key: `${uploadId}-skip-${idx}-${name}`,
+        name,
+        status: 'skipped',
+        reason: skippedReason,
+      }));
+      if (failedItems.length > 0 || skippedItems.length > 0) {
+        setUploadBatchItems([...failedItems, ...skippedItems, ...uploadedItems]);
+      } else {
+        setUploadBatchItems([]);
+      }
       // These name the user's own files, so they go through the authored-feedback toast; the toast translates
       // the sentence and keeps the file names (see studio/src/i18n/systemMessages.ts).
       if (failed.length) {
-        const shown = failed.slice(0, 3).map(item => `${item.name} (${item.reason})`).join('; ');
-        notify(failed.length > 3
-          ? `${failed.length} files were not uploaded: ${shown}, and more`
-          : `${failed.length} files were not uploaded: ${shown}`, 'error');
+        const shown = failed.map(item => `${item.name} (${item.reason})`).join('; ');
+        notify(`${failed.length} files were not uploaded: ${shown}`, 'error');
       }
       if (notAdded > 0) {
-        notify(`A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added`, 'error');
+        notify(
+          omittedNames.length > 0
+            ? `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added: ${omittedNames.join(', ')}`
+            : `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${notAdded} more were not added`,
+          'error',
+        );
       }
       if (added.length) {
         setMentionMenuOpen(false);
@@ -2941,6 +3001,95 @@ export function ConversationStream({
         setUploading(false);
         if (uploadInputRef.current) uploadInputRef.current.value = '';
         if (folderInputRef.current) folderInputRef.current.value = '';
+      }
+    }
+  };
+
+  /** Retries all failed uploads in the current batch report, or one specific item by key. */
+  const handleRetryFailedUploads = async (targetKey?: string) => {
+    if (activeUploadIdRef.current !== null) return;
+    const targets = uploadBatchItemsRef.current.filter(
+      item => item.status === 'failed' && item.upload && (!targetKey || item.key === targetKey),
+    );
+    if (!targets.length) return;
+    const sessionAtStart = uploadSessionRef.current;
+    const uploadChatId = activeUploadChatIdRef.current;
+    const uploadId = ++uploadSeqRef.current;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    activeUploadIdRef.current = uploadId;
+    const room = Math.max(0, MAX_TURN_ATTACHMENTS - attachmentsRef.current.length);
+    const toRetry = targets.slice(0, room);
+    const overflow = targets.slice(room);
+    const notify = (message: string, tone: 'info' | 'error') => (onNotify ? onNotify(message, tone) : onError(message));
+    setUploading(true);
+    try {
+      const added: SuperAgentResourceAttachment[] = [];
+      const succeededKeys = new Set<string>();
+      const failedReasons = new Map<string, string>();
+      const stillFailed: { name: string; reason: string }[] = [];
+      let uploadedMedia = false;
+      for (const item of toRetry) {
+        if (uploadSessionRef.current !== sessionAtStart) break;
+        const pending = item.upload!;
+        try {
+          const attachment = await uploadSuperAgentFile(pending.file, pending.path, {
+            chatId: uploadChatId,
+            signal: controller.signal,
+          });
+          if (attachment.kind === 'asset') uploadedMedia = true;
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          added.push(attachment);
+          succeededKeys.add(item.key);
+          composerRef.current?.insertMention(attachment, { replaceTrigger: false });
+        } catch (error) {
+          if (uploadSessionRef.current !== sessionAtStart) break;
+          const reason = t(error instanceof Error && error.message ? error.message : 'Could not upload file');
+          failedReasons.set(item.key, reason);
+          stillFailed.push({ name: pending.path, reason });
+        }
+      }
+      if (uploadedMedia && mountedRef.current && activeRef.current) onResourcesUploaded?.();
+      if (uploadSessionRef.current !== sessionAtStart) return;
+      const next = [...attachmentsRef.current];
+      for (const item of added) {
+        if (!next.some(existing => resourceKey(existing) === resourceKey(item))) {
+          next.push(item);
+        }
+      }
+      if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      setUploadBatchItems(prev => {
+        const updated = prev.map((item): UploadBatchItem => {
+          if (succeededKeys.has(item.key)) {
+            return { key: item.key, name: item.name, status: 'uploaded' };
+          }
+          const nextReason = failedReasons.get(item.key);
+          if (nextReason !== undefined) {
+            return { ...item, status: 'failed', reason: nextReason };
+          }
+          return item;
+        });
+        return updated.some(item => item.status !== 'uploaded') ? updated : [];
+      });
+      if (stillFailed.length) {
+        const shown = stillFailed.map(item => `${item.name} (${item.reason})`).join('; ');
+        notify(`${stillFailed.length} files were not uploaded: ${shown}`, 'error');
+      }
+      if (overflow.length) {
+        const overflowNames = overflow.map(item => item.name).join(', ');
+        notify(
+          `A message can carry ${MAX_TURN_ATTACHMENTS} files; ${overflow.length} more were not added: ${overflowNames}`,
+          'error',
+        );
+      }
+      if (added.length) {
+        requestAnimationFrame(() => composerRef.current?.focus());
+      }
+    } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
+      if (activeUploadIdRef.current === uploadId) {
+        activeUploadIdRef.current = null;
+        setUploading(false);
       }
     }
   };
@@ -4049,6 +4198,85 @@ export function ConversationStream({
               if (refocus) requestAnimationFrame(() => composerRef.current?.focus());
             }}
           />
+
+          {uploadBatchItems.length > 0 && !hasPendingApproval && (() => {
+            const failedCount = uploadBatchItems.filter(item => item.status === 'failed').length;
+            const skippedCount = uploadBatchItems.filter(item => item.status === 'skipped').length;
+            const uploadedCount = uploadBatchItems.filter(item => item.status === 'uploaded').length;
+            const retryableCount = uploadBatchItems.filter(item => item.status === 'failed' && item.upload).length;
+            const summaryParts = [
+              uploadedCount > 0 ? `${t('Added')}: ${uploadedCount}` : null,
+              failedCount > 0 ? `${t('Failed')}: ${failedCount}` : null,
+              skippedCount > 0 ? `${t('Not added')}: ${skippedCount}` : null,
+            ].filter(Boolean);
+            return (
+              <div className="om-sa-upload-status" role="status" aria-live="polite">
+                <div className="om-sa-upload-status-head">
+                  <div className="om-sa-upload-status-summary">
+                    <strong>{t('Upload status')}</strong>
+                    <span>{summaryParts.join(' · ')}</span>
+                  </div>
+                  <div className="om-sa-upload-status-actions">
+                    {retryableCount > 0 && (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-sa-upload-status-retry"
+                        disabled={uploading}
+                        onClick={() => void handleRetryFailedUploads()}
+                      >
+                        <RemixIcon name="refresh-line" size={12} />
+                        <span>{t('Retry failed')}</span>
+                      </Button>
+                    )}
+                    <IconButton
+                      variant="plain"
+                      className="om-sa-upload-status-dismiss"
+                      aria-label={t('Dismiss')}
+                      onClick={() => setUploadBatchItems([])}
+                      icon={<RemixIcon name="close-line" size={12} />}
+                    />
+                  </div>
+                </div>
+                <ul className="om-sa-upload-status-list">
+                  {uploadBatchItems.map(item => (
+                    <li
+                      key={item.key}
+                      className="om-sa-upload-status-item"
+                      data-status={item.status}
+                    >
+                      <span className="om-sa-upload-status-badge">
+                        {item.status === 'uploaded'
+                          ? t('Added')
+                          : item.status === 'failed'
+                            ? t('Failed')
+                            : t('Not added')}
+                      </span>
+                      <span className="om-sa-upload-status-name" title={item.name}>
+                        {item.name}
+                      </span>
+                      {item.reason && (
+                        <span className="om-sa-upload-status-reason" title={item.reason}>
+                          {item.reason}
+                        </span>
+                      )}
+                      {item.status === 'failed' && item.upload && (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-upload-status-item-retry"
+                          disabled={uploading}
+                          onClick={() => void handleRetryFailedUploads(item.key)}
+                        >
+                          {t('Retry')}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
 
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>

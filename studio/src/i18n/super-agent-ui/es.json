@@ -1489,5 +1489,9 @@
   "Run": "Iniciar",
   "Request temporarily limited": "Solicitud temporalmente limitada",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "Esto puede ocurrir cuando hay mucho tráfico en el modelo o se alcanzó la cuota de tu plan actual. Reintenta ahora o revisa tu plan y créditos.",
-  "Check plan & credits": "Revisar plan y créditos"
+  "Check plan & credits": "Revisar plan y créditos",
+  "A message can carry {max} files; {count} more were not added: {files}": "Un mensaje puede llevar {max} archivos; no se añadieron {count} más: {files}",
+  "Upload status": "Estado de subida",
+  "Not added": "No añadido",
+  "Limit of {max} files reached": "Se alcanzó el límite de {max} archivos"
 }

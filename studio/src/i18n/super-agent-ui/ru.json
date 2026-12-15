@@ -1488,5 +1488,9 @@
   "Run": "Запуск",
   "Request temporarily limited": "Запрос временно ограничен",
   "This can happen when model traffic is high or your current plan quota is reached. Retry now, or check your plan and credits.": "Это может происходить при высокой нагрузке на модель или исчерпании лимита текущего тарифа. Повторите попытку или проверьте тариф и кредиты.",
-  "Check plan & credits": "Проверить тариф и кредиты"
+  "Check plan & credits": "Проверить тариф и кредиты",
+  "A message can carry {max} files; {count} more were not added: {files}": "В сообщение можно добавить не более {max} файлов; ещё {count} не добавлено: {files}",
+  "Upload status": "Статус загрузки",
+  "Not added": "Не добавлено",
+  "Limit of {max} files reached": "Достигнут лимит в {max} файлов"
 }

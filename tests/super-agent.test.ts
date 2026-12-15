@@ -3479,6 +3479,56 @@ test('HTTP /motion-api/super-agent uploads, workspace files, file-content, and s
   assert.equal(crossChatTurnRes.status, 409);
   assert.equal((await crossChatTurnRes.json() as { code?: string }).code, 'ATTACHMENT_CHAT_MISMATCH');
 
+  // 2c. GET /motion-api/super-agent/files indexes conversation-uploaded files by relative path (OPEND-6386)
+  const colorARes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-File-Name': 'color.json',
+      'X-File-Path': encodeURIComponent('a/color.json'),
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: JSON.stringify({ theme: 'red' }),
+  });
+  assert.equal(colorARes.status, 200);
+  const colorA = (await colorARes.json() as { attachment: any }).attachment;
+  const colorBRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-File-Name': 'color.json',
+      'X-File-Path': encodeURIComponent('b/color.json'),
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: JSON.stringify({ theme: 'blue' }),
+  });
+  assert.equal(colorBRes.status, 200);
+  const colorB = (await colorBRes.json() as { attachment: any }).attachment;
+
+  const indexedColorRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG1.id)}&query=color`);
+  assert.equal(indexedColorRes.status, 200);
+  const indexedColorJson = await indexedColorRes.json() as { items: any[] };
+  assert.deepEqual(
+    indexedColorJson.items.map(item => item.title).sort(),
+    ['a/color.json', 'b/color.json'],
+    'expected both same-named uploads in distinct subdirectories to be searchable via /files',
+  );
+  assert.ok(indexedColorJson.items.every(item => item.kind === 'file' && item.rootKey === 'upload'));
+  assert.deepEqual(
+    indexedColorJson.items.map(item => item.id).sort(),
+    [colorA.id, colorB.id].sort(),
+  );
+
+  const indexedSubdirRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG1.id)}&query=${encodeURIComponent('a/color')}`);
+  assert.equal(indexedSubdirRes.status, 200);
+  const indexedSubdirJson = await indexedSubdirRes.json() as { items: any[] };
+  assert.deepEqual(indexedSubdirJson.items.map(item => item.title), ['a/color.json']);
+
+  const isolatedG2FilesRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG2.id)}&query=color`);
+  assert.equal(isolatedG2FilesRes.status, 200);
+  const isolatedG2FilesJson = await isolatedG2FilesRes.json() as { items: any[] };
+  assert.deepEqual(isolatedG2FilesJson.items, [], 'uploads from another conversation must not leak into /files');
+
   // 3. Index and read files/folders under a registered pre-chat workingDir
   const workDir = path.join(store.directory, 'custom-repo');
   await mkdir(path.join(workDir, 'docs'), { recursive: true });

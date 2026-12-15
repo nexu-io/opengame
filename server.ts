@@ -1268,6 +1268,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const workingDir = url.searchParams.get('workingDir')?.trim() || undefined;
         const query = url.searchParams.get('query') ?? undefined;
         const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+        const effectiveLimit = Number.isFinite(Number(limit))
+          ? Math.max(1, Math.min(200, Math.floor(Number(limit))))
+          : 80;
         const chat = chatId ? await superAgent.get(chatId).catch(() => null) : null;
         const { roots } = await resolveAuthorizedWorkspaceRoots({
           storeDir: authorityDir,
@@ -1278,9 +1281,19 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           registry: superAgentFileRootsFor(authorityDir),
           requireScope: false,
         });
-        return json(res, 200, {
-          items: roots.length ? await listTaskWorkspaceEntries(roots, { query, limit, storeDir: authorityDir }) : [],
-        });
+        const [uploadedItems, workspaceItems] = await Promise.all([
+          chatId && chat ? superAgent.listUploadedFiles(chatId, { query, limit: effectiveLimit, chat }) : Promise.resolve([]),
+          roots.length ? listTaskWorkspaceEntries(roots, { query, limit: effectiveLimit, storeDir: authorityDir }) : Promise.resolve([]),
+        ]);
+        const items = uploadedItems.length + workspaceItems.length <= effectiveLimit
+          ? [...uploadedItems, ...workspaceItems]
+          : (() => {
+            const uploadCap = workspaceItems.length
+              ? Math.min(uploadedItems.length, Math.max(Math.ceil(effectiveLimit / 2), effectiveLimit - workspaceItems.length))
+              : effectiveLimit;
+            return [...uploadedItems.slice(0, uploadCap), ...workspaceItems.slice(0, effectiveLimit - uploadCap)];
+          })();
+        return json(res, 200, { items });
       }
       if (url.pathname === '/api/super-agent/file-content' && (req.method === 'GET' || (req.method === 'HEAD' && url.searchParams.get('raw') === '1'))) {
         const authorityDir = (store.workspaceStore ?? store).directory;
