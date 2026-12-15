@@ -2548,7 +2548,8 @@ it.each([
     expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
   }
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
-  expect(sidebarPricing()?.textContent).toContain('60% Off');
+  expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
+  expect(sidebarPricing()?.closest('section')?.textContent).toContain('Up to 60% off');
 
   const link = sidebarPricing()!;
   link.addEventListener('click', event => event.preventDefault());
