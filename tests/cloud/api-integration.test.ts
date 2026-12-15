@@ -2488,6 +2488,34 @@ describe('Cloud media generation and library save', () => {
 
     assert.equal(enqueued, 0);
     assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 0);
+
+    // When catalog lookup is temporarily unavailable, profile-dependent image requests like lone
+    // aspect_ratio must not be falsely rejected as 400 against a profile-less synthetic model.
+    const outageFixture = createApiFixture();
+    let outageEnqueued = 0;
+    t.mock.method(outageFixture.gateway, 'listMediaModels', async () => {
+      throw new Error('catalog temporarily unavailable');
+    });
+    t.mock.method(outageFixture.queues, 'enqueueMediaGenerate', async () => {
+      outageEnqueued += 1;
+    });
+    const outageRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-1',
+          model: 'opendesign:nano-banana-3',
+          modality: 'image',
+          prompt: 'Wide scenic horizon',
+          parameters: { aspect_ratio: '16:9' },
+        },
+      }),
+    });
+    assert.equal(outageRes.status, 200, await outageRes.clone().text());
+    assert.equal(outageEnqueued, 1);
   });
 
   it('returns 400 INVALID_ARGUMENT with applied=false when openmotion_media_use retry_save omits requestId', async () => {
