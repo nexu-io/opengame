@@ -41,6 +41,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
@@ -846,6 +847,11 @@ export function ConversationStream({
   };
   const headerIntentMeta = superAgentIntentMeta(headerPresentation.intent, headerPresentation);
   const isGameHeader = headerPresentation.intent === 'game';
+  const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
+  const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
+  const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
+    <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
+  );
   const headerIntentIcon = !isGameHeader && (
     <span
       className="om-sa-stream-title-icon"
@@ -3157,8 +3163,10 @@ export function ConversationStream({
         </div>
       )}
 
+      {hideGameLandingHeader && sidebarTriggerHost}
       {!hideGameLandingHeader && <header className="om-sa-stream-head">
         <div className="om-sa-stream-head-left">
+          {sidebarTriggerHost}
           {onBack && <WorkspaceBack inline fallback={onBack} />}
           {!sidebarOpen && (
             <Tooltip label={t('Open sidebar')}>
@@ -3266,7 +3274,6 @@ export function ConversationStream({
               className="om-sa-head-icon-btn om-sa-viewer-toggle"
               aria-label={t('Artifact Viewer')}
               aria-pressed={viewerOpen}
-              data-active={viewerOpen || undefined}
               onClick={onToggleViewer}
               icon={<RemixIcon name="layout-column-line" size={16} />}
             />

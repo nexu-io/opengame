@@ -1881,6 +1881,7 @@ export function AppSidebar({
 }
 
 export function AppCollapsedTopBar({
+  triggerHost,
   underTopNav = false,
   sidebarCollapsed = true,
   variant = 'bar',
@@ -1932,6 +1933,7 @@ export function AppCollapsedTopBar({
   | 'settings'
   | 'trackingPage'
 > & {
+  triggerHost?: HTMLSpanElement | null;
   underTopNav?: boolean;
   sidebarCollapsed?: boolean;
   variant?: 'bar' | 'overlay';
@@ -1970,6 +1972,32 @@ export function AppCollapsedTopBar({
             : t('Workspace')
     : undefined);
 
+  const expandButton = (
+    <Tooltip label={t('Open sidebar')} side="bottom">
+      <IconButton
+        variant="ghost"
+        type="button"
+        className="motion-icon-button"
+        aria-label={t('Open sidebar')}
+        onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: routeCtx.page,
+              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+              area: 'workspace_rail',
+              element: 'toggle_sidebar',
+              option_value: 'expand',
+            },
+            { studio: routeCtx.studio },
+          );
+          onExpand();
+        }}
+        icon={<RemixIcon name="side-bar-line" size={16} />}
+      />
+    </Tooltip>
+  );
+  if (triggerHost && sidebarCollapsed) return createPortal(expandButton, triggerHost);
+
   return (
     <header
       className="om-app-collapsed-bar"
@@ -1981,28 +2009,7 @@ export function AppCollapsedTopBar({
       <div className="om-app-collapsed-bar-left">
         {sidebarCollapsed && (
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
-            <Tooltip label={t('Open sidebar')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('Open sidebar')}
-                onClick={() => {
-                  trackV2ElementClicked(
-                    {
-                      page: routeCtx.page,
-                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                      area: 'workspace_rail',
-                      element: 'toggle_sidebar',
-                      option_value: 'expand',
-                    },
-                    { studio: routeCtx.studio },
-                  );
-                  onExpand();
-                }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
-              />
-            </Tooltip>
+            {expandButton}
           </div>
         )}
         {!isOverlay && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}

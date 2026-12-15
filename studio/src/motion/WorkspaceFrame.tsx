@@ -21,7 +21,8 @@ import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { McpClient } from './mcpClients';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { Modality } from '../../../shared/gateway';
-import { hasStudioHome, scenesForStudio, studioDestination, studioDraftKey, type StudioDestination } from './studioDestinations';
+import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestination, studioDraftKey, type StudioDestination } from './studioDestinations';
+import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
 import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
@@ -70,7 +71,6 @@ import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, us
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
-import { getSuperAgentMotionEmbedConfig } from './superAgentMotionBridge';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
@@ -177,8 +177,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const detailOnly = Boolean(page.template) && !libraryRequested;
   const connectionsOpen = libraryRequested || detailOnly;
   const hostChrome = window.parent !== window && new URLSearchParams(routerLocation.search).get('hostChrome') === '1';
-  const superAgentEmbed = getSuperAgentMotionEmbedConfig(routerLocation.search);
-  const showProjectNavigation = !hostChrome || Boolean(superAgentEmbed);
+  const showProjectNavigation = !hostChrome;
   const templatesPage = libraryRequested && !hostChrome;
   const creationLanding = !templatesPage && !settings && (
     (page.superAgent && !page.superAgentChat) || (page.specialty?.id === 'game' && !skillsOpen)
@@ -197,6 +196,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const skillBriefs = useRef(new Map<string, SkillParameters>());
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
+  const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
   const libraryClosed = useRef(onLibraryClose); libraryClosed.current = onLibraryClose;
@@ -486,11 +486,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
-      if (editorActive && event.altKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleSidebar(); }
+      if (showProjectNavigation && editorActive && event.altKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleSidebar(); }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [editorActive, openSettings, toggleSidebar]);
+  }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
+  const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
@@ -810,6 +811,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     guestMode,
     startGuestSignIn,
     setSourceUpdateAnchor,
+    setSidebarTriggerHost,
     saveState: effectiveSaveState,
     registerEditor,
     beforeViewChange,
@@ -882,7 +884,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       studioDrafts.current.set(key, nextDraft);
       setStudioVisit(number => number + 1);
     }
-    navigatePage({ studio, skill, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
+    navigatePage({ studio, skill, studioTab: null, communityHub: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
       false, fromPage ? 'from-page' : undefined);
   };
   const openStudioFromPage = (studio: StudioDestination, seed?: string | AssetDraft) => openStudio(studio, seed, true);
@@ -916,7 +918,28 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openModel = (modelOverview: string, fromPage = false) =>
     navigatePage({ modelOverview, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   const openModelFromPage = (id: string) => openModel(id, true);
-  const openModelHub = (modelHub: string) => navigatePage({ modelHub, templates: false, ...lastExplore.current }, false, 'from-page');
+  const openStandaloneModelHub = (modelHub: string) => {
+    navigatePage({ modelHub, templates: false, ...lastExplore.current }, false, 'from-page');
+  };
+  const openModelHub = (modelHub: string) => {
+    const mediaTarget = findMediaShowcaseHubTarget(modelHub);
+    if (mediaTarget) {
+      setCommunityHubArrival(value => value + 1);
+      navigatePage({
+        studio: mediaEditorDestination(mediaTarget.sceneId),
+        studioTab: 'community',
+        communityHub: mediaTarget.id,
+        skill: null,
+        settings: null,
+        assets: false,
+        skills: false,
+        templates: false,
+        ...lastExplore.current,
+      }, false, 'from-page');
+      return;
+    }
+    openStandaloneModelHub(modelHub);
+  };
   const openScenarioHub = useCallback((fromPage = false) => {
     navigatePage({ scenarioHub: true, scenarioCategory: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
@@ -1115,7 +1138,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => subscribeDesktopMenuActions(action => desktopMenuHandlerRef.current(action)), []);
   const blockedSettings = settings === 'local' && !localAgentsEnabled;
   const visibleSettings = templatesPage || standaloneMcp || blockedSettings ? null : settings;
-  const showStudioBackToExplore = page.studio?.scene.modality === 'image' && fromExplore && !sourcePage.community && !sourcePage.medium;
+  const showStudioBackToExplore = (page.studio?.scene.modality === 'image' || page.studioTab === 'community') && fromExplore && !sourcePage.community && !sourcePage.medium;
   const openTemplateFromOverlay = (id: string) => {
     if (switchingDisabled) return;
     if (guestMode) {
@@ -1310,7 +1333,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     },
     onOpenBrandKit: brandKitEnabled ? kitId => navigatePage({ settings: 'brand-kit', brandKit: kitId ?? null, assets: false, skills: false, templates: false }) : undefined,
     onOpenMcp: () => openMcp(undefined, undefined, false),
-    onOpenModelHub: openModelHub,
+    onOpenModelHub: openStandaloneModelHub,
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
@@ -1336,9 +1359,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
-    <Dialog.Root open={sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
+    <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
-      <div className="om-app-shell" data-unified-nav={showHomeTopNav || undefined}>
+      <div
+        className="om-app-shell"
+        data-unified-nav={showHomeTopNav || undefined}
+        data-agent-landing={navSuperAgentActive && !navPage.superAgentChat ? navPage.superAgentMode ?? undefined : undefined}
+      >
         {bfBannerVisible && (!showHomeTopNav || !desktopApp) && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
@@ -1399,6 +1426,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 <AppCollapsedTopBar
                   {...appNavProps}
                   underTopNav={showHomeTopNav}
+                  triggerHost={showCollapsedWorkspaceBar && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
                   variant={exploreShowsHero && !showHomeTopNav ? 'overlay' : 'bar'}
                   overDarkHero={exploreShowsHero && !showHomeTopNav}
@@ -1414,7 +1442,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
         </Dialog.Popup>
       </Dialog.Portal>
-      {!narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
+      {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
       <div className="motion-workspace-content" hidden={!desktopEditorVisible} aria-hidden={!desktopEditorVisible} inert={!desktopEditorVisible}>
@@ -1459,6 +1487,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
         studioVisit={studioVisit}
+        communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         selectedAgentMode={routerLocation.state?.selectedAgentMode}
         studioDrafts={studioDrafts}

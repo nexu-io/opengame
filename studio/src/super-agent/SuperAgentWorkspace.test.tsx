@@ -10769,7 +10769,7 @@ it('embeds Motion Studio Editor in Super Agent without remounting on revision up
   });
   expect(document.querySelector('.om-sa-viewer iframe')).toBe(iframe);
 
-  // Incoming om:sa-motion-selection updates the toolbar attach chip label
+  // The embedded editor owns Attach to chat, even when a clip is selected.
   await act(async () => {
     window.dispatchEvent(new MessageEvent('message', {
       origin: window.location.origin,
@@ -10797,14 +10797,8 @@ it('embeds Motion Studio Editor in Super Agent without remounting on revision up
   });
   await flush();
 
-  const motionAttachBtn = document.querySelector('.om-sa-motion-attach-btn') as HTMLButtonElement;
-  expect(motionAttachBtn).toBeTruthy();
-  expect(motionAttachBtn.getAttribute('data-has-selection')).toBe('true');
-  expect(motionAttachBtn.textContent).toContain('Title Card · 1.5s');
-
-  // Clicking toolbar attach button sends attach-selection command into iframe
-  await act(async () => motionAttachBtn.click());
-  expect(postedToIframe.some((m: any) => m?.command === 'attach-selection')).toBe(true);
+  expect(document.querySelector('.om-sa-viewer button[aria-label="Attach selection"]')).toBeNull();
+  expect(document.querySelector('.om-sa-viewer-toolbar')?.textContent).not.toContain('Title Card · 1.5s');
 
   // Receiving om:sa-motion-attach adds the selection chip into the composer
   await act(async () => {

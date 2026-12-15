@@ -191,7 +191,7 @@ const generationOffer = { offer_kind: ['sign_in', 'upgrade'], offer_visit_id: 'u
 export const entitlementHookIds = [
   ...ENTITLEMENT_HOOK_IDS,
   'onetap', 'failure_card_concurrency', 'failure_card_tier_upgrade', 'failure_card_billing_attention',
-  'model_hub_upgrade', 'model_hub_bf_pill', 'explore_bf_hero', 'explore_bf_grid',
+  'model_hub_upgrade', 'explore_bf_hero', 'explore_bf_grid',
   'game_publish_signin', 'cloud_share_signin',
   'balance_gate_topup', 'concurrency_gate_upgrade',
   'game_publish_panel_signin', 'game_publish_unlisted_upgrade',
