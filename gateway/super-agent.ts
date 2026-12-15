@@ -218,7 +218,7 @@ import { agentRuntimesFor, deploymentMode, isLocalDirectEnabled, resolvePublicOr
 import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
 import { withPilotGrant, type PilotAccess, type PilotGrantLease } from './cloud/pilot/authorization.ts';
-import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
+import { PAT_PILOT_SESSION_PREFIX, type AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import {
   createPilotClient,
   pilotClient,
@@ -8343,6 +8343,10 @@ export class SuperAgentConversations {
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
     const turnToken = pilotTurnTokenAccess(this.store.directory, runtimeEnv.get('dataDir'));
+    const sessionKey = runtime.pilotAccess?.sessionKey;
+    if (turnToken && sessionKey?.startsWith(PAT_PILOT_SESSION_PREFIX)) {
+      turnToken.parentPatId = sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length);
+    }
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,

@@ -1,3 +1,4 @@
+import { patPolicy, pilotPatAccess } from '../auth/pat-policy.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -2722,7 +2723,14 @@ function renderAuthPopupCallbackResponse(options: {
           deps.store,
           resolvePreviewTokenSecret(deps.config),
           body.refresh_token,
-          deps.isPilotTurnActive ?? (async () => false),
+          async claims => {
+            if (claims.parentPatId !== undefined
+              && !await pilotPatAccess(deps.store, patPolicy(deps.config), claims.parentPatId, claims)) {
+              void deps.stopPilotTurn?.(claims, 'The parent authorization has ended.').catch(() => {});
+              return false;
+            }
+            return deps.isPilotTurnActive?.(claims) ?? false;
+          },
         );
         return c.json({
           access_token: tokens.accessToken,
@@ -2775,16 +2783,18 @@ function renderAuthPopupCallbackResponse(options: {
   // -------------------------------------------------------------------------
 
   app.get('/motion-api/tokens', authMiddleware, async (c) => {
-    if (!deps.config.PAT_AUTH_ENABLED) {
+    const policy = patPolicy(deps.config);
+    if (!policy.visible(getAuthContext(c))) {
       return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
     }
     const auth = getAuthContext(c);
-    const tokens = await listPats(deps.store, auth);
+    const tokens = await listPats(deps.store, auth, policy);
     return c.json({ tokens });
   });
 
   app.post('/motion-api/tokens', authMiddleware, async (c) => {
-    if (!deps.config.PAT_AUTH_ENABLED) {
+    const policy = patPolicy(deps.config);
+    if (!policy.visible(getAuthContext(c))) {
       return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
     }
     const auth = getAuthContext(c);
@@ -2802,6 +2812,10 @@ function renderAuthPopupCallbackResponse(options: {
       return c.json({ code: 'INVALID_ARGUMENT', error: 'Invalid JSON body' }, 400);
     }
     try {
+      if (policy.restricted && (typeof body.expiresInDays !== 'number' || !Number.isInteger(body.expiresInDays)
+        || body.expiresInDays < 1 || body.expiresInDays > 30)) {
+        return c.json({ code: 'INVALID_ARGUMENT', error: 'Choose a lifetime of 1 to 30 days.' }, 400);
+      }
       const created = await createPat(deps.store, auth, {
         name: typeof body.name === 'string' ? body.name : '',
         scopes: Array.isArray(body.scopes) ? (body.scopes as string[]) : undefined,
@@ -2810,6 +2824,13 @@ function renderAuthPopupCallbackResponse(options: {
             ? (body.expiresInDays as number | null)
             : undefined,
       });
+      if (policy.restricted) {
+        const row = await deps.store.findActivePatById(created.id);
+        if (!row || !policy.accepts(row)) {
+          await deps.store.revokePat(auth.workspaceId, created.id, auth.userId);
+          return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Token issuance denied.' }, 403);
+        }
+      }
       return c.json(created, 201);
     } catch (error) {
       if (isCloudError(error)) {
@@ -2820,7 +2841,8 @@ function renderAuthPopupCallbackResponse(options: {
   });
 
   app.delete('/motion-api/tokens/:id', authMiddleware, async (c) => {
-    if (!deps.config.PAT_AUTH_ENABLED) {
+    const policy = patPolicy(deps.config);
+    if (!policy.visible(getAuthContext(c))) {
       return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
     }
     const auth = getAuthContext(c);
@@ -2834,7 +2856,9 @@ function renderAuthPopupCallbackResponse(options: {
     if (!isUuid(tokenId)) {
       return c.json({ code: 'INVALID_ARGUMENT', error: 'Invalid token ID' }, 400);
     }
-    const revoked = await revokePat(deps.store, auth, tokenId);
+    const revoked = policy.restricted
+      ? await deps.store.revokePat(auth.workspaceId, tokenId, auth.userId)
+      : await revokePat(deps.store, auth, tokenId);
     if (!revoked) {
       return c.json({ code: 'NOT_FOUND', error: 'Token not found or already revoked' }, 404);
     }

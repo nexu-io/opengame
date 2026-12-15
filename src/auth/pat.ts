@@ -1,3 +1,4 @@
+import type { PatPolicy } from './pat-policy.ts';
 import {
   DEFAULT_PAT_SCOPES,
   hasMinRole,
@@ -158,12 +159,12 @@ export async function createPat(
 export async function verifyPat(
   store: AuthStore,
   rawToken: string,
-  options: { authMode: AuthMode; cache?: AuthKeyValueCache },
+  options: { authMode: AuthMode; cache?: AuthKeyValueCache; policy: PatPolicy },
 ): Promise<AuthContext | null> {
   if (!isPatToken(rawToken)) return null;
   const computedHash = sha256Hex(rawToken);
   const row = await store.findActivePatByHash(computedHash);
-  if (!row) return null;
+  if (!row || !options.policy.accepts(row)) return null;
 
   if (!timingSafeStringEqual(computedHash, row.tokenHash)) {
     return null;
@@ -204,10 +205,10 @@ export async function verifyPat(
   };
 }
 
-export async function listPats(store: AuthStore, auth: AuthContext): Promise<PatSummary[]> {
-  const canViewAll = hasMinRole(auth, 'admin') && hasScope(auth, 'workspace:admin');
+export async function listPats(store: AuthStore, auth: AuthContext, policy: PatPolicy): Promise<PatSummary[]> {
+  const canViewAll = !policy.restricted && hasMinRole(auth, 'admin') && hasScope(auth, 'workspace:admin');
   const rows = await store.listPats(auth.workspaceId, canViewAll ? undefined : auth.userId);
-  return rows.map(toPatSummary);
+  return rows.filter(policy.accepts).map(toPatSummary);
 }
 
 export async function revokePat(

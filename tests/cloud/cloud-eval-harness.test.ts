@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { getRequestListener } from '@hono/node-server';
 import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
+import { fixedTestOrigin, patPolicy } from '../../src/auth/pat-policy.ts';
 import { createPat } from '../../src/auth/pat.ts';
 import {
   amrPilotPatCacheKey,
@@ -156,15 +157,11 @@ test('amrPilotPatSession aligns active workspace externalWorkspaceId, caches ide
   };
 
   // Fail-closed when patAuthEnabled is false: zero AMR calls.
-  const disabledSession = amrPilotPatSession(pat.id, cache, store, amrClient, {
-    patAuthEnabled: false,
-  });
+  const disabledSession = amrPilotPatSession(pat.id, cache, store, amrClient, patPolicy({ PAT_AUTH_ENABLED: false }));
   assert.equal(await disabledSession.readIdentity(), null);
   assert.equal(resolveCalls, 0);
 
-  const session = amrPilotPatSession(pat.id, cache, store, amrClient, {
-    patAuthEnabled: true,
-  });
+  const session = amrPilotPatSession(pat.id, cache, store, amrClient, patPolicy({ PAT_AUTH_ENABLED: true }));
   assert.equal(session.key, amrPilotPatSessionKey(pat.id));
   assert.deepEqual(await session.readIdentity(), {
     actor: 'amr-eval-actor',
@@ -196,14 +193,14 @@ test('amrPilotPatSession denies read-only PATs, viewer members, and inactive AMR
     },
   };
   assert.equal(
-    await amrPilotPatSession(readOnly.pat.id, { get: async () => null }, readOnly.store, spyAmr).readIdentity(),
+    await amrPilotPatSession(readOnly.pat.id, { get: async () => null }, readOnly.store, spyAmr, patPolicy({ PAT_AUTH_ENABLED: true })).readIdentity(),
     null,
   );
   assert.equal(amrCalls, 0);
 
   const viewer = await seedUserAndPat(['projects:read', 'mcp:tools'], 'viewer');
   assert.equal(
-    await amrPilotPatSession(viewer.pat.id, { get: async () => null }, viewer.store, spyAmr).readIdentity(),
+    await amrPilotPatSession(viewer.pat.id, { get: async () => null }, viewer.store, spyAmr, patPolicy({ PAT_AUTH_ENABLED: true })).readIdentity(),
     null,
   );
   assert.equal(amrCalls, 0);
@@ -213,7 +210,7 @@ test('amrPilotPatSession denies read-only PATs, viewer members, and inactive AMR
     resolveIdentity: async () => {
       throw new CloudError('FORBIDDEN', 'Your AMR account is inactive.', { status: 403 });
     },
-  });
+  }, patPolicy({ PAT_AUTH_ENABLED: true }));
   assert.equal(await forbiddenSession.readIdentity(), null);
 
   const transientClient = new AmrPilotAuthClient({
@@ -222,7 +219,7 @@ test('amrPilotPatSession denies read-only PATs, viewer members, and inactive AMR
     fetch: async () => new Response('unavailable', { status: 503 }),
   });
   await assert.rejects(
-    amrPilotPatSession(pat.id, { get: async () => null }, store, transientClient).readIdentity(),
+    amrPilotPatSession(pat.id, { get: async () => null }, store, transientClient, patPolicy({ PAT_AUTH_ENABLED: true })).readIdentity(),
     (err: unknown) => {
       assert.ok(err instanceof CloudError);
       assert.equal(err.status, 503);
@@ -492,4 +489,99 @@ test('API app enforces PAT_AUTH_ENABLED declarative gate, integration discovery,
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+const FIXED = 'https://fixed.example.test';
+
+test('fixed Test requires the whole explicit roster, exact deployment and a newer PAT for this pair', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === FIXED);
+  const { store, userId, workspaceId, pat } = await seedUserAndPat();
+  const row = (await store.findActivePatById(pat.id))!;
+  const subject = { userId, workspaceId, issuedAfter: '2026-01-01T00:00:00Z' };
+  const config = makeApiConfig(tmpdir(), {
+    APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test', APP_PUBLIC_ORIGIN: FIXED,
+    PAT_AUTH_ENABLED: 'true', PAT_ALLOWLIST_REQUIRED: 'true', PAT_ALLOWLIST: JSON.stringify([subject]),
+  });
+  const cutoff = Date.parse(subject.issuedAfter);
+  const record = { ...row, createdAt: new Date(cutoff + 1) };
+  const policy = patPolicy(config);
+  assert.equal(policy.accepts(record), true);
+  for (const time of [cutoff - 1, cutoff]) assert.equal(policy.accepts({ ...row, createdAt: new Date(time) }), false);
+  assert.equal(policy.accepts({ ...record, userId: randomUUID() }), false);
+  assert.equal(policy.accepts({ ...record, workspaceId: randomUUID() }), false);
+  for (const raw of [
+    undefined, '', ' ', 'null', '{}', '[]', '[', '*', JSON.stringify([subject, subject]),
+    JSON.stringify([subject, { ...subject, userId: '*' }]),
+    JSON.stringify([{ ...subject, extra: 'x' }]), JSON.stringify([{ ...subject, issuedAfter: '2026-02-30T00:00:00Z' }]),
+    JSON.stringify([{ ...subject, issuedAfter: '2026-01-01T00:00:00+00:00' }]),
+    JSON.stringify([subject]).replace('{', '{"userId":"bad",'),
+  ]) assert.equal(patPolicy({ ...config, PAT_ALLOWLIST: raw }).accepts(record), false);
+  for (const patch of [
+    { PAT_ALLOWLIST_REQUIRED: undefined, PAT_ALLOWLIST: undefined }, { PAT_ALLOWLIST_REQUIRED: 'false' },
+    { PAT_ALLOWLIST: undefined }, { PAT_AUTH_ENABLED: false }, { APP_TRACKING_ENV: 'production' },
+    { APP_TRACKING_ENV: undefined }, { APP_TRACKING_ENV: 'TEST' }, { APP_PUBLIC_ORIGIN: FIXED + '/' },
+    { APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai' }, { APP_PUBLIC_ORIGIN: FIXED + '.example.test' },
+    { PAT_ALLOWLIST: JSON.stringify([{ ...subject, issuedAfter: '2026-01-01T00:00:01Z' }]) },
+  ]) assert.equal(patPolicy({ ...config, ...patch }).accepts(record), false);
+  assert.equal(patPolicy({ ...config, APP_PUBLIC_ORIGIN: PUBLIC_ORIGIN, PAT_ALLOWLIST: undefined,
+    PAT_ALLOWLIST_REQUIRED: undefined }).accepts(record), true);
+});
+
+test('fixed Test applies one policy to session management, discovery, Bearer, MCP and hot Pilot identity', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === FIXED);
+  const root = await mkdtemp(path.join(tmpdir(), 'og-fixed-pat-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { store, workspaceId, userId, pat: old } = await seedUserAndPat();
+  const session = await createBrowserSession(store, { userId, workspaceId });
+  const subject = { userId, workspaceId, issuedAfter: '2025-01-01T00:00:00Z' };
+  store.pats.get(old.id)!.createdAt = new Date('2024-12-31T23:59:59Z');
+  const config = { ...makeApiConfig(root, {
+    APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test', APP_PUBLIC_ORIGIN: FIXED,
+    PAT_AUTH_ENABLED: 'true', PAT_ALLOWLIST_REQUIRED: 'true', PAT_ALLOWLIST: JSON.stringify([subject]),
+  }) };
+  const authCache = new InMemoryAuthCache();
+  const { app } = createApiApp({
+    config, authStore: store, authCache, disableWelcomeBootstrap: true,
+    db: {} as CreateApiAppDeps['db'], storage: {} as CreateApiAppDeps['storage'],
+    queues: {} as CreateApiAppDeps['queues'], eventBus: {} as CreateApiAppDeps['eventBus'],
+  });
+  const headers = { Cookie: `om_session=${session.token}`, Origin: FIXED, 'Content-Type': 'application/json' };
+  const tokens = FIXED + '/motion-api/tokens';
+  const summary = FIXED + '/motion-api/account/summary';
+  const mint = (expiresInDays: number | null) => app.request(tokens, {
+    method: 'POST', headers, body: JSON.stringify({ name: 'fixture', expiresInDays }),
+  });
+  const bearer = (token: string) => app.request(summary, { headers: { Authorization: 'Bearer ' + token } });
+  const mcp = (token: string) => app.request(FIXED + '/mcp', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  assert.equal((await bearer(old.token)).status, 401);
+  assert.equal((await mcp(old.token)).status, 401);
+  assert.deepEqual(await (await app.request(tokens, { headers })).json(), { tokens: [] });
+  assert.equal((await mint(null)).status, 400);
+  const created = await mint(1);
+  assert.equal(created.status, 201);
+  const fresh = await created.json() as { id: string; token: string };
+  assert.equal((await bearer(fresh.token)).status, 200);
+  assert.equal((await mcp(fresh.token)).status, 200);
+  const cached = { get: async () => JSON.stringify({ actor: 'actor', workspace: 'fixture' }) };
+  const pilot = () => amrPilotPatSession(fresh.id, cached, store, undefined, patPolicy(config)).readIdentity();
+  assert.ok(await pilot());
+  const original = config.PAT_ALLOWLIST;
+  config.PAT_ALLOWLIST = JSON.stringify([{ ...subject, workspaceId: randomUUID() }]);
+  assert.equal((await bearer(fresh.token)).status, 401);
+  assert.equal((await mcp(fresh.token)).status, 401);
+  assert.equal(await pilot(), null);
+  assert.equal((await mint(1)).status, 403);
+  assert.equal((await app.request(tokens, { headers })).status, 403);
+  assert.equal((await app.request(tokens + '/' + fresh.id, { method: 'DELETE', headers })).status, 403);
+  const account = await app.request(summary, { headers });
+  assert.equal(account.status, 200);
+  assert.equal((await account.json() as { patAuthEnabled: boolean }).patAuthEnabled, false);
+  config.PAT_ALLOWLIST = original;
+  assert.equal((await app.request(tokens + '/' + fresh.id, { method: 'DELETE', headers })).status, 200);
+  assert.equal((await bearer(fresh.token)).status, 401);
+  assert.equal(await pilot(), null);
 });

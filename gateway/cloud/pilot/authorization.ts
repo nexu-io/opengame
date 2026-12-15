@@ -1,6 +1,7 @@
 import type { PilotClient } from '@powerformer-internal/pilot-sdk';
 import {
   AmrPilotAuthError,
+  PAT_PILOT_SESSION_PREFIX,
   type AmrPilotAuthClient,
   type AmrPilotGrant,
   type AmrPilotIdentity,
@@ -129,6 +130,9 @@ export function createPilotAuthorization(
     grantSessionKey: string,
   ): Promise<PilotGrantLease> {
     if (!session) throw sessionRequired();
+    // A matching AMR account cannot transfer a PAT grant to a different credential.
+    if (session.key !== grantSessionKey && (session.key.startsWith(PAT_PILOT_SESSION_PREFIX)
+      || grantSessionKey.startsWith(PAT_PILOT_SESSION_PREFIX))) throw sessionRequired();
     const identity = await readIdentity(session);
     if (identity === 'unknown') {
       // Still signed in, but the AMR identity is not cached: the session the grant was kept for still owns it, since a
@@ -285,6 +289,14 @@ export function createPilotAuthorization(
         const client = createPilotClient(env, {
           getTicket: async () => {
             if (revocation) throw new Error('The Pilot grant has been revoked.');
+            if (session.key.startsWith(PAT_PILOT_SESSION_PREFIX)) {
+              const identity = await readIdentity(session);
+              if (identity !== 'unknown' && !sameIdentity(identity, grant)) {
+                void revoke();
+                throw sessionRequired();
+              }
+              if (revocation) throw sessionRequired();
+            }
             return grant.token;
           },
         }, addresses)!;

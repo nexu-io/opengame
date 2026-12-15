@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { InMemoryAuthStore, createAuthRoutes } from '../../src/auth/index.ts';
+import { fixedTestOrigin } from '../../src/auth/pat-policy.ts';
 import { REFRESH_REUSE_GRACE_SEC } from '../../src/auth/oauth21.ts';
 import {
   createPilotTurnTokenIssuer,
@@ -328,4 +329,39 @@ describe('POST /oauth/token for the Pilot client (OPEND-6188)', () => {
     assert.throws(() => routeConfig({ PILOT_OAUTH_CLIENT_SECRET: '' }), /PILOT_OAUTH_CLIENT_ID and PILOT_OAUTH_CLIENT_SECRET/);
     assert.throws(() => routeConfig({ PILOT_OAUTH_CLIENT_SECRET: 'too-short' }), /PILOT_OAUTH_CLIENT_SECRET/);
   });
+});
+
+it('binds both signed tokens to the parent through rotation and rejects loss of the fixed Test roster', async t => {
+  t.mock.method(fixedTestOrigin, 'matches', (value: string) => value === 'https://fixed.example.test');
+  const store = new InMemoryAuthStore();
+  const { user, workspace } = store.seedWorkspace({ displayName: 'Fixture' });
+  const subject = { workspaceId: workspace.id, userId: user.id };
+  const config = { ...routeConfig({
+    APP_PRODUCT: 'opengame', APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test',
+    APP_PUBLIC_ORIGIN: 'https://fixed.example.test', PAT_AUTH_ENABLED: 'true',
+    PAT_ALLOWLIST_REQUIRED: 'true', PAT_ALLOWLIST: JSON.stringify([{ ...subject, issuedAfter: '2025-01-01T00:00:00Z' }]),
+  }) };
+  const row = await store.createPat({
+    ...subject, scopes: ['projects:write', 'mcp:tools'], name: 'test', tokenPrefix: 'fixture',
+    tokenHash: '0'.repeat(64), expiresAt: new Date(Date.now() + 60_000),
+  });
+  const issuer = createPilotTurnTokenIssuer(store, config)!;
+  const claims = { ...CLAIMS, ...subject, parentPatId: row.id };
+  await assert.rejects(issuer.issue({ ...claims, userId: 'another' }));
+  const tokens = await issuer.issue(claims);
+  const app = createAuthRoutes({ config, store, isPilotTurnActive: active });
+  const refresh = (token: string) => app.request(config.APP_PUBLIC_ORIGIN + '/oauth/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: token,
+      client_id: PILOT_CLIENT_ID, client_secret: PILOT_CLIENT_SECRET }).toString(),
+  });
+  const response = await refresh(tokens.refreshToken);
+  assert.equal(response.status, 200);
+  const next = await response.json() as { access_token: string; refresh_token: string };
+  assert.deepEqual(verifyPilotTurnToken(next.access_token, SECRET), claims);
+  assert.equal(verifyPilotTurnRefreshToken(next.refresh_token, SECRET)?.parentPatId, row.id);
+  config.PAT_ALLOWLIST = undefined;
+  assert.equal((await refresh(next.refresh_token)).status, 400);
+  assert.equal(await isPilotTurnGrantLive(store, claims), false);
+  await assert.rejects(issuer.issue({ ...claims, turnId: 'another-turn' }));
 });

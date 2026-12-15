@@ -57,7 +57,7 @@ it('hides #account-tokens and skips /motion-api/tokens calls when patAuthEnabled
   expect(hooks.request.mock.calls.some(([ep]) => String(ep).startsWith('tokens'))).toBe(false);
 });
 
-it('renders #account-tokens when patAuthEnabled is true and supports create (90d default), copy-once banner, and revoke', async () => {
+it.each([false, true])('creates, copies and revokes a token with restricted=%s', async restricted => {
   setCachedCloudDisklessMode(true);
   const copySpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
 
@@ -68,6 +68,7 @@ it('renders #account-tokens when patAuthEnabled is true and supports create (90d
         authenticated: true,
         authMode: 'oidc',
         patAuthEnabled: true,
+        patRestricted: restricted,
         consoleUrl: 'https://open-design.ai/cloud',
         user: { id: 'u-1', email: 'eval@example.test', displayName: 'Eval User' },
         activeWorkspace: { id: 'ws-1', slug: 'eval', name: 'Eval WS', role: 'owner' },
@@ -134,7 +135,7 @@ it('renders #account-tokens when patAuthEnabled is true and supports create (90d
 
   expect(hooks.request).toHaveBeenCalledWith('tokens', 'POST', {
     name: 'od-eval runner',
-    expiresInDays: 90,
+    expiresInDays: restricted ? 30 : 90,
   });
 
   const banner = section!.querySelector('[data-pat-created="true"]');
@@ -196,4 +197,24 @@ it('renders the PAT description in Chinese under zh-CN locale', async () => {
   expect(section?.textContent).toContain('个人访问令牌（PAT）');
   expect(section?.textContent).toContain('当 OAuth 2.1 不可用时，可使用 Bearer 令牌连接外部 MCP Agent 或评测运行器。');
   expect(section?.textContent).not.toContain('Use a Bearer token to connect external MCP Agents or evaluation runners when OAuth 2.1 is unavailable.');
+});
+
+it('drops stale token controls and reloads the account after access is removed', async () => {
+  setCachedCloudDisklessMode(true);
+  let summaries = 0;
+  hooks.request.mockImplementation(async (endpoint: string) => {
+    if (endpoint.startsWith('account/summary')) return {
+      authenticated: true, authMode: 'oidc', patRestricted: true, patAuthEnabled: ++summaries === 1,
+      user: { id: 'fixture', displayName: 'Fixture' }, billing: { plan: 'max', balanceUsd: 100 },
+    };
+    throw Object.assign(new Error('Disabled'), { status: 403 });
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<I18nProvider initialLocale="en"><AccountSettings openProviders={() => {}} /></I18nProvider>);
+  });
+  expect(summaries).toBeGreaterThan(1);
+  expect(container.querySelector('#account-tokens')).toBeNull();
 });

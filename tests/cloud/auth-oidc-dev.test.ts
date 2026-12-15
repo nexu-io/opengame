@@ -1,3 +1,4 @@
+import { patPolicy } from '../../src/auth/pat-policy.ts';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
@@ -616,6 +617,7 @@ describe('PAT Lifecycle & Strict Scope Non-Escalation', () => {
       scopes: ['projects:read'],
     });
     const verifiedRestricted = await verifyPat(store, restrictedPat.token, {
+      policy: patPolicy({ PAT_AUTH_ENABLED: true }),
       authMode: 'oidc',
       cache,
     });
@@ -645,7 +647,7 @@ describe('PAT Lifecycle & Strict Scope Non-Escalation', () => {
 
     // Live demotion to viewer immediately strips write scopes from an existing default PAT
     store.setRole(seeded.workspace.id, seeded.user.id, 'viewer');
-    const afterDemotion = await verifyPat(store, defaultPat.token, { authMode: 'oidc', cache });
+    const afterDemotion = await verifyPat(store, defaultPat.token, { policy: patPolicy({ PAT_AUTH_ENABLED: true }), authMode: 'oidc', cache });
     assert.ok(afterDemotion);
     assert.equal(hasScope(afterDemotion, 'projects:read'), true);
     assert.equal(hasScope(afterDemotion, 'projects:write'), false);

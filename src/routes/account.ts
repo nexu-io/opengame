@@ -1,3 +1,4 @@
+import { patPolicy } from '../auth/pat-policy.ts';
 import { Hono } from 'hono';
 import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
@@ -32,6 +33,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.get('/summary', async (c) => {
     try {
       const auth = getAuthContext(c);
+      const policy = patPolicy(deps.config);
       const refresh = c.req.query('refresh') === 'true';
       const gatewayCtx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
@@ -49,7 +51,8 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         authMode: auth.authMode,
         authMethod: auth.authMethod,
         upgradeHandoffEnabled: Boolean(deps.upgradeHandoffEnabled),
-        patAuthEnabled: Boolean(deps.config.PAT_AUTH_ENABLED),
+        patAuthEnabled: policy.visible(auth),
+        ...(policy.restricted && policy.visible(auth) ? { patRestricted: true } : {}),
         consoleUrl,
         user: {
           id: auth.userId,
@@ -157,7 +160,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       workspaceId: auth.workspaceId,
       authMode: deps.config.AUTH_MODE,
       oauth2Enabled: true,
-      patEnabled: deps.config.PAT_AUTH_ENABLED,
+      patEnabled: patPolicy(deps.config).visible(auth),
       authorizationServerUrl: oauthCfg.issuer,
       resourceMetadataUrl: oauthCfg.resourceMetadataUrl,
       tools: cloudPhase1Tools(deps.config.APP_PUBLIC_ORIGIN, isCloudBridgeEnabled(deps.config)).map(tool => ({ name: tool.name, description: tool.description })),

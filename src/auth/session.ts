@@ -1,3 +1,4 @@
+import { PAT_PILOT_SESSION_PREFIX } from './amr-pilot-auth.ts';
 import { createHmac } from 'node:crypto';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -75,7 +76,7 @@ export function amrPilotSessionCacheKey(tokenHash: string): string {
   return `om:amr:pilot-identity:${tokenHash}`;
 }
 
-export const PAT_PILOT_SESSION_PREFIX = 'pat:';
+export { PAT_PILOT_SESSION_PREFIX };
 export const DEFAULT_PAT_AMR_PILOT_TTL_SEC = 15 * 60;
 
 export function amrPilotPatSessionKey(tokenId: string): string {

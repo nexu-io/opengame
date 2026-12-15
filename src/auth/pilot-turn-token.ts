@@ -83,6 +83,7 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 export interface PilotTurnClaims {
+  readonly parentPatId?: string;
   readonly workspaceId: string;
   readonly userId: string;
   readonly chatId: string;
@@ -104,7 +105,7 @@ export interface PilotTurnTokens {
   readonly expiresIn: number;
 }
 
-type ClaimPayload = { wid: string; uid: string; cid: string; tid: string };
+type ClaimPayload = { pat?: string; wid: string; uid: string; cid: string; tid: string };
 
 type Payload = ClaimPayload & {
   typ: typeof PILOT_TURN_TOKEN_TYPE;
@@ -127,6 +128,7 @@ function claimPayload(claims: PilotTurnClaims): ClaimPayload {
     if (!ID_RE.test(value)) throw new Error('Invalid Pilot turn token claim');
   }
   return {
+    ...(claims.parentPatId !== undefined ? { pat: claims.parentPatId } : {}),
     wid: claims.workspaceId,
     uid: claims.userId,
     cid: claims.chatId,
@@ -136,11 +138,13 @@ function claimPayload(claims: PilotTurnClaims): ClaimPayload {
 
 /** Reads the claims; a `gid` left by tokens issued before OPEND-6489 is ignored. */
 function readClaims(raw: Record<string, unknown>): PilotTurnClaims | null {
-  const { wid, uid, cid, tid } = raw;
+  const { wid, uid, cid, tid, pat } = raw;
+  if (pat !== undefined && (typeof pat !== 'string' || !ID_RE.test(pat))) return null;
   for (const value of [wid, uid, cid, tid]) {
     if (typeof value !== 'string' || !ID_RE.test(value)) return null;
   }
   return {
+    ...(typeof pat === 'string' ? { parentPatId: pat } : {}),
     workspaceId: wid as string,
     userId: uid as string,
     chatId: cid as string,

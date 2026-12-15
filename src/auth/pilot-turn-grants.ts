@@ -10,6 +10,7 @@
  * same grace window for a concurrent refresh that `oauth21.ts` gives OAuth clients. The turn's end revokes the
  * grant as well; the access token verifier checks both the grant and the turn.
  */
+import { patPolicy, pilotPatAccess, type PatConfig } from './pat-policy.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { DEFAULT_PILOT_TURN_TIMEOUT_MINUTES, type AppConfig } from '../infra/config.ts';
 import { recordPilotGrantToken } from '../observability/metrics.ts';
@@ -49,7 +50,7 @@ function sameTurn(grant: PilotTurnGrantRecord, claims: PilotTurnClaims): boolean
 
 function turnClaims(claims: PilotTurnClaims): PilotTurnClaims {
   const { workspaceId, userId, chatId, turnId } = claims;
-  return { workspaceId, userId, chatId, turnId };
+  return { workspaceId, userId, chatId, turnId, ...(claims.parentPatId !== undefined ? { parentPatId: claims.parentPatId } : {}) };
 }
 
 /** The longest `mcpTokenExpiresIn` Pilot's `sendInput` accepts; a longer grant is refreshed once a day. */
@@ -183,7 +184,7 @@ export function authenticatePilotOAuthClient(
 /** The issuer for the cloud bridge, signing with the preview-token secret; none without one. */
 export function createPilotTurnTokenIssuer(
   store: AuthStore,
-  config: Pick<AppConfig, 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'>,
+  config: PatConfig & Pick<AppConfig, 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'>,
 ): PilotTurnTokenIssuer | undefined {
   let secret: string;
   try {
@@ -192,7 +193,12 @@ export function createPilotTurnTokenIssuer(
     return undefined;
   }
   return {
-    issue: claims => issuePilotTurnTokens(store, secret, claims, pilotTurnGrantTtlSec(config.PILOT_TURN_TIMEOUT_MINUTES)),
+    async issue(claims) {
+      if (claims.parentPatId !== undefined && !await pilotPatAccess(store, patPolicy(config), claims.parentPatId, claims)) {
+        throw invalidGrant('the parent authorization has ended');
+      }
+      return issuePilotTurnTokens(store, secret, claims, pilotTurnGrantTtlSec(config.PILOT_TURN_TIMEOUT_MINUTES));
+    },
     async revoke(turnId) {
       await store.revokePilotTurnGrant(turnId);
     },

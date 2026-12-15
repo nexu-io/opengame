@@ -634,6 +634,9 @@ test('A released Pilot grant stays valid, and another process adopts it: renewed
     assert.equal(revoked, 1);
     assert.equal(scheduler.pendingCount, 0);
 
+    await assert.rejects(picking.access(session).adopt(first.grant, 'pat:other'), /Sign in again/);
+    await assert.rejects(picking.access({ ...session, key: 'pat:other' }).adopt(first.grant, session.key), /Sign in again/);
+
     // A session that ended or now belongs to someone else cannot adopt the grant.
     for (const readIdentity of [async () => null, async () => ({ ...identity, actor: 'someone-else' })]) {
       await assert.rejects(
@@ -669,6 +672,14 @@ test('A released Pilot grant stays valid, and another process adopts it: renewed
 
     await picking.access(session).discard(first.grant);
     assert.equal(revoked, 2);
+
+    let live = true;
+    const patLease = await picking.access({ key: 'pat:fixture', readIdentity: async () => live ? identity : null }).open();
+    live = false;
+    const before = pilot.authorizations.length;
+    await assert.rejects(patLease.client.listModels());
+    await patLease.revoke();
+    assert.equal(pilot.authorizations.length, before, 'a revoked parent cannot present a cached grant');
   } finally {
     await pilot.close();
   }

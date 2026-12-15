@@ -174,6 +174,8 @@ const rawConfigSchema = z.object({
   // (a directory under the system temporary directory is used); without Shelf it holds the games and enables the routes.
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
+  PAT_ALLOWLIST_REQUIRED: z.string().optional(),
+  PAT_ALLOWLIST: z.string().optional(),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),

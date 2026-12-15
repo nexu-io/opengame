@@ -119,7 +119,7 @@ export function pilotTurnLimitMs(): number {
 }
 
 /** Who a conversation store's turn tokens are issued for, and the issuer (none: no tokens). */
-export type PilotTurnTokenAccess = { workspaceId: string; userId: string; issuer: PilotTurnTokenIssuer };
+export type PilotTurnTokenAccess = { parentPatId?: string; workspaceId: string; userId: string; issuer: PilotTurnTokenIssuer };
 
 /**
  * The token settings for a cloud conversation store at `<dataDir>/ws/<workspaceId>/u/<userId>`. None without an
@@ -953,7 +953,10 @@ export async function runPilotTurn(
     const access = deps.turnToken;
     if (!access) return Promise.resolve(undefined);
     issued ??= access.issuer
-      .issue({ workspaceId: access.workspaceId, userId: access.userId, chatId: chat.id, turnId: requestId })
+      .issue({
+        workspaceId: access.workspaceId, userId: access.userId, chatId: chat.id, turnId: requestId,
+        ...(access.parentPatId !== undefined ? { parentPatId: access.parentPatId } : {}),
+      })
       .catch(() => {
         log('Could not issue the Pilot turn tokens; sending without OpenGame MCP access', { chatId: chat.id, requestId });
         return undefined;

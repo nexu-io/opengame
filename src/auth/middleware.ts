@@ -1,3 +1,4 @@
+import { patPolicy, pilotPatAccess } from '../auth/pat-policy.ts';
 import type { Context, MiddlewareHandler } from 'hono';
 import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.ts';
 import {
@@ -147,6 +148,7 @@ async function resolveBearerAuth(
   if (isPatToken(token)) {
     if (!deps.config.PAT_AUTH_ENABLED) return null;
     return verifyPat(deps.store, token, {
+      policy: patPolicy(deps.config),
       authMode: deps.config.AUTH_MODE,
       cache: deps.cache,
     });
@@ -197,7 +199,14 @@ async function resolvePilotTurnAuth(
   const claims = verifyPilotTurnToken(token, secret);
   if (!claims) return 'invalid';
   if (!(await isPilotTurnGrantLive(deps.store, claims))) return 'invalid';
-  const membership = await deps.store.findMembership(claims.workspaceId, claims.userId);
+  const parent = claims.parentPatId === undefined ? undefined
+    : await pilotPatAccess(deps.store, patPolicy(deps.config), claims.parentPatId, claims);
+  if (parent === null) {
+    await deps.store.revokePilotTurnGrant(claims.turnId);
+    void deps.stopPilotTurn?.(claims, PILOT_TURN_ACCESS_LOST_MESSAGE).catch(() => {});
+    return 'invalid';
+  }
+  const membership = parent?.membership ?? await deps.store.findMembership(claims.workspaceId, claims.userId);
   if (!membership) return 'invalid';
   if (!(await deps.isPilotTurnActive(claims))) return 'ended';
   // The person's current role and whether the workspace accepts writes, as for a browser request (60s AMR cache).
@@ -250,7 +259,7 @@ async function resolvePilotTurnAuth(
     role: cappedRole,
     ...(effectiveWriteAccess !== undefined ? { effectiveWriteAccess } : {}),
     ...(writeAccessBlockedReason ? { writeAccessBlockedReason } : {}),
-    scopes: intersectScopesWithRole(PILOT_TURN_SCOPES, scopeRoleCeiling),
+    scopes: intersectScopesWithRole(PILOT_TURN_SCOPES.filter(scope => !parent || hasScope(parent, scope)), scopeRoleCeiling),
     authMode: deps.config.AUTH_MODE,
     authMethod: 'pilot_turn',
     entry: 'mcp',
@@ -447,7 +456,7 @@ export function createMcpBearerAuthMiddleware(deps: AuthMiddlewareDeps): Middlew
       deps.config.APP_PUBLIC_ORIGIN,
       oauthCfg.resourceMetadataUrl,
       deps.config.APP_PRODUCT,
-      deps.config.PAT_AUTH_ENABLED,
+      patPolicy(deps.config).visible(),
     );
 
     // If an Authorization header is present, verify Bearer token strictly.

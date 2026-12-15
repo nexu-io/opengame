@@ -98,6 +98,7 @@ export interface CloudAccountSummary extends AccountSummary {
   authMethod?: 'session_cookie' | 'pat' | 'oauth_bearer' | 'oidc_jwt' | 'dev_bypass';
   upgradeHandoffEnabled?: boolean;
   patAuthEnabled?: boolean;
+  patRestricted?: boolean;
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
@@ -115,6 +116,7 @@ interface CloudSummaryApiResponse {
   authMethod?: CloudAccountSummary['authMethod'];
   upgradeHandoffEnabled?: boolean;
   patAuthEnabled?: boolean;
+  patRestricted?: boolean;
   consoleUrl?: string;
   user?: {
     id?: string;
@@ -178,7 +180,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
       authMode: raw.authMode,
       authMethod: raw.authMethod,
       upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
-      patAuthEnabled: Boolean(raw.patAuthEnabled),
+      patAuthEnabled: Boolean(raw.patAuthEnabled), patRestricted: raw.patRestricted === true,
       activeWorkspace: raw.activeWorkspace,
       workspaces: raw.workspaces,
       modelGateway: raw.modelGateway,
@@ -206,7 +208,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     authMode: raw.authMode ?? 'oidc',
     authMethod: raw.authMethod,
     upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
-    patAuthEnabled: Boolean(raw.patAuthEnabled),
+    patAuthEnabled: Boolean(raw.patAuthEnabled), patRestricted: raw.patRestricted === true,
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
@@ -1197,24 +1199,46 @@ export function AccountSettings({ subscription = false, openProviders, onHome }:
             <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
           </section>
         )}
-        {cloud && signedIn && Boolean(account?.patAuthEnabled) && <WorkspaceTokens key={accountKey} showToast={toast.showToast} />}
+        {cloud && signedIn && Boolean(account?.patAuthEnabled) && <WorkspaceTokens
+          key={accountKey + ':' + Boolean(account?.patRestricted)}
+          showToast={toast.showToast}
+          restricted={account?.patRestricted === true}
+          onDenied={() => {
+            invalidateCloudAccountSummary();
+            invalidateCloudBillingSummary();
+            void state.refresh(false, true);
+          }}
+        />}
       </>}
     </>}
     <StudioToastViewport {...toast} />
   </div>;
 }
 
-function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
+function WorkspaceTokens({ showToast, restricted, onDenied }: {
+  showToast: ShowToast;
+  restricted: boolean;
+  onDenied: () => void;
+}) {
   const { t } = useI18n();
   const mounted = useRef(true);
   const latestRead = useRef(0);
   const [tokens, setTokens] = useState<PersonalAccessTokenRecord[] | null>(null);
   const [tokensError, setTokensError] = useState(false);
   const [tokenName, setTokenName] = useState('');
-  const [tokenExpiryDays, setTokenExpiryDays] = useState('90');
+  const [tokenExpiryDays, setTokenExpiryDays] = useState(restricted ? '30' : '90');
   const [creatingToken, setCreatingToken] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [createdToken, setCreatedToken] = useState<{ token: string; name: string } | null>(null);
+
+  const [denied, setDenied] = useState(false);
+  function handleDenied(error: unknown) {
+    if (!mounted.current || (error as { status?: number } | null)?.status !== 403) return;
+    setDenied(true);
+    setCreatedToken(null);
+    setTokens(null);
+    onDenied();
+  }
 
   async function loadTokens() {
     if (!mounted.current) return;
@@ -1224,8 +1248,10 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
       if (request !== latestRead.current) return;
       setTokens(Array.isArray(response.tokens) ? response.tokens : []);
       setTokensError(false);
-    } catch {
-      if (request === latestRead.current) setTokensError(true);
+    } catch (error) {
+      if (request !== latestRead.current) return;
+      handleDenied(error);
+      setTokensError(true);
     }
   }
 
@@ -1269,6 +1295,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
       await loadTokens();
       notify(t('Personal access token created'), 'info');
     } catch (error) {
+      handleDenied(error);
       notify(error instanceof Error ? error.message : t('Could not create token'), 'error');
     } finally {
       setCreatingToken(false);
@@ -1282,6 +1309,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
       await loadTokens();
       notify(t('Token revoked'), 'info');
     } catch (error) {
+      handleDenied(error);
       notify(error instanceof Error ? error.message : t('Could not revoke token'), 'error');
     } finally {
       setRevokingId(null);
@@ -1295,6 +1323,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
     else notify(t('Could not copy token'), 'error');
   }
 
+  if (denied) return null;
   const activeTokens = (tokens ?? []).filter(item => !item.revokedAt);
 
   return (
@@ -1358,7 +1387,7 @@ function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {
               label={t('Expiration')}
               value={tokenExpiryDays}
               onCommit={setTokenExpiryDays}
-              options={[
+              options={restricted ? [{ value: '30', label: t('30 days') }] : [
                 { value: '30', label: t('30 days') },
                 { value: '90', label: t('90 days') },
                 { value: '365', label: t('1 year') },

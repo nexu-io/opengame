@@ -1654,3 +1654,12 @@ test('the turn context names the outputs folder of a conversation without a writ
   const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
   assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
 });
+
+test('Pilot sends preserve the parent credential in both signed envelopes', async () => {
+  const { pilot, turn, deps } = setup();
+  const tokens = tokenIssuer();
+  await runPilotTurn(turn, turnInput, { ...deps, turnToken: { ...tokens.turnToken, parentPatId: 'fixture' } });
+  const [sent] = pilot.sends;
+  assert.equal(verifyPilotTurnToken(sent.mcpToken, SECRET)?.parentPatId, 'fixture');
+  assert.equal(verifyPilotTurnRefreshToken(sent.mcpRefreshToken, SECRET)?.parentPatId, 'fixture');
+});

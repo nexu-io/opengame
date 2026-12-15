@@ -1628,3 +1628,19 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionCalls.length, 0);
   });
 });
+
+it('revokes a signed PAT-derived MCP grant when its parent is revoked', async () => {
+  const { app, store, claims, stops } = setup();
+  const parent = await createPat(store, {
+    workspaceId: claims.workspaceId, userId: claims.userId, authMode: 'oidc',
+    authMethod: 'session_cookie', role: 'owner', scopes: [...PAT_SCOPES],
+  }, { name: 'fixture', scopes: ['projects:write', 'mcp:tools'] });
+  const token = signPilotTurnToken({ ...claims, parentPatId: parent.id }, SECRET, { ttlSec: 60 });
+  const invoke = () => rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+    { Authorization: 'Bearer ' + token });
+  assert.equal((await invoke()).status, 200);
+  await store.revokePat(claims.workspaceId, parent.id, claims.userId);
+  assert.equal((await invoke()).status, 401);
+  assert.ok((await store.findPilotTurnGrant(claims.turnId))?.revokedAt);
+  assert.equal(stops.length, 1);
+});

@@ -5,8 +5,10 @@ import type { AppConfig } from '../infra/config.ts';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const amrPilotIdentitySchema = z.object({ actor: id, workspace: id });
 export type AmrPilotIdentity = z.infer<typeof amrPilotIdentitySchema>;
+export const PAT_PILOT_SESSION_PREFIX = 'pat:';
+
 /**
- * A signed-in browser session whose AMR identity is checked before its Pilot grants are issued, renewed or taken
+ * A browser or PAT session whose AMR identity is checked before its Pilot grants are issued, renewed or taken
  * over. `readIdentity()` gives null only once the session ended (signed out or expired), and `unknown` while the
  * session is active but its AMR identity is missing from the auth cache, which is not a sign-out (OPEND-6259).
  */

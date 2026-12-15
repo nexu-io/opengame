@@ -1,3 +1,4 @@
+import { patPolicy, pilotPatAccess, type PatPolicy, type PatConfig } from '../auth/pat-policy.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import {
   renderRoutePreloadHints,
@@ -868,22 +869,15 @@ export function amrPilotPatSession(
   tokenId: string,
   authCache: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>,
   authStore: Pick<AuthStore, 'findActivePatById' | 'findMembership'>,
-  amrPilotAuth?: Pick<AmrPilotAuthClient, 'resolveIdentity'>,
-  options?: { patAuthEnabled?: boolean },
+  amrPilotAuth: Pick<AmrPilotAuthClient, 'resolveIdentity'> | undefined,
+  policy: PatPolicy,
 ): AmrPilotSession {
   return {
     key: amrPilotPatSessionKey(tokenId),
     async readIdentity() {
-      if (options?.patAuthEnabled === false) return null;
-      const pat = await authStore.findActivePatById(tokenId);
-      if (!pat) return null;
-      const membership = await authStore.findMembership(pat.workspaceId, pat.userId);
-      if (!membership || !hasMinRole(membership, 'editor')) return null;
-      const effectiveScopes = intersectScopesWithRole(pat.scopes, membership.role);
-      const scopeCtx = { scopes: effectiveScopes };
-      if (!hasScope(scopeCtx, 'projects:write') || !hasScope(scopeCtx, 'mcp:tools')) {
-        return null;
-      }
+      const access = await pilotPatAccess(authStore, policy, tokenId);
+      if (!access) return null;
+      const { membership } = access;
       const cacheKey = amrPilotPatCacheKey(tokenId);
       const raw = await authCache.get(cacheKey);
       if (raw) return amrPilotIdentitySchema.parse(JSON.parse(raw));
@@ -985,7 +979,7 @@ export function cloudDesignStudioEnabled(config: Pick<AppConfig, 'APP_PUBLIC_ORI
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus }): Promise<CloudBridge> {
+> & PatConfig & Partial<Pick<AppConfig, 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -1013,7 +1007,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
                     authCache,
                     authStore,
                     amrPilotAuth,
-                    { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
+                    patPolicy(config),
                   )
                 : amrPilotSession(sessionKey, authCache, authStore),
           }
@@ -5093,7 +5087,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ...(auth ? { workspaceId: auth.workspaceId } : {}),
       authMode: config.AUTH_MODE,
       oauth2Enabled: true,
-      patEnabled: config.PAT_AUTH_ENABLED,
+      patEnabled: patPolicy(config).visible(auth),
       authorizationServerUrl: oauth21.issuer,
       resourceMetadataUrl: oauth21.resourceMetadataUrl,
       tools: cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config)).map(tool => ({ name: tool.name, description: tool.description })),
@@ -5999,7 +5993,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ? sessionKey
         ? amrPilotSession(sessionKey, authCache, authStore)
         : canUsePatPilot
-          ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
+          ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, patPolicy(config))
           : undefined
       : undefined;
     // Forward Lens correlation response headers directly onto Node's ServerResponse because
