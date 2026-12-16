@@ -155,15 +155,21 @@ export function ApplicationAccountMenu({
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
-      {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
+      {brandKitEnabled && <MenuItem onClick={() => {
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', option_value: 'brand_kit', nav_target: 'settings' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+        openSettings('brand-kit');
+      }}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
       <MenuSeparator />
-      <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
+      <MenuItem onClick={() => {
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', option_value: 'settings', nav_target: 'settings' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+        openSettings('general');
+      }}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>
           {(['light', 'dark', 'system'] as const).map(value => (
             <MenuRadioItem key={value} value={value} closeOnClick onClick={event => {
               if (theme === value) return;
-              trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'toggle_theme', option_value: sanitizeSnakeEnum(value) });
+              trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'toggle_theme', option_value: sanitizeSnakeEnum(value) }, { studio: routeCtx.studio, workType: routeCtx.workType });
               trackStudioClick('settings', 'theme_toggle', undefined, clickMethod(event), clickOption(value));
               setStudioTheme(value);
             }}>
@@ -173,10 +179,17 @@ export function ApplicationAccountMenu({
         </MenuRadioGroup>
       </MenuSubmenu>
       <MenuSubmenu aria-label={t('Language')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="global-line" size={16} />{t('Language')}</span>} detail={languages.find(language => language.locale === locale)?.label}>
-        <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
+        <MenuRadioGroup value={locale} onValueChange={value => {
+          if (value !== locale) {
+            trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'change_language', option_value: sanitizeSnakeEnum(value) ?? 'other' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+          }
+          setLocale(value as Locale);
+        }}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
-      {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
+      {repositorySupportLinks.map(link => <MenuItem key={link.href} onClick={() => {
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', option_value: sanitizeSnakeEnum(link.label) ?? 'other', nav_target: 'external' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+      }} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
       {desktopApp && (
         <>
           <MenuItem onClick={() => { void getDesktopBridge()?.checkForUpdates(); openSettings('about'); }}>
@@ -187,8 +200,14 @@ export function ApplicationAccountMenu({
           </MenuItem>
         </>
       )}
-      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
-      <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
+      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => {
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'sign_out' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+        void signOut();
+      }}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
+      <MenuItem onClick={() => {
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', option_value: 'help', nav_target: 'settings' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+        openSettings('help');
+      }}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
     </>
   );
 
@@ -203,12 +222,17 @@ export function ApplicationAccountMenu({
     </>
   );
 
+  const reportMenuOpen = (open: boolean) => {
+    if (!open) return;
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_menu' }, { studio: routeCtx.studio, workType: routeCtx.workType });
+  };
+
   if (variant === 'sidebar') {
     if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">
-            <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />
+            <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} area="sidebar" />
           </div>
           <Menu
             tooltip={t('Account menu')}
@@ -217,6 +241,7 @@ export function ApplicationAccountMenu({
             align="end"
             aria-label={t('Account menu')}
             className="om-account-menu om-selection-panel om-menu-panel"
+            onOpenChange={reportMenuOpen}
             trigger={
               <IconButton
                 variant="ghost"
@@ -242,6 +267,7 @@ export function ApplicationAccountMenu({
         align="start"
         aria-label={t('Account menu')}
         className="om-account-menu om-selection-panel om-menu-panel"
+        onOpenChange={reportMenuOpen}
         trigger={
           <Button
             variant="plain"
@@ -273,7 +299,7 @@ export function ApplicationAccountMenu({
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');
-  return <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
+  return <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" onOpenChange={reportMenuOpen} trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
     </Menu>;
 }

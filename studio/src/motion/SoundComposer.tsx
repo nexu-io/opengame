@@ -45,6 +45,7 @@ import { handleMonetizationGateError, openBalanceGate } from './monetization/mon
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SoundAdvancedParameters, SoundParameters } from './SoundParameters';
 import {
@@ -276,9 +277,22 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const routeCtx = useV2RouteContext({ page: 'studio', scene: 'audio', studio: 'motion', workType: 'other' });
+  const submitRef = useRef<(autoRetry?: boolean, trigger?: 'manual' | 'auto') => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, trigger: 'manual' | 'auto' = 'manual') => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
+    if (!autoRetry && trigger !== 'auto') {
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          scene: routeCtx.scene ?? 'audio',
+          area: 'composer',
+          element: 'generate',
+          option_value: sanitizeSnakeEnum(effectiveTab) ?? 'audio',
+        },
+        { studio: routeCtx.studio === 'none' ? 'motion' : routeCtx.studio, workType: 'other' },
+      );
+    }
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
     try {
@@ -346,7 +360,7 @@ export function SoundComposer({
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit) return;
     if (!hasPendingGuestStudioAutoSubmit(soundDraftKey)) return;
     clearGuestStudioAutoSubmit(soundDraftKey);
-    void submitRef.current();
+    void submitRef.current(false, 'auto');
   }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey]);
 
   const signInInFlightRef = useRef(false);

@@ -60,6 +60,8 @@ const ALLOWED_PAST_TENSE_SUFFIXES = [
   '_reached',
   '_submitted',
   '_labeled',
+  '_edited',
+  '_experienced',
 ];
 
 export interface BreakingChangeReport {
@@ -183,7 +185,7 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   // 1. Naming & Anti-Privacy Gate
   assert.equal(TRACKING_V2_PRODUCT, 'opendesign', 'v2 product identifier must be fixed to opendesign');
   assert.equal(TRACKING_V2_SCHEMA_VERSION, 2, 'v2 schema_version must be 2');
-  assert.equal(V2_EVENT_NAMES.length, 16, 'v2 spec defines exactly 16 canonical events');
+  assert.equal(V2_EVENT_NAMES.length, 18, 'v2 spec defines exactly 18 canonical events');
 
   const partitionedEvents = [
     ...V2_CLIENT_EVENT_NAMES,
@@ -199,7 +201,7 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   assert.deepEqual(
     [...partitionedEvents].sort(),
     [...V2_EVENT_NAMES].sort(),
-    'Event ownership partitions must cover all 16 V2_EVENT_NAMES',
+    'Event ownership partitions must cover all 18 V2_EVENT_NAMES',
   );
 
   for (const eventName of V2_EVENT_NAMES) {
@@ -307,7 +309,7 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   assert.deepEqual(
     [...CLOUD_V2_CLIENT_EVENTS].sort(),
     [...V2_CLIENT_EVENT_NAMES].sort(),
-    'CLOUD_V2_CLIENT_EVENTS must contain ONLY the 5 canonical v2 client events (no legacy cloud dual-run)',
+    'CLOUD_V2_CLIENT_EVENTS must contain ONLY the 7 canonical v2 client events (no legacy cloud dual-run)',
   );
   for (const legacyHook of entitlementHookIds) {
     assert.ok(

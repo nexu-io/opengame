@@ -6,6 +6,9 @@ import { I18nProvider, type Locale } from '../i18n/I18n';
 import { ensureLocaleLoaded, ensureLocaleNamespaces } from '../i18n/I18n';
 import { PluginsPage } from './PluginsPage';
 import { mcpClients, supportsLocalConnection } from './mcpClients';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
+import { V2RouteContext } from '../router/V2RouteContext';
 
 vi.mock('./useWorkspace', () => ({
   motionApi: vi.fn().mockRejectedValue(new Error('Offline test')),
@@ -119,4 +122,59 @@ it('localizes headings in zh-CN', async () => {
   expect(host.querySelector('h1')?.textContent).toBe('插件');
   expect(host.textContent).toContain('MCP 支持产品');
   expect(host.textContent).toContain('热门 Skill 精选');
+});
+
+it('tracks V2 clicks on MCP client cards, Full MCP guide, featured skills, and View all skills', async () => {
+  resetTrackingV2ForTests();
+  const captured: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST' && init.body) {
+      const parsed = JSON.parse(String(init.body)) as { events?: typeof captured };
+      if (Array.isArray(parsed.events)) captured.push(...parsed.events);
+      return Response.json({ accepted: true });
+    }
+    return Response.json(info);
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    locked: false,
+    reason: null,
+    tracert: null,
+    env: 'test',
+    surface: 'cloud_web',
+  }));
+
+  const onOpenMcp = vi.fn();
+  const onOpenAllSkills = vi.fn();
+  await act(async () => {
+    root!.render(
+      <V2RouteContext.Provider value={{ arrival: { arrivalKey: 'explore:plugins', page: 'explore', scene: 'plugins', studio: 'none', workType: 'none' }, suppressed: false }}>
+        <I18nProvider initialLocale="en">
+          <PluginsPage skillId={null} onSkillChange={() => {}} onOpenMcp={onOpenMcp} onOpenAllSkills={onOpenAllSkills} />
+        </I18nProvider>
+      </V2RouteContext.Provider>,
+    );
+  });
+
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-client-id="cursor"]')!.click();
+  });
+  const guideBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Full MCP guide'))!;
+  await act(async () => { guideBtn.click(); });
+  const firstSkill = host.querySelector<HTMLButtonElement>('.om-skill-gallery-card')!;
+  await act(async () => { firstSkill.click(); });
+  const viewAllBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('View all skills'))!;
+  await act(async () => { viewAllBtn.click(); });
+
+  await flushTrackingV2();
+  const clicks = captured.filter(e => e.event_name === 'element_clicked');
+  expect(clicks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ properties: expect.objectContaining({ page: 'explore', scene: 'plugins', area: 'plugins_library', element: 'install_plugin', option_value: 'cursor' }) }),
+    expect.objectContaining({ properties: expect.objectContaining({ page: 'explore', scene: 'plugins', area: 'plugins_library', element: 'nav_item', option_value: 'mcp', nav_target: 'settings' }) }),
+    expect.objectContaining({ properties: expect.objectContaining({ page: 'explore', scene: 'plugins', area: 'plugins_library', element: 'open_detail', position: 1 }) }),
+    expect.objectContaining({ properties: expect.objectContaining({ page: 'explore', scene: 'plugins', area: 'plugins_library', element: 'view_all', option_value: 'skill', nav_target: 'explore' }) }),
+  ]));
+  resetTrackingV2ForTests();
 });

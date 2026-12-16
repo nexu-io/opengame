@@ -103,7 +103,9 @@
         "share_created",
         "feedback_submitted",
         "turn_labeled",
-        "checkout_finished"
+        "checkout_finished",
+        "draft_edited",
+        "artifact_experienced"
       ]
     },
     "is_bot": {
@@ -247,6 +249,53 @@
     }
   },
   "events": {
+    "artifact_experienced": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "artifact_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "artifact_kind": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "game",
+            "design",
+            "motion",
+            "image",
+            "video",
+            "audio"
+          ]
+        },
+        "evidence": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "visible",
+            "played",
+            "interacted"
+          ]
+        },
+        "experience_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "version_id": {
+          "type": "string",
+          "required": true,
+          "nullable": false,
+          "maxLength": 128
+        }
+      }
+    },
     "checkout_finished": {
       "priority": "P1",
       "emitter": "server",
@@ -379,6 +428,29 @@
         }
       }
     },
+    "draft_edited": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "draft_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "input_kind": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "text",
+            "attachment",
+            "selection"
+          ]
+        }
+      }
+    },
     "element_clicked": {
       "priority": "P0",
       "emitter": "client",
@@ -473,7 +545,9 @@
             "render_queue",
             "media_generator",
             "feedback_card",
-            "offer_card"
+            "offer_card",
+            "home_template_gallery",
+            "plugins_library"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -487,6 +561,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -638,7 +713,21 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "send",
+            "accept_placeholder",
+            "attachment_menu",
+            "upload_attachment",
+            "remove_attachment",
+            "model_picker",
+            "select_model",
+            "approval_mode",
+            "dock_toggle",
+            "open_menu",
+            "change_language",
+            "sign_out",
+            "gallery",
+            "install_plugin"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -729,6 +818,7 @@
             "favorite_remove",
             "close_button",
             "backdrop",
+            "esc",
             "escape_key",
             "manual",
             "other",
@@ -763,7 +853,83 @@
             "explainers",
             "product_ads",
             "brand_covers",
-            "motion_techniques"
+            "motion_techniques",
+            "collapse",
+            "expand",
+            "explore_standalone",
+            "explore_inspiration",
+            "library",
+            "image",
+            "audio",
+            "3d",
+            "mcp",
+            "plugins",
+            "chat",
+            "external_game",
+            "discord",
+            "github",
+            "settings",
+            "brand_kit",
+            "help",
+            "light",
+            "dark",
+            "system",
+            "inline",
+            "dock",
+            "starter_template",
+            "plus",
+            "at_mention",
+            "slash_command",
+            "upload_file",
+            "upload_folder",
+            "single_item",
+            "template_chip",
+            "clear_all",
+            "on_request",
+            "auto",
+            "happywan",
+            "product_launch",
+            "video_reproduction",
+            "default_featured_game",
+            "default_featured_launch_film",
+            "default_featured_ai_site",
+            "default_featured_product_detail",
+            "mobile_app",
+            "deck",
+            "document",
+            "webgl",
+            "recommended_game",
+            "recommended_image",
+            "recommended_video",
+            "recommended_motion",
+            "recommended_mobile_app",
+            "recommended_prototype",
+            "recommended_deck",
+            "recommended_document",
+            "recommended_webgl",
+            "tab_game",
+            "tab_image",
+            "tab_video",
+            "tab_motion",
+            "tab_mobile_app",
+            "tab_prototype",
+            "tab_deck",
+            "tab_document",
+            "tab_webgl",
+            "search_game",
+            "search_image",
+            "search_video",
+            "search_motion",
+            "search_mobile_app",
+            "search_prototype",
+            "search_deck",
+            "search_document",
+            "search_webgl",
+            "prev",
+            "next",
+            "preview_new_tab",
+            "use_with_agent",
+            "sidebar_pointer"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -822,7 +988,8 @@
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -942,7 +1109,9 @@
             "render_queue",
             "media_generator",
             "feedback_card",
-            "offer_card"
+            "offer_card",
+            "home_template_gallery",
+            "plugins_library"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -956,6 +1125,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -1107,7 +1277,21 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "send",
+            "accept_placeholder",
+            "attachment_menu",
+            "upload_attachment",
+            "remove_attachment",
+            "model_picker",
+            "select_model",
+            "approval_mode",
+            "dock_toggle",
+            "open_menu",
+            "change_language",
+            "sign_out",
+            "gallery",
+            "install_plugin"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -1196,7 +1380,8 @@
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -1766,7 +1951,8 @@
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -1858,6 +2044,12 @@
             "education",
             "official",
             "community",
+            "recommended",
+            "image",
+            "mobile_app",
+            "deck",
+            "document",
+            "webgl",
             "other"
           ]
         },

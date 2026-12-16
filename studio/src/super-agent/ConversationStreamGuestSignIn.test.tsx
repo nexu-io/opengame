@@ -66,17 +66,25 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
+  overrides?: {
+    runtimes?: AgentRuntimeInfo[];
+    selection?: AgentSelection;
+    key?: number;
+    mode?: 'game' | 'image' | 'motion' | 'design' | null;
+    chat?: React.ComponentProps<typeof ConversationStream>['chat'];
+    onStop?: () => void;
+  },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
+  const onStop = overrides?.onStop ?? vi.fn();
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
         <ConversationStream
           key={overrides?.key ?? id}
           active
-          chat={null}
+          chat={overrides?.chat ?? null}
           requestedMode={overrides?.mode === undefined ? 'game' : overrides.mode}
           requestedDesignModule={null}
           loading={false}
@@ -99,7 +107,7 @@ function render(
           onChangeSelection={vi.fn()}
           onChangePermissionMode={vi.fn()}
           onSend={onSend}
-          onStop={vi.fn()}
+          onStop={onStop}
           onApprove={vi.fn()}
           onAttachmentsChange={vi.fn()}
           onOpenArtifactId={vi.fn()}
@@ -113,7 +121,7 @@ function render(
       </I18nProvider>,
     );
   });
-  return { onSend };
+  return { onSend, onStop };
 }
 
 const sendButton = () => container!.querySelector<HTMLButtonElement>('.om-sa-send-btn');
@@ -134,7 +142,7 @@ it('lets a cloud guest press send to sign in, keeping the prompt for the return 
   const loginArgs = startAccountLogin.mock.calls[0]?.[0] as { entryId?: string } | undefined;
   expect(trackV2ElementClicked).toHaveBeenCalledWith(
     {
-      page: 'chat',
+      page: 'studio',
       area: 'composer',
       element: 'sign_in',
       hook_id: 'onboarding_signin',
@@ -477,4 +485,110 @@ it('opens media sign-in in place and preserves the template model if sign-in red
   } finally {
     unsubscribe();
   }
+});
+
+it('attributes Motion and Design guest sign-in sends to their respective studio', async () => {
+  render('Animate a product intro', undefined, { mode: 'motion' });
+  await flush();
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'studio', area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin' }),
+    { studio: 'motion', workType: 'motion' },
+  );
+
+  trackV2ElementClicked.mockClear();
+  render('Design a SaaS landing page', undefined, { mode: 'design' });
+  await flush();
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'studio', area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin' }),
+    { studio: 'design', workType: 'prototype' },
+  );
+});
+
+it('tracks cancel_task separately from send and preserves studio intent on multi-turn chats', async () => {
+  cloudState.guest = false;
+  const cloudRuntime: AgentRuntimeInfo = {
+    id: PILOT_RUNTIME_ID,
+    name: 'Cloud',
+    kind: 'hosted',
+    status: 'online',
+    agents: [{
+      id: PILOT_AGENT_ID,
+      label: 'Cloud',
+      bin: 'pilot',
+      icon: 'cloud',
+      website: '',
+      installed: true,
+      auth: 'signed-in',
+      models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
+    }],
+    runnableAgentIds: [PILOT_AGENT_ID],
+  };
+  const baseChat = {
+    id: 'chat-game-1',
+    title: 'Drift Game',
+    intent: 'game' as const,
+    engine: PILOT_AGENT_ID,
+    model: 'vela/claude-haiku-5.5',
+    permissionMode: 'auto' as const,
+    createdAt: '2026-12-16T00:00:00.000Z',
+    updatedAt: '2026-12-16T00:00:00.000Z',
+    messages: [{ id: 'm1', role: 'user' as const, text: 'Make a game', createdAt: '2026-12-16T00:00:00.000Z' }],
+    artifacts: [],
+    approvals: [],
+  };
+
+  // Running chat: Stop button emits cancel_task with option_value='running' and studio='game'.
+  const onStop = vi.fn();
+  render(undefined, undefined, {
+    mode: null,
+    chat: { ...baseChat, state: 'running' },
+    runtimes: [cloudRuntime],
+    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+    onStop,
+  });
+  await flush();
+  const stopBtn = container!.querySelector<HTMLButtonElement>('.om-sa-send-btn[data-stop]')!;
+  expect(stopBtn).toBeTruthy();
+  await act(async () => { stopBtn.click(); });
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'chat', area: 'composer', element: 'cancel_task', option_value: 'running' }),
+    { studio: 'game', workType: 'game' },
+  );
+
+  // Waiting chat: Stop button emits cancel_task with option_value='waiting'.
+  trackV2ElementClicked.mockClear();
+  render(undefined, undefined, {
+    mode: null,
+    chat: { ...baseChat, state: 'waiting' },
+    runtimes: [cloudRuntime],
+    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+    onStop,
+  });
+  await flush();
+  await act(async () => { container!.querySelector<HTMLButtonElement>('.om-sa-send-btn[data-stop]')!.click(); });
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'chat', area: 'composer', element: 'cancel_task', option_value: 'waiting' }),
+    { studio: 'game', workType: 'game' },
+  );
+
+  // Idle multi-turn chat: Send carries chat.intent studio ('video' -> 'motion') rather than collapsing to super_agent.
+  trackV2ElementClicked.mockClear();
+  render('Speed up the intro cut', undefined, {
+    mode: null,
+    chat: { ...baseChat, id: 'chat-motion-1', intent: 'video', state: 'idle' },
+    runtimes: [cloudRuntime],
+    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+  });
+  await flush();
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(trackV2ElementClicked).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'chat', area: 'composer', element: 'send', option_value: 'inline' }),
+    { studio: 'motion', workType: 'motion' },
+  );
 });

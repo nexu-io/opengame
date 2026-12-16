@@ -37,7 +37,7 @@ let ownedEntryId: string | undefined;
 /** Test-only: forget which sign-in this page started and counted. */
 export function resetStartEntrySession() { countedEntryId = undefined; ownedEntryId = undefined; }
 
-export function StartEntry({ account, trackingPage, openAccount }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
+export function StartEntry({ account, trackingPage, openAccount, area = 'header' }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void; area?: 'header' | 'sidebar' }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const [entryId, setEntryId] = useState(newTrackingId);
@@ -77,21 +77,21 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
   const waitingEntryId = account.signInEntryId;
   useEffect(() => {
     if (routeCtx.suppressed || !onScreen || authorizing || busy) return;
-    const viewKey = `header_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
+    const viewKey = `${area}_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
     if (viewedEntryIdRef.current === viewKey) return;
     viewedEntryIdRef.current = viewKey;
     trackV2ElementViewed(
       {
         page: routeCtx.page,
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'header',
+        area,
         element: 'start_entry',
         hook_id: 'header_signin',
         entry_id: entryId,
       },
-      { viewKey },
+      { viewKey, studio: routeCtx.studio, workType: routeCtx.workType },
     );
-  }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, busy, entryId]);
+  }, [area, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio, routeCtx.workType, onScreen, authorizing, busy, entryId]);
 
   useEffect(() => {
     if (!showWaitingHint || !waitingEntryId || waitingEntryId === countedEntryId) return;
@@ -155,11 +155,11 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
     trackV2ElementClicked({
       page: routeCtx.page,
       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-      area: 'header',
+      area,
       element: 'start_entry',
       hook_id: 'header_signin',
       entry_id: clickedEntryId,
-    });
+    }, { studio: routeCtx.studio, workType: routeCtx.workType });
     own(clickedEntryId);
     setBusy(true);
     try {

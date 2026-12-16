@@ -50,7 +50,7 @@ import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLi
 import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { normalizeStudio, normalizeWorkType, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { FeedbackPopover } from './FeedbackPopover';
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
@@ -290,6 +290,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
                   area: 'workspace_rail',
                   element: 'select_task',
                   option_value: 'external_game',
+                  nav_target: 'work_detail',
                   work_id: sanitizeV2EntityId(item.projectId),
                 },
                 { studio: 'game', workType: 'game' },
@@ -395,6 +396,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
                   area: 'workspace_rail',
                   element: 'select_task',
                   option_value: 'chat',
+                  nav_target: 'chat',
                 },
                 { studio: 'super_agent' },
               );
@@ -987,7 +989,23 @@ export function AppSidebar({
   const activateModality = (kind: Modality) => {
     const studio = mediaStudios.find(item => item.primaryModality === kind);
     if (!studio) return;
-    reportCreativeClick(trackingPage, 'creative_nav', 'nav_media', { navTarget: kind, inOverflow: false });
+    reportCreativeClick(
+      trackingPage,
+      'creative_nav',
+      'nav_media',
+      { navTarget: kind, inOverflow: false },
+      undefined,
+      {
+        v2Page: routeCtx.page,
+        v2Scene: routeCtx.scene,
+        v2Area: 'workspace_rail',
+        v2Element: 'nav_item',
+        v2Option: kind,
+        v2NavTarget: 'studio',
+        v2Studio: kind === 'image' ? 'design' : 'motion',
+        v2WorkType: kind === 'image' ? 'design' : kind === 'video' ? 'motion' : 'other',
+      },
+    );
     navigateAndClose(() => {
       if (kind === 'audio') {
         onChooseStudio(studio, kind);
@@ -1160,7 +1178,23 @@ export function AppSidebar({
                     onPointerEnter={() => prefetchStudioTarget(preloadTarget)}
                     onFocus={() => prefetchStudioTarget(preloadTarget)}
                     onClick={() => {
-                      reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false });
+                      reportCreativeClick(
+                        trackingPage,
+                        'creative_nav',
+                        'nav_studio',
+                        { navTarget: studio.id, studio: studio.id, inOverflow: false },
+                        undefined,
+                        {
+                          v2Page: routeCtx.page,
+                          v2Scene: routeCtx.scene,
+                          v2Area: 'workspace_rail',
+                          v2Element: 'nav_item',
+                          v2Option: studio.id,
+                          v2NavTarget: 'studio',
+                          v2Studio: normalizeStudio(studio.id),
+                          v2WorkType: normalizeWorkType(studio.id),
+                        },
+                      );
                       navigateAndClose(() => onChooseStudio(studio));
                     }}
                   >
@@ -1269,8 +1303,9 @@ export function AppSidebar({
                   ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'brand_logo',
+                  option_value: 'explore_standalone',
                   nav_target: 'explore',
-                });
+                }, { studio: routeCtx.studio, workType: routeCtx.workType });
                 navigateAndClose(() => onOpenPage('explore'));
               }}
             >
@@ -1337,7 +1372,23 @@ export function AppSidebar({
               className="om-nav-item om-app-brand om-app-sidebar-back-explore"
               aria-label={t('Explore')}
               onClick={() => {
-                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                reportCreativeClick(
+                  trackingPage,
+                  'creative_nav',
+                  'nav_explore',
+                  { navTarget: 'explore', inOverflow: false },
+                  undefined,
+                  {
+                    v2Page: routeCtx.page,
+                    v2Scene: routeCtx.scene,
+                    v2Area: 'workspace_rail',
+                    v2Element: 'brand_logo',
+                    v2Option: 'explore_standalone',
+                    v2NavTarget: 'explore',
+                    v2Studio: routeCtx.studio,
+                    v2WorkType: routeCtx.workType,
+                  },
+                );
                 navigateAndClose(() => onOpenPage('explore'));
               }}
             >
@@ -1413,6 +1464,7 @@ export function AppSidebar({
                   ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                   area: 'workspace_rail',
                   element: 'new_task',
+                  nav_target: 'home',
                 },
                 { studio: 'super_agent' },
               );
@@ -1443,6 +1495,7 @@ export function AppSidebar({
                     ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
                     area: 'workspace_rail',
                     element: 'new_task',
+                    nav_target: 'home',
                   },
                   { studio: 'super_agent' },
                 );
@@ -1492,7 +1545,23 @@ export function AppSidebar({
                 prefetchStudioTarget('explore');
               }}
               onClick={() => {
-                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                reportCreativeClick(
+                  trackingPage,
+                  'creative_nav',
+                  'nav_explore',
+                  { navTarget: 'explore', inOverflow: false },
+                  undefined,
+                  {
+                    v2Page: routeCtx.page,
+                    v2Scene: routeCtx.scene,
+                    v2Area: 'workspace_rail',
+                    v2Element: 'nav_item',
+                    v2Option: workspaceOnly ? 'explore_inspiration' : 'explore_standalone',
+                    v2NavTarget: 'explore',
+                    v2Studio: routeCtx.studio,
+                    v2WorkType: routeCtx.workType,
+                  },
+                );
                 navigateAndClose(() => onOpenPage(workspaceOnly ? 'inspiration' : 'explore'));
               }}
             >
@@ -1553,7 +1622,23 @@ export function AppSidebar({
                     }}
                     onFocus={() => prefetchStudioTarget(preloadTarget)}
                     onClick={() => {
-                      reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false });
+                      reportCreativeClick(
+                        trackingPage,
+                        'creative_nav',
+                        'nav_studio',
+                        { navTarget: studio.id, studio: studio.id, inOverflow: false },
+                        undefined,
+                        {
+                          v2Page: routeCtx.page,
+                          v2Scene: routeCtx.scene,
+                          v2Area: 'workspace_rail',
+                          v2Element: 'nav_item',
+                          v2Option: studio.id,
+                          v2NavTarget: 'studio',
+                          v2Studio: normalizeStudio(studio.id),
+                          v2WorkType: normalizeWorkType(studio.id),
+                        },
+                      );
                       navigateAndClose(() => onChooseStudio(studio));
                     }}
                   >
@@ -1666,7 +1751,23 @@ export function AppSidebar({
                 }}
                 onFocus={() => prefetchStudioTarget('skills')}
                 onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: '3d', studio: '3d', inOverflow: false });
+                  reportCreativeClick(
+                    trackingPage,
+                    'creative_nav',
+                    'nav_studio',
+                    { navTarget: '3d', studio: '3d', inOverflow: false },
+                    undefined,
+                    {
+                      v2Page: routeCtx.page,
+                      v2Scene: routeCtx.scene,
+                      v2Area: 'workspace_rail',
+                      v2Element: 'nav_item',
+                      v2Option: '3d',
+                      v2NavTarget: 'studio',
+                      v2Studio: routeCtx.studio,
+                      v2WorkType: 'other',
+                    },
+                  );
                   navigateAndClose(() => onChooseStudio(threeDStudio));
                 }}
               >
@@ -1752,7 +1853,23 @@ export function AppSidebar({
                         }}
                         onFocus={() => prefetchStudioTarget(preloadTarget)}
                         onClick={() => {
-                          reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false });
+                          reportCreativeClick(
+                            trackingPage,
+                            'creative_nav',
+                            'nav_studio',
+                            { navTarget: studio.id, studio: studio.id, inOverflow: false },
+                            undefined,
+                            {
+                              v2Page: routeCtx.page,
+                              v2Scene: routeCtx.scene,
+                              v2Area: 'workspace_rail',
+                              v2Element: 'nav_item',
+                              v2Option: studio.id,
+                              v2NavTarget: 'studio',
+                              v2Studio: normalizeStudio(studio.id),
+                              v2WorkType: normalizeWorkType(studio.id),
+                            },
+                          );
                           navigateAndClose(() => onChooseStudio(studio));
                         }}
                       >
@@ -1787,7 +1904,23 @@ export function AppSidebar({
                 onPointerEnter={() => prefetchStudioTarget('mcp')}
                 onFocus={() => prefetchStudioTarget('mcp')}
                 onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+                  reportCreativeClick(
+                    trackingPage,
+                    'creative_nav',
+                    'nav_mcp',
+                    { navTarget: 'mcp', inOverflow: false },
+                    undefined,
+                    {
+                      v2Page: routeCtx.page,
+                      v2Scene: routeCtx.scene,
+                      v2Area: 'workspace_rail',
+                      v2Element: 'nav_item',
+                      v2Option: 'mcp',
+                      v2NavTarget: 'settings',
+                      v2Studio: routeCtx.studio,
+                      v2WorkType: routeCtx.workType,
+                    },
+                  );
                   navigateAndClose(() => onOpenPage('mcp'));
                 }}
               >
@@ -1819,7 +1952,23 @@ export function AppSidebar({
               onPointerEnter={() => preloadWorkspacePage('plugins')}
               onFocus={() => preloadWorkspacePage('plugins')}
               onClick={() => {
-                reportCreativeClick(trackingPage, 'creative_nav', 'nav_more', { navTarget: 'plugins', inOverflow: false });
+                reportCreativeClick(
+                  trackingPage,
+                  'creative_nav',
+                  'nav_more',
+                  { navTarget: 'plugins', inOverflow: false },
+                  undefined,
+                  {
+                    v2Page: routeCtx.page,
+                    v2Scene: routeCtx.scene,
+                    v2Area: 'workspace_rail',
+                    v2Element: 'nav_item',
+                    v2Option: 'plugins',
+                    v2NavTarget: 'explore',
+                    v2Studio: routeCtx.studio,
+                    v2WorkType: routeCtx.workType,
+                  },
+                );
                 navigateAndClose(() => onOpenPage('plugins'));
               }}
             >
@@ -1839,7 +1988,17 @@ export function AppSidebar({
                   'open_external',
                   { navTarget: link.id, position: index + 1, inOverflow: inDrawer },
                   undefined,
-                  { v2Only: true },
+                  {
+                    v2Only: true,
+                    v2Page: routeCtx.page,
+                    v2Scene: routeCtx.scene,
+                    v2Area: 'workspace_rail',
+                    v2Element: 'open_external',
+                    v2Option: link.id,
+                    v2NavTarget: link.id,
+                    v2Studio: routeCtx.studio,
+                    v2WorkType: routeCtx.workType,
+                  },
                 );
               };
               return (
@@ -1929,8 +2088,8 @@ export function AppSidebar({
         </div>
         <div className="om-app-sidebar-links">
           <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
-          <CommunityLink />
-          <GitHubLink />
+          <CommunityLink area="sidebar" />
+          <GitHubLink area="sidebar" />
         </div>
       </div>
       {flyoutPortal}
@@ -2081,7 +2240,20 @@ export function AppCollapsedTopBar({
             type="button"
             className="om-nav-item om-app-brand"
             aria-label={`${brand.editorName} (Beta)`}
-            onClick={() => onOpenPage('explore')}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                  area: 'header',
+                  element: 'brand_logo',
+                  option_value: 'explore_standalone',
+                  nav_target: 'explore',
+                },
+                { studio: routeCtx.studio, workType: routeCtx.workType },
+              );
+              onOpenPage('explore');
+            }}
           >
             <BrandLogo variant="editor" compact />
             <BetaBadge />

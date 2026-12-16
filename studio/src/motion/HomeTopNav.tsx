@@ -289,7 +289,17 @@ export function HomeTopNav({
               'open_external',
               { navTarget: link.id, position: index + 1, inOverflow: false },
               undefined,
-              { v2Only: true },
+              {
+                v2Only: true,
+                v2Page: routeCtx.page,
+                v2Scene: routeCtx.scene,
+                v2Area: 'creative_nav',
+                v2Element: 'open_external',
+                v2Option: link.id,
+                v2NavTarget: link.id,
+                v2Studio: routeCtx.studio,
+                v2WorkType: routeCtx.workType,
+              },
             );
           };
           return (

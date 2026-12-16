@@ -4051,3 +4051,79 @@ it('reads canonical { page, scene } from V2RouteContext and suppresses sign-in g
     vi.unstubAllGlobals();
   }
 });
+
+it('tracks V2 composer generate click when a signed-in user clicks Generate in AssetComposer', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  resetTrackingV2ForTests();
+  const sent: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+    if (init?.body && typeof init.body === 'string') {
+      const parsed = JSON.parse(init.body) as { events?: typeof sent };
+      if (Array.isArray(parsed.events)) sent.push(...parsed.events);
+    }
+    return Response.json({ ok: true, acceptedCount: 1 });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    locked: false,
+    reason: null,
+    tracert: null,
+    env: 'test',
+    surface: 'cloud_web',
+  }));
+  generate.mockResolvedValue({ job: { id: 'job-1', status: 'queued', modality: 'image' } });
+  const catalog = {
+    models: [model],
+    status: {
+      providers: [{ id: 'codex', label: 'Codex', available: true, configured: true }],
+      routes: { image: model.id },
+    },
+  };
+  loadGateway.mockResolvedValue(catalog);
+  try {
+    await act(async () => {
+      root.render(
+        <V2RouteContext.Provider
+          value={{
+            arrival: { arrivalKey: 'studio:image', page: 'studio', scene: 'image', studio: 'design', workType: 'design' },
+            suppressed: false,
+          }}
+        >
+          <AssetComposer
+            {...props}
+            active
+            draft={{ modality: 'image', prompt: 'A minimal ceramic vase', model: model.id, references: [], source: { hubId: 'gpt-image-2-6', templateId: 'gi-11' } }}
+            studio={{
+              catalog: { catalog, loading: false, error: null, reload: vi.fn() } as never,
+              destination: mediaEditorDestination('text-to-image'),
+            }}
+          />
+        </V2RouteContext.Provider>,
+      );
+    });
+    const submitBtn = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submitBtn).toBeTruthy();
+    expect(submitBtn.disabled).toBe(false);
+    await act(async () => { submitBtn.click(); });
+    await flushTrackingV2();
+    const generateClicks = sent.filter(e => e.event_name === 'element_clicked' && e.properties.element === 'generate');
+    expect(generateClicks).toHaveLength(1);
+    expect(generateClicks[0]).toMatchObject({
+      studio: 'design',
+      work_type: 'design',
+      properties: {
+        page: 'studio',
+        scene: 'image',
+        area: 'composer',
+        element: 'generate',
+        option_value: 'text_to_image',
+        template_id: 'gi-11',
+      },
+    });
+  } finally {
+    resetTrackingV2ForTests();
+    vi.unstubAllGlobals();
+  }
+});

@@ -41,6 +41,8 @@ import {
   sanitizeV2Uuid,
 } from '../../../tracking/v2/contract.ts';
 import type {
+  V2ArtifactExperiencedProps,
+  V2DraftEditedProps,
   V2ElementClickedProps,
   V2ElementViewedProps,
   V2PageViewedProps,
@@ -184,7 +186,8 @@ function hasIdentitySensitiveEntityProps(properties: Record<string, unknown>): b
   return (
     typeof properties.work_id === 'string' ||
     typeof properties.export_id === 'string' ||
-    typeof properties.turn_id === 'string'
+    typeof properties.turn_id === 'string' ||
+    typeof properties.artifact_id === 'string'
   );
 }
 
@@ -203,6 +206,8 @@ function isIdentitySensitivePreHydrationEvent(
 
 const queue: V2ClientPacket[] = [];
 const seenViewsByVisit = new Map<string, Map<string, string | null>>();
+const seenDraftIds = new Set<string>();
+const seenArtifactExperiences = new Set<string>();
 const activationListeners = new Set<() => void>();
 
 export function onTrackingV2Activated(listener: () => void): () => void {
@@ -921,9 +926,18 @@ function enqueueV2Event(
 }
 
 function isGuestHomeArrival(packet: V2ClientPacket): boolean {
-  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn &&
-    packet.event_name === 'page_viewed' && packet.properties.page === 'explore' &&
-    packet.properties.scene === 'gallery' && !hasIdentitySensitiveEntityProps(packet.properties);
+  if (
+    queuedSessionIdentity?.known !== true ||
+    queuedSessionIdentity.signedIn ||
+    packet.event_name !== 'page_viewed' ||
+    hasIdentitySensitiveEntityProps(packet.properties)
+  ) {
+    return false;
+  }
+  return (
+    (packet.properties.page === 'home' && packet.properties.scene === 'composer') ||
+    (packet.properties.page === 'explore' && packet.properties.scene === 'gallery')
+  );
 }
 
 function scheduleFlush(immediate: boolean): void {
@@ -1205,6 +1219,88 @@ export function trackV2WorkLoadFinished(
 }
 
 /**
+ * Records the first effective manual edit on a composer draft (deduplicated per `draft_id`).
+ * Never call on focus, whitespace-only edits, IME composition, programmatic prefill, or restore.
+ */
+export function trackV2DraftEdited(
+  props: V2DraftEditedProps,
+  ctx?: V2ClientEventContext,
+): V2TrackStatus {
+  if (!isTrackingV2Active()) return 'disabled';
+  const draftId = sanitizeV2Uuid(props.draft_id);
+  if (!draftId) return 'invalid';
+  if (props.input_kind !== 'text' && props.input_kind !== 'attachment' && props.input_kind !== 'selection') {
+    return 'invalid';
+  }
+  if (seenDraftIds.has(draftId)) return 'duplicate';
+  const status = enqueueV2Event(
+    'draft_edited',
+    {
+      draft_id: draftId,
+      input_kind: props.input_kind,
+    },
+    {
+      eventId: deterministicV2EventId('draft_edited', draftId),
+      ctx,
+    },
+  );
+  if (status === 'queued') {
+    if (seenDraftIds.size >= 256) {
+      const oldest = seenDraftIds.values().next().value;
+      if (oldest !== undefined) seenDraftIds.delete(oldest);
+    }
+    seenDraftIds.add(draftId);
+  }
+  return status;
+}
+
+/**
+ * Records foreground author experience evidence for a concrete artifact version
+ * (deduplicated per `(experience_id, artifact_id, version_id)`).
+ */
+export function trackV2ArtifactExperienced(
+  props: V2ArtifactExperiencedProps,
+  ctx?: V2ClientEventContext,
+): V2TrackStatus {
+  if (!isTrackingV2Active()) return 'disabled';
+  const experienceId = sanitizeV2Uuid(props.experience_id);
+  const artifactId = sanitizeV2Uuid(props.artifact_id);
+  const versionId = sanitizeV2EntityId(props.version_id);
+  if (!experienceId || !artifactId || !versionId) return 'invalid';
+  const validPair =
+    (props.artifact_kind === 'image' && props.evidence === 'visible') ||
+    ((props.artifact_kind === 'video' || props.artifact_kind === 'motion' || props.artifact_kind === 'audio') &&
+      props.evidence === 'played') ||
+    ((props.artifact_kind === 'game' || props.artifact_kind === 'design') &&
+      props.evidence === 'interacted');
+  if (!validPair) return 'invalid';
+  const dedupKey = `${experienceId}|${artifactId}|${versionId}`;
+  if (seenArtifactExperiences.has(dedupKey)) return 'duplicate';
+  const status = enqueueV2Event(
+    'artifact_experienced',
+    {
+      experience_id: experienceId,
+      artifact_id: artifactId,
+      version_id: versionId,
+      artifact_kind: props.artifact_kind,
+      evidence: props.evidence,
+    },
+    {
+      eventId: deterministicV2EventId('artifact_experienced', experienceId, artifactId, versionId),
+      ctx,
+    },
+  );
+  if (status === 'queued') {
+    if (seenArtifactExperiences.size >= 256) {
+      const oldest = seenArtifactExperiences.values().next().value;
+      if (oldest !== undefined) seenArtifactExperiences.delete(oldest);
+    }
+    seenArtifactExperiences.add(dedupKey);
+  }
+  return status;
+}
+
+/**
  * Submits authoritative export/work/turn feedback to `POST /motion-api/feedback` so the server
  * persists optional `note` in PG only and emits `feedback_submitted` without PII/note text.
  */
@@ -1444,5 +1540,7 @@ export function resetTrackingV2ForTests(): void {
   queuedSessionIdentity = null;
   identityPending = false;
   seenViewsByVisit.clear();
+  seenDraftIds.clear();
+  seenArtifactExperiences.clear();
   activationListeners.clear();
 }

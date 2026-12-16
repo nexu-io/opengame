@@ -8,6 +8,8 @@ import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
   V2_AREAS,
+  V2_ARTIFACT_EVIDENCE,
+  V2_ARTIFACT_KINDS,
   V2_ATTACHMENT_KINDS,
   V2_BILLING_CYCLES,
   V2_BILLING_ROUTES,
@@ -20,6 +22,7 @@ import {
   V2_CORRECTION_KINDS,
   V2_CREATE_MODES,
   V2_DEVICE_TYPES,
+  V2_DRAFT_INPUT_KINDS,
   V2_ELEMENTS,
   V2_EMITTERS,
   V2_ENVS,
@@ -66,6 +69,8 @@ import {
 } from './enums.ts';
 import type {
   V2Area,
+  V2ArtifactEvidence,
+  V2ArtifactKind,
   V2AttachmentKind,
   V2BillingCycle,
   V2BillingRoute,
@@ -78,6 +83,7 @@ import type {
   V2CorrectionKind,
   V2CreateMode,
   V2DeviceType,
+  V2DraftInputKind,
   V2Element,
   V2Emitter,
   V2Env,
@@ -416,6 +422,19 @@ export interface V2CheckoutFinishedProps {
   duration_ms: number;
 }
 
+export interface V2DraftEditedProps {
+  draft_id: string;
+  input_kind: V2DraftInputKind;
+}
+
+export interface V2ArtifactExperiencedProps {
+  experience_id: string;
+  artifact_id: string;
+  version_id: string;
+  artifact_kind: V2ArtifactKind;
+  evidence: V2ArtifactEvidence;
+}
+
 export interface V2EventPropertiesMap {
   page_viewed: V2PageViewedProps;
   element_viewed: V2ElementViewedProps;
@@ -433,6 +452,8 @@ export interface V2EventPropertiesMap {
   feedback_submitted: V2FeedbackSubmittedProps;
   turn_labeled: V2TurnLabeledProps;
   checkout_finished: V2CheckoutFinishedProps;
+  draft_edited: V2DraftEditedProps;
+  artifact_experienced: V2ArtifactExperiencedProps;
 }
 
 export type V2EventRecord<K extends V2EventName = V2EventName> = Omit<
@@ -919,6 +940,31 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       failure_code: { type: 'enum', enumValues: V2_CHECKOUT_FAILURE_CODES, enumGroup: 'checkout_failure_code' },
       failure_category: { type: 'enum', enumValues: V2_FAILURE_CATEGORIES, enumGroup: 'failure_category' },
       duration_ms: REQ_NONNEG_INT,
+    },
+  },
+  draft_edited: {
+    name: 'draft_edited',
+    priority: 'P1',
+    emitter: 'client',
+    owner: 'opendesign_client',
+    requireTraceId: false,
+    fields: {
+      draft_id: { type: 'uuid', required: true },
+      input_kind: { type: 'enum', required: true, enumValues: V2_DRAFT_INPUT_KINDS, enumGroup: 'draft_input_kind' },
+    },
+  },
+  artifact_experienced: {
+    name: 'artifact_experienced',
+    priority: 'P1',
+    emitter: 'client',
+    owner: 'opendesign_client',
+    requireTraceId: false,
+    fields: {
+      experience_id: { type: 'uuid', required: true },
+      artifact_id: { type: 'uuid', required: true },
+      version_id: { type: 'string', required: true, maxLength: 128 },
+      artifact_kind: { type: 'enum', required: true, enumValues: V2_ARTIFACT_KINDS, enumGroup: 'artifact_kind' },
+      evidence: { type: 'enum', required: true, enumValues: V2_ARTIFACT_EVIDENCE, enumGroup: 'artifact_evidence' },
     },
   },
 };
@@ -1894,6 +1940,18 @@ export function validateV2Event(record: Record<string, unknown>): V2ValidationRe
         errors.push('checkout_finished requires failure_category on failure');
       }
       break;
+    case 'artifact_experienced': {
+      const kind = record.artifact_kind;
+      const evidence = record.evidence;
+      if (kind === 'image' && evidence !== 'visible') {
+        errors.push('artifact_experienced requires evidence=visible when artifact_kind=image');
+      } else if ((kind === 'video' || kind === 'motion' || kind === 'audio') && evidence !== 'played') {
+        errors.push(`artifact_experienced requires evidence=played when artifact_kind=${String(kind)}`);
+      } else if ((kind === 'game' || kind === 'design') && evidence !== 'interacted') {
+        errors.push(`artifact_experienced requires evidence=interacted when artifact_kind=${String(kind)}`);
+      }
+      break;
+    }
   }
 
   return { ok: errors.length === 0, errors };

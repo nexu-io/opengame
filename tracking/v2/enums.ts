@@ -44,6 +44,8 @@ export const V2_EVENT_NAMES = [
   'feedback_submitted',
   'turn_labeled',
   'checkout_finished',
+  'draft_edited',
+  'artifact_experienced',
 ] as const;
 export type V2EventName = (typeof V2_EVENT_NAMES)[number];
 
@@ -53,6 +55,8 @@ export const V2_CLIENT_EVENT_NAMES = [
   'element_clicked',
   'search_finished',
   'work_load_finished',
+  'draft_edited',
+  'artifact_experienced',
 ] as const;
 export type V2ClientEventName = (typeof V2_CLIENT_EVENT_NAMES)[number];
 
@@ -206,6 +210,7 @@ export const V2_PAGE_SCENES = [
   'visualization',
   'workflows',
   'model_hub',
+  'plugins',
 ] as const;
 export type V2PageScene = (typeof V2_PAGE_SCENES)[number];
 
@@ -294,6 +299,8 @@ export const V2_AREAS = [
   'media_generator',
   'feedback_card',
   'offer_card',
+  'home_template_gallery',
+  'plugins_library',
 ] as const;
 export type V2Area = string;
 
@@ -454,6 +461,20 @@ export const V2_ELEMENTS = [
   'cursor_deeplink',
   'card',
   'open_external',
+  'send',
+  'accept_placeholder',
+  'attachment_menu',
+  'upload_attachment',
+  'remove_attachment',
+  'model_picker',
+  'select_model',
+  'approval_mode',
+  'dock_toggle',
+  'open_menu',
+  'change_language',
+  'sign_out',
+  'gallery',
+  'install_plugin',
 ] as const;
 export type V2Element = string;
 
@@ -528,6 +549,82 @@ export const V2_OPTION_VALUES = [
   'product_ads',
   'brand_covers',
   'motion_techniques',
+  'collapse',
+  'expand',
+  'explore_standalone',
+  'explore_inspiration',
+  'library',
+  'image',
+  'audio',
+  '3d',
+  'mcp',
+  'plugins',
+  'chat',
+  'external_game',
+  'discord',
+  'github',
+  'settings',
+  'brand_kit',
+  'help',
+  'light',
+  'dark',
+  'system',
+  'inline',
+  'dock',
+  'starter_template',
+  'plus',
+  'at_mention',
+  'slash_command',
+  'upload_file',
+  'upload_folder',
+  'single_item',
+  'template_chip',
+  'clear_all',
+  'on_request',
+  'auto',
+  'happywan',
+  'product_launch',
+  'video_reproduction',
+  'default_featured_game',
+  'default_featured_launch_film',
+  'default_featured_ai_site',
+  'default_featured_product_detail',
+  'mobile_app',
+  'deck',
+  'document',
+  'webgl',
+  'recommended_game',
+  'recommended_image',
+  'recommended_video',
+  'recommended_motion',
+  'recommended_mobile_app',
+  'recommended_prototype',
+  'recommended_deck',
+  'recommended_document',
+  'recommended_webgl',
+  'tab_game',
+  'tab_image',
+  'tab_video',
+  'tab_motion',
+  'tab_mobile_app',
+  'tab_prototype',
+  'tab_deck',
+  'tab_document',
+  'tab_webgl',
+  'search_game',
+  'search_image',
+  'search_video',
+  'search_motion',
+  'search_mobile_app',
+  'search_prototype',
+  'search_deck',
+  'search_document',
+  'search_webgl',
+  'prev',
+  'next',
+  'preview_new_tab',
+  'use_with_agent',
+  'sidebar_pointer',
 ] as const;
 export type V2OptionValue = string;
 
@@ -555,6 +652,12 @@ export const V2_FILTER_CATEGORIES = [
   'education',
   'official',
   'community',
+  'recommended',
+  'image',
+  'mobile_app',
+  'deck',
+  'document',
+  'webgl',
   'other',
 ] as const;
 export type V2FilterCategory = (typeof V2_FILTER_CATEGORIES)[number];
@@ -933,6 +1036,16 @@ export const V2_CHECKOUT_FAILURE_CODES = [
 ] as const;
 export type V2CheckoutFailureCode = (typeof V2_CHECKOUT_FAILURE_CODES)[number];
 
+// Creation experience client events (draft_edited, artifact_experienced)
+export const V2_DRAFT_INPUT_KINDS = ['text', 'attachment', 'selection'] as const;
+export type V2DraftInputKind = (typeof V2_DRAFT_INPUT_KINDS)[number];
+
+export const V2_ARTIFACT_KINDS = ['game', 'design', 'motion', 'image', 'video', 'audio'] as const;
+export type V2ArtifactKind = (typeof V2_ARTIFACT_KINDS)[number];
+
+export const V2_ARTIFACT_EVIDENCE = ['visible', 'played', 'interacted'] as const;
+export type V2ArtifactEvidence = (typeof V2_ARTIFACT_EVIDENCE)[number];
+
 export interface V2ContractEnumRow {
   enum_group: string;
   scope: 'global' | 'scoped';
@@ -1005,6 +1118,9 @@ const ENUM_GROUP_SPECS: readonly EnumGroupSpec[] = [
   { group: 'plan_tier_target', scope: 'scoped', owner: 'amr', values: V2_PLAN_TIER_TARGETS },
   { group: 'billing_cycle', scope: 'scoped', owner: 'amr', values: V2_BILLING_CYCLES },
   { group: 'checkout_failure_code', scope: 'scoped', owner: 'amr', values: V2_CHECKOUT_FAILURE_CODES },
+  { group: 'draft_input_kind', scope: 'scoped', owner: 'opendesign', values: V2_DRAFT_INPUT_KINDS },
+  { group: 'artifact_kind', scope: 'scoped', owner: 'opendesign', values: V2_ARTIFACT_KINDS },
+  { group: 'artifact_evidence', scope: 'scoped', owner: 'opendesign', values: V2_ARTIFACT_EVIDENCE },
 ];
 
 export const V2_CONTRACT_ENUM_ROWS: readonly V2ContractEnumRow[] = ENUM_GROUP_SPECS.flatMap((spec) =>

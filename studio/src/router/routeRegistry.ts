@@ -506,6 +506,15 @@ export function resolveV2PageArrival(
           workType,
         };
       }
+      if (page.superAgentMode === 'game' || page.superAgentMode === 'motion' || page.superAgentMode === 'design') {
+        return {
+          arrivalKey: `studio:agent:${page.superAgentMode}`,
+          page: 'studio',
+          scene,
+          studio: page.superAgentMode,
+          workType,
+        };
+      }
       return {
         arrivalKey: page.superAgentMode ? `home:agent:${page.superAgentMode}` : 'home:agent',
         page: 'home',
@@ -644,6 +653,14 @@ export function resolveV2PageArrival(
         arrivalKey: 'explore:skills',
         page: 'explore',
         scene: 'skills',
+        studio: 'none',
+        workType: 'none',
+      };
+    case 'plugins':
+      return {
+        arrivalKey: 'explore:plugins',
+        page: 'explore',
+        scene: 'plugins',
         studio: 'none',
         workType: 'none',
       };

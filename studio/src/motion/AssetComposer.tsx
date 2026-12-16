@@ -66,7 +66,7 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
-import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -477,13 +477,27 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [showCurrentJob, latest?.id]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, trigger?: 'manual' | 'retry' | 'auto') => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, trigger: 'manual' | 'retry' | 'auto' = 'manual') => {
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
     if (nb3FreeContext && !isModelRunnableOnProvider(selected, gateway?.status.providers ?? [])) {
       void refreshAccount(true).then(() => notifyProvidersChanged());
       return;
+    }
+    if (!autoRetry && trigger !== 'auto') {
+      const templateId = sanitizeV2EntityId(draft.source?.templateId);
+      trackV2ElementClicked(
+        {
+          page: v2Page,
+          scene: v2Scene,
+          area: 'composer',
+          element: 'generate',
+          option_value: sanitizeSnakeEnum(trigger === 'retry' ? 'retry' : (scene?.id ?? draft.modality)) ?? 'other',
+          ...(templateId ? { template_id: templateId } : {}),
+        },
+        v2StudioCtx,
+      );
     }
     setSubmitError(null);
     setBusy(true);
@@ -756,7 +770,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
     if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-    void submitRef.current();
+    void submitRef.current(false, 'auto');
   }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
@@ -1560,7 +1574,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit(false, 'retry')}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>
@@ -1688,7 +1702,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 <p>{submitError}</p>
               </div>
               <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit(false, 'retry')}>{t('Retry')}</Button>
                 <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
               </div>
             </div>

@@ -54,6 +54,12 @@ import { $createMentionNode, $isMentionNode, MentionEditorContext, MentionNode }
 
 export const COMPOSER_FRAGMENT_MIME = 'application/x-openmotion-mention-fragment+json';
 
+const PROGRAMMATIC_UPDATE_TAG = 'om-programmatic';
+
+export type ComposerChangeMeta = {
+  isUserEdit: boolean;
+};
+
 export type ComposerMentionTrigger = {
   active: boolean;
   kind: 'at' | 'slash';
@@ -334,7 +340,7 @@ function EditorPlugins({
   example?: ComposerExample;
   mentionMenuOpen: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
-  onChange: (snapshot: ComposerSnapshot) => void;
+  onChange: (snapshot: ComposerSnapshot, meta?: ComposerChangeMeta) => void;
   onTriggerChange: (trigger: ComposerMentionTrigger) => void;
   onSubmit?: (oppositeFollowUp: boolean) => void;
   onCancelEdit?: () => void;
@@ -372,10 +378,14 @@ function EditorPlugins({
 
   useEffect(() => {
     let lastTriggerJson = '';
-    return editor.registerUpdateListener(({ editorState }) => {
+    return editor.registerUpdateListener(({ editorState, tags, dirtyElements, dirtyLeaves }) => {
       const snap = serializeLexicalEditorState(editorState);
+      const isUserEdit = !tags.has(PROGRAMMATIC_UPDATE_TAG)
+        && !editor.isComposing()
+        && (dirtyElements.size > 0 || dirtyLeaves.size > 0)
+        && (snap.text.trim().length > 0 || snap.mentions.length > 0);
       onEmptyChangeRef.current(snap.text.length === 0 && snap.mentions.length === 0);
-      onChangeRef.current(snap);
+      onChangeRef.current(snap, { isUserEdit });
       editorState.read(() => {
         if (editor.isComposing()) return;
         const trig = detectTriggerInSelection();
@@ -434,6 +444,7 @@ function EditorPlugins({
             || $getRoot().getTextContentSize() !== 0) return false;
           event.preventDefault();
           $addUpdateTag(HISTORY_PUSH_TAG);
+          $addUpdateTag(PROGRAMMATIC_UPDATE_TAG);
           $replacePlainText(current.text);
           current.onAccept?.();
           return true;
@@ -610,7 +621,7 @@ export const ComposerPromptEditor = forwardRef<
     disabled?: boolean;
     mentionMenuOpen?: boolean;
     onMenuKey?: (action: MenuKeyAction) => void;
-    onChange: (snapshot: ComposerSnapshot) => void;
+    onChange: (snapshot: ComposerSnapshot, meta?: ComposerChangeMeta) => void;
     onTriggerChange: (trigger: ComposerMentionTrigger) => void;
     onSubmit?: (oppositeFollowUp: boolean) => void;
     onCancelEdit?: () => void;
@@ -683,7 +694,7 @@ export const ComposerPromptEditor = forwardRef<
             if (wasFocused) para.selectEnd();
             else $setSelection(null);
           },
-          { discrete: true },
+          { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
         );
         editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
         setIsEmpty(true);
@@ -707,7 +718,7 @@ export const ComposerPromptEditor = forwardRef<
           const nextText = full.slice(0, tokenStart) + full.slice(offset);
           anchorNode.setTextContent(nextText);
           anchorNode.select(tokenStart, tokenStart);
-        });
+        }, { tag: PROGRAMMATIC_UPDATE_TAG });
       },
       getSnapshot() {
         const editor = editorRef.current;
@@ -720,6 +731,7 @@ export const ComposerPromptEditor = forwardRef<
         editor.getRootElement()?.focus();
         const { text } = serializeLexicalEditorState(editor.getEditorState());
         editor.update(() => {
+          $addUpdateTag(PROGRAMMATIC_UPDATE_TAG);
           const root = $getRoot();
           if (!text.includes(prompt)) {
             if (text) root.append($createParagraphNode());
@@ -732,7 +744,7 @@ export const ComposerPromptEditor = forwardRef<
       setPlainText(text: string) {
         const editor = editorRef.current;
         if (!editor) return;
-        editor.update(() => $replacePlainText(text));
+        editor.update(() => $replacePlainText(text), { tag: PROGRAMMATIC_UPDATE_TAG });
       },
       setStructuredContent(text, segments, attachments = [], options) {
         const editor = editorRef.current;
@@ -772,7 +784,7 @@ export const ComposerPromptEditor = forwardRef<
           }
           if (keepFocus) para.selectEnd();
           else $setSelection(null);
-        }, resetHistory ? { discrete: true } : undefined);
+        }, resetHistory ? { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG } : { tag: PROGRAMMATIC_UPDATE_TAG });
         // Undo must stay inside the studio that owns this draft.
         if (resetHistory) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
       },
@@ -839,7 +851,7 @@ export const ComposerPromptEditor = forwardRef<
           const trailingSpace = $createTextNode(' ');
           selection.insertNodes([mentionNode, trailingSpace]);
           trailingSpace.selectEnd();
-        });
+        }, { tag: PROGRAMMATIC_UPDATE_TAG });
       },
       removeMentionByKey(attachmentKey) {
         const editor = editorRef.current;
@@ -855,7 +867,7 @@ export const ComposerPromptEditor = forwardRef<
             }
           };
           visit($getRoot().getChildren());
-        });
+        }, { tag: PROGRAMMATIC_UPDATE_TAG });
       },
     }),
     [],

@@ -519,7 +519,7 @@ export function HomeGameCard({
   }
 
   return (
-    <article ref={cardRef} className="om-gallery-card om-home-game-card">
+    <article ref={cardRef} className="om-gallery-card om-home-game-card" data-home-template-id={game.id}>
       <div className="om-gallery-card-media">
         <Button
           variant="plain"

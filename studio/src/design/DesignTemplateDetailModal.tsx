@@ -12,8 +12,24 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from '../motion/icons';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import './design.css';
+
+function designScenarioToWorkType(scenario: string | undefined): V2WorkType {
+  switch (scenario) {
+    case 'mobile-app':
+    case 'prototype':
+      return 'prototype';
+    case 'web-clone':
+      return 'website';
+    case 'deck':
+      return 'ppt';
+    default:
+      return 'design';
+  }
+}
 
 /**
  * Full-screen Design template detail view aligned with Motion's Template Detail layout:
@@ -40,22 +56,30 @@ export function DesignTemplateDetailModal({
   onUseWithAgent: (template: DesignTemplateSummary) => Promise<string | null> | void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'template_detail', studio: 'design', workType: 'design' });
   const template = templates[index] ?? null;
   const total = templates.length;
   const popupRef = useRef<HTMLDivElement>(null);
   const [viewportId, setViewportId] = useState<DesignViewportId>('desktop');
+  const closedByButtonRef = useRef(false);
 
   useEffect(() => {
     if (!template) return;
+    closedByButtonRef.current = false;
     setViewportId(template.scenario === 'mobile-app' ? 'mobile' : 'desktop');
-    const workId = sanitizeV2EntityId(template.id);
+    const templateId = sanitizeV2EntityId(template.id);
     trackV2ElementViewed({
-      page: 'template_detail',
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'template_detail',
       element: 'detail',
-      ...(workId ? { work_id: workId } : {}),
-    }, { viewKey: `design_template_detail:${workId ?? template.id}`, studio: 'design' });
-  }, [template?.id]);
+      ...(templateId ? { template_id: templateId } : {}),
+    }, {
+      viewKey: `design_template_detail:${routeCtx.page}:${templateId ?? template.id}`,
+      studio: routeCtx.studio === 'none' ? 'design' : routeCtx.studio,
+      workType: designScenarioToWorkType(template.scenario),
+    });
+  }, [template?.id, template?.scenario, routeCtx.page, routeCtx.scene, routeCtx.studio]);
 
   useEffect(() => {
     if (!template) return;
@@ -70,21 +94,32 @@ export function DesignTemplateDetailModal({
 
   if (!template) return null;
 
-  const workId = sanitizeV2EntityId(template.id);
-  const trackClick = (element: string, optionValue?: string) => {
+  const templateId = sanitizeV2EntityId(template.id);
+  const workType = designScenarioToWorkType(template.scenario);
+  const trackClick = (element: string, optionValue?: string, navTarget?: string) => {
     trackV2ElementClicked({
-      page: 'template_detail',
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'template_detail',
       element,
-      ...(workId ? { work_id: workId } : {}),
+      ...(templateId ? { template_id: templateId } : {}),
       ...(optionValue ? { option_value: sanitizeSnakeEnum(optionValue) ?? 'other' } : {}),
-    }, { studio: 'design' });
+      ...(navTarget ? { nav_target: sanitizeSnakeEnum(navTarget) } : {}),
+    }, {
+      studio: routeCtx.studio === 'none' ? 'design' : routeCtx.studio,
+      workType,
+    });
   };
   const scen = findDesignScenario(template.scenario);
   const vp = designViewports.find(v => v.id === viewportId) ?? designViewports[0];
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+    <Dialog.Root open onOpenChange={open => {
+      if (!open) {
+        if (!closedByButtonRef.current) trackClick('dismiss', 'backdrop');
+        onClose();
+      }
+    }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-design-dialog-backdrop" />
         <Dialog.Popup ref={popupRef} className="om-media-detail-surface om-media-detail-popup om-design-tpl-detail-popup" data-feedback-modal={studioActions || undefined} aria-label={template.title}>
@@ -138,7 +173,7 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
+                <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { closedByButtonRef.current = true; trackClick('dismiss', 'close_button'); onClose(); }} />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
                 <IconButton aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
                 <IconButton aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />

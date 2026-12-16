@@ -57,9 +57,9 @@ function renderEditor(props: Partial<React.ComponentProps<typeof ComposerPromptE
           ariaLabel="Message Super Agent"
           placeholder="Ask Super Agent…"
           example={props.example}
-          onChange={snap => {
+          onChange={(snap, meta) => {
             snapshots.push(snap);
-            props.onChange?.(snap);
+            props.onChange?.(snap, meta);
           }}
           onTriggerChange={trig => {
             triggers.push(trig);
@@ -400,5 +400,35 @@ describe('ComposerPromptEditor', () => {
     expect(ref.current!.getSnapshot().text).toBe('');
     expect(editable.textContent).toBe('');
     expect(container!.querySelector('.om-sa-composer-editor-shell')?.getAttribute('data-empty')).toBe('true');
+  });
+
+  it('distinguishes genuine user text edits from focus, whitespace, Tab accept, and programmatic updates', async () => {
+    const userEditEvents: Array<{ text: string; isUserEdit: boolean }> = [];
+    const example = { text: 'Create a puzzle game', hint: 'Press Tab to fill in', onAccept: vi.fn() };
+    const { ref, editable } = renderEditor({
+      example,
+      onChange: (snap, meta) => {
+        userEditEvents.push({ text: snap.text, isUserEdit: Boolean(meta?.isUserEdit) });
+      },
+    });
+
+    await act(async () => { ref.current!.focus(); });
+    await act(async () => { ref.current!.setPlainText('Prefilled draft'); });
+    await act(async () => { ref.current!.setStructuredContent('Restored draft', [], [], { resetHistory: true }); });
+    await act(async () => { ref.current!.appendPrompt('Appended prompt'); });
+    await act(async () => { ref.current!.clear(); });
+    await act(async () => {
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    await act(async () => { ref.current!.clear(); });
+    await act(async () => {
+      await setDomEditableText(editable, ref, '   ');
+    });
+    expect(userEditEvents.some(item => item.isUserEdit)).toBe(false);
+
+    await act(async () => {
+      await setDomEditableText(editable, ref, 'Build a cozy farm sim');
+    });
+    expect(userEditEvents.some(item => item.isUserEdit && item.text.includes('Build a cozy farm sim'))).toBe(true);
   });
 });

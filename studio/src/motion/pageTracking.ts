@@ -12,7 +12,7 @@ import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
 import type { V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
 
 function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
@@ -463,15 +463,26 @@ const PALETTE_KIND_MAP: Record<SearchItemKind, PaletteItemKindField> = {
   community: 'community',
 };
 
+function activePaletteV2Context() {
+  const active = getV2ActivePageContext();
+  return {
+    page: active?.page ?? ('studio' as const),
+    ...(active?.scene ? { scene: active.scene } : {}),
+    ctx: active ? { studio: active.studio, workType: active.workType } : undefined,
+  };
+}
+
 export function reportCommandPaletteOpened(method: 'pointer' | 'keyboard') {
-  trackV2ElementViewed({ page: 'studio', area: 'command_palette', element: 'palette' });
-  trackV2ElementClicked({ page: 'studio', area: 'command_palette', element: 'open_palette', option_value: method });
+  const { page, scene, ctx } = activePaletteV2Context();
+  trackV2ElementViewed({ page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'palette' }, ctx);
+  trackV2ElementClicked({ page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'open_palette', option_value: method }, ctx);
   send('ui_click', { ...palettePage, element: 'open_palette', interaction_method: method });
   send('surface_view', { ...palettePage, element: 'palette' });
 }
 export function reportCommandPaletteSearch(searchId: string, query: string, resultCount: number, scope: SearchScope) {
   const keyword = searchKeyword(query);
   if (!keyword) return;
+  const { ctx } = activePaletteV2Context();
   send('command_palette_search_result', { ...palettePage, search_id: searchId, search_keyword: keyword, query_length: query.trim().length, result_count: resultCount, search_scope: scope, outcome: 'success' });
   trackV2SearchFinished({
     search_id: searchId,
@@ -479,15 +490,17 @@ export function reportCommandPaletteSearch(searchId: string, query: string, resu
     query_text: query,
     result_count: resultCount,
     duration_ms: 0,
-  });
+  }, ctx);
 }
 export function reportCommandPaletteScope(scope: SearchScope, resultCount: number) {
+  const { page, scene, ctx } = activePaletteV2Context();
   trackV2ElementClicked({
-    page: 'studio',
+    page,
+    ...(scene ? { scene } : {}),
     area: 'command_palette',
     element: 'filter',
     option_value: sanitizeSnakeEnum(scope),
-  });
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'scope_tab', search_scope: scope, result_count: resultCount });
 }
 export function reportCommandPaletteSelect(
@@ -498,6 +511,7 @@ export function reportCommandPaletteSelect(
   action: PaletteActionField = 'open',
   method?: 'pointer' | 'keyboard',
 ) {
+  const { page, scene, ctx } = activePaletteV2Context();
   const normalizedId = item.id.startsWith('catalog:') ? item.id.slice('catalog:'.length) : item.id;
   const linkedEntity = item.kind === 'motion-template'
     ? slugField('template_id', normalizedId)
@@ -507,11 +521,11 @@ export function reportCommandPaletteSelect(
         ? slugField('catalog_id', normalizedId)
         : {};
   trackV2ElementClicked({
-    page: 'studio', area: 'command_palette', element: 'select_result', position,
+    page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'select_result', position,
     option_value: `${PALETTE_KIND_MAP[item.kind]}_${action}`,
     ...(item.kind === 'motion-template' || item.kind === 'design-template' ? { template_id: sanitizeV2EntityId(normalizedId) } : {}),
     ...(item.kind.endsWith('-project') ? { work_id: sanitizeV2EntityId(normalizedId) } : {}),
-  });
+  }, ctx);
   send('ui_click', {
     ...palettePage,
     element: 'select_result',
@@ -526,21 +540,25 @@ export function reportCommandPaletteSelect(
   });
 }
 export function reportCommandPaletteTopic(searchId: string | undefined) {
+  const { page, scene, ctx } = activePaletteV2Context();
   trackV2ElementClicked({
-    page: 'studio',
+    page,
+    ...(scene ? { scene } : {}),
     area: 'command_palette',
     element: 'starter_prompt',
     option_value: 'popular_topic',
-  });
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'popular_topic', ...(searchId ? { search_id: searchId } : {}) });
 }
 export function reportCommandPaletteAskAgent(searchId: string | undefined) {
+  const { page, scene, ctx } = activePaletteV2Context();
   trackV2ElementClicked({
-    page: 'studio',
+    page,
+    ...(scene ? { scene } : {}),
     area: 'command_palette',
     element: 'use_in_chat',
     option_value: 'ask_super_agent',
-  });
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'ask_super_agent', ...(searchId ? { search_id: searchId } : {}) });
 }
 

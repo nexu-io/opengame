@@ -8,6 +8,8 @@ import { buildGptImageShowcaseCases } from '../motion/model-hubs/curatedCases';
 import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
@@ -115,16 +117,19 @@ test('Motion previews stop when a focused card leaves the message scroller', asy
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-  let visibility!: (visible: boolean) => void;
+  const visibilityListeners: Array<(visible: boolean) => void> = [];
+  const visibility = (visible: boolean) => {
+    for (const notify of visibilityListeners) notify(visible);
+  };
   let playbackRoot: IntersectionObserverInit['root'];
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback, private options: IntersectionObserverInit) {}
     observe(target: Element) {
       if (target.getAttribute('data-template-id') !== 'motion-0') return;
       playbackRoot = this.options.root;
-      visibility = visible => this.callback([{
+      visibilityListeners.push(visible => this.callback([{
         target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
-      } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
     }
     unobserve() {}
     disconnect() {}
@@ -292,4 +297,113 @@ test('search narrows recommendations and Escape restores the groups', async () =
   await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   expect(group('motion').querySelectorAll('article')).toHaveLength(8);
   expect(group('deck')).not.toBeNull();
+});
+
+test('emits V2 module and card exposures, debounced template search, tab/More clicks, and unified open_template clicks', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      queueMicrotask(() => {
+        this.callback(
+          [{ isIntersecting: true, intersectionRatio: 1, target } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      });
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  resetTrackingV2ForTests();
+  const captured: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST' && init.body) {
+      const parsed = JSON.parse(String(init.body)) as { events?: typeof captured };
+      if (Array.isArray(parsed.events)) captured.push(...parsed.events);
+    }
+    return Response.json({ accepted: true });
+  }));
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    locked: false,
+    reason: null,
+    tracert: null,
+    env: 'test',
+    surface: 'cloud_web',
+  }));
+
+  // Mount fresh under fake timers with V2 tracking active so 1s dwell impressions fire cleanly.
+  await act(async () => {
+    root.unmount();
+    root = createRoot(host);
+    root.render(
+      <I18nProvider initialLocale="en">
+        <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+      </I18nProvider>,
+    );
+  });
+
+  // Trigger 1s dwell timers for module + visible cards observed by NearScreenIntersectionObserver.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
+  });
+
+  // Click 1 card from each category family (game, image, video, motion, design).
+  await click('.om-home-game-card button');
+  await click('[data-category="image"] .om-home-template-card');
+  await click('[data-category="video"] .om-home-template-card');
+  await click('[data-template-id="motion-0"] button');
+  await click('[data-design-template="prototype"] button');
+  // Click More > on motion (must emit view_all and NOT double-emit category_select).
+  await click('[data-category="motion"] .om-home-template-group-heading button');
+  // Click Video tab (must emit category_select).
+  await click('[data-tab-id="video"]');
+  // Search and wait for debounce.
+  const input = host.querySelector<HTMLInputElement>('input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Leaf');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(500);
+  });
+
+  await flushTrackingV2();
+  vi.useRealTimers();
+
+  const views = captured.filter(e => e.event_name === 'element_viewed');
+  expect(views.some(e => e.properties.area === 'home_template_gallery' && e.properties.element === 'gallery')).toBe(true);
+  expect(views.some(e =>
+    e.properties.area === 'home_template_gallery'
+    && e.properties.element === 'card'
+    && e.properties.template_id === 'plants-vs-zombies'
+    && e.work_type === 'game'
+    && e.properties.position === 1,
+  )).toBe(true);
+
+  const clicks = captured.filter(e => e.event_name === 'element_clicked' && e.properties.area === 'home_template_gallery');
+  expect(clicks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ work_type: 'game', properties: expect.objectContaining({ element: 'open_template', template_id: 'plants-vs-zombies', position: 1, option_value: 'recommended_game', nav_target: 'studio' }) }),
+    expect.objectContaining({ work_type: 'design', properties: expect.objectContaining({ element: 'open_template', template_id: 'gi-11', position: 1, option_value: 'recommended_image', nav_target: 'studio' }) }),
+    expect.objectContaining({ work_type: 'motion', properties: expect.objectContaining({ element: 'open_template', template_id: 'hw-v107', position: 1, option_value: 'recommended_video', nav_target: 'studio' }) }),
+    expect.objectContaining({ work_type: 'motion', properties: expect.objectContaining({ element: 'open_template', template_id: 'motion-0', position: 1, option_value: 'recommended_motion', nav_target: 'template_detail' }) }),
+    expect.objectContaining({ work_type: 'prototype', properties: expect.objectContaining({ element: 'open_template', template_id: 'prototype', position: 1, option_value: 'recommended_prototype', nav_target: 'template_detail' }) }),
+    expect.objectContaining({ work_type: 'motion', properties: expect.objectContaining({ element: 'view_all', option_value: 'motion' }) }),
+    expect.objectContaining({ work_type: 'motion', properties: expect.objectContaining({ element: 'category_select', option_value: 'video' }) }),
+  ]));
+  expect(clicks.filter(e => e.properties.element === 'category_select')).toHaveLength(1);
+
+  const searches = captured.filter(e => e.event_name === 'search_finished');
+  expect(searches).toHaveLength(1);
+  expect(searches[0]).toMatchObject({
+    studio: 'super_agent',
+    work_type: 'motion',
+    properties: {
+      search_scope: 'template',
+      query_text: 'Leaf',
+      filter_category: 'video',
+      result_count: 1,
+    },
+  });
+  resetTrackingV2ForTests();
 });

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import type { ReactNode, Ref, RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 
 type ComposerPosition = 'inline' | 'compact' | 'expanded';
 
@@ -35,6 +37,7 @@ export function DockableModeComposer({
   onComposerFocusCapture?: () => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'home', scene: 'composer', studio: 'super_agent' });
   const editorId = useId();
   const slotRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -168,7 +171,19 @@ export function DockableModeComposer({
         <div id={editorId} className="om-sa-dock-editor" inert={position === 'compact'} ref={mountEditor} />
         <Button variant="plain" type="button" className="om-sa-dock-summary" ref={summaryRef} inert={position !== 'compact'}
           aria-label={t('Expand') + ' · ' + t('Message Super Agent')} aria-expanded={false} aria-controls={editorId}
-          onClick={() => resizeDock('expanded')}>
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                area: 'composer',
+                element: 'dock_toggle',
+                option_value: 'expand',
+              },
+              { studio: routeCtx.studio, workType: routeCtx.workType },
+            );
+            resizeDock('expanded');
+          }}>
           <span>{preview}</span>
         </Button>
         {position === 'compact' && action}
@@ -176,7 +191,19 @@ export function DockableModeComposer({
         {remixGlow && <span className="om-sa-remix-glow" data-testid="composer-remix-glow" aria-hidden="true" />}
         {position === 'expanded' && (
           <IconButton variant="plain" type="button" className="om-sa-dock-fold" aria-label={t('Collapse')} title={t('Collapse')}
-            aria-expanded={true} aria-controls={editorId} onClick={collapse}
+            aria-expanded={true} aria-controls={editorId} onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                  area: 'composer',
+                  element: 'dock_toggle',
+                  option_value: 'collapse',
+                },
+                { studio: routeCtx.studio, workType: routeCtx.workType },
+              );
+              collapse();
+            }}
             icon={<RemixIcon name="arrow-down-s-line" size={16} />} />
         )}
       </div>

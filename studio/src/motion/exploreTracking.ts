@@ -3,12 +3,12 @@
 // other page reporters. Destinations are catalogue ids only; prompts, example copy and model labels never leave the browser.
 import type { GameCard } from '../../../shared/game-contract';
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import type { V2Page } from '../../../tracking/v2/enums.ts';
+import type { V2Area, V2Element, V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import type { StudioDestination } from './creativeStudios';
 import type { YearEndFields } from './yearEndTracking';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 
 type Click = Fields<'ui_click'>;
 export type CreativePage = NonNullable<Click['page_name']>;
@@ -66,19 +66,49 @@ export function reportCreativeClick(
   element: Click['element'],
   target: CreativeTarget = {},
   attribution?: { hookId?: Click['hook_id']; entryId?: string; hook_id?: Click['hook_id']; entry_id?: string; gameId?: string; templateId?: string },
-  options?: { v2Only?: boolean },
+  options?: {
+    v2Only?: boolean;
+    v2Page?: V2Page;
+    v2Scene?: V2PageScene;
+    v2Area?: V2Area;
+    v2Element?: V2Element;
+    v2Option?: string;
+    v2NavTarget?: string;
+    v2Studio?: V2Studio;
+    v2WorkType?: V2WorkType;
+  },
 ) {
   const hookId = attribution?.hook_id ?? attribution?.hookId;
   const entryId = attribution?.entry_id ?? attribution?.entryId;
   const { model_id: modelId } = modelFields(target.model);
-  const option = target.client ?? target.skill ?? target.slide ?? modelId?.replace(/\//g, '-') ?? target.scene ?? target.collection ?? target.community ?? target.medium ?? target.studio;
-  trackV2ElementClicked({
-    page: creativePageV2(page), area, element,
+  const option = options?.v2Option ?? (target.client ?? target.skill ?? target.slide ?? modelId?.replace(/\//g, '-') ?? target.scene ?? target.collection ?? target.community ?? target.medium ?? target.studio);
+  const activeCtx = page === 'creative_studio' ? getV2ActivePageContext() : null;
+  const resolvedPage = options?.v2Page ?? activeCtx?.page ?? creativePageV2(page);
+  const resolvedScene = options?.v2Scene ?? (options?.v2Page ? undefined : activeCtx?.scene);
+  const resolvedStudio = options?.v2Studio ?? activeCtx?.studio;
+  const resolvedWorkType = options?.v2WorkType ?? activeCtx?.workType;
+  const hasExplicitCtx = Boolean(
+    (resolvedStudio && resolvedStudio !== 'none')
+    || (resolvedWorkType && resolvedWorkType !== 'none'),
+  );
+  const v2Props = {
+    page: resolvedPage,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
+    area: options?.v2Area ?? area,
+    element: options?.v2Element ?? element,
     position: target.position,
-    option_value: sanitizeSnakeEnum(option), nav_target: sanitizeSnakeEnum(target.navTarget),
-    template_id: sanitizeV2EntityId(target.template ?? attribution?.templateId), work_id: sanitizeV2EntityId(attribution?.gameId),
-    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
-  });
+    option_value: sanitizeSnakeEnum(option),
+    nav_target: sanitizeSnakeEnum(options?.v2NavTarget ?? target.navTarget),
+    template_id: sanitizeV2EntityId(target.template ?? attribution?.templateId),
+    work_id: sanitizeV2EntityId(attribution?.gameId),
+    hook_id: normalizeHookId(hookId),
+    entry_id: sanitizeV2EntityId(entryId),
+  };
+  if (hasExplicitCtx) {
+    trackV2ElementClicked(v2Props, { studio: resolvedStudio, workType: resolvedWorkType });
+  } else {
+    trackV2ElementClicked(v2Props);
+  }
   if (options?.v2Only) return;
   send('ui_click', {
     page_name: page,

@@ -881,6 +881,20 @@ export function createCloudTracking(
             eventId = deterministicV2EventId('search_finished', privateProps.search_id);
           } else if (eventName === 'work_load_finished' && typeof privateProps.load_id === 'string') {
             eventId = deterministicV2EventId('work_load_finished', privateProps.load_id);
+          } else if (eventName === 'draft_edited' && typeof privateProps.draft_id === 'string') {
+            eventId = deterministicV2EventId('draft_edited', privateProps.draft_id);
+          } else if (
+            eventName === 'artifact_experienced' &&
+            typeof privateProps.experience_id === 'string' &&
+            typeof privateProps.artifact_id === 'string' &&
+            typeof privateProps.version_id === 'string'
+          ) {
+            eventId = deterministicV2EventId(
+              'artifact_experienced',
+              privateProps.experience_id,
+              privateProps.artifact_id,
+              privateProps.version_id,
+            );
           } else {
             eventId = generateRandomUuid();
           }

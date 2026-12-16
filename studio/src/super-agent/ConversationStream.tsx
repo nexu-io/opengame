@@ -40,10 +40,11 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
-import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { readV2ShareReferral, trackV2DraftEdited, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { generateRandomUuid, normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import type { V2DraftInputKind, V2WorkType } from '../../../tracking/v2/enums.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -57,6 +58,7 @@ import {
 } from './ComposerMentionMenu';
 import {
   ComposerPromptEditor,
+  type ComposerChangeMeta,
   type ComposerMentionTrigger,
   type ComposerPromptEditorHandle,
   type ComposerSnapshot,
@@ -312,6 +314,29 @@ function gameStarterOptions(card: StudioPromptStarter) {
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
   .filter(mode => mode !== null);
+
+function designScenarioWorkType(scenario: string | null | undefined): V2WorkType {
+  switch (scenario) {
+    case 'mobile-app':
+    case 'prototype':
+      return 'prototype';
+    case 'web-clone':
+      return 'website';
+    case 'deck':
+      return 'ppt';
+    default:
+      return 'design';
+  }
+}
+
+function starterPromptWorkType(starter: StudioPromptStarter, fallback: V2WorkType): V2WorkType {
+  if (starter.gameTemplateId) return 'game';
+  if (starter.projectTemplate?.kind === 'motion-template' || starter.motionOptions) return 'motion';
+  if (starter.projectTemplate?.kind === 'design-template') {
+    return designScenarioWorkType(starter.projectTemplate.scenario);
+  }
+  return fallback;
+}
 
 export type DraftStudio = 'create' | 'game' | 'motion' | 'design';
 
@@ -1299,7 +1324,44 @@ export function ConversationStream({
   const busy = chat?.state === 'running' || chat?.state === 'waiting';
   const isRunning = chat?.state === 'running' && !hasPendingApproval;
   const starterStudio = resolvePromptStarterStudio(activeMode?.id, modeOptions.audioType);
-  const routeCtx = useV2RouteContext({ page: 'chat', studio: normalizeStudio(starterStudio) });
+  const isHomeComposer = !chat && starterStudio === 'default';
+  const routeCtx = useV2RouteContext({
+    page: isHomeComposer ? 'home' : activeMode ? 'studio' : 'chat',
+    ...(isHomeComposer ? { scene: 'composer' as const } : {}),
+    studio: isHomeComposer ? 'super_agent' : normalizeStudio(starterStudio),
+  });
+  const chatIntentStudio = chat?.intent === 'game'
+    ? 'game'
+    : chat?.intent === 'video'
+      ? 'motion'
+      : chat?.intent === 'design' || chat?.intent === 'website' || chat?.intent === 'document'
+          || chat?.intent === 'brand' || chat?.intent === 'poster' || chat?.intent === 'slides'
+        ? 'design'
+        : activeModeId === 'game' || activeModeId === 'motion' || activeModeId === 'design'
+          ? activeModeId
+          : null;
+  const effectiveV2Studio = routeCtx.studio !== 'none' && routeCtx.studio !== 'super_agent'
+    ? routeCtx.studio
+    : chatIntentStudio ?? 'super_agent';
+  const draftIdRef = useRef<string>(generateRandomUuid());
+  const resolveDraftWorkType = useCallback((modeOverride?: string | null): V2WorkType => {
+    const mode = modeOverride ?? activeModeId ?? chat?.intent;
+    if (mode === 'game') return 'game';
+    if (mode === 'motion' || mode === 'video') return 'motion';
+    if (mode === 'design') return designScenarioWorkType(modeOptionsRef.current.designScenario);
+    if (mode === 'website') return 'website';
+    if (mode === 'deck' || mode === 'slides') return 'ppt';
+    if (mode === 'document' || mode === 'brand' || mode === 'poster') return 'design';
+    if (modeOptionsRef.current.gameTemplate) return 'game';
+    return routeCtx.workType;
+  }, [activeModeId, chat?.intent, routeCtx.workType]);
+  const markDraftEdited = useCallback((inputKind: V2DraftInputKind, workTypeOverride?: V2WorkType) => {
+    if (routeCtx.suppressed) return;
+    trackV2DraftEdited(
+      { draft_id: draftIdRef.current, input_kind: inputKind },
+      { studio: effectiveV2Studio, workType: workTypeOverride ?? resolveDraftWorkType() },
+    );
+  }, [effectiveV2Studio, resolveDraftWorkType, routeCtx.suppressed]);
   const promptStarters = useMemo(
     () => (starterStudio ? getStudioPromptStarters(starterStudio, locale) : []),
     [starterStudio, locale],
@@ -1308,7 +1370,6 @@ export function ConversationStream({
     () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale) : []),
     [starterStudio, locale],
   );
-  const isHomeComposer = !chat && starterStudio === 'default';
   const placeholderPrompts = isHomeComposer ? getHomePlaceholderPrompts(locale) : randomInspirations;
   const initialStarterIndex = isHomeComposer ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
@@ -1345,12 +1406,12 @@ export function ConversationStream({
       {
         page: routeCtx.page,
         ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'onboarding',
-        element: 'prompt',
+        area: 'prompt_starters',
+        element: 'starter_prompt',
       },
-      { viewKey: `onboarding_prompt_starters:${starterStudio}`, studio: routeCtx.studio },
+      { viewKey: `prompt_starters:${starterStudio}`, studio: effectiveV2Studio },
     );
-  }, [active, showPromptStarters, promptStarters.length, starterStudio, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
+  }, [active, showPromptStarters, promptStarters.length, starterStudio, routeCtx.suppressed, routeCtx.page, routeCtx.scene, effectiveV2Studio]);
   const preserveStudioDraft = activeMode?.id === 'motion' || activeMode?.id === 'design';
   // Keep Create on its own landing page and draft. Only Send enters the game remix flow.
   const setHomeGame = useCallback((game: ReturnType<typeof gameStarterOptions>) => {
@@ -1402,6 +1463,7 @@ export function ConversationStream({
     sampleKey: string | null;
     request: typeof pendingDraftRequestIdRef.current;
     firstSend: typeof firstSendRef.current;
+    draftId: string;
   }>());
   const previousDraft = useRef({ draftStudio, draftOwner, effectiveScopeKey, attachments });
   type HomeStarter = {
@@ -1441,10 +1503,12 @@ export function ConversationStream({
         sampleKey: autoSampleKeyRef.current,
         request: pendingDraftRequestIdRef.current,
         firstSend: firstSendRef.current,
+        draftId: draftIdRef.current,
       });
     }
     const saved = draftStudio ? drafts.get(draftStudio) : undefined;
     if (draftStudio) drafts.delete(draftStudio);
+    draftIdRef.current = saved?.draftId ?? generateRandomUuid();
     pendingGameBrief.current = null;
     pendingDraftRequestIdRef.current = null;
     firstSendRef.current = null;
@@ -1470,14 +1534,18 @@ export function ConversationStream({
 
   const applyStarterPrompt = useCallback((starter: StudioPromptStarter, position?: number) => {
     if (sending || scaffoldingGame || submittingRef.current) return;
+    const starterTemplateId = sanitizeV2EntityId(starter.gameTemplateId ?? starter.projectTemplate?.id);
+    const starterWorkType = starterPromptWorkType(starter, resolveDraftWorkType());
     trackV2ElementClicked({
       page: routeCtx.page,
       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-      area: 'onboarding',
-      element: 'prompt',
+      area: 'prompt_starters',
+      element: 'starter_prompt',
       option_value: sanitizeSnakeEnum(starter.id) ?? 'other',
+      ...(starterTemplateId ? { template_id: starterTemplateId } : {}),
       ...(position !== undefined ? { position } : {}),
-    }, { studio: routeCtx.studio });
+    }, { studio: effectiveV2Studio, workType: starterWorkType });
+    markDraftEdited('selection', starterWorkType);
 
     setStarterHandDismissed(true);
     if (isHomeComposer) {
@@ -1498,8 +1566,8 @@ export function ConversationStream({
     if (preserveStudioDraft) applyDraftExample(starter.prompt);
     else fillExampleDraft(starter.prompt);
     composerRef.current?.focus();
-  }, [applyDraftExample, applyHomeExample, clearExampleContext, fillExampleDraft, focusModeComposer,
-    isHomeComposer, preserveStudioDraft, routeCtx.page, routeCtx.scene, routeCtx.studio, sending, scaffoldingGame, triggerRemixAttention, updateModeOptions]);
+  }, [applyDraftExample, applyHomeExample, clearExampleContext, effectiveV2Studio, fillExampleDraft, focusModeComposer,
+    isHomeComposer, markDraftEdited, preserveStudioDraft, resolveDraftWorkType, routeCtx.page, routeCtx.scene, sending, scaffoldingGame, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -1512,8 +1580,9 @@ export function ConversationStream({
         element: 'random_inspiration',
         option_value: sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent'),
       },
-      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio },
+      { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
     );
+    markDraftEdited('selection');
     setStarterHandDismissed(true);
     lastRandomPromptRef.current = picked;
     if (isHomeComposer) {
@@ -1524,7 +1593,7 @@ export function ConversationStream({
     if (preserveStudioDraft) applyDraftExample(picked);
     else fillExampleDraft(picked);
     composerRef.current?.focus();
-  }, [applyDraftExample, applyHomeExample, fillExampleDraft, isHomeComposer, preserveStudioDraft, randomInspirations, routeCtx.page, routeCtx.scene, routeCtx.studio, text, sending, scaffoldingGame]);
+  }, [activeMode?.id, applyDraftExample, applyHomeExample, effectiveV2Studio, fillExampleDraft, isHomeComposer, markDraftEdited, preserveStudioDraft, randomInspirations, resolveDraftWorkType, routeCtx.page, routeCtx.scene, starterStudio, text, sending, scaffoldingGame]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1596,6 +1665,10 @@ export function ConversationStream({
       entry_id: entryId,
       ...(studioId ? { studio_id: studioId } : {}),
     });
+    const v2GuestStudio = activeMode?.id === 'game' || activeMode?.id === 'motion' || activeMode?.id === 'design'
+      ? activeMode.id
+      : effectiveV2Studio;
+    const v2GuestWorkType = resolveDraftWorkType(activeMode?.id);
     trackV2ElementClicked(
       {
         page: routeCtx.page,
@@ -1606,8 +1679,8 @@ export function ConversationStream({
         entry_id: entryId,
       },
       {
-        studio: studioId ?? 'super_agent',
-        workType: studioId === 'game' ? 'game' : 'none',
+        studio: v2GuestStudio,
+        workType: v2GuestWorkType,
       },
     );
     const draft: GuestSendDraft = {
@@ -1933,7 +2006,10 @@ export function ConversationStream({
   }, [activeModeId, onAttachmentsChange]);
 
   const handleComposerSnapshotChange = useCallback(
-    (snap: ComposerSnapshot) => {
+    (snap: ComposerSnapshot, meta?: ComposerChangeMeta) => {
+      if (meta?.isUserEdit) {
+        markDraftEdited('text');
+      }
       if (exampleDraftRef.current && !hasUntouchedExample(snap, exampleDraftRef.current)) {
         exampleDraftRef.current = null;
       }
@@ -1956,11 +2032,23 @@ export function ConversationStream({
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [updatePickedResources],
+    [markDraftEdited, updatePickedResources],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
     if (trig?.active) {
+      if (!mentionMenuOpenRef.current) {
+        trackV2ElementClicked(
+          {
+            page: routeCtx.page,
+            ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+            area: 'composer',
+            element: 'attachment_menu',
+            option_value: trig.kind === 'at' ? 'at_mention' : 'slash_command',
+          },
+          { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+        );
+      }
       setMentionQuery(trig.query);
       setMentionMenuSource(trig.kind);
       setMentionMenuOpen(prev => {
@@ -1973,7 +2061,7 @@ export function ConversationStream({
     ) {
       setMentionMenuOpen(false);
     }
-  }, []);
+  }, [effectiveV2Studio, resolveDraftWorkType, routeCtx.page, routeCtx.scene]);
 
   const handleSelectMentionItem = useCallback(
     (item: SuperAgentResourceAttachment) => {
@@ -1983,6 +2071,17 @@ export function ConversationStream({
       if (!attachmentsRef.current.some(existing => resourceKey(existing) === key)) {
         updatePickedResources([...attachmentsRef.current, item]);
       }
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+          area: 'composer',
+          element: 'upload_attachment',
+          option_value: 'workspace_resource',
+        },
+        { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+      );
+      markDraftEdited('attachment');
       if (item.kind === 'motion-template') {
         if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
         else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
@@ -1991,7 +2090,7 @@ export function ConversationStream({
       setMentionQuery('');
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [updatePickedResources, activeModeId, updateModeOptions],
+    [activeModeId, effectiveV2Studio, markDraftEdited, resolveDraftWorkType, routeCtx.page, routeCtx.scene, updateModeOptions, updatePickedResources],
   );
 
   const handleMenuKey = useCallback((action: 'up' | 'down' | 'confirm' | 'escape') => {
@@ -2233,6 +2332,7 @@ export function ConversationStream({
 
   const clearComposerAfterSubmit = (options?: { clearAttachments?: boolean; resetMode?: boolean }) => {
     invalidatePendingUploads();
+    draftIdRef.current = generateRandomUuid();
     setText('');
     setSegments([]);
     setInlineMentions([]);
@@ -2270,9 +2370,34 @@ export function ConversationStream({
     applyComposerDraft(snapshot);
   };
 
-  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
+  const handleSubmit = async (
+    overrideBehavior?: SuperAgentFollowUpMode,
+    submitSource: 'inline' | 'dock' | 'keyboard' | 'starter_template' = 'inline',
+  ) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
+    if (!editingQueuedId) {
+      const submitTemplateId = sanitizeV2EntityId(homeTemplate?.id ?? gameTemplate?.id);
+      const submitWorkType = homeTemplate?.kind === 'motion-template'
+        ? 'motion'
+        : homeTemplate?.kind === 'design-template'
+          ? designScenarioWorkType(homeTemplate.scenario)
+          : gameTemplate
+            ? 'game'
+            : resolveDraftWorkType();
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+          area: 'composer',
+          element: 'send',
+          option_value: submitSource === 'dock' ? 'dock' : submitTemplateId ? 'starter_template' : submitSource,
+          ...(submitTemplateId ? { template_id: submitTemplateId } : {}),
+          ...(routeCtx.page !== 'chat' ? { nav_target: 'chat' } : {}),
+        },
+        { studio: effectiveV2Studio, workType: submitWorkType },
+      );
+    }
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
@@ -3088,7 +3213,10 @@ export function ConversationStream({
           next.push(item);
         }
       }
-      if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      if (added.length) {
+        onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+        markDraftEdited('attachment');
+      }
       const skippedReason = t('Limit of {max} files reached', { max: MAX_TURN_ATTACHMENTS });
       const skippedItems: UploadBatchItem[] = omittedNames.map((name, idx) => ({
         key: `${uploadId}-skip-${idx}-${name}`,
@@ -3182,7 +3310,10 @@ export function ConversationStream({
           next.push(item);
         }
       }
-      if (added.length) onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+      if (added.length) {
+        onAttachmentsChange(next.slice(0, MAX_TURN_ATTACHMENTS));
+        markDraftEdited('attachment');
+      }
       setUploadBatchItems(prev => {
         const updated = prev.map((item): UploadBatchItem => {
           if (succeededKeys.has(item.key)) {
@@ -3270,7 +3401,19 @@ export function ConversationStream({
   };
   const homeTemplateLabel = homeGameLabel ?? homeProjectStarter?.label;
   const templateTitle = homeTemplateLabel ?? (gameTemplate && localizedGameTitle(gameTemplate, locale));
-  const removeTemplate = () => {
+  const removeTemplate = (track = true) => {
+    if (track) {
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+          area: 'composer',
+          element: 'remove_attachment',
+          option_value: 'template_chip',
+        },
+        { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+      );
+    }
     if (homeTemplate) setSelectedStarterId(null);
     else if (gameTemplate) changeLandingOptions({ gameTemplate: null });
   };
@@ -3280,10 +3423,10 @@ export function ConversationStream({
       icon={homeTemplate ? resourceIcon(homeTemplate) : 'gamepad-line'}
       title={homeTemplateLabel ?? t('Remix · {title}', { title: templateTitle })}
       removeLabel={t('Remove {title}', { title: templateTitle })}
-      onRemove={removeTemplate}
+      onRemove={() => removeTemplate(true)}
     />
   );
-  const sendAction = !busy && (
+  const makeSendAction = (source: 'inline' | 'dock') => !busy && (
     <IconButton
       variant="plain"
       className="om-sa-send-btn"
@@ -3301,7 +3444,7 @@ export function ConversationStream({
               : t('Send')
       }
       disabled={signInToSend ? startingSignIn : !canSubmit}
-      onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit())}
+      onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit(undefined, source))}
       icon={
         <RemixIcon
           name={
@@ -3318,6 +3461,8 @@ export function ConversationStream({
       }
     />
   );
+  const sendAction = makeSendAction('inline');
+  const dockSendAction = makeSendAction('dock');
   const artifactCount = chat?.artifacts.length ?? 0;
 
 
@@ -3338,7 +3483,7 @@ export function ConversationStream({
         onDismissRemixGlow={dismissRemixGlow}
         onComposerFocusCapture={handleComposerFocusCapture}
         preview={text.trim() || (isHomeComposer && examplePrompt) || getModeComposerPlaceholder(activeMode, modeOptions, t)}
-        action={sendAction} />;
+        action={dockSendAction} />;
   // Inside a Game Studio conversation the composer stays plain (attach, agent, send): the game's options
   // were picked on the landing page and still travel with each message.
   const gameConversation = activeMode?.id === 'game' && !gameHeroOnScreen;
@@ -4161,7 +4306,19 @@ export function ConversationStream({
                         title={chipTitle}
                         removeLabel={t('Remove {title}', { title: chipTitle })}
                         onPreview={() => onPreviewAttachment(att)}
-                        onRemove={() => onAttachmentsChange(attachments.filter(item => resourceKey(item) !== key))}
+                        onRemove={() => {
+                          trackV2ElementClicked(
+                            {
+                              page: routeCtx.page,
+                              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                              area: 'composer',
+                              element: 'remove_attachment',
+                              option_value: 'single_item',
+                            },
+                            { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                          );
+                          onAttachmentsChange(attachments.filter(item => resourceKey(item) !== key));
+                        }}
                       />
                     );
                   }
@@ -4251,6 +4408,16 @@ export function ConversationStream({
                         className="om-sa-chip-remove"
                         aria-label={t('Remove {title}', { title: chipTitle })}
                         onClick={() => {
+                          trackV2ElementClicked(
+                            {
+                              page: routeCtx.page,
+                              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                              area: 'composer',
+                              element: 'remove_attachment',
+                              option_value: 'single_item',
+                            },
+                            { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                          );
                           if (previewingChipKey === key) setPreviewingChipKey(null);
                           onAttachmentsChange(attachments.filter(item => resourceKey(item) !== key));
                         }}
@@ -4265,11 +4432,21 @@ export function ConversationStream({
                   type="button"
                   className="om-sa-chip-clear"
                   onClick={() => {
+                    trackV2ElementClicked(
+                      {
+                        page: routeCtx.page,
+                        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                        area: 'composer',
+                        element: 'remove_attachment',
+                        option_value: 'clear_all',
+                      },
+                      { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                    );
                     for (const item of inlineMentions) {
                       composerRef.current?.removeMentionByKey(resourceKey(item));
                     }
                     onAttachmentsChange([]);
-                    if (trayTemplate) removeTemplate();
+                    if (trayTemplate) removeTemplate(false);
                   }}
                 >
                   {t('Clear')}
@@ -4304,6 +4481,16 @@ export function ConversationStream({
             }}
             onSelectItem={handleSelectMentionItem}
             onUploadFiles={() => {
+              trackV2ElementClicked(
+                {
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                  area: 'composer',
+                  element: 'upload_attachment',
+                  option_value: 'local_file',
+                },
+                { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+              );
               if (mentionMenuSourceRef.current === 'at' || mentionMenuSourceRef.current === 'slash') {
                 composerRef.current?.clearTrigger();
               }
@@ -4312,6 +4499,16 @@ export function ConversationStream({
               uploadInputRef.current?.click();
             }}
             onUploadFolder={() => {
+              trackV2ElementClicked(
+                {
+                  page: routeCtx.page,
+                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                  area: 'composer',
+                  element: 'upload_attachment',
+                  option_value: 'local_folder',
+                },
+                { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+              );
               if (mentionMenuSourceRef.current === 'at' || mentionMenuSourceRef.current === 'slash') {
                 composerRef.current?.clearTrigger();
               }
@@ -4452,6 +4649,17 @@ export function ConversationStream({
                 text: examplePrompt,
                 hint: t('Press Tab to fill in'),
                 onAccept: () => {
+                  trackV2ElementClicked(
+                    {
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'composer',
+                      element: 'accept_placeholder',
+                      option_value: 'keyboard',
+                    },
+                    { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                  );
+                  markDraftEdited('selection');
                   setStarterHandDismissed(true);
                   setSelectedStarterId(null);
                   lastRandomPromptRef.current = examplePrompt;
@@ -4472,7 +4680,7 @@ export function ConversationStream({
                   oppositeMeta && isRunning && !editingQueuedId
                     ? (followUpBehavior === 'queue' ? 'steer' : 'queue')
                     : undefined;
-                void handleSubmit(oppositeBehavior);
+                void handleSubmit(oppositeBehavior, 'keyboard');
               }}
               onCancelEdit={editingQueuedId ? handleCancelEditQueued : undefined}
               onPasteFiles={files => {
@@ -4521,6 +4729,16 @@ export function ConversationStream({
                   if (mentionMenuOpen && mentionMenuSource !== 'at' && mentionMenuSource !== 'slash') {
                     setMentionMenuOpen(false);
                   } else {
+                    trackV2ElementClicked(
+                      {
+                        page: routeCtx.page,
+                        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                        area: 'composer',
+                        element: 'attachment_menu',
+                        option_value: 'plus',
+                      },
+                      { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                    );
                     setMentionMenuSource(motionIntegratedComposer ? 'motion-attachments'
                       : isGameStudioRoute ? 'attachments'
                       : (designIntegratedComposer || isHomeComposer) ? 'design-attachments' : 'plus');
@@ -4607,7 +4825,19 @@ export function ConversationStream({
                         className="om-sa-popover-seg-btn"
                         aria-pressed={permissionMode === 'on-request'}
                         data-active={permissionMode === 'on-request' || undefined}
-                        onClick={() => onChangePermissionMode('on-request')}
+                        onClick={() => {
+                          trackV2ElementClicked(
+                            {
+                              page: routeCtx.page,
+                              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                              area: 'composer',
+                              element: 'approval_mode',
+                              option_value: 'on_request',
+                            },
+                            { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                          );
+                          onChangePermissionMode('on-request');
+                        }}
                       >
                         <RemixIcon name="shield-check-line" size={14} />
                         <span>{t('Ask before paid/shell actions')}</span>
@@ -4618,7 +4848,19 @@ export function ConversationStream({
                         className="om-sa-popover-seg-btn"
                         aria-pressed={permissionMode === 'auto'}
                         data-active={permissionMode === 'auto' || undefined}
-                        onClick={() => onChangePermissionMode('auto')}
+                        onClick={() => {
+                          trackV2ElementClicked(
+                            {
+                              page: routeCtx.page,
+                              ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                              area: 'composer',
+                              element: 'approval_mode',
+                              option_value: 'auto',
+                            },
+                            { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                          );
+                          onChangePermissionMode('auto');
+                        }}
                       >
                         <RemixIcon name="sparkling-line" size={14} />
                         <span>{t('Auto-approve tool runs')}</span>
@@ -4668,7 +4910,20 @@ export function ConversationStream({
                   aria-label={t('Stop')}
                   aria-busy={stopping || undefined}
                   disabled={sending || stopping}
-                  onClick={onStop}
+                  onClick={() => {
+                    const stopPhase = hasPendingApproval || chat?.state === 'waiting' ? 'waiting' : 'running';
+                    trackV2ElementClicked(
+                      {
+                        page: routeCtx.page,
+                        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                        area: 'composer',
+                        element: 'cancel_task',
+                        option_value: stopPhase,
+                      },
+                      { studio: effectiveV2Studio, workType: resolveDraftWorkType() },
+                    );
+                    onStop();
+                  }}
                   icon={<RemixIcon name="checkbox-blank-fill" size={14} />}
                 />
               ) : sendAction}
@@ -4685,7 +4940,7 @@ export function ConversationStream({
                 if (!isStarterActive || !starterRunReady) return;
                 event.stopPropagation();
                 event.preventDefault();
-                void (signInToSend ? startSignInToSend() : handleSubmit());
+                void (signInToSend ? startSignInToSend() : handleSubmit(undefined, 'starter_template'));
               };
               return (
                 <PromptStarterCard

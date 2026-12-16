@@ -6,7 +6,9 @@ import { RemixIcon } from '../icons/RemixIcons';
 import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import designArt from './art/home-design.webp';
 import prototypeArt from './art/home-prototype.webp';
 import happyWanArt from './art/home-happywan.webp';
@@ -19,29 +21,30 @@ type Starter = {
   key: string;
   id: SuperAgentCreationModeId;
   title: string;
+  workType: V2WorkType;
   designModule?: SuperAgentDesignModuleId;
   optionsPatch?: Partial<ModeComposerOptions>;
   prompt?: string;
   hub?: string;
 };
 
-const GAME_STARTER: Starter = { key: 'game', id: 'game', title: 'Build a game' };
+const GAME_STARTER: Starter = { key: 'game', id: 'game', workType: 'game', title: 'Build a game' };
 
 const FEATURED_STARTERS: (Starter & { art: string; description: string })[] = [
-  { key: 'design', id: 'design', art: designArt, title: 'Design Studio', description: 'Websites and posters' },
-  { key: 'prototype', id: 'design', designModule: 'prototype', art: prototypeArt, title: 'Interactive Prototype', description: 'Create clickable prototypes' },
+  { key: 'design', id: 'design', workType: 'design', art: designArt, title: 'Design Studio', description: 'Websites and posters' },
+  { key: 'prototype', id: 'design', workType: 'prototype', designModule: 'prototype', art: prototypeArt, title: 'Interactive Prototype', description: 'Create clickable prototypes' },
   {
-    key: 'happywan', id: 'motion', art: happyWanArt, title: 'HappyWan', description: 'Text or image to video',
+    key: 'happywan', id: 'motion', workType: 'motion', art: happyWanArt, title: 'HappyWan', description: 'Text or image to video',
     hub: 'happywan', optionsPatch: { motionEngine: 'video-model' },
   },
-  { key: 'motion', id: 'motion', art: motionArt, title: 'Motion Studio', description: 'Create editable videos' },
+  { key: 'motion', id: 'motion', workType: 'motion', art: motionArt, title: 'Motion Studio', description: 'Create editable videos' },
   {
-    key: 'product_launch', id: 'motion', art: launchArt, title: 'Product launch film', description: 'From a product photo',
+    key: 'product_launch', id: 'motion', workType: 'motion', art: launchArt, title: 'Product launch film', description: 'From a product photo',
     optionsPatch: { motionStyle: 'product' },
     prompt: 'Create a launch film from my product photo. Reveal the product, highlight its key features and finish with a hero shot.',
   },
   {
-    key: 'video_reproduction', id: 'motion', art: remakeArt, title: 'Video reproduction', description: 'Match the reference pacing',
+    key: 'video_reproduction', id: 'motion', workType: 'motion', art: remakeArt, title: 'Video reproduction', description: 'Match the reference pacing',
     prompt: 'Recreate the pacing and transitions of my reference video as an editable Motion project.',
   },
 ];
@@ -55,24 +58,35 @@ export function CreationHome({ active, composer, examples, templates, onEnterMod
   onEnterMode: (mode: SuperAgentCreationModeId, designModule?: SuperAgentDesignModuleId, patch?: Partial<ModeComposerOptions>, prompt?: string) => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'home', scene: 'composer', studio: 'super_agent' });
   const [gameTitleStart, gameTitleAccent, gameTitleEnd] = t('One sentence.\n{highlightStart}One mini-game.{highlightEnd}')
     .split(/\{highlightStart\}|\{highlightEnd\}/);
   useEffect(() => {
-    if (!active) return;
+    if (!active || routeCtx.suppressed) return;
     trackV2ElementViewed(
-      { page: 'home', area: 'hero', element: 'start_entry' },
-      { viewKey: 'creation_home_starters', studio: 'super_agent' },
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'hero',
+        element: 'start_entry',
+      },
+      { viewKey: 'creation_home_starters', studio: routeCtx.studio },
     );
-  }, [active]);
+  }, [active, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
   const openStarter = (card: Starter, position: number) => {
     const mode = card.id;
     trackV2ElementClicked({
-      page: 'home',
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'hero',
       element: 'start_entry',
       option_value: sanitizeSnakeEnum(card.key) ?? 'other',
+      nav_target: card.hub ? 'explore' : 'studio',
       position,
-    }, { studio: mode === 'game' ? 'game' : mode === 'motion' ? 'motion' : mode === 'design' ? 'design' : 'super_agent' });
+    }, {
+      studio: mode === 'game' ? 'game' : mode === 'motion' ? 'motion' : mode === 'design' ? 'design' : 'super_agent',
+      workType: card.workType,
+    });
     if (card.hub && onOpenModelHub) {
       onOpenModelHub(card.hub);
       return;

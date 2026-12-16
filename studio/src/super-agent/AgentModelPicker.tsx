@@ -17,6 +17,9 @@ import { isDesktopApp } from '../utils/platformHost';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 
@@ -199,6 +202,7 @@ export function AgentModelPicker({
   side?: 'top' | 'bottom';
 }) {
   const { locale, t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat', studio: 'super_agent' });
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary({ eager: open });
   const cloudWeb = useCloudWebMode();
@@ -308,6 +312,16 @@ export function AgentModelPicker({
       reasoning: nextReasoning,
     });
     persistChoiceMemory(choice.id, modelId, nextReasoning);
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'select_model',
+        option_value: sanitizeSnakeEnum(modelId) ?? 'default',
+      },
+      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio, workType: routeCtx.workType },
+    );
 
     const hasReasoning = Boolean(model?.reasoning?.length);
     if (isSameModel || (!hasReasoning && options?.closeWhenNoReasoning !== false)) {
@@ -331,7 +345,33 @@ export function AgentModelPicker({
       reasoning: level,
     });
     persistChoiceMemory(engine, modelId, level);
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer',
+        element: 'select_model',
+        option_value: sanitizeSnakeEnum(`thinking_${level}`) ?? 'other',
+      },
+      { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio, workType: routeCtx.workType },
+    );
     onOpenChange(false);
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (next && !open) {
+      trackV2ElementClicked(
+        {
+          page: routeCtx.page,
+          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+          area: 'composer',
+          element: 'model_picker',
+          option_value: compact ? 'compact' : 'full',
+        },
+        { studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio, workType: routeCtx.workType },
+      );
+    }
+    onOpenChange(next);
   };
 
   const isFavoritesTab = activeTab === FAVORITES_TAB_ID;
@@ -405,7 +445,7 @@ export function AgentModelPicker({
   return (
     <Popover
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       side={side}
       align={compactTrigger ? 'end' : 'start'}
       initialFocus={false}
@@ -922,7 +962,10 @@ export function AgentModelPicker({
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
             if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
             else markYearEndCheckoutReturn(clickedId);
-            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: 'game' });
+            reportYearEndClickV2('agent_picker_bar', routeCtx.page, clickedId, {
+              studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio,
+              workType: routeCtx.workType,
+            });
             const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
               ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',
             });
@@ -946,7 +989,10 @@ export function AgentModelPicker({
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
                 reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' });
-                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: 'game' });
+                reportYearEndViewV2('agent_picker_bar', routeCtx.page, campaignEntryId, {
+                  studio: routeCtx.studio === 'none' ? 'super_agent' : routeCtx.studio,
+                  workType: routeCtx.workType,
+                });
               }} />}
               <RemixIcon name="flashlight-fill" size={11} />
               <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>

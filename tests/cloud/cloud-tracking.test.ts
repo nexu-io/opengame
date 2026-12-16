@@ -500,7 +500,15 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
 
     assert.deepEqual(
       [...CLOUD_V2_CLIENT_EVENTS].sort(),
-      ['element_clicked', 'element_viewed', 'page_viewed', 'search_finished', 'work_load_finished'],
+      [
+        'artifact_experienced',
+        'draft_edited',
+        'element_clicked',
+        'element_viewed',
+        'page_viewed',
+        'search_finished',
+        'work_load_finished',
+      ],
     );
     assert.equal(isCloudBrowserEventAllowed({ event_name: 'page_viewed' }), true);
     assert.equal(isCloudBrowserEventAllowed({ event: 'page_view' }), false);
@@ -553,6 +561,71 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     await tracker.flush({ timeoutMs: 2000 });
     await tracker.shutdown({ timeoutMs: 1000 });
     assert.equal(capture.events.length, 0);
+  });
+
+  it('accepts draft_edited and artifact_experienced browser events with deterministic event_id fallback and rejects mismatched evidence pairs', async () => {
+    const capture = createPosthogCapture();
+    const handle = createCloudTracking('2.1.0', baseTestEnv(), {
+      posthogFetch: capture.fetchFn,
+    });
+    const deviceId = randomUUID();
+    const visitId = randomUUID();
+    const draftId = randomUUID();
+    const expId = randomUUID();
+    const artifactId = randomUUID();
+
+    const accepted = handle.acceptBrowserBatch({
+      device_id: deviceId,
+      events: [
+        {
+          event_name: 'draft_edited',
+          occurred_at: new Date().toISOString(),
+          visit_id: visitId,
+          studio: 'super_agent',
+          work_type: 'none',
+          properties: { draft_id: draftId, input_kind: 'text' },
+        },
+        {
+          event_name: 'artifact_experienced',
+          occurred_at: new Date().toISOString(),
+          visit_id: visitId,
+          studio: 'game',
+          work_type: 'game',
+          properties: {
+            experience_id: expId,
+            artifact_id: artifactId,
+            version_id: 'v1',
+            artifact_kind: 'game',
+            evidence: 'interacted',
+          },
+        },
+        {
+          event_name: 'artifact_experienced',
+          occurred_at: new Date().toISOString(),
+          visit_id: visitId,
+          studio: 'game',
+          work_type: 'game',
+          properties: {
+            experience_id: randomUUID(),
+            artifact_id: artifactId,
+            version_id: 'v1',
+            artifact_kind: 'game',
+            evidence: 'slide_turn',
+          },
+        },
+      ],
+    });
+
+    assert.equal(accepted, 2);
+    await handle.flush({ timeoutMs: 2000 });
+    await handle.shutdown({ timeoutMs: 1000 });
+    assert.equal(capture.events.length, 2);
+    const names = capture.events.map(item => item.event).sort();
+    assert.deepEqual(names, ['artifact_experienced', 'draft_edited']);
+    for (const ev of capture.events) {
+      assert.equal(typeof ev.properties.event_id, 'string');
+      assert.ok(String(ev.properties.event_id).length > 0);
+    }
   });
 });
 

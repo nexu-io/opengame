@@ -26,6 +26,8 @@ import {
   resetTrackingV2ForTests,
   setTrackingV2IdentityPending,
   syncV2ActivePageContext,
+  trackV2ArtifactExperienced,
+  trackV2DraftEdited,
   trackV2ElementClicked,
   trackV2ElementViewed,
   trackV2ElementViewedWithEntryId,
@@ -1683,10 +1685,26 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
   it('resolves Super Agent 12 modes, work_detail arrivals, /explore/community, and Emerald Atelier studio scenes', () => {
     const baseCtx = { templatesPage: false, standaloneMcp: false };
 
-    const modeExpectations: ReadonlyArray<[string, string, string]> = [
-      ['game', 'game', 'game'],
-      ['design', 'design', 'design'],
-      ['motion', 'video', 'motion'],
+    const studioModeExpectations: ReadonlyArray<[string, string, string, string]> = [
+      ['game', 'game', 'game', 'game'],
+      ['design', 'design', 'design', 'design'],
+      ['motion', 'video', 'motion', 'motion'],
+    ];
+    for (const [mode, expectedScene, expectedStudio, expectedWorkType] of studioModeExpectations) {
+      const arrival = resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/agent'), superAgent: true, superAgentMode: mode as never },
+        baseCtx,
+      );
+      expect(arrival).toMatchObject({
+        page: 'studio',
+        scene: expectedScene,
+        studio: expectedStudio,
+        workType: expectedWorkType,
+        arrivalKey: `studio:agent:${mode}`,
+      });
+    }
+
+    const homeModeExpectations: ReadonlyArray<[string, string, string]> = [
       ['media', 'video', 'motion'],
       ['website', 'website', 'website'],
       ['deck', 'deck', 'ppt'],
@@ -1697,7 +1715,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       ['research', 'research', 'none'],
       ['visualization', 'visualization', 'none'],
     ];
-    for (const [mode, expectedScene, expectedWorkType] of modeExpectations) {
+    for (const [mode, expectedScene, expectedWorkType] of homeModeExpectations) {
       const arrival = resolveV2PageArrival(
         { ...readWorkspacePage('', '', '/agent'), superAgent: true, superAgentMode: mode as never },
         baseCtx,
@@ -1710,6 +1728,15 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         arrivalKey: `home:agent:${mode}`,
       });
     }
+
+    // Plugins hub resolves cleanly to explore/plugins instead of falling through.
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/plugins'), baseCtx)).toMatchObject({
+      page: 'explore',
+      scene: 'plugins',
+      studio: 'none',
+      workType: 'none',
+      arrivalKey: 'explore:plugins',
+    });
 
     // Default Super Agent composer vs active chat
     expect(resolveV2PageArrival(readWorkspacePage('', '', '/agent'), baseCtx)).toMatchObject({
@@ -2881,5 +2908,99 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       e => e.event_name === 'element_viewed' && e.properties.area === 'game_community',
     );
     expect(postHideCommunityViews).toHaveLength(1);
+  });
+
+  it('flushes guest Create Home page_viewed immediately without waiting for the 1.5s debounce', async () => {
+    resetMotionTrackingIdentity();
+    resetTrackingV2ForTests();
+    const { batches } = stubTrackingFetch();
+    configureTrackingV2(v2RuntimeConfig());
+    setTrackingV2IdentityPending(true);
+
+    expect(
+      trackV2PageViewed(
+        { page: 'home', scene: 'composer' },
+        { studio: 'super_agent', workType: 'none', arrivalKey: 'home:agent' },
+      ),
+    ).toBe('queued');
+
+    // Resolve as guest: Create Home arrival must flush on the microtask without waiting 1.5s.
+    syncMotionTrackingIdentity({ signedIn: false });
+    await flushTrackingV2();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toMatchObject({ expected_authenticated: false });
+    const pageViews = (batches[0]!.events as Array<{ event_name: string; studio: string; properties: Record<string, unknown> }>)
+      .filter(e => e.event_name === 'page_viewed');
+    expect(pageViews).toHaveLength(1);
+    expect(pageViews[0]).toMatchObject({
+      studio: 'super_agent',
+      properties: { page: 'home', scene: 'composer' },
+    });
+  });
+
+  it('emits and deduplicates draft_edited per draft_id and validates artifact_experienced pairs', async () => {
+    const { events } = stubTrackingFetch();
+    configureTrackingV2(v2RuntimeConfig());
+    syncV2ActivePageContext({ page: 'home', scene: 'composer', studio: 'super_agent', workType: 'none' });
+
+    const draftA = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const draftB = 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e';
+    expect(trackV2DraftEdited({ draft_id: 'not-a-uuid', input_kind: 'text' })).toBe('invalid');
+    expect(trackV2DraftEdited({ draft_id: draftA, input_kind: 'text' }, { studio: 'super_agent' })).toBe('queued');
+    expect(trackV2DraftEdited({ draft_id: draftA, input_kind: 'attachment' }, { studio: 'super_agent' })).toBe('duplicate');
+    expect(trackV2DraftEdited({ draft_id: draftB, input_kind: 'selection' }, { studio: 'super_agent', workType: 'game' })).toBe('queued');
+
+    const expId = 'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f';
+    const artifactId = 'd4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f7a';
+    expect(
+      trackV2ArtifactExperienced({
+        experience_id: expId,
+        artifact_id: artifactId,
+        version_id: 'v1',
+        artifact_kind: 'game',
+        evidence: 'slide_turn',
+      }),
+    ).toBe('invalid');
+    expect(
+      trackV2ArtifactExperienced(
+        {
+          experience_id: expId,
+          artifact_id: artifactId,
+          version_id: 'v1',
+          artifact_kind: 'game',
+          evidence: 'interacted',
+        },
+        { studio: 'game', workType: 'game' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2ArtifactExperienced({
+        experience_id: expId,
+        artifact_id: artifactId,
+        version_id: 'v1',
+        artifact_kind: 'game',
+        evidence: 'interacted',
+      }),
+    ).toBe('duplicate');
+
+    await flushTrackingV2();
+    const drafts = events.filter(e => e.event_name === 'draft_edited');
+    expect(drafts).toHaveLength(2);
+    expect(drafts[0]).toMatchObject({ studio: 'super_agent', properties: { draft_id: draftA, input_kind: 'text' } });
+    expect(drafts[1]).toMatchObject({ studio: 'super_agent', work_type: 'game', properties: { draft_id: draftB, input_kind: 'selection' } });
+
+    const experienced = events.filter(e => e.event_name === 'artifact_experienced');
+    expect(experienced).toHaveLength(1);
+    expect(experienced[0]).toMatchObject({
+      studio: 'game',
+      work_type: 'game',
+      properties: {
+        experience_id: expId,
+        artifact_id: artifactId,
+        version_id: 'v1',
+        artifact_kind: 'game',
+        evidence: 'interacted',
+      },
+    });
   });
 });

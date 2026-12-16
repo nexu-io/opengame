@@ -1,13 +1,16 @@
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';
 import { isStreamableHttpTransport } from '../../../shared/integration';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { SkillCard, SkillsPage } from './SkillsPage';
 import { motionSkills, type MotionSkill } from './skillCatalog';
+import { trackV2ElementClicked } from './trackingV2';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import '../../../packages/design-system/studio/mcp.css';
 import './PluginsPage.css';
@@ -78,6 +81,7 @@ export function PluginsPage({
   hasProject?: boolean;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'explore', scene: 'plugins' });
   const { info } = useIntegrationInfo();
   const isHttpTransport = isStreamableHttpTransport(info?.transport);
   const [activeMcpClient, setActiveMcpClient] = useState<McpClient | null>(null);
@@ -111,7 +115,21 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
+              <Button
+                variant="ghost"
+                className="om-button h-auto"
+                onClick={() => {
+                  trackV2ElementClicked({
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                    area: 'plugins_library',
+                    element: 'nav_item',
+                    option_value: 'mcp',
+                    nav_target: 'settings',
+                  });
+                  onOpenMcp();
+                }}
+              >
                 <RemixIcon name="plug-line" size={16} />
                 {t('Full MCP guide')}
                 <RemixIcon name="arrow-right-line" size={15} />
@@ -119,7 +137,7 @@ export function PluginsPage({
             </header>
 
             <div className="om-plugins-mcp-grid">
-              {supportedClients.map(client => {
+              {supportedClients.map((client, index) => {
                 const meta = CLIENT_DESCRIPTIONS[client.id];
                 const badge = isHttpTransport && meta.cloudBadge ? meta.cloudBadge : meta.badge;
                 const summary = isHttpTransport && meta.cloudSummary ? meta.cloudSummary : meta.summary;
@@ -132,6 +150,14 @@ export function PluginsPage({
                     data-interactive
                     data-client-id={client.id}
                     onClick={event => {
+                      trackV2ElementClicked({
+                        page: routeCtx.page,
+                        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                        area: 'plugins_library',
+                        element: 'install_plugin',
+                        option_value: sanitizeSnakeEnum(client.id) ?? 'other',
+                        position: index + 1,
+                      });
                       mcpTriggerRef.current = event.currentTarget;
                       setActiveMcpClient(client.id);
                     }}
@@ -156,7 +182,21 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
-              <Button variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
+              <Button
+                variant="ghost"
+                className="om-button h-auto"
+                onClick={() => {
+                  trackV2ElementClicked({
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                    area: 'plugins_library',
+                    element: 'view_all',
+                    option_value: 'skill',
+                    nav_target: 'explore',
+                  });
+                  onOpenAllSkills();
+                }}
+              >
                 <RemixIcon name="apps-2-line" size={16} />
                 {t('View all skills')}
                 <RemixIcon name="arrow-right-line" size={15} />
@@ -164,14 +204,24 @@ export function PluginsPage({
             </header>
 
             <div className="om-gallery-masonry om-skills-grid om-plugins-skills-grid">
-              {featuredSkills.map(skill => (
+              {featuredSkills.map((skill, index) => (
                 <SkillCard
                   key={skill.id}
                   skill={skill}
                   name={t(skill.title)}
                   useWhen={t(skill.useWhen)}
                   selected={skill.id === skillId}
-                  onSelect={() => onSkillChange(skill.id)}
+                  onSelect={() => {
+                    trackV2ElementClicked({
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'plugins_library',
+                      element: 'open_detail',
+                      option_value: sanitizeSnakeEnum(skill.id) ?? 'other',
+                      position: index + 1,
+                    });
+                    onSkillChange(skill.id);
+                  }}
                 />
               ))}
             </div>
@@ -181,7 +231,17 @@ export function PluginsPage({
                 variant="plain"
                 type="button"
                 className="om-plugins-all-skills-cta"
-                onClick={onOpenAllSkills}
+                onClick={() => {
+                  trackV2ElementClicked({
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                    area: 'plugins_library',
+                    element: 'view_all',
+                    option_value: 'skill',
+                    nav_target: 'explore',
+                  });
+                  onOpenAllSkills();
+                }}
               >
                 <span>{t('View all skills')}</span>
                 <span className="om-plugins-all-skills-arrow" aria-hidden="true">
