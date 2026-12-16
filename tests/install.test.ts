@@ -19,7 +19,7 @@ test('installation onboarding routes only to existing Skills', async () => {
   assert.match(guideText, /install\.md#installation-success-reply/);
   const canonical = new URL('../skills/openmotion-game/SKILL.md', import.meta.url);
   for (const [url, body] of [
-    ...await Promise.all(['../README.md', '../README.zh-CN.md', '../docs/README.zh-CN.md', '../docs/README.ja.md'].map(async file => {
+    ...await Promise.all(['../README.md', '../README.zh-CN.md', '../README.th.md', '../docs/README.zh-CN.md', '../docs/README.ja.md'].map(async file => {
       const url = new URL(file, import.meta.url);
       return [url, await readFile(url, 'utf8')] as const;
     }))
@@ -102,7 +102,7 @@ test('OpenGame main entry Skill and setup guides install opengame once before lo
   const rootForwarder = await readFile(new URL('../install.md', import.meta.url), 'utf8');
   assert.match(rootForwarder, /\]\(docs\/opengame-setup\.md\)/);
   assert.match(rootForwarder, /`opengame` Skill/);
-  for (const readme of ['../README.md', '../README.zh-CN.md', '../README.ja.md', '../docs/README.zh-CN.md', '../docs/README.ja.md']) {
+  for (const readme of ['../README.md', '../README.zh-CN.md', '../README.ja.md', '../README.th.md', '../docs/README.zh-CN.md', '../docs/README.ja.md']) {
     const body = await readFile(new URL(readme, import.meta.url), 'utf8');
     assert.match(body, /npx skills add https:\/\/github\.com\/nexu-io\/opengame\/tree\/skills --skill opengame/, readme);
     assert.match(body, /skills\/opengame\/SKILL\.md/, readme);
