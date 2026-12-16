@@ -76,7 +76,7 @@ test('one maintained guide serves source setup and npm generation while the old 
   const forward = await readFile(new URL('../install.md', import.meta.url), 'utf8');
   assert.match(forward, /\]\(docs\/install\.md\)/);
   assert.doesNotMatch(forward, /```|npm|onboarding/i);
-  for (const file of ['README.md', 'README.zh-CN.md', 'docs/README.zh-CN.md', 'docs/README.ja.md']) {
+  for (const file of ['README.md', 'README.zh-CN.md', 'README.th.md', 'docs/README.zh-CN.md', 'docs/README.ja.md']) {
     const readme = await readFile(new URL('../' + file, import.meta.url), 'utf8');
     assert(readme.includes('https://github.com/nexu-io/opengame.git'), file + ': clone the OpenGame source');
     assert(readme.includes('npm ci\nnpm run build:studio'), file + ': install and build the source checkout');

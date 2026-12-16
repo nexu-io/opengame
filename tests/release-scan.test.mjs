@@ -47,6 +47,7 @@ test('retired Feishu community invitations are rejected in product READMEs, Stud
       'README.md',
       'README.zh-CN.md',
       'README.ja.md',
+      'README.th.md',
       'docs/README.zh-CN.md',
       'docs/README.ja.md',
       'studio/src/motion/CommunityLink.tsx',
