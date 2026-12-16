@@ -1123,6 +1123,7 @@ class CodexAppRpc {
     this.child = adoptAgentProcess(spawn(bin, args, { ...spawnOptions, env: { ...process.env, ...spawnOptions?.env, OPENGAME_CALLER_SURFACE: 'studio_super_agent' }, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     this.child.stderr.resume();
     this.child.stdout.setEncoding('utf8');
+    let protocolError;
     this.child.stdout.on('data', chunk => {
       this.buffer += chunk;
       if (this.buffer.length > 8_000_000) { this.close(); return; }
@@ -1143,7 +1144,7 @@ class CodexAppRpc {
             onMessage(message);
           }
         } catch {
-          onClose(new Error('Invalid Agent protocol response'));
+          protocolError = new Error('Invalid Agent protocol response');
           this.close();
         }
       }
@@ -1152,12 +1153,13 @@ class CodexAppRpc {
     const settleClose = error => {
       if (closed) return;
       closed = true;
+      const closeError = protocolError || error;
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer);
-        pending.reject(error);
+        pending.reject(closeError);
       }
       this.pending.clear();
-      onClose(error);
+      onClose(closeError);
     };
     this.child.once('error', err => settleClose(new Error(\`Could not start Agent process (\${err?.code || 'spawn_failed'})\`)));
     this.child.once('close', (code, signal) => settleClose(
