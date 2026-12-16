@@ -259,13 +259,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const header = container.querySelector('.om-home-topnav')!;
     const headerButtons = [...header.querySelectorAll('button')].map(el => el.getAttribute('aria-label') || el.querySelector('.om-app-sidebar-item-label')?.textContent || el.textContent?.trim());
     expect(headerButtons).toContain('Explore');
+    expect(headerButtons).toContain('OpenAds');
     expect(headerButtons).toContain('Image');
     expect(headerButtons).toContain('Video');
     expect(headerButtons).toContain('MCP');
     expect(headerButtons).toContain('Motion Studio');
 
     expect(headerButtons).not.toContain('Workflows');
-    expect(headerButtons).not.toContain('OpenAds');
     expect(headerButtons).not.toContain('Design Studio');
     expect(headerButtons).not.toContain('Game Studio');
     expect(headerButtons).not.toContain('Brand Kit');

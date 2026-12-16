@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import * as platformHost from '../utils/platformHost';
 import { HomeTopNav } from './HomeTopNav';
 import * as trackingV2 from './trackingV2';
@@ -35,7 +36,10 @@ const mockChrome = {
   assetsOpen: false,
 } as unknown as WorkspaceChrome;
 
-function renderTopNav(initialLocale: Locale = 'en') {
+function renderTopNav(
+  initialLocale: Locale = 'en',
+  overrides?: { onChooseStudio?: ReturnType<typeof vi.fn> },
+) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -60,7 +64,7 @@ function renderTopNav(initialLocale: Locale = 'en') {
               onNewTask={vi.fn()}
               onSelectChat={vi.fn()}
               onOpenPage={vi.fn()}
-              onChooseStudio={vi.fn()}
+              onChooseStudio={overrides?.onChooseStudio ?? vi.fn()}
               onNavigate={vi.fn()}
               onOpenScenario={vi.fn()}
               onOpenScenarioHub={vi.fn()}
@@ -96,6 +100,7 @@ describe('HomeTopNav external product links', () => {
       container.remove();
       container = null;
     }
+    setCloudFeatureOverridesForTest(null);
     vi.restoreAllMocks();
   });
 
@@ -168,5 +173,28 @@ describe('HomeTopNav external product links', () => {
       position: 2,
     }));
     expect(openExternalSpy).toHaveBeenCalledWith('https://happywan4.live/');
+  });
+
+  it('shows OpenAds in the primary studios top bar when enabled and hides it when gated off', () => {
+    const onChooseStudio = vi.fn();
+    const el = renderTopNav('en', { onChooseStudio });
+    const adsBtn = el.querySelector<HTMLButtonElement>('.om-home-topnav-links button[data-studio="ads"]');
+    expect(adsBtn?.textContent?.trim()).toBe('OpenAds');
+
+    act(() => {
+      adsBtn!.click();
+    });
+    expect(onChooseStudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'ads', title: 'OpenAds' }));
+
+    act(() => {
+      root!.unmount();
+    });
+    root = null;
+    container!.remove();
+    container = null;
+
+    setCloudFeatureOverridesForTest({ openAds: false });
+    const gatedEl = renderTopNav('en');
+    expect(gatedEl.querySelector('.om-home-topnav-links button[data-studio="ads"]')).toBeNull();
   });
 });

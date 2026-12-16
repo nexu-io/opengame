@@ -42,7 +42,7 @@ function communityTarget() {
 }
 
 /** Studios shown on the global top bar, in this order. */
-const PRIMARY_STUDIOS = ['game', 'motion', 'design'] as const;
+const PRIMARY_STUDIOS = ['game', 'ads', 'motion', 'design'] as const;
 
 /** Remember the last active pill geometry across route remounts so tab switches still glide smoothly. */
 let lastNavIndicator: { left: number; width: number } | null = null;
@@ -98,8 +98,12 @@ export function HomeTopNav({
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
-  const primary = PRIMARY_STUDIOS.filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design')).map(id => studioById.get(id)).filter((studio): studio is CreativeStudio => Boolean(studio));
+  const primary = PRIMARY_STUDIOS
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
+    .map(id => studioById.get(id))
+    .filter((studio): studio is CreativeStudio => Boolean(studio));
   const audioStudio = creativeStudios.find((studio): studio is MediaStudio => studio.surface === 'media' && studio.primaryModality === 'audio');
   const imageScene = studioScenes.find(scene => scene.id === 'text-to-image');
   const videoScene = studioScenes.find(scene => scene.id === 'text-to-video');
@@ -121,10 +125,10 @@ export function HomeTopNav({
 
   const rawStudioActive = (studio: CreativeStudio) => {
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
+    if (studio.id === 'ads') return activeStudioContext === 'ads';
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
     if (studio.id === 'cinema') return Boolean(cinemaActive);
-    if (studio.id === 'ads') return Boolean(scenarioActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
   const onNonNavSurface = Boolean(settings || onSkills);
