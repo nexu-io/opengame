@@ -1,4 +1,13 @@
-import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
+import {
+  FIRST_ATTRIBUTION_COOKIE,
+  LANDING_ATTRIBUTION_KEYS,
+  LANDING_UTM_FIELDS,
+  LANDING_UTM_KEYS,
+  parseAttributionCookieRecord,
+  parseFirstAttributionCookie,
+  sanitizeLandingAttributionValue,
+  type LandingUtmValues,
+} from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -163,16 +172,38 @@ function sanitizeTouchAttributionRecord(raw: unknown): Record<string, unknown> |
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function parseJsonCookieRecord(rawCookieValue: string | undefined): Record<string, unknown> | undefined {
-  if (!rawCookieValue) return undefined;
-  try {
-    const decoded = decodeURIComponent(rawCookieValue);
-    const parsed = JSON.parse(decoded) as unknown;
-    return sanitizeTouchAttributionRecord(parsed);
-  } catch {
-    // Ignore malformed cookies.
+function sanitizeAttributionPath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const pathname = sanitizeV2ShortText(raw.split(/[?#]/, 1)[0], 256);
+  return pathname && /^\/(?![\/\\])/.test(pathname) ? pathname : undefined;
+}
+
+/** Reads attribution from the already decoded request Cookie header. */
+function parseFirstAttributionCookies(cookies: Record<string, string>) {
+  const legacy = sanitizeTouchAttributionRecord(parseAttributionCookieRecord(cookies[V2_COOKIE_NAMES.firstTouch]));
+  const versioned = parseFirstAttributionCookie(cookies[FIRST_ATTRIBUTION_COOKIE]);
+  const utms: LandingUtmValues = {};
+  const firstTouch = sanitizeTouchAttributionRecord({
+    ref_share_id: legacy?.ref_share_id,
+    ref_work_id: legacy?.ref_work_id,
+    referral_code: legacy?.referral_code,
+    referrer_kind: legacy?.referrer_kind ?? versioned?.referrerKind,
+    at: legacy?.at ?? versioned?.capturedAt,
+  }) ?? {};
+  for (const key of LANDING_UTM_KEYS) {
+    const field = LANDING_UTM_FIELDS[key];
+    const raw = legacy?.[key] ?? versioned?.[field];
+    const value = typeof raw === 'string' ? sanitizeV2ShortText(raw, 256) : undefined;
+    if (value) {
+      firstTouch[key] = value;
+      utms[field] = value;
+    }
   }
-  return undefined;
+  return {
+    firstTouch: Object.keys(firstTouch).length > 0 ? firstTouch : undefined,
+    utms,
+    landingPath: sanitizeAttributionPath(versioned?.landingPath ?? legacy?.landing_path ?? legacy?.landingPath),
+  };
 }
 
 /**
@@ -185,10 +216,12 @@ function sanitizeOneTapAttribution(raw: unknown): AmrOneTapAttribution | undefin
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const key of ['utmSource', 'utmMedium', 'utmCampaign', 'utmContent', 'utmTerm', 'landingPath'] as const) {
+  for (const key of Object.values(LANDING_UTM_FIELDS)) {
     const val = sanitizeV2ShortText(typeof obj[key] === 'string' ? obj[key] : undefined, 256);
     if (val) out[key] = val;
   }
+  const landingPath = sanitizeAttributionPath(obj.landingPath);
+  if (landingPath) out.landingPath = landingPath;
   const v2DeviceId = sanitizeV2Uuid(typeof obj.deviceId === 'string' ? obj.deviceId : undefined);
   if (v2DeviceId) out.deviceId = v2DeviceId;
   if (typeof obj.odDeviceIdConsent === 'boolean') {
@@ -959,14 +992,21 @@ function renderAuthPopupCallbackResponse(options: {
     if (rawStudio) v2Handoff.studio = normalizeStudio(rawStudio);
     const rawWorkType = c.req.query('work_type') ?? c.req.header(V2_HEADER_NAMES.workType);
     if (rawWorkType) v2Handoff.work_type = normalizeWorkType(rawWorkType);
-    if (!dntSuppressed) {
+    if (!silent && !dntSuppressed) {
       for (const key of ['od_ref_share', 'od_ref_work', 'ref'] as const) {
         const val = sanitizeV2EntityId(c.req.query(key));
         if (val) v2Handoff[key] = val;
       }
-      for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const) {
-        const val = sanitizeV2ShortText(c.req.query(key), 256);
+      const { utms } = parseFirstAttributionCookies(cookies);
+      for (const key of LANDING_UTM_KEYS) {
+        const val = sanitizeV2ShortText(c.req.query(key) ?? utms[LANDING_UTM_FIELDS[key]], 256);
         if (val) v2Handoff[key] = val;
+      }
+      if (entryId) {
+        v2Handoff.od_origin = v2Handoff.studio === 'game' ? 'opengame' : 'openmotion';
+        v2Handoff.od_entry_id = entryId;
+        v2Handoff.od_entry_source = hookId ?? 'cloud_web_login';
+        v2Handoff.od_entry_at = new Date().toISOString();
       }
     }
     const testRunId =
@@ -1675,6 +1715,7 @@ function renderAuthPopupCallbackResponse(options: {
 
       const dntSuppressed = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1';
       const baseAttribution = sanitizeOneTapAttribution(rawBody.attribution);
+      const cookieAttribution = dntSuppressed ? undefined : parseFirstAttributionCookies(cookies);
       const explicitDeviceIdConsent =
         baseAttribution?.odDeviceIdConsent === false || rawBody.odDeviceIdConsent === false
           ? false
@@ -1696,11 +1737,7 @@ function renderAuthPopupCallbackResponse(options: {
           delete mutableBase.deviceId;
         }
         if (dntSuppressed) {
-          delete mutableBase.utmSource;
-          delete mutableBase.utmMedium;
-          delete mutableBase.utmCampaign;
-          delete mutableBase.utmContent;
-          delete mutableBase.utmTerm;
+          for (const field of Object.values(LANDING_UTM_FIELDS)) delete mutableBase[field];
           delete mutableBase.refShareId;
           delete mutableBase.refWorkId;
           delete mutableBase.firstTouch;
@@ -1724,12 +1761,12 @@ function renderAuthPopupCallbackResponse(options: {
         sanitizeHookId(typeof rawBody.hookId === 'string' ? rawBody.hookId : undefined) ??
         sanitizeHookId(c.req.header(V2_HEADER_NAMES.hookId));
       const v2HookId = explicitV2HookId ?? 'onetap_prompt';
-      const explicitV2EntryId =
+      // AMR requires an entry ID whenever a hook ID is sent.
+      const v2EntryId =
         baseAttribution?.entryId ??
         sanitizeEntryId(typeof rawBody.entryId === 'string' ? rawBody.entryId : undefined) ??
-        sanitizeEntryId(c.req.header(V2_HEADER_NAMES.entryId));
-      // AMR's v2 signin_finished validator strictly requires `entry_id` whenever `hook_id` is sent.
-      const v2EntryId = explicitV2EntryId ?? (v2HookId ? randomUUID() : undefined);
+        sanitizeEntryId(c.req.header(V2_HEADER_NAMES.entryId)) ??
+        randomUUID();
       const v2AttemptId =
         sanitizeV2EntityId(typeof rawBody.attemptId === 'string' ? rawBody.attemptId : undefined) ??
         sanitizeV2EntityId(c.req.header(V2_HEADER_NAMES.attemptId));
@@ -1745,34 +1782,33 @@ function renderAuthPopupCallbackResponse(options: {
       const v2TraceId =
         sanitizeV2EntityId(c.req.header(V2_HEADER_NAMES.traceId)) ??
         sanitizeV2EntityId(c.req.header('x-request-id'));
-      const rawFirstTouch = !dntSuppressed ? sanitizeTouchAttributionRecord(rawBody.firstTouch) : undefined;
-      const rawLastTouch = !dntSuppressed ? sanitizeTouchAttributionRecord(rawBody.lastTouch) : undefined;
       const firstTouch = dntSuppressed
         ? undefined
         : (baseAttribution?.firstTouch ??
-          rawFirstTouch ??
-          parseJsonCookieRecord(cookies[V2_COOKIE_NAMES.firstTouch]));
+          sanitizeTouchAttributionRecord(rawBody.firstTouch) ??
+          cookieAttribution?.firstTouch);
       const lastTouch = dntSuppressed
         ? undefined
         : (baseAttribution?.lastTouch ??
-          rawLastTouch ??
-          parseJsonCookieRecord(cookies[V2_COOKIE_NAMES.lastTouch]));
+          sanitizeTouchAttributionRecord(rawBody.lastTouch) ??
+          sanitizeTouchAttributionRecord(parseAttributionCookieRecord(cookies[V2_COOKIE_NAMES.lastTouch])));
 
-      const enrichedAttribution: AmrOneTapAttribution = {
+      const attribution: AmrOneTapAttribution = {
+        ...cookieAttribution?.utms,
+        ...(cookieAttribution?.landingPath ? { landingPath: cookieAttribution.landingPath } : {}),
         ...(baseAttribution ?? {}),
         ...(v2DeviceId ? { deviceId: v2DeviceId } : {}),
         ...(effectiveDeviceIdConsent !== undefined ? { odDeviceIdConsent: effectiveDeviceIdConsent } : {}),
         ...(explicitV2HookId ? { hookId: explicitV2HookId } : {}),
-        ...(explicitV2EntryId ? { entryId: explicitV2EntryId } : {}),
+        entryId: v2EntryId,
         ...(firstTouch ? { firstTouch } : {}),
         ...(lastTouch ? { lastTouch } : {}),
       };
-      const attribution = Object.keys(enrichedAttribution).length > 0 ? enrichedAttribution : undefined;
       const v2Headers: Record<string, string> = {
         [V2_HEADER_NAMES.surface]: 'cloud_web',
         ...(v2DeviceId ? { [V2_HEADER_NAMES.deviceId]: v2DeviceId } : {}),
-        ...(v2HookId ? { [V2_HEADER_NAMES.hookId]: v2HookId } : {}),
-        ...(v2EntryId ? { [V2_HEADER_NAMES.entryId]: v2EntryId } : {}),
+        [V2_HEADER_NAMES.hookId]: v2HookId,
+        [V2_HEADER_NAMES.entryId]: v2EntryId,
         ...(v2AttemptId ? { [V2_HEADER_NAMES.attemptId]: v2AttemptId } : {}),
         ...(v2Studio ? { [V2_HEADER_NAMES.studio]: v2Studio } : {}),
         ...(v2WorkType ? { [V2_HEADER_NAMES.workType]: v2WorkType } : {}),

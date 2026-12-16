@@ -2,6 +2,7 @@
 import { act, createElement, memo, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
+import type { Window as HappyDomWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TRACKING_RUNTIME_CONFIG_ELEMENT_ID,
@@ -12,6 +13,7 @@ import {
   appendV2CheckoutParams,
   buildV2ShareReturnUrl,
   captureV2AttributionFromLocation,
+  captureV2RegistrationAttribution,
   clearV2ActivePageContext,
   configureTrackingV2,
   flushTrackingV2,
@@ -35,6 +37,7 @@ import {
   trackingV2PendingCount,
 } from './trackingV2';
 import { buildMagi2ConsolePlanUrl } from './magi2LaunchModalConfig';
+import { buildLoginUrl } from './accountLogin';
 import { buildCloudSubscriptionUrl, buildSubscriptionUrl } from './accountOffer';
 import { campaignPricingHref, campaignPricingUrl } from './campaignAttribution';
 import { V2_SURFACES } from '../../../tracking/v2/enums.ts';
@@ -121,9 +124,19 @@ function clearAllCookies() {
   for (const raw of document.cookie.split(';')) {
     const name = raw.split('=')[0]?.trim();
     if (name) {
-      document.cookie = `${name}=; Path=/; Max-Age=0`;
+      document.cookie = `${name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
     }
   }
+}
+
+function rawCookie(name: string): string | undefined {
+  const prefix = `${name}=`;
+  return document.cookie.split('; ').find(value => value.startsWith(prefix))?.slice(prefix.length);
+}
+
+function jsonCookie(name: string): unknown {
+  const value = rawCookie(name);
+  return value === undefined ? undefined : JSON.parse(decodeURIComponent(value));
 }
 
 function v2RuntimeConfig(overrides: Partial<Parameters<typeof buildBrowserTrackingRuntimeConfig>[0]> = {}) {
@@ -247,6 +260,158 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     expect(buildV2ShareReturnUrl('https://app.open-design.ai', { shareId: 'sh_1', workId: 'wk_1' })).toBe(
       'https://app.open-design.ai/?od_ref_share=sh_1&od_ref_work=wk_1',
     );
+  });
+
+  describe('Apps landing attribution cookies', () => {
+    const browser = (window as unknown as HappyDomWindow).happyDOM;
+    const originalUrl = window.location.href;
+    const appsOrigin = 'https://apps.open-design.ai';
+    const firstTime = new Date('2026-12-08T10:00:00.000Z');
+
+    beforeEach(() => {
+      configureTrackingV2(v2RuntimeConfig());
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(firstTime);
+      browser.setURL(`${appsOrigin}/explore`);
+    });
+
+    afterEach(() => {
+      browser.setURL(`${appsOrigin}/`);
+      for (const cookie of document.cookie.split('; ')) {
+        const name = cookie.split('=')[0];
+        if (name) document.cookie = `${name}=; Domain=open-design.ai; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure`;
+      }
+      for (const origin of [appsOrigin, 'http://localhost:5173', 'http://child.localhost:5173']) {
+        browser.setURL(origin);
+        clearAllCookies();
+        localStorage.clear();
+        sessionStorage.clear();
+      }
+      browser.setURL(originalUrl);
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['organic search', 'https://www.google.com/search/private-path-token?q=referrer-secret', 'www.google.com', 'search'],
+      ['GitHub', 'https://github.com/org/private-path-token?token=referrer-secret', 'github.com', 'other'],
+      ['X', 'https://x.com/private-path-token?token=referrer-secret', 'x.com', 'x'],
+      ['direct', '', undefined, 'direct'],
+    ] as const)('captures the %s landing without UTMs or URL secrets', (_source, referrer, host, kind) => {
+      window.history.replaceState(null, '', '/explore?token=landing-secret#fragment-secret');
+      vi.spyOn(document, 'referrer', 'get').mockReturnValue(referrer);
+      captureV2RegistrationAttribution();
+      captureV2AttributionFromLocation();
+
+      expect(jsonCookie('od_first_attribution')).toStrictEqual({
+        v: 1,
+        surface: 'cloud_web',
+        landingHost: 'apps.open-design.ai',
+        landingPath: '/explore',
+        ...(host ? { referrerHost: host } : {}),
+        referrerKind: kind,
+        capturedAt: firstTime.toISOString(),
+      });
+      expect(jsonCookie('od_first_touch')).toStrictEqual({ referrer_kind: kind, at: firstTime.toISOString() });
+      expect(rawCookie('od_registration_utm')).toBeUndefined();
+    });
+
+    it('shares first attribution and registration UTMs across the root domain and preserves the exact legacy cookie shape', () => {
+      window.history.replaceState(null, '', '/explore?utm_source=github&utm_medium=readme&utm_campaign=launch&utm_content=hero&utm_term=game&od_ref_share=share_1&od_ref_work=work_1&ref=INVITE');
+      vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://github.com/org/project');
+      captureV2RegistrationAttribution();
+      captureV2AttributionFromLocation();
+
+      const utms = { utmSource: 'github', utmMedium: 'readme', utmCampaign: 'launch', utmContent: 'hero', utmTerm: 'game' };
+      const snapshot = {
+        v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai', landingPath: '/explore',
+        referrerHost: 'github.com', referrerKind: 'other', ...utms, capturedAt: firstTime.toISOString(),
+      };
+      expect(jsonCookie('od_first_attribution')).toStrictEqual(snapshot);
+      expect(jsonCookie('od_registration_utm')).toStrictEqual(utms);
+      expect(jsonCookie('od_first_touch')).toStrictEqual({
+        utm_source: 'github', utm_medium: 'readme', utm_campaign: 'launch', utm_content: 'hero', utm_term: 'game',
+        ref_share_id: 'share_1', ref_work_id: 'work_1', referral_code: 'INVITE',
+        referrer_kind: 'other', at: firstTime.toISOString(),
+      });
+      for (const origin of ['https://open-design.ai', 'https://auth.open-design.ai']) {
+        browser.setURL(origin);
+        expect(jsonCookie('od_first_attribution')).toStrictEqual(snapshot);
+        expect(jsonCookie('od_registration_utm')).toStrictEqual(utms);
+      }
+    });
+
+    it.each([
+      ['utm_source=partner&utm_campaign=', { utmSource: 'partner' }, { utmSource: 'partner' }],
+      ['utm_campaign=launch&utm_source=', { utmCampaign: 'launch' }, { utmCampaign: 'launch' }],
+      ['utm_medium=readme&utm_term=%20', { utmMedium: 'readme' }, undefined],
+    ] as const)('uses host-only cookies on localhost for %s', (search, utms, registrationUtms) => {
+      browser.setURL(`http://localhost:5173/explore?${search}`);
+      captureV2RegistrationAttribution();
+
+      expect(jsonCookie('od_first_attribution')).toStrictEqual({
+        v: 1, surface: 'cloud_web', landingHost: 'localhost', landingPath: '/explore',
+        referrerKind: 'direct', ...utms, capturedAt: firstTime.toISOString(),
+      });
+      expect(jsonCookie('od_registration_utm')).toStrictEqual(registrationUtms);
+      browser.setURL('http://child.localhost:5173/');
+      expect(rawCookie('od_first_attribution')).toBeUndefined();
+      expect(rawCookie('od_registration_utm')).toBeUndefined();
+    });
+
+    it.each(['od_first_attribution', 'od_registration_utm'])('preserves an existing %s across new tagged and untagged visits', name => {
+      const first = name === 'od_first_attribution'
+        ? { v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai', landingPath: '/first', referrerKind: 'direct', capturedAt: firstTime.toISOString() }
+        : { utmSource: 'original', utmCampaign: 'first_launch' };
+      const encoded = encodeURIComponent(JSON.stringify(first));
+      document.cookie = `${name}=${encoded}; Domain=open-design.ai; Path=/; Secure`;
+      expect(rawCookie(name)).toBe(encoded);
+
+      vi.setSystemTime(new Date('2026-12-09T10:00:00.000Z'));
+      for (const landing of ['/return?utm_source=new&utm_campaign=second_launch', '/return']) {
+        window.history.replaceState(null, '', landing);
+        captureV2RegistrationAttribution();
+        captureV2AttributionFromLocation();
+        expect(rawCookie(name)).toBe(encoded);
+      }
+    });
+
+    it.each([
+      ['DNT', 'doNotTrack', '1'],
+      ['GPC', 'globalPrivacyControl', true],
+    ] as const)('suppresses new cookies and login cookie fallback under %s', (_name, property, value) => {
+      const original = Object.getOwnPropertyDescriptor(navigator, property);
+      Object.defineProperty(navigator, property, { configurable: true, value });
+      try {
+        window.history.replaceState(null, '', '/explore?utm_source=github&utm_campaign=launch');
+        captureV2RegistrationAttribution();
+        captureV2AttributionFromLocation();
+        for (const name of ['od_first_attribution', 'od_registration_utm', 'od_first_touch', 'od_device_id']) {
+          expect(rawCookie(name)).toBeUndefined();
+        }
+
+        const deviceId = '11111111-1111-4111-8111-111111111111';
+        const firstTouch = { utm_source: 'legacy', referrer_kind: 'other', at: firstTime.toISOString() };
+        const firstAttribution = {
+          v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai', landingPath: '/first',
+          referrerHost: 'github.com', referrerKind: 'other', utmCampaign: 'stored', capturedAt: firstTime.toISOString(),
+        };
+        document.cookie = `od_device_id=${deviceId}; Path=/`;
+        document.cookie = `od_first_touch=${encodeURIComponent(JSON.stringify(firstTouch))}; Path=/`;
+        document.cookie = `od_first_attribution=${encodeURIComponent(JSON.stringify(firstAttribution))}; Path=/`;
+        expect(rawCookie('od_device_id')).toBe(deviceId);
+        expect(jsonCookie('od_first_touch')).toStrictEqual(firstTouch);
+        expect(jsonCookie('od_first_attribution')).toStrictEqual(firstAttribution);
+        window.history.pushState(null, '', '/settings/account');
+        const { searchParams } = new URL(buildLoginUrl(), window.location.origin);
+        for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) {
+          expect(searchParams.get(key), key).toBeNull();
+        }
+        expect(searchParams.get('device_id'), 'the stored device ID must stay out of the login URL').toBeNull();
+      } finally {
+        if (original) Object.defineProperty(navigator, property, original);
+        else Reflect.deleteProperty(navigator, property);
+      }
+    });
   });
 
   it('never rotates an existing device_id via URL query params and only adopts query device_id on trusted first-party handoffs', () => {

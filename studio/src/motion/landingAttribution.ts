@@ -1,3 +1,5 @@
+import { LANDING_UTM_KEYS } from '../../../tracking/landing-attribution.ts';
+
 const SESSION_STORAGE_NAME = 'openmotion:landing-attribution';
 const CODE_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 const DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
@@ -22,9 +24,18 @@ export interface LandingAttributionFields {
   referrer_kind?: LandingReferrerKind;
 }
 
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const;
-
 let cachedAttribution: LandingAttributionFields | null = null;
+
+export function isBrowserDnt(): boolean {
+  try {
+    return typeof navigator !== 'undefined' && (
+      navigator.doNotTrack === '1' ||
+      (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true
+    );
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeCodeValue(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -86,7 +97,7 @@ export function classifyReferrerKind(referringDomain: string | undefined): Landi
   return 'other';
 }
 
-function readStoredAttribution(): LandingAttributionFields {
+export function readLandingAttribution(): LandingAttributionFields {
   if (cachedAttribution) return { ...cachedAttribution };
   if (typeof window === 'undefined') return {};
   try {
@@ -95,7 +106,7 @@ function readStoredAttribution(): LandingAttributionFields {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: LandingAttributionFields = {};
-    for (const key of UTM_KEYS) {
+    for (const key of LANDING_UTM_KEYS) {
       const clean = sanitizeCodeValue(parsed[key]);
       if (clean) out[key] = clean;
     }
@@ -135,18 +146,17 @@ export function captureLandingAttribution(options?: {
   hostname?: string;
   dnt?: boolean;
 }): LandingAttributionFields {
-  const dnt = options?.dnt ?? (typeof navigator !== 'undefined' && navigator.doNotTrack === '1');
-  if (dnt) return {};
+  if (options?.dnt || isBrowserDnt()) return {};
   if (typeof window === 'undefined' && !options) return {};
 
-  const existing = readStoredAttribution();
+  const existing = readLandingAttribution();
   const next: LandingAttributionFields = { ...existing };
 
   const search = options?.search ?? (typeof window !== 'undefined' ? window.location.search : '');
   const params = new URLSearchParams(search);
-  const incomingUtms: Partial<Record<(typeof UTM_KEYS)[number], string>> = {};
+  const incomingUtms: Partial<Record<(typeof LANDING_UTM_KEYS)[number], string>> = {};
   let hasIncomingUtm = false;
-  for (const key of UTM_KEYS) {
+  for (const key of LANDING_UTM_KEYS) {
     const clean = sanitizeCodeValue(params.get(key));
     if (clean) {
       incomingUtms[key] = clean;
@@ -155,7 +165,7 @@ export function captureLandingAttribution(options?: {
   }
   if (hasIncomingUtm) {
     // A fresh external UTM landing updates the session UTM set cleanly without keeping stale campaign tags.
-    for (const key of UTM_KEYS) {
+    for (const key of LANDING_UTM_KEYS) {
       if (incomingUtms[key]) next[key] = incomingUtms[key];
       else delete next[key];
     }

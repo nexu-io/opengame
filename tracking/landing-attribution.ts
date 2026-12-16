@@ -7,6 +7,37 @@ export const LANDING_UTM_KEYS = [
   'utm_term',
 ] as const;
 
+export const LANDING_UTM_FIELDS = {
+  utm_source: 'utmSource',
+  utm_medium: 'utmMedium',
+  utm_campaign: 'utmCampaign',
+  utm_content: 'utmContent',
+  utm_term: 'utmTerm',
+} as const;
+
+export type LandingUtmValues = Partial<Record<(typeof LANDING_UTM_FIELDS)[keyof typeof LANDING_UTM_FIELDS], string>>;
+
+export const FIRST_ATTRIBUTION_COOKIE = 'od_first_attribution';
+export const REGISTRATION_UTM_COOKIE = 'od_registration_utm';
+
+export function parseAttributionCookieRecord(value: string | undefined): Record<string, unknown> | undefined {
+  if (!value) return undefined;
+  try {
+    const record: unknown = JSON.parse(value);
+    if (record && typeof record === 'object' && !Array.isArray(record)) {
+      return record as Record<string, unknown>;
+    }
+  } catch {
+    // Ignore malformed cookie JSON.
+  }
+  return undefined;
+}
+
+export function parseFirstAttributionCookie(value: string | undefined): Record<string, unknown> | undefined {
+  const record = parseAttributionCookieRecord(value);
+  return record?.v === 1 ? record : undefined;
+}
+
 export const LANDING_ATTRIBUTION_KEYS = [
   'od_campaign_id',
   ...LANDING_UTM_KEYS,

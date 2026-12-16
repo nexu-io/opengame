@@ -162,6 +162,105 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(noAmrRes.status, 404);
   });
 
+  describe('first landing attribution in the AMR exchange', () => {
+    const deviceId = '33333333-4444-4555-8666-777777777777';
+    const entryId = '11111111-2222-4333-8444-555555555555';
+    const capturedAt = '2026-12-08T10:00:00.000Z';
+    const firstTouch = {
+      utm_source: 'github', utm_medium: 'readme', utm_campaign: 'launch', utm_content: 'hero', utm_term: 'creator',
+      referrer_kind: 'other', at: capturedAt,
+    };
+    const utms = { utmSource: 'github', utmMedium: 'readme', utmCampaign: 'launch', utmContent: 'hero', utmTerm: 'creator' };
+    const legacyCookie = `od_first_touch=${encodeURIComponent(JSON.stringify(firstTouch))}`;
+    const versionedCookie = `od_first_attribution=${encodeURIComponent(JSON.stringify({
+      v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai',
+      landingPath: '/explore?token=landing-secret#fragment-secret',
+      referrerHost: 'github.com', referrerKind: 'other', capturedAt, ...utms,
+    }))}`;
+
+    async function exchange(cookie: string, options: { privacyHeader?: string; entryId?: string } = {}) {
+      const cache = new InMemoryAuthCache();
+      const challengeId = 'otc_attribution';
+      const identity = { authUserId: 'auth_landing', appUserId: 'acct_landing', email: 'landing@example.test', name: 'Creator' };
+      const requests: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+      const amrIdentity = new AmrIdentityClient({
+        apiUrl: AMR_API_URL, internalToken: INTERNAL_TOKEN, oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL,
+        oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN, cache,
+        fetcher: async (input, init) => {
+          const url = String(input);
+          if (url === `${AMR_INTERNAL_ONE_TAP_URL}/api/internal/auth/one-tap/challenge` && init?.method === 'POST') {
+            return Response.json({ challengeId, nonce: 'nonce_landing', clientId: 'client_landing', expiresAt: '2099-01-01T00:00:00.000Z' });
+          }
+          if (url === `${AMR_INTERNAL_ONE_TAP_URL}/api/internal/auth/one-tap/exchange` && init?.method === 'POST') {
+            requests.push({ body: JSON.parse(String(init.body)), headers: new Headers(init.headers) });
+            return Response.json({ ok: true, ...identity, image: null, isNewUser: false, planTier: 'free' });
+          }
+          if (url.startsWith(`${AMR_API_URL}/api/internal/identity/${identity.authUserId}`) && init?.method === 'GET') {
+            return Response.json({
+              active: true, status: 'active', ...identity,
+              workspace: {
+                workspaceId: 'ws_landing', workspaceName: 'Personal', workspaceType: 'personal',
+                workspaceMemberId: 'wm_landing', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
+              },
+            });
+          }
+          throw new Error(`Unexpected AMR request: ${init?.method} ${url}`);
+        },
+      });
+      const app = new Hono<AuthEnv>();
+      app.route('/', createAuthRoutes({ config: makeConfig(), store: new InMemoryAuthStore(), cache, amrIdentity }));
+      const challenge = await app.request(`${PUBLIC_ORIGIN}/auth/one-tap/challenge`, {
+        method: 'POST', headers: { Origin: PUBLIC_ORIGIN },
+      });
+      assert.equal(challenge.status, 200);
+      const challengeCookieName = oneTapChallengeCookieName(challengeId);
+      const bindingCookie = challenge.headers.getSetCookie().find(value => value.startsWith(`${challengeCookieName}=`))?.split(';')[0];
+      assert.ok(bindingCookie);
+
+      const response = await app.request(`${PUBLIC_ORIGIN}/auth/one-tap`, {
+        method: 'POST',
+        headers: {
+          Origin: PUBLIC_ORIGIN, 'Content-Type': 'application/json',
+          Cookie: `${bindingCookie}; od_device_id=${deviceId}; ${cookie}`,
+          ...(options.privacyHeader ? { [options.privacyHeader]: '1' } : {}),
+        },
+        body: JSON.stringify({ challengeId, idToken: 'google.id.token.jwt', entryId: options.entryId }),
+      });
+      assert.equal(response.status, 200, await response.text());
+      assert.equal(requests.length, 1);
+      const sent = requests[0]!;
+      assert.equal(sent.body.challengeId, challengeId);
+      assert.equal(sent.headers.get('x-od-hook-id'), 'onetap_prompt');
+      assert.equal(sent.headers.get('x-od-surface'), 'cloud_web');
+      return sent;
+    }
+
+    it('fills omitted UTMs and firstTouch from od_first_attribution and forwards the explicit entry ID', async () => {
+      const sent = await exchange(versionedCookie, { entryId });
+      assert.equal(sent.headers.get('x-od-entry-id'), entryId);
+      assert.equal(sent.headers.get('x-od-device-id'), deviceId);
+      assert.deepEqual(sent.body.attribution, { ...utms, landingPath: '/explore', firstTouch, entryId, deviceId });
+    });
+
+    it('fills omitted UTMs and firstTouch from od_first_touch and pairs the generated entry ID across body and header', async () => {
+      const sent = await exchange(legacyCookie);
+      const generatedEntryId = sent.headers.get('x-od-entry-id');
+      assert.ok(generatedEntryId);
+      assert.match(generatedEntryId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
+      assert.equal(sent.headers.get('x-od-device-id'), deviceId);
+      assert.deepEqual(sent.body.attribution, { ...utms, firstTouch, entryId: generatedEntryId, deviceId });
+    });
+
+    for (const header of ['DNT', 'Sec-GPC']) {
+      it(`omits persisted UTMs, firstTouch and device ID from the AMR exchange with ${header}=1`, async () => {
+        const sent = await exchange(`${legacyCookie}; ${versionedCookie}`, { privacyHeader: header, entryId });
+        assert.equal(sent.headers.get('x-od-entry-id'), entryId);
+        assert.equal(sent.headers.get('x-od-device-id'), null);
+        assert.deepEqual(sent.body.attribution, { entryId });
+      });
+    }
+  });
+
   it('runs full challenge -> exchange -> session projection -> /auth/me & account/summary with appUserId', async () => {
     const config = makeConfig();
     const store = new InMemoryAuthStore();
@@ -208,7 +307,10 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           assert.equal(headers.get('x-od-surface'), 'cloud_web');
           assert.equal(req.browserBindingHash, savedBindingHash);
           assert.equal(req.referralCode, 'REF42');
+          const entryId = headers.get('x-od-entry-id');
+          assert.ok(entryId);
           assert.deepEqual(req.attribution, {
+            entryId,
             utmSource: 'twitter',
             utmCampaign: 'opengame_launch',
             landingPath: '/templates',

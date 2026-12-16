@@ -156,6 +156,96 @@ describe('AUTH_MODE=dev Auto-Provisioning & /mcp Bearer Isolation', () => {
   });
 });
 
+describe('OIDC login attribution handoff', () => {
+  const origin = 'https://apps.open-design.ai';
+  const issuer = 'https://amr-api.open-design.ai/oauth2';
+  const deviceId = '33333333-4444-4555-8666-777777777777';
+  const entryId = '11111111-2222-4333-8444-555555555555';
+  const utms = {
+    utm_source: 'github', utm_medium: 'readme', utm_campaign: 'launch', utm_content: 'hero', utm_term: 'creator',
+  };
+  const legacyCookie = `od_first_touch=${encodeURIComponent(JSON.stringify(utms))}`;
+  const versionedCookie = `od_first_attribution=${encodeURIComponent(JSON.stringify({
+    v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai', landingPath: '/explore',
+    referrerHost: 'github.com', referrerKind: 'other', capturedAt: '2026-12-08T10:00:00.000Z',
+    utmSource: 'github', utmMedium: 'readme', utmCampaign: 'launch', utmContent: 'hero', utmTerm: 'creator',
+  }))}`;
+  const bothCookies = `od_device_id=${deviceId}; ${legacyCookie}; ${versionedCookie}`;
+  const interactiveQuery = {
+    returnTo: '/studio', hook_id: 'header_signin', entry_id: entryId, studio: 'game', work_type: 'game',
+  };
+
+  async function authorize(query: Record<string, string>, headers: Record<string, string>): Promise<URLSearchParams> {
+    const config = makeConfig({ APP_PUBLIC_ORIGIN: origin, OIDC_ISSUER: issuer });
+    const cache = new InMemoryAuthCache();
+    const oidc = new OidcService({
+      issuer, clientId: config.OIDC_CLIENT_ID!, clientSecret: config.OIDC_CLIENT_SECRET!,
+      callbackUrl: `${origin}/auth/callback`, scopes: 'openid profile email',
+      claimSub: 'sub', claimEmail: 'email', claimName: 'name',
+      discovery: {
+        issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`,
+        id_token_signing_alg_values_supported: ['RS256'],
+      },
+    }, cache);
+    const app = new Hono<AuthEnv>();
+    app.route('/', createAuthRoutes({ config, oidc, cache, store: new InMemoryAuthStore() }));
+
+    const response = await app.request(`${origin}/auth/login?${new URLSearchParams(query)}`, { headers });
+    assert.equal(response.status, 302, await response.text());
+    const location = new URL(response.headers.get('location')!);
+    assert.equal(location.origin + location.pathname, `${issuer}/authorize`);
+    assert.equal(location.searchParams.get('code_challenge_method'), 'S256');
+    return location.searchParams;
+  }
+
+  for (const [name, cookie] of [['od_first_touch', legacyCookie], ['od_first_attribution', versionedCookie]]) {
+    it(`fills missing login UTMs and AMR handoff parameters from ${name}`, async () => {
+      const before = Date.now();
+      const params = await authorize(interactiveQuery, { Cookie: `od_device_id=${deviceId}; ${cookie}` });
+      const expected = {
+        ...utms, entry_id: entryId, surface: 'cloud_web', hook_id: 'header_signin', device_id: deviceId,
+        studio: 'game', work_type: 'game', od_origin: 'opengame', od_entry_id: entryId, od_entry_source: 'header_signin',
+      };
+      for (const [key, value] of Object.entries(expected)) {
+        assert.deepEqual(params.getAll(key), [value], key);
+      }
+      const entryAt = params.get('od_entry_at');
+      assert.ok(entryAt, 'AMR needs od_entry_at');
+      const parsedEntryAt = Date.parse(entryAt);
+      assert.ok(parsedEntryAt >= before && parsedEntryAt <= Date.now(), entryAt);
+      assert.equal(entryAt, new Date(parsedEntryAt).toISOString());
+    });
+  }
+
+  it('keeps explicit login UTMs while filling omitted fields from the cookie', async () => {
+    const params = await authorize({ ...interactiveQuery, utm_source: 'explicit' }, { Cookie: bothCookies });
+    for (const [key, value] of Object.entries({ ...utms, utm_source: 'explicit' })) {
+      assert.deepEqual(params.getAll(key), [value], key);
+    }
+  });
+
+  for (const header of ['DNT', 'Sec-GPC']) {
+    it(`suppresses login cookie UTMs and device ID with ${header}=1`, async () => {
+      const params = await authorize(interactiveQuery, { Cookie: bothCookies, [header]: '1' });
+      for (const key of [...Object.keys(utms), 'device_id']) assert.equal(params.has(key), false, key);
+      assert.equal(params.get('entry_id'), entryId);
+      assert.equal(params.get('hook_id'), 'header_signin');
+    });
+  }
+
+  it('omits interactive handoff parameters from silent OIDC probes with cookies and explicit attribution', async () => {
+    const params = await authorize({
+      ...interactiveQuery, ...utms, returnTo: '/auth/silent-complete', prompt: 'none',
+      device_id: deviceId, trace_id: 'trace_1', od_ref_share: 'share_1', od_ref_work: 'work_1', ref: 'INVITE',
+      test_run_id: '55555555-5555-4555-8555-555555555555',
+    }, { Cookie: bothCookies });
+    assert.equal(params.get('prompt'), 'none');
+    assert.deepEqual([...params.keys()].sort(), [
+      'client_id', 'code_challenge', 'code_challenge_method', 'nonce', 'prompt', 'redirect_uri', 'response_type', 'scope', 'state',
+    ]);
+  });
+});
+
 describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWKS Bearer', () => {
   it('resolves the verified OIDC subject in AMR before issuing a browser session', async t => {
     const serviceToken = 'dummy-service-token-'.repeat(2);

@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { Window } from 'happy-dom';
+import { TRACKING_RUNTIME_CONFIG_ELEMENT_ID, buildBrowserTrackingRuntimeConfig } from '../../shared/tracking-runtime-config';
 
 const { loadExplorePage, loadSuperAgentPage, importLocaleChunk } = vi.hoisted(() => ({
   loadSuperAgentPage: vi.fn(async () => ({})),
@@ -21,6 +23,46 @@ async function start(url: string, saveData = false) {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('captures the document landing with the cloud shell attribution config before Explore warms', async () => {
+  vi.resetModules();
+  const browser = new Window({ url: 'https://apps.open-design.ai/explore?utm_source=github&token=landing-secret' });
+  vi.stubGlobal('window', browser);
+  vi.stubGlobal('document', browser.document);
+  vi.stubGlobal('location', browser.location);
+  vi.stubGlobal('navigator', browser.navigator);
+  const config = browser.document.createElement('script');
+  config.id = TRACKING_RUNTIME_CONFIG_ELEMENT_ID;
+  config.type = 'application/json';
+  config.textContent = JSON.stringify(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2', env: 'test', surface: 'cloud_web', posthogEnabled: true, allowlistEnabled: true,
+  }));
+  browser.document.head.append(config);
+
+  const readFirstAttribution = () => {
+    const encoded = /(?:^|; )od_first_attribution=([^;]+)/.exec(browser.document.cookie)?.[1];
+    return encoded ? JSON.parse(decodeURIComponent(encoded)) as unknown : undefined;
+  };
+  let capturedBeforeExplore: unknown;
+  loadExplorePage.mockImplementationOnce(async () => {
+    capturedBeforeExplore = readFirstAttribution();
+    browser.history.replaceState(null, '', '/explore');
+    return {};
+  });
+
+  try {
+    await import('./startStudio');
+    expect(loadExplorePage).toHaveBeenCalledOnce();
+    expect(browser.location.search).toBe('');
+    expect(capturedBeforeExplore).toStrictEqual({
+      v: 1, surface: 'cloud_web', landingHost: 'apps.open-design.ai', landingPath: '/explore',
+      referrerKind: 'direct', utmSource: 'github', capturedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    });
+    expect(readFirstAttribution()).toStrictEqual(capturedBeforeExplore);
+  } finally {
+    await browser.happyDOM.close();
+  }
 });
 
 it.each(['/?page=api', '/agent', '/agent/chat-1', '/studios/game'])(

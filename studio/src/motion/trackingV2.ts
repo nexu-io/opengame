@@ -51,6 +51,21 @@ import {
   readTrackingRuntimeConfigFromDocument,
   type BrowserTrackingRuntimeConfig,
 } from '../../../shared/tracking-runtime-config.ts';
+import {
+  FIRST_ATTRIBUTION_COOKIE,
+  LANDING_UTM_FIELDS,
+  LANDING_UTM_KEYS,
+  parseAttributionCookieRecord,
+  parseFirstAttributionCookie,
+  REGISTRATION_UTM_COOKIE,
+  type LandingUtmValues,
+} from '../../../tracking/landing-attribution.ts';
+import {
+  captureLandingAttribution,
+  isBrowserDnt,
+  parseExternalReferringDomain,
+  readLandingAttribution,
+} from './landingAttribution.ts';
 
 const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60;
 const ONE_YEAR_SEC = 365 * 24 * 60 * 60;
@@ -134,14 +149,7 @@ let sinkEnabled = false;
 let userOptedOut = false;
 let runtimeConfigState: BrowserTrackingRuntimeConfig | null = null;
 let endpointUrl = '/motion-api/tracking';
-interface VisitScopedUtm {
-  visitId: string;
-  utmSource?: string;
-  utmMedium?: string;
-  utmCampaign?: string;
-  utmContent?: string;
-  utmTerm?: string;
-}
+type VisitScopedUtm = LandingUtmValues & { visitId: string };
 
 export interface V2ActivePageContext {
   readonly page: V2Page;
@@ -238,32 +246,38 @@ function hydrateFromDocumentIfNeeded(): void {
   }
 }
 
-function isBrowserDnt(): boolean {
+function readRawCookieValues(name: string): string[] {
+  if (typeof document === 'undefined') return [];
   try {
-    if (typeof navigator === 'undefined') return false;
-    return (
-      navigator.doNotTrack === '1' ||
-      (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true
-    );
+    const prefix = `${name}=`;
+    return document.cookie
+      .split(';')
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith(prefix))
+      .map((part) => part.slice(prefix.length));
   } catch {
-    return false;
+    return [];
   }
 }
 
-function readCookie(name: string): string | undefined {
-  if (typeof document === 'undefined') return undefined;
+function decodeCookieValue(raw: string | undefined): string | undefined {
   try {
-    const prefix = `${name}=`;
-    const match = document.cookie
-      .split(';')
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(prefix));
-    if (!match) return undefined;
-    const raw = match.slice(prefix.length);
     return raw ? decodeURIComponent(raw) : undefined;
   } catch {
     return undefined;
   }
+}
+
+function readCookie(name: string): string | undefined {
+  return decodeCookieValue(readRawCookieValues(name)[0]);
+}
+
+function readFirstAttributionCookie(): Record<string, unknown> | undefined {
+  for (const raw of readRawCookieValues(FIRST_ATTRIBUTION_COOKIE)) {
+    const attribution = parseFirstAttributionCookie(decodeCookieValue(raw));
+    if (attribution) return attribution;
+  }
+  return undefined;
 }
 
 function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
@@ -281,17 +295,7 @@ function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
 }
 
 function parseJsonCookie<T extends Record<string, unknown>>(name: string): T | undefined {
-  const raw = readCookie(name);
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as T;
-    }
-  } catch {
-    // Ignore malformed cookie JSON.
-  }
-  return undefined;
+  return parseAttributionCookieRecord(readCookie(name)) as T | undefined;
 }
 
 function localCalendarDay(now: Date): string {
@@ -504,6 +508,90 @@ export interface CapturedV2Attribution {
   referralCode?: string;
 }
 
+function classifyLandingReferrer(referrer: string): V2ReferrerKind {
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : undefined;
+  return classifyReferrerKind(referrer, [
+    'open-design.ai', 'open-design.app', 'opendesign.ai', 'localhost', '127.0.0.1',
+    ...(currentHost ? [currentHost] : []),
+  ]);
+}
+
+function readLandingUtms(params: URLSearchParams): LandingUtmValues {
+  const utms: LandingUtmValues = {};
+  for (const key of LANDING_UTM_KEYS) {
+    const value = sanitizeV2ShortText(params.get(key), 128);
+    if (value) utms[LANDING_UTM_FIELDS[key]] = value;
+  }
+  return utms;
+}
+
+function resolveAuthHandoffUtms(firstTouch: V2FirstTouch | undefined): URLSearchParams {
+  const firstAttribution = readFirstAttributionCookie();
+  const landing = readLandingAttribution();
+  const candidates = [
+    (key: (typeof LANDING_UTM_KEYS)[number]) => firstTouch?.[key],
+    (key: (typeof LANDING_UTM_KEYS)[number]) => firstAttribution?.[LANDING_UTM_FIELDS[key]],
+    (key: (typeof LANDING_UTM_KEYS)[number]) => landing[key],
+  ];
+  const utms = new URLSearchParams();
+  for (const read of candidates) {
+    for (const key of LANDING_UTM_KEYS) {
+      const raw = read(key);
+      const value = typeof raw === 'string' ? sanitizeV2ShortText(raw, 128) : undefined;
+      if (value) utms.set(key, value);
+    }
+    if (utms.size > 0) break;
+  }
+  return utms;
+}
+
+function writeRegistrationAttribution(
+  utms: LandingUtmValues,
+  referrer: string,
+  referrerKind: V2ReferrerKind,
+  capturedAt: string,
+): void {
+  if (typeof window === 'undefined') return;
+  if (!readFirstAttributionCookie()) {
+    const landingHost = window.location.hostname;
+    const referrerHost = referrerKind === 'internal' ? undefined : parseExternalReferringDomain(referrer, landingHost);
+    const snapshot = {
+      v: 1,
+      surface: 'cloud_web',
+      landingHost,
+      landingPath: window.location.pathname.slice(0, 256),
+      ...(referrerHost ? { referrerHost } : {}),
+      referrerKind,
+      ...utms,
+      capturedAt,
+    };
+    let value = JSON.stringify(snapshot);
+    for (const key of [...LANDING_UTM_KEYS].reverse()) {
+      if (encodeURIComponent(value).length <= MAX_COOKIE_VALUE_LENGTH) break;
+      delete snapshot[LANDING_UTM_FIELDS[key]];
+      value = JSON.stringify(snapshot);
+    }
+    writeCookie(FIRST_ATTRIBUTION_COOKIE, value, THIRTY_DAYS_SEC);
+  }
+  if ((utms.utmSource || utms.utmCampaign) && readRawCookieValues(REGISTRATION_UTM_COOKIE).length === 0) {
+    writeCookie(REGISTRATION_UTM_COOKIE, JSON.stringify(utms), THIRTY_DAYS_SEC);
+  }
+}
+
+/** Captures the document landing before the Studio router can change its URL. */
+export function captureV2RegistrationAttribution(): void {
+  if (typeof window === 'undefined' || isBrowserDnt() || userOptedOut || !isTrackingV2Protocol()) return;
+  const referrer = document.referrer;
+  const search = window.location.search;
+  captureLandingAttribution({ search, referrer, hostname: window.location.hostname });
+  writeRegistrationAttribution(
+    readLandingUtms(new URLSearchParams(search)),
+    referrer,
+    classifyLandingReferrer(referrer),
+    new Date().toISOString(),
+  );
+}
+
 /**
  * Captures dual-track attribution cookies (`od_device_id`, write-once 30-day `od_first_touch`,
  * share-refreshed `od_last_touch`) from the current URL & document referrer.
@@ -523,22 +611,9 @@ export function captureV2AttributionFromLocation(
   };
 
   const suppressed = isBrowserDnt() || userOptedOut;
-  const currentHost = typeof window !== 'undefined' ? window.location.hostname : undefined;
-  const internalHosts = [
-    'open-design.ai',
-    'open-design.app',
-    'opendesign.ai',
-    'localhost',
-    '127.0.0.1',
-    ...(currentHost ? [currentHost] : []),
-  ];
-  const referrerKind = classifyReferrerKind(referrer, internalHosts);
-
-  const utmSource = sanitizeV2ShortText(query('utm_source'), 128);
-  const utmMedium = sanitizeV2ShortText(query('utm_medium'), 128);
-  const utmCampaign = sanitizeV2ShortText(query('utm_campaign'), 128);
-  const utmContent = sanitizeV2ShortText(query('utm_content'), 128);
-  const utmTerm = sanitizeV2ShortText(query('utm_term'), 128);
+  const referrerKind = classifyLandingReferrer(referrer);
+  const landingUtms = readLandingUtms(params);
+  const { utmSource, utmMedium, utmCampaign, utmContent, utmTerm } = landingUtms;
   const refShareId = sanitizeV2EntityId(query('od_ref_share'));
   const refWorkId = sanitizeV2EntityId(query('od_ref_work'));
   const referralCode = sanitizeV2EntityId(query('ref'));
@@ -565,6 +640,7 @@ export function captureV2AttributionFromLocation(
   const deviceId = getOrCreateV2DeviceId(trustedDeviceCandidate);
 
   const isoNow = now.toISOString();
+  writeRegistrationAttribution(landingUtms, referrer, referrerKind, isoNow);
   let firstTouch = readV2FirstTouch();
   if (!firstTouch) {
     const candidate: V2FirstTouch = {
@@ -663,9 +739,10 @@ export function appendV2AuthHandoffParams(
 ): void {
   params.set('surface', 'cloud_web');
   const suppressed = Boolean(options?.suppressDeviceId) || isBrowserDnt() || userOptedOut;
-  const deviceId =
-    sanitizeV2Uuid(options?.deviceId) ??
-    (!suppressed && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
+  const deviceId = suppressed
+    ? undefined
+    : (sanitizeV2Uuid(options?.deviceId) ??
+      (typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined));
   if (deviceId) params.set('device_id', deviceId);
 
   const hookId = normalizeHookId(options?.hookId);
@@ -678,18 +755,19 @@ export function appendV2AuthHandoffParams(
   if (studio && studio !== 'none') params.set('studio', studio);
   if (workType && workType !== 'none') params.set('work_type', workType);
 
-  const lastTouch = readV2LastTouch();
-  const firstTouch = readV2FirstTouch();
-  const refShare = lastTouch?.ref_share_id ?? firstTouch?.ref_share_id;
-  const refWork = lastTouch?.ref_work_id ?? firstTouch?.ref_work_id;
-  if (refShare && !params.has('od_ref_share')) params.set('od_ref_share', refShare);
-  if (refWork && !params.has('od_ref_work')) params.set('od_ref_work', refWork);
-  if (firstTouch?.referral_code && !params.has('ref')) params.set('ref', firstTouch.referral_code);
-  if (firstTouch?.utm_source && !params.has('utm_source')) params.set('utm_source', firstTouch.utm_source);
-  if (firstTouch?.utm_medium && !params.has('utm_medium')) params.set('utm_medium', firstTouch.utm_medium);
-  if (firstTouch?.utm_campaign && !params.has('utm_campaign')) params.set('utm_campaign', firstTouch.utm_campaign);
-  if (firstTouch?.utm_content && !params.has('utm_content')) params.set('utm_content', firstTouch.utm_content);
-  if (firstTouch?.utm_term && !params.has('utm_term')) params.set('utm_term', firstTouch.utm_term);
+  if (!suppressed) {
+    const lastTouch = readV2LastTouch();
+    const firstTouch = readV2FirstTouch();
+    const refShare = lastTouch?.ref_share_id ?? firstTouch?.ref_share_id;
+    const refWork = lastTouch?.ref_work_id ?? firstTouch?.ref_work_id;
+    if (refShare && !params.has('od_ref_share')) params.set('od_ref_share', refShare);
+    if (refWork && !params.has('od_ref_work')) params.set('od_ref_work', refWork);
+    if (firstTouch?.referral_code && !params.has('ref')) params.set('ref', firstTouch.referral_code);
+
+    for (const [key, value] of resolveAuthHandoffUtms(firstTouch)) {
+      if (!params.has(key)) params.set(key, value);
+    }
+  }
 
   const testRunId = resolveActiveTestRunId();
   if (testRunId) params.set('test_run_id', testRunId);

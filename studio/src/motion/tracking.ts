@@ -45,6 +45,7 @@ import {
 } from './trackingIdentity.ts';
 import {
   captureLandingAttribution,
+  isBrowserDnt,
   resetLandingAttributionForTests,
 } from './landingAttribution.ts';
 
@@ -56,7 +57,7 @@ export function isDoNotTrackEnabled(): boolean {
 }
 
 export function isBrowserTrackingSuppressed(): boolean {
-  return isDoNotTrackEnabled() || configuration === 'disabled';
+  return isBrowserDnt() || configuration === 'disabled';
 }
 
 function createNoopBrowserTracker(): ReturnType<typeof createBrowserTracking<typeof studioEvents>> {

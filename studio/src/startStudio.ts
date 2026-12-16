@@ -7,8 +7,10 @@ import { attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError, warmM
 import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
+import { captureV2RegistrationAttribution } from './motion/trackingV2';
 
 captureLandingAttribution();
+captureV2RegistrationAttribution();
 const uninstallTrackingContextFetch = installTrackingContextFetch();
 import.meta.hot?.dispose(uninstallTrackingContextFetch);
 

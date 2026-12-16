@@ -21,8 +21,9 @@ import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { bundledGames, gameApi } from '../motion/game/gameCatalog';
 import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
+import { resetLandingAttributionForTests } from '../motion/landingAttribution';
 import { publishAccountAttribution } from '../motion/pageTracking';
-import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
+import { captureV2RegistrationAttribution, configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
 import { buildShareOnXUrl, WebPublishPopover } from './WebPublishPopover';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -1398,7 +1399,7 @@ it.each([
   { targetKind: 'game', targetId: 'g-auth-v2', publishHookId: 'game_publish_signin', expectedStudio: 'game', expectedWorkType: 'game' },
   { targetKind: 'motion', targetId: 'm-auth-v2', publishHookId: 'cloud_share_signin', expectedStudio: 'motion', expectedWorkType: 'motion' },
   { targetKind: 'design', targetId: 'd-auth-v2', publishHookId: 'cloud_share_signin', expectedStudio: 'design', expectedWorkType: 'design' },
-] as const)('normalizes publishHookId consistently across v2 element_viewed, element_clicked, and AMR login handoff ($targetKind)', async ({
+] as const)('keeps first landing UTMs and tracking context in the hosted publish sign-in after SPA navigation ($targetKind)', async ({
   targetKind,
   targetId,
   publishHookId,
@@ -1423,13 +1424,9 @@ it.each([
     throw new Error(`Unexpected fetch: ${url}`);
   }));
 
-  const originalLocation = window.location;
-  const assignSpy = vi.fn((url: string) => {
-    assignedUrls.push(url);
-  });
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: { ...originalLocation, assign: assignSpy },
+  const originalUrl = window.location.href;
+  const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation((url) => {
+    assignedUrls.push(String(url));
   });
 
   try {
@@ -1445,6 +1442,19 @@ it.each([
         testRunId: '55555555-5555-4555-8555-555555555555',
       }),
     );
+
+    const utms = {
+      utm_source: 'github', utm_medium: 'readme', utm_campaign: 'launch', utm_content: 'hero', utm_term: 'creator',
+    };
+    const deviceId = '11111111-2222-4333-8444-555555555555';
+    document.cookie = `od_device_id=${deviceId}; Path=/`;
+    window.history.replaceState(null, '', `/explore?${new URLSearchParams(utms)}`);
+    captureV2RegistrationAttribution();
+    const returnTo = '/studio?panel=publish';
+    window.history.pushState(null, '', returnTo);
+    resetLandingAttributionForTests();
+    expect(window.location.search).toBe('?panel=publish');
+    expect(document.cookie).toMatch(/(?:^|; )od_first_attribution=[^;]+/);
 
     await act(async () => {
       root!.render(
@@ -1495,13 +1505,24 @@ it.each([
       work_id: targetId,
     });
     expect(handoffUrl.pathname).toBe('/auth/login');
-    expect(handoffUrl.searchParams.get('surface')).toBe('cloud_web');
-    expect(handoffUrl.searchParams.get('hook_id')).toBe(expectedHookId);
-    expect(handoffUrl.searchParams.get('entry_id')).toBe(String(viewProps.entry_id));
-    expect(handoffUrl.searchParams.get('studio')).toBe(expectedStudio);
-    expect(handoffUrl.searchParams.get('work_type')).toBe(expectedWorkType);
+    expect(Object.fromEntries(handoffUrl.searchParams)).toEqual({
+      ...utms,
+      returnTo,
+      surface: 'cloud_web',
+      device_id: deviceId,
+      hook_id: expectedHookId,
+      entry_id: String(viewProps.entry_id),
+      studio: expectedStudio,
+      work_type: expectedWorkType,
+      test_run_id: '55555555-5555-4555-8555-555555555555',
+    });
   } finally {
-    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    assignSpy.mockRestore();
+    window.history.replaceState(null, '', originalUrl);
+    for (const name of ['od_device_id', 'od_first_attribution', 'od_registration_utm']) {
+      document.cookie = `${name}=; Path=/; Max-Age=0`;
+    }
+    resetLandingAttributionForTests();
     resetTrackingV2ForTests();
   }
 });
