@@ -2,6 +2,7 @@ name: OpenGame checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main, cloud/main]
   workflow_dispatch:
@@ -17,6 +18,9 @@ concurrency:
 jobs:
   policy:
     name: Source policy checks
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
@@ -57,6 +61,11 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Verify daily intake or release history
+        if: github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' && (github.base_ref == 'main' || startsWith(github.base_ref, 'daily/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/daily-policy.mjs
       - name: Select checks for the changed boundary
         id: scope
         env:
@@ -86,7 +95,7 @@ jobs:
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
           node --test tests/repository-publication.test.ts
-          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs
+          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs tests/daily-policy.test.mjs
       - name: Install scanner
         run: node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
       - name: Scan tracked source without publication credentials

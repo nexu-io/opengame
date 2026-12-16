@@ -7,6 +7,9 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "daily:start": "node scripts/daily.mjs start",
+    "daily:pr": "node scripts/daily.mjs pr",
+    "daily:migrate": "node scripts/daily.mjs migrate",
     "dev": "node --experimental-strip-types scripts/dev.mjs",
     "studio:dev": "vite --config studio/vite.dev.config.ts",
     "mcp": "node --experimental-strip-types mcp.ts",
