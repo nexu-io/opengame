@@ -14,24 +14,25 @@
 }
 
 .bar[data-campaign="year-end"] {
-  background:
-    radial-gradient(
-      ellipse 88% 200% at 92% 50%,
-      color-mix(in srgb, var(--motion-yearend-arcade-orchid) 34%, transparent) 0%,
-      color-mix(in srgb, var(--motion-yearend-arcade-violet) 16%, transparent) 48%,
-      transparent 82%
-    ),
-    var(--motion-yearend-arcade-ink-deep);
-  color: var(--motion-yearend-arcade-headline);
+  background: linear-gradient(
+    108deg,
+    var(--motion-yearend-arcade-banner-start) 0%,
+    var(--motion-yearend-arcade-banner-mid) 54%,
+    var(--motion-yearend-arcade-banner-end) 100%
+  );
+  box-shadow: none;
+  color: var(--motion-yearend-arcade-white);
 }
 
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] {
   background: linear-gradient(
-    105deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+    108deg,
+    var(--motion-yearend-arcade-banner-start) 0%,
+    var(--motion-yearend-arcade-banner-mid) 54%,
+    var(--motion-yearend-arcade-banner-end) 100%
   );
-  color: var(--motion-strong);
+  box-shadow: none;
+  color: var(--motion-yearend-arcade-white);
 }
 
 .lead {
@@ -50,7 +51,7 @@
   color: var(--motion-creation-home-accent);
 }
 
-:global([data-theme="paper"]) .icon {
+:global([data-theme="paper"]) .bar[data-campaign="standard"] .icon {
   color: var(--motion-success);
 }
 
@@ -130,24 +131,17 @@
   outline-offset: 2px;
 }
 
-.bar[data-campaign="year-end"] .cta {
+.bar[data-campaign="year-end"] .cta,
+:global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta {
+  border-radius: var(--motion-radius-full);
   background: var(--motion-yearend-arcade-white);
-  color: var(--motion-yearend-arcade-ink-deep);
+  color: var(--motion-yearend-arcade-banner-cta-ink);
 }
 
 .bar[data-campaign="year-end"] .cta:hover,
-.bar[data-campaign="year-end"] .cta:focus-visible {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 88%, var(--motion-yearend-arcade-orchid-bright));
-  color: var(--motion-yearend-arcade-ink-deep);
-}
-
-:global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta {
-  background: var(--motion-action);
-  color: var(--motion-on-action);
-}
-
+.bar[data-campaign="year-end"] .cta:focus-visible,
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta:hover,
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .cta:focus-visible {
-  background: var(--motion-action-hover);
-  color: var(--motion-on-action);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 90%, var(--motion-yearend-arcade-orchid-bright));
+  color: var(--motion-yearend-arcade-banner-cta-ink);
 }

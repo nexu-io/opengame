@@ -949,7 +949,7 @@ export function AgentModelPicker({
                 reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: 'game' });
               }} />}
               <RemixIcon name="flashlight-fill" size={11} />
-              <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
+              <span className="om-sa-model-yearend-copy">{t('60% off · 10 flagships unlimited')}</span>
               <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
             </a>
           );

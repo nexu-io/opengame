@@ -202,11 +202,12 @@ describe('AccountHandoffCard', () => {
     await tick(5_000);
     expect(onResume).toHaveBeenCalledTimes(1);
   });
-  it('labels the pricing link with the Black Friday offer and attributes the campaign', async () => {
+  it('labels the campaign tag with 60% OFF, keeps CTA deduplicated, and attributes the campaign', async () => {
     blackFriday = true;
     account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
     await render({ ...card, kind: 'upgrade_free' });
-    await openPlansLink('Upgrade · 60% OFF');
+    expect(document.querySelector('.om-sa-action-card-tag')?.textContent).toBe('60% OFF');
+    await openPlansLink('Upgrade to Plus');
     expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'year_end_2026',
       touchpoint_id: 'ye_12', plan_tier: 'unknown', plan_billing_cycle: 'unknown', plan_tier_target: 'plus' });
     expect(status()).toBe('awaiting_upgrade');

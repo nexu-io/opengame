@@ -778,7 +778,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     });
 
     const cta = container.querySelector<HTMLButtonElement>('[data-primary]')!;
-    expect(container.querySelector('[data-tone="warn"]')).not.toBeNull();
+    expect(container.querySelector('[data-tone="danger"]')).not.toBeNull();
     await act(async () => { cta.click(); });
 
     const snap = getMonetizationGateSnapshot();
@@ -787,7 +787,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     expect(onResume).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-recovered="true"]')).not.toBeNull();
-    expect(container.querySelector('[data-tone="warn"]')).toBeNull();
+    expect(container.querySelector('[data-tone="danger"]')).toBeNull();
     expect(container.querySelector('[data-primary]')).toBeNull();
     expect(container.textContent).toContain('额度已补充');
     resetGateActionRecovered();

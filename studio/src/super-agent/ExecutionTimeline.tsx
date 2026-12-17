@@ -3838,7 +3838,7 @@ export function GateActionCard({
 
   const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
-  const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
+  const ctaLabel = t(meta.cta);
 
   if (isTopUp) {
     return (
@@ -3850,7 +3850,7 @@ export function GateActionCard({
             </span>
             <strong>{t(meta.title)}</strong>
           </div>
-          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
+          {meta.tag && <span className="om-sa-action-card-tag" data-tone="danger">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
@@ -3859,7 +3859,7 @@ export function GateActionCard({
             {balanceText && (
               <div className="om-sa-action-card-kv">
                 <span>{t('Current balance')}</span>
-                <strong data-tone="warn">{balanceText}</strong>
+                <strong data-tone="danger">{balanceText}</strong>
               </div>
             )}
             {quotaPercent !== null && (
@@ -3877,9 +3877,8 @@ export function GateActionCard({
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                <span>{t('Year-End Sale up to 60% off · 10 flagships up to 365d unlimited')}</span>
               </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
             </div>
           )}
         </div>
@@ -3892,7 +3891,7 @@ export function GateActionCard({
               className="om-sa-action-card-ghost om-sa-action-card-btn"
               onClick={handleTrigger}
             >
-              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
+              {t('More plans')}
             </Button>
             <Button
               variant="plain"
@@ -3941,9 +3940,8 @@ export function GateActionCard({
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                <span>{t('Year-End Sale up to 60% off · 10 flagships up to 365d unlimited')}</span>
               </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
             </div>
           )}
         </div>
@@ -3991,7 +3989,7 @@ export function GateActionCard({
     const tierDescription = isUltraUpgrade
       ? t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
       : t(meta.description);
-    const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
+    const tierTag = isAlreadyUltra ? planDisplay : requiredTier;
     const tierCta = isAlreadyUltra ? t('More plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
     return (
       <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" data-target-tier={isUltraUpgrade ? 'ultra' : undefined} role="group" aria-label={tierTitle}>
@@ -4031,9 +4029,8 @@ export function GateActionCard({
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
-                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End Sale up to 60% off · 10 flagships up to 365d unlimited')}</span>
               </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
             </div>
           )}
         </div>

@@ -190,7 +190,13 @@
     "**Go from $7/mo** · save more annually": "**Go $7/月起** · 年付更省更划算",
     "**Lock in annual pricing** · prorated credit": "**锁定年付低价** · 剩余周期按比例折抵",
     "**Prorated upgrade** · pay only the difference": "**补差价无缝升级** · 剩余年付余额直抵",
-    "**From $200/mo** · up to $8,000/mo pool": "**$200/月起** · 最高 $8,000/月顶配额度池"
+    "**From $200/mo** · up to $8,000/mo pool": "**$200/月起** · 最高 $8,000/月顶配额度池",
+    "-60%": "低至 4 折",
+    "Year-End Sale": "年终特惠升级",
+    "Quota running low": "额度即将耗尽",
+    "60% off · 10 flagships unlimited": "年终低至 4 折 · 10 款旗舰无限用",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "年终特惠低至 4 折 · 10 款旗舰最高 365 天无限生成",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "开通 Plus 低至 4 折 · 10 款旗舰最高 365 天无限用"
   },
   "ja": {
     "Black Friday campaign banner": "ブラックフライデーキャンペーンバナー",
@@ -383,7 +389,13 @@
     "**Go from $7/mo** · save more annually": "**Go 月額$7〜** · 年払いでさらにお得",
     "**Lock in annual pricing** · prorated credit": "**年額価格を確定** · 残期間分を日割り充当",
     "**Prorated upgrade** · pay only the difference": "**差額のみでアップグレード** · 残額を自動充当",
-    "**From $200/mo** · up to $8,000/mo pool": "**月額$200〜** · 最大$8,000/月の最上位枠"
+    "**From $200/mo** · up to $8,000/mo pool": "**月額$200〜** · 最大$8,000/月の最上位枠",
+    "-60%": "-60%",
+    "Year-End Sale": "年末セール",
+    "Quota running low": "残りクレジットわずか",
+    "60% off · 10 flagships unlimited": "最大60% OFF・10大モデル無制限",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "年末セール最大 60% OFF · 10 大フラッグシップ最大 365 日無制限",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Plus で AI 制作を解放 · 最大 60% OFF · 10 大モデル無制限"
   },
   "ko": {
     "Black Friday campaign banner": "블랙프라이데이 캠페인 배너",
@@ -576,7 +588,13 @@
     "**Go from $7/mo** · save more annually": "**Go 월 $7부터** · 연간 결제 시 더 절약",
     "**Lock in annual pricing** · prorated credit": "**연간 요금 고정** · 남은 기간 일할 차감",
     "**Prorated upgrade** · pay only the difference": "**차액만 결제해 업그레이드** · 잔여 금액 자동 적용",
-    "**From $200/mo** · up to $8,000/mo pool": "**월 $200부터** · 최대 월 $8,000 플래그십 한도"
+    "**From $200/mo** · up to $8,000/mo pool": "**월 $200부터** · 최대 월 $8,000 플래그십 한도",
+    "-60%": "-60%",
+    "Year-End Sale": "연말 세일",
+    "Quota running low": "크레딧이 곧 소진됩니다",
+    "60% off · 10 flagships unlimited": "최대 60% 할인 · 플래그십 10종 무제한",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "연말 세일 최대 60% 할인 · 플래그십 10종 최대 365일 무제한",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Plus로 AI 제작 잠금 해제 · 최대 60% 할인 · 플래그십 10종 무제한"
   },
   "de": {
     "Black Friday campaign banner": "Black-Friday-Aktionsbanner",
@@ -769,7 +787,13 @@
     "**Go from $7/mo** · save more annually": "**Go ab 7 $/Monat** · jährlich noch günstiger",
     "**Lock in annual pricing** · prorated credit": "**Jahrespreis sichern** · anteilige Gutschrift",
     "**Prorated upgrade** · pay only the difference": "**Anteiliges Upgrade** · nur Differenz zahlen",
-    "**From $200/mo** · up to $8,000/mo pool": "**Ab 200 $/Monat** · bis zu 8.000 $/Monat Kontingent"
+    "**From $200/mo** · up to $8,000/mo pool": "**Ab 200 $/Monat** · bis zu 8.000 $/Monat Kontingent",
+    "-60%": "-60%",
+    "Year-End Sale": "Jahresende-Sale",
+    "Quota running low": "Kontingent fast aufgebraucht",
+    "60% off · 10 flagships unlimited": "Bis zu 60 % Rabatt · 10 Flaggschiffe unbegrenzt",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Jahresende bis zu 60 % Rabatt · 10 Flaggschiffe bis zu 365 T. unbegrenzt",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "KI-Erstellung mit Plus · Bis zu 60 % Rabatt · 10 Flaggschiffe unbegrenzt"
   },
   "fr": {
     "Black Friday campaign banner": "Bannière de la campagne Black Friday",
@@ -962,7 +986,13 @@
     "**Go from $7/mo** · save more annually": "**Go dès 7 $/mois** · plus avantageux à l'année",
     "**Lock in annual pricing** · prorated credit": "**Tarif annuel garanti** · crédit au prorata",
     "**Prorated upgrade** · pay only the difference": "**Mise à niveau au prorata** · payez la différence",
-    "**From $200/mo** · up to $8,000/mo pool": "**Dès 200 $/mois** · jusqu'à 8 000 $/mois de quota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Dès 200 $/mois** · jusqu'à 8 000 $/mois de quota",
+    "-60%": "-60%",
+    "Year-End Sale": "Offre de fin d’année",
+    "Quota running low": "Quota presque épuisé",
+    "60% off · 10 flagships unlimited": "Jusqu’à -60 % · 10 phares illimités",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Fin d’année jusqu’à -60 % · 10 modèles phares jusqu’à 365 j illimités",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Débloquez la création IA avec Plus · Jusqu’à -60 % · 10 phares illimités"
   },
   "ru": {
     "Black Friday campaign banner": "Баннер акции «Чёрная пятница»",
@@ -1155,7 +1185,13 @@
     "**Go from $7/mo** · save more annually": "**Go от $7/мес** · выгоднее при годовой оплате",
     "**Lock in annual pricing** · prorated credit": "**Фиксация годовой цены** · перерасчёт остатка",
     "**Prorated upgrade** · pay only the difference": "**Доплата только разницы** · зачёт остатка года",
-    "**From $200/mo** · up to $8,000/mo pool": "**От $200/мес** · пул лимитов до $8 000/мес"
+    "**From $200/mo** · up to $8,000/mo pool": "**От $200/мес** · пул лимитов до $8 000/мес",
+    "-60%": "-60%",
+    "Year-End Sale": "Распродажа года",
+    "Quota running low": "Лимит почти исчерпан",
+    "60% off · 10 flagships unlimited": "До 60% скидки · 10 флагманов безлимит",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Итоги года до -60% · 10 флагманов до 365 дней безлимита",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Откройте ИИ-создание с Plus · До -60% · 10 флагманов безлимит"
   },
   "es": {
     "Black Friday campaign banner": "Banner de la campaña Black Friday",
@@ -1348,7 +1384,13 @@
     "**Go from $7/mo** · save more annually": "**Go desde $7/mes** · ahorra más con pago anual",
     "**Lock in annual pricing** · prorated credit": "**Asegura precio anual** · crédito prorrateado",
     "**Prorated upgrade** · pay only the difference": "**Mejora prorrateada** · paga solo la diferencia",
-    "**From $200/mo** · up to $8,000/mo pool": "**Desde $200/mes** · cuota de hasta $8,000/mes"
+    "**From $200/mo** · up to $8,000/mo pool": "**Desde $200/mes** · cuota de hasta $8,000/mes",
+    "-60%": "-60%",
+    "Year-End Sale": "Oferta de fin de año",
+    "Quota running low": "Cuota casi agotada",
+    "60% off · 10 flagships unlimited": "Hasta 60 % dto. · 10 insignia ilimitados",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Fin de año hasta 60 % dto. · 10 insignia hasta 365 días ilimitados",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Desbloquea creación IA con Plus · Hasta 60 % dto. · 10 insignia ilimitados"
   },
   "pt-BR": {
     "Black Friday campaign banner": "Banner da campanha Black Friday",
@@ -1541,7 +1583,13 @@
     "**Go from $7/mo** · save more annually": "**Go a partir de US$ 7/mês** · economize no anual",
     "**Lock in annual pricing** · prorated credit": "**Garanta o preço anual** · crédito proporcional",
     "**Prorated upgrade** · pay only the difference": "**Upgrade proporcional** · pague só a diferença",
-    "**From $200/mo** · up to $8,000/mo pool": "**A partir de US$ 200/mês** · até US$ 8.000/mês"
+    "**From $200/mo** · up to $8,000/mo pool": "**A partir de US$ 200/mês** · até US$ 8.000/mês",
+    "-60%": "-60%",
+    "Year-End Sale": "Oferta de Fim de Ano",
+    "Quota running low": "Cota quase esgotada",
+    "60% off · 10 flagships unlimited": "Até 60% OFF · 10 flagships ilimitados",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Fim de Ano até 60% OFF · 10 flagships até 365 dias ilimitados",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Desbloqueie criação IA com Plus · Até 60% OFF · 10 flagships ilimitados"
   },
   "it": {
     "Black Friday campaign banner": "Banner della campagna Black Friday",
@@ -1734,7 +1782,13 @@
     "**Go from $7/mo** · save more annually": "**Go da 7 $/mese** · risparmia con il piano annuale",
     "**Lock in annual pricing** · prorated credit": "**Blocca il prezzo annuale** · credito proporzionale",
     "**Prorated upgrade** · pay only the difference": "**Upgrade proporzionale** · paghi solo la differenza",
-    "**From $200/mo** · up to $8,000/mo pool": "**Da 200 $/mese** · fino a 8.000 $/mese di quota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Da 200 $/mese** · fino a 8.000 $/mese di quota",
+    "-60%": "-60%",
+    "Year-End Sale": "Offerta di Fine Anno",
+    "Quota running low": "Quota quasi esaurita",
+    "60% off · 10 flagships unlimited": "Fino al -60% · 10 flagship illimitati",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Fine Anno fino al -60% · 10 flagship fino a 365 giorni illimitati",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Sblocca creazione IA con Plus · Fino al -60% · 10 flagship illimitati"
   },
   "tr": {
     "Black Friday campaign banner": "Black Friday kampanya banner'ı",
@@ -1927,6 +1981,12 @@
     "**Go from $7/mo** · save more annually": "**Go ayda $7'dan** · yıllık ödemede daha avantajlı",
     "**Lock in annual pricing** · prorated credit": "**Yıllık fiyatı sabitle** · kalan süre mahsup edilir",
     "**Prorated upgrade** · pay only the difference": "**Kıstelyevm yükseltme** · yalnızca farkı öde",
-    "**From $200/mo** · up to $8,000/mo pool": "**Ayda $200'dan** · aylık $8.000'a kadar kota"
+    "**From $200/mo** · up to $8,000/mo pool": "**Ayda $200'dan** · aylık $8.000'a kadar kota",
+    "-60%": "-%60",
+    "Year-End Sale": "Yıl Sonu İndirimi",
+    "Quota running low": "Kota tükenmek üzere",
+    "60% off · 10 flagships unlimited": "%60’a varan indirim · 10 amiral gemisi sınırsız",
+    "Year-End Sale up to 60% off · 10 flagships up to 365d unlimited": "Yıl Sonu %60’a varan indirim · 10 amiral gemisi 365 güne kadar sınırsız",
+    "Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited": "Plus ile YZ üretimini açın · %60’a varan indirim · 10 amiral gemisi sınırsız"
   }
 }

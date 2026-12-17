@@ -431,18 +431,6 @@ export function Magi2LaunchModal({
                     }}
                   >
                     <span className={styles.ctaText}>{copy.cta}</span>
-                    <svg
-                      className={styles.ctaArrow}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M5 12h14m-6-6 6 6-6 6" />
-                    </svg>
                   </a>
                 </div>
 

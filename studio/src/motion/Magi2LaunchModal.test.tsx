@@ -123,7 +123,8 @@ describe('OpenGame cloud/main Year-End LaunchModal logic & assets', () => {
     const en = resolveMagi2ModalCopy('en', (msg, values, context) => translate('en', msg, values, context));
     expect(en.eyebrow).toContain('60%');
     expect(en.headline).toContain('365');
-    expect(en.cta).toContain('60%');
+    expect(en.cta).toBe('Unlock Annual Offer');
+    expect(en.cta).not.toContain('60%');
 
     for (const { locale } of languages) {
       const copy = resolveMagi2ModalCopy(locale, (msg, values, context) => translate(locale, msg, values, context));

@@ -307,7 +307,7 @@ body:has(> .om-sa-build-wait-banner) .om-app-stage-body {
   padding-top: calc(36px + 2 * var(--motion-space-4));
 }
 
-/* Primary Year-End speed-up CTA leading the build-wait stage (matches top-bar violet pill language). */
+/* Primary Year-End speed-up CTA leading the build-wait stage (matches unified satin violet pill language). */
 .om-sa-build-wait-yearend {
   display: inline-flex;
   align-items: center;
@@ -319,31 +319,29 @@ body:has(> .om-sa-build-wait-banner) .om-app-stage-body {
   border: 0;
   border-radius: var(--motion-radius-full);
   background: linear-gradient(
-    104deg,
-    var(--motion-yearend-arcade-violet) 0%,
-    var(--motion-yearend-arcade-neon) 100%
+    108deg,
+    var(--motion-yearend-arcade-banner-start) 0%,
+    var(--motion-yearend-arcade-banner-mid) 54%,
+    var(--motion-yearend-arcade-banner-end) 100%
   );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 22%, transparent),
-    0 6px 20px color-mix(in srgb, var(--motion-yearend-arcade-neon) 32%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 18%, transparent);
   color: var(--motion-yearend-arcade-white);
   font-size: var(--motion-text-xs);
   font-weight: var(--motion-weight-semibold);
   line-height: 1;
   text-decoration: none;
-  transition: transform var(--motion-duration-fast) var(--motion-ease-out), box-shadow var(--motion-duration-fast) var(--motion-ease-out), background var(--motion-duration-fast) var(--motion-ease-out);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out), background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-sa-build-wait-yearend:hover {
   transform: translateY(-1px);
   background: linear-gradient(
-    104deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 35%, var(--motion-yearend-arcade-violet)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 62%, var(--motion-yearend-arcade-neon)) 100%
+    108deg,
+    var(--motion-yearend-arcade-banner-mid) 0%,
+    var(--motion-yearend-arcade-banner-end) 56%,
+    var(--motion-yearend-arcade-neon) 100%
   );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 26%, transparent),
-    0 8px 24px color-mix(in srgb, var(--motion-yearend-arcade-neon) 44%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 24%, transparent);
   color: var(--motion-yearend-arcade-white);
   text-decoration: none;
 }
@@ -366,8 +364,8 @@ body:has(> .om-sa-build-wait-banner) .om-app-stage-body {
   height: 22px;
   padding: 0 9px;
   border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 44%, transparent);
-  color: var(--motion-yearend-arcade-badge-fg);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 18%, transparent);
+  color: var(--motion-yearend-arcade-white);
   font-family: var(--motion-font-sans);
   font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-semibold);

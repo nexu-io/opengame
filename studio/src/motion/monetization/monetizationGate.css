@@ -239,21 +239,18 @@
   color: var(--motion-success);
 }
 
-/* Subtle campaign discount strip aligned with A2 Super Agent inline cards (hidden outside campaigns / past-due / Ultra) */
+/* Restrained flat inline campaign strip (zero drop-shadow, never heavier than primary CTA) */
 .om-mg-promo {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--motion-space-8);
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--motion-radius-md);
-  background: linear-gradient(
-    108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-violet) 34%, var(--motion-panel)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-neon) 34%, var(--motion-panel)) 100%
-  );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 10%, transparent);
-  color: var(--motion-yearend-arcade-white);
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid) 24%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, var(--motion-panel));
+  box-shadow: none;
+  color: var(--motion-yearend-arcade-headline);
 }
 
 .om-mg-promo-copy {
@@ -275,41 +272,18 @@
 .om-mg-promo-icon {
   flex: none;
   margin-top: 2px;
-  color: var(--motion-creation-home-accent);
-}
-
-.om-mg-promo-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 19px;
-  padding: 0 7px;
-  border-radius: var(--motion-radius-sm);
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 48%, transparent);
-  color: var(--motion-yearend-arcade-white);
-  font-family: var(--motion-font-mono);
-  font-size: var(--motion-text-step-10);
-  font-weight: var(--motion-weight-bold);
-  line-height: 1;
+  color: var(--motion-yearend-arcade-orchid-bright);
 }
 
 :where([data-theme="paper"]) .om-mg-promo {
-  background: linear-gradient(
-    108deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 12%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 20%, var(--motion-inset)) 100%
-  );
-  color: var(--motion-strong);
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 24%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-bg));
+  box-shadow: none;
+  color: var(--motion-yearend-arcade-banner-cta-ink);
 }
 
 :where([data-theme="paper"]) .om-mg-promo-icon {
-  color: var(--motion-success);
-}
-
-:where([data-theme="paper"]) .om-mg-promo-badge {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 12%, transparent);
-  color: var(--motion-yearend-arcade-extrude-1);
+  color: var(--motion-yearend-arcade-violet);
 }
 
 .om-mg-status {

@@ -193,14 +193,9 @@ export function StudioFreeGateCard({
         </span>
         <p className={styles.copy}>
           {campaign
-            ? t('Unlock AI creation with Plus · 10 flagships unlimited up to 365 days')
+            ? t('Unlock AI creation with Plus · Up to 60% off · 10 flagships unlimited')
             : t('Unlock AI image, audio & 3D generation with Plus')}
         </p>
-        {campaign && (
-          <span className={styles.discount} aria-hidden="true" lang="en">
-            -60%
-          </span>
-        )}
       </div>
       <div className={styles.actions}>
         <a

@@ -108,8 +108,8 @@ export function PricingEntry({
       </span>
       <span className={styles.label}>{label}</span>
       {showCampaignOffer ? (
-        <span className={styles.badge} aria-hidden="true" lang="en">
-          <span className={styles.badgeText}>-60%</span>
+        <span className={styles.badge} aria-hidden="true">
+          <span className={styles.badgeText}>{t('-60%')}</span>
         </span>
       ) : null}
     </a>

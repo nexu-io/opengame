@@ -393,7 +393,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
         onAuxClick={event => { if (event.button === 1) openYearEndPricing(event); }}
       >
         <RemixIcon name="flashlight-fill" size={11} />
-        <span className="om-picker-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
+        <span className="om-picker-yearend-copy">{t('60% off · 10 flagships unlimited')}</span>
         <span className="om-picker-yearend-cta">{t('Upgrade')}</span>
       </a>
     </footer>

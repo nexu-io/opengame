@@ -487,7 +487,6 @@ export function FableModelHubView({
                 onClick={handleHeroBuildClick}
               >
                 <span>{primaryCtaText}</span>
-                <RemixIcon name="arrow-right-line" size={16} />
               </Button>
 
               {featuredGame && (

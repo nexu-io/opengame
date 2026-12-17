@@ -51,9 +51,10 @@
   border: 0;
   border-radius: var(--motion-radius-full);
   background: linear-gradient(
-    104deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-violet) 72%, var(--motion-yearend-arcade-ink-deep)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-neon) 82%, var(--motion-yearend-arcade-violet)) 100%
+    100deg,
+    var(--motion-yearend-arcade-banner-start) 0%,
+    var(--motion-yearend-arcade-banner-mid) 52%,
+    var(--motion-yearend-arcade-banner-end) 100%
   );
   color: var(--motion-yearend-arcade-white);
   font-size: var(--motion-text-xs);
@@ -64,9 +65,10 @@
 .trigger[data-campaign="year-end"]:hover {
   border-color: transparent;
   background: linear-gradient(
-    104deg,
-    var(--motion-yearend-arcade-violet) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 62%, var(--motion-yearend-arcade-neon)) 100%
+    100deg,
+    var(--motion-yearend-arcade-banner-mid) 0%,
+    var(--motion-yearend-arcade-banner-end) 56%,
+    var(--motion-yearend-arcade-neon) 100%
   );
   color: var(--motion-yearend-arcade-white);
 }
@@ -74,21 +76,24 @@
 :global([data-theme="paper"]) .trigger[data-campaign="year-end"] {
   border: 0;
   background: linear-gradient(
-    105deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 10%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 22%, var(--motion-inset)) 100%
+    100deg,
+    var(--motion-yearend-arcade-banner-start) 0%,
+    var(--motion-yearend-arcade-banner-mid) 52%,
+    var(--motion-yearend-arcade-banner-end) 100%
   );
-  color: var(--motion-strong);
+  color: var(--motion-yearend-arcade-white);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 16%, transparent);
 }
 
 :global([data-theme="paper"]) .trigger[data-campaign="year-end"]:hover {
   border-color: transparent;
   background: linear-gradient(
-    105deg,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 16%, var(--motion-inset)) 0%,
-    color-mix(in srgb, var(--motion-yearend-arcade-orchid) 30%, var(--motion-inset)) 100%
+    100deg,
+    var(--motion-yearend-arcade-banner-mid) 0%,
+    var(--motion-yearend-arcade-banner-end) 56%,
+    var(--motion-yearend-arcade-neon) 100%
   );
-  color: var(--motion-strong);
+  color: var(--motion-yearend-arcade-white);
 }
 
 .trigger:focus-visible {
@@ -104,12 +109,9 @@
   color: var(--motion-chrome-icon);
 }
 
-.trigger[data-campaign="year-end"] .icon {
-  color: var(--motion-creation-home-accent);
-}
-
+.trigger[data-campaign="year-end"] .icon,
 :global([data-theme="paper"]) .trigger[data-campaign="year-end"] .icon {
-  color: var(--motion-success);
+  color: var(--motion-creation-home-accent);
 }
 
 .label {
@@ -122,30 +124,22 @@
   align-items: center;
   justify-content: center;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 7px;
   border: 0;
   border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 34%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-white) 20%, transparent);
   pointer-events: none;
 }
 
 .badgeText {
   display: block;
   color: var(--motion-yearend-arcade-white);
-  font-family: var(--motion-font-mono);
+  font-family: var(--motion-font-sans);
   font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-bold);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   line-height: 1;
   white-space: nowrap;
-}
-
-:global([data-theme="paper"]) .badge {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 14%, transparent);
-}
-
-:global([data-theme="paper"]) .badgeText {
-  color: var(--motion-yearend-arcade-extrude-1);
 }
 
 .sidebar {

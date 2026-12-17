@@ -713,7 +713,8 @@ it('renders the Year-End campaign row in the account menu during campaign, upgra
     const menu = document.querySelector('[role="menu"]')!;
     const normalRow = menu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
     expect(normalRow).not.toBeNull();
-    expect(normalRow!.textContent).toContain('Year-End · Up to 60% Off');
+    expect(normalRow!.textContent).toContain('Year-End Sale');
+    expect(normalRow!.textContent).toContain('-60%');
     expect(normalRow!.getAttribute('data-low-quota')).toBeNull();
     expect(menu.querySelector('.om-account-upgrade')).toBeNull();
 
@@ -726,7 +727,8 @@ it('renders the Year-End campaign row in the account menu during campaign, upgra
     const lowRow = lowMenu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
     expect(lowRow).not.toBeNull();
     expect(lowRow!.getAttribute('data-low-quota')).toBe('true');
-    expect(lowRow!.textContent).toContain('Quota running low · Up to 60% off');
+    expect(lowRow!.textContent).toContain('Quota running low');
+    expect(lowRow!.textContent).toContain('-60%');
     expect(lowMenu.querySelector('[data-low="true"]')).not.toBeNull();
 
     cleanupMounted();

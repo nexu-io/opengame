@@ -605,7 +605,7 @@ export function MonetizationGateModal() {
         ? [
             t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
             t('10 flagships unlimited up to 365 days across studios'),
-            t('Annual Pro, Max & Ultra up to 60% off'),
+            t('Prorated upgrade · unused annual balance credited'),
           ]
         : [
             t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
@@ -616,7 +616,7 @@ export function MonetizationGateModal() {
             t('8K output & up to 100 parallel builds on priority queue'),
             t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
             campaign
-              ? t('Go Ultra 60% off · from $200/mo')
+              ? t('From $200/mo · up to $8,000/mo quota pool')
               : t('Highest priority cloud builds with zero API key setup'),
           ]
         : isPro
@@ -624,7 +624,7 @@ export function MonetizationGateModal() {
               t('8K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
               campaign
-                ? t('Annual Max & Ultra up to 60% off')
+                ? t('Prorated upgrade · unused annual balance credited')
                 : t('Priority cloud queue with zero API key setup'),
             ]
           : isGoOrPlus
@@ -634,7 +634,7 @@ export function MonetizationGateModal() {
                   : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
                 t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
                 campaign
-                  ? t('Annual Pro, Max & Ultra up to 60% off')
+                  ? t('Prorated upgrade · unused annual balance credited')
                   : t('Higher weekly quota and parallel builds with zero API key setup'),
               ]
             : campaign
@@ -642,12 +642,12 @@ export function MonetizationGateModal() {
                 ? [
                     t('10 flagships 0-credit unlimited up to 365 days'),
                     t('3D models, game art, trailers & SFX in one plan'),
-                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
+                    t('Go from $7/mo · all-in-one game creation'),
                   ]
                 : [
                     t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
                     t('10 flagships unlimited up to 365 days across studios'),
-                    t('Annual Pro, Max & Ultra up to 60% off'),
+                    t('Go from $7/mo · all-in-one game creation'),
                   ]
               : [
                   t('3D models, game sprites, SFX, and music bundled in one plan'),
@@ -797,10 +797,9 @@ export function MonetizationGateModal() {
                   <span>
                     {isMax
                       ? t('Year-End 60% off · Ultra from $200/mo')
-                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
+                      : t('Year-End Sale up to 60% off · 10 flagships up to 365d unlimited')}
                   </span>
                 </span>
-                <span className="om-mg-promo-badge" lang="en">-60%</span>
               </div>
             )}
 
