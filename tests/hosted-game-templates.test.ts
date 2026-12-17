@@ -815,10 +815,10 @@ test('hosted single-file HTML templates verify SHA-256, isolate shared hashes pe
   assert.equal(built['alpha-html'].sha256, editedIndex['alpha-html'].sha256);
 });
 
-test('all repository hosted HTML template entries carry verified public URLs, valid tags, and localized 11-locale metadata', async () => {
+test('all repository hosted HTML template entries carry verified public URLs, valid tags, and localized 12-locale metadata', async () => {
   const cjk = /[\u4e00-\u9fff]/;
   const hangul = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/;
-  const requiredI18n = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr'];
+  const requiredI18n = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr', 'vi'];
   const index = await readGameDownloadIndex('templates/game-downloads.json');
   const htmlEntries = Object.entries(index).filter(([, lock]) => lock.format === 'html');
   assert.ok(htmlEntries.length >= 8, `expected at least 8 hosted HTML templates, found ${htmlEntries.length}`);

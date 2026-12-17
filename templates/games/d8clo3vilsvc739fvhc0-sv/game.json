@@ -75,6 +75,11 @@
       "title": "Göbeğimi Yıka",
       "description": "Sevimli köpeği dört aşamada yıkadığın keyifli bir mini oyun: sabunla, durula, havluyla kurula ve kurutma makinesiyle kurut. Köpükler, su damlaları ve sıcak hava efektleriyle çamuru temizle, sonunda papyonlu tertemiz bir köpekle karşılaş!",
       "controls": "Her banyo aşamasını tamamlamak için fare veya parmağınla köpeğin üzerinde gezdir."
+    },
+    "vi": {
+      "title": "Tắm cho cún",
+      "description": "Một mini-game tắm cho chó trên một màn hình với cảm ứng/chuột. Người chơi chà lên chú chó qua bốn giai đoạn—xà phòng, xả nước, khăn, máy sấy—bằng các công cụ biểu tượng cảm xúc theo con trỏ. Hiệu ứng Canvas hiển thị loại bỏ bùn, bọt, giọt nước, lau chùi, khí ấm, tia lửa, bùng nổ giai đoạn, hiệu ứng âm thanh và nhạc lặp. Hoàn thành sẽ hiện một chú chó sạch bóng với nơ và \"Cảm ơn bạn! --Pibble\". Bố cục đáp ứng tối giản trắng; không điểm số, menu hay lưu trữ bên ngoài.",
+      "controls": "Nhấp, kéo hoặc vuốt trên chú chó để chà qua từng giai đoạn tắm."
     }
   }
 }

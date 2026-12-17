@@ -17,13 +17,13 @@ const collections = { shorts: 'short-form', marketing: 'ads', ads: 'ads', explai
 // The catalogue searches the localized title, tags and description returned for this locale.
 const explainerTerms: Record<Locale, string> = {
   en: 'explain', 'zh-CN': '解释', ja: '説明', ko: '설명', de: 'erklär', fr: 'expli',
-  ru: 'объяс', es: 'explic', 'pt-BR': 'explic', it: 'spieg', tr: 'açıkla',
+  ru: 'объяс', es: 'explic', 'pt-BR': 'explic', it: 'spieg', tr: 'açıkla', vi: 'giải thích',
 };
 
 // The localized 3D motion tag. Matching the tag itself keeps out templates whose ids merely contain "3d".
 const threeDimensionalTags: Record<Locale, string> = {
   en: '3D animation', 'zh-CN': '三维动效', ja: '3Dアニメーション', ko: '3D 애니메이션', de: '3D-Animation', fr: 'Animation 3D',
-  ru: '3D-анимация', es: 'Animación 3D', 'pt-BR': 'Animação 3D', it: 'Animazione 3D', tr: '3B animasyon',
+  ru: '3D-анимация', es: 'Animación 3D', 'pt-BR': 'Animação 3D', it: 'Animazione 3D', tr: '3B animasyon', vi: 'Hoạt hình 3D',
 };
 const shelfSize = 8;
 

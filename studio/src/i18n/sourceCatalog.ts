@@ -12,10 +12,11 @@ import es from './es.json';
 import ptBR from './pt-BR.json';
 import it from './it.json';
 import tr from './tr.json';
+import vi from './vi.json';
 import type { Locale, Message, NonEnglishLocale } from './manifest';
 
 export const dictionaries: Record<NonEnglishLocale, Record<string, Message>> = {
-  'zh-CN': zhCN, ja, ko, de, fr, ru, es, 'pt-BR': ptBR, it, tr,
+  'zh-CN': zhCN, ja, ko, de, fr, ru, es, 'pt-BR': ptBR, it, tr, vi,
 };
 
 export const mvpMessages: Partial<Record<Locale, Record<string, Message>>> = {

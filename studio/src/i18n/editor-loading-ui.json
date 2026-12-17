@@ -218,5 +218,27 @@
     "Preparing the first preview frame": "Önizlemenin ilk karesi hazırlanıyor",
     "Failed to load · Click to reload": "Yüklenemedi · Yeniden yüklemek için tıklayın",
     "Reloading…": "Yeniden yükleniyor…"
+  },
+  "vi": {
+    "Preparing project assets": "Đang chuẩn bị tài nguyên dự án",
+    "Still loading media…": "Vẫn đang tải media…",
+    "Enter editor now": "Vào trình chỉnh sửa ngay",
+    "{count} asset failed to load ({name})": "{count} tài nguyên không tải được ({name})",
+    "{count} assets failed to load": "{count} tài nguyên không tải được",
+    "Assets reloaded": "Đã tải lại tài nguyên",
+    "Buffering…": "Đang đệm…",
+    "Retrying…": "Đang thử lại…",
+    "Retry failed assets": "Thử lại tài nguyên lỗi",
+    "1 asset failed to load · Retry": "1 tài nguyên không tải được · Thử lại",
+    "{count} assets failed to load · Retry": "{count} tài nguyên không tải được · Thử lại",
+    "Could not load project files": "Không thể tải tệp dự án",
+    "Refresh thumbnail": "Làm mới hình thu nhỏ",
+    "Downloading this file for playback. You can keep editing.": "Đang tải tệp này để phát. Bạn có thể tiếp tục chỉnh sửa.",
+    "Downloading this file for playback.": "Đang tải tệp này để phát.",
+    "The preview will appear when it is ready.": "Bản xem trước sẽ hiện khi sẵn sàng.",
+    "You can keep editing while the preview loads.": "Bạn có thể tiếp tục chỉnh sửa trong lúc bản xem trước đang tải.",
+    "Preparing the first preview frame": "Đang chuẩn bị khung hình xem trước đầu tiên",
+    "Failed to load · Click to reload": "Tải thất bại · Nhấp để tải lại",
+    "Reloading…": "Đang tải lại…"
   }
 }

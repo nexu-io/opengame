@@ -12,5 +12,6 @@ export async function importLocaleChunk(locale: NonEnglishLocale): Promise<Reado
     case 'pt-BR': return (await import('virtual:openmotion-i18n/locale/pt-BR/core')).default;
     case 'it': return (await import('virtual:openmotion-i18n/locale/it/core')).default;
     case 'tr': return (await import('virtual:openmotion-i18n/locale/tr/core')).default;
+    case 'vi': return (await import('virtual:openmotion-i18n/locale/vi/core')).default;
   }
 }

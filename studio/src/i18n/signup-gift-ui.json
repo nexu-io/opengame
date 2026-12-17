@@ -128,5 +128,18 @@
     "This signup gift does not cover Nano Banana 3 Lite.": "Bu kayıt hediyesi Nano Banana 3 Lite modelini kapsamıyor.",
     "Nano Banana 3 is not currently available for this workspace. Sync models and try again.": "Nano Banana 3 bu çalışma alanında şu anda kullanılamıyor. Modelleri eşitleyip tekrar deneyin.",
     "View plans": "Planları gör"
+  },
+  "vi": {
+    "Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.": "Nano Banana 3 Lite tạo ảnh 1K. Nâng cấp để dùng mô hình hàng đầu và độ phân giải lên tới 8K.",
+    "Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.": "Quà đăng ký Free tiêu chuẩn: $0.10 trong 3 ngày, tối đa 100 ảnh Lite với giá $0.001 mỗi ảnh, dùng chung với các mô hình đủ điều kiện khác.",
+    "Shared signup gift remaining: ${amount}. Expires {date}.": "Quà đăng ký dùng chung còn lại: ${amount}. Hết hạn {date}.",
+    "Signup gift status is unavailable. Check your account before generating.": "Không lấy được trạng thái quà đăng ký. Hãy kiểm tra tài khoản của bạn trước khi tạo.",
+    "No active signup gift remains.": "Không còn quà đăng ký nào đang hiệu lực.",
+    "Your signup gift has expired.": "Quà đăng ký của bạn đã hết hạn.",
+    "Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.": "Nano Banana 3 Lite hiện chưa khả dụng cho không gian làm việc này. Hãy đồng bộ mô hình rồi thử lại.",
+    "Nano Banana 3 Lite is not currently available for this workspace.": "Nano Banana 3 Lite hiện chưa khả dụng cho không gian làm việc này.",
+    "This signup gift does not cover Nano Banana 3 Lite.": "Quà đăng ký này không áp dụng cho Nano Banana 3 Lite.",
+    "Nano Banana 3 is not currently available for this workspace. Sync models and try again.": "Nano Banana 3 hiện chưa khả dụng cho không gian làm việc này. Hãy đồng bộ mô hình rồi thử lại.",
+    "View plans": "Xem các gói"
   }
 }

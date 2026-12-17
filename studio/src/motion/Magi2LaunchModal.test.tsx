@@ -118,8 +118,8 @@ afterEach(() => {
 });
 
 describe('OpenGame cloud/main Year-End LaunchModal logic & assets', () => {
-  it('provides complete localized Year-End copy across all 11 supported locales', () => {
-    expect(languages).toHaveLength(11);
+  it('provides complete localized Year-End copy across all 12 supported locales', () => {
+    expect(languages).toHaveLength(12);
     const en = resolveMagi2ModalCopy('en', (msg, values, context) => translate('en', msg, values, context));
     expect(en.eyebrow).toContain('60%');
     expect(en.headline).toContain('365');

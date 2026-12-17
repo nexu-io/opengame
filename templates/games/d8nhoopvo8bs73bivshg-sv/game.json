@@ -75,6 +75,11 @@
       "title": "Motorcycle Road 5",
       "description": "Birinci şahıs piksel gösterge panelli ve 3 şeritli sonsuz otoyollu mobil motosiklet oyunu. Kaydırma veya klavyeyle şerit değiştirin, teker kaldırıp eğilerek araba ve kamyonlardan kaçın, para toplayın ve yol kenarı panoları eşliğinde mesafe rekorunuzu kırın.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Đường mô tô 5",
+      "description": "Một game canvas Đường mô tô chơi được ưu tiên di động độc lập: bảng điều khiển mô tô pixel góc nhìn thứ nhất, cao tốc vô tận 3 làn, chuyển làn vuốt/bàn phím, hành động bốc đầu và cúi, ô tô/xe tải thủ tục, xu, tốc độ tăng, điểm khoảng cách, Game Over và Chơi lại sạch. Hình ảnh đã tải lên được dùng rõ ràng làm nghệ thuật biển quảng cáo ven đường.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }

@@ -13,8 +13,8 @@ import {
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 /**
- * Legacy multi-locale UI JSON files that predate the strict 10-locale
- * completeness requirement. Any new `*-ui.json` file must provide all 10
+ * Legacy multi-locale UI JSON files that predate the strict 11-locale
+ * completeness requirement. Any new `*-ui.json` file must provide all 11
  * non-English locales with identical key sets; remove files from this list
  * once their remaining translations are backfilled.
  */
@@ -23,7 +23,7 @@ const LEGACY_PARTIAL_UI_FILES = new Set<string>([
   'studio/src/i18n/brand-kit-ui.json',
   'studio/src/i18n/design-ui.json',
   'studio/src/i18n/mcp-ui',
-  'studio/src/i18n/model-hub-ui.json',
+  'studio/src/i18n/model-hub-ui',
   'studio/src/i18n/platform-export-ui.json',
   'studio/src/i18n/settings-ui.json',
   'studio/src/i18n/template-ui.json',
@@ -137,7 +137,7 @@ export async function checkI18n(): Promise<void> {
     }
   }
 
-  // 3. Validate all extension sources, placeholder parity, 10-locale ratchet, and cross-file conflicts
+  // 3. Validate all extension sources, placeholder parity, 11-locale ratchet, and cross-file conflicts
   const zhKeyOrigins = new Map<string, Map<string, string>>();
 
   for (const source of I18N_EXTENSION_SOURCES) {

@@ -35,7 +35,7 @@ import { mediaEditorDestination } from './creativeStudios';
 import { gptImageStory, storyModels } from './exploreModelStories';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
-import modelHubUi from '../i18n/model-hub-ui.json';
+import modelHubUi from '../i18n/model-hub-ui';
 
 declare const __MODEL_HUB_PREVIEW_URLS__: Record<string, string>;
 
@@ -280,7 +280,7 @@ it('plays X-hosted Seedance showcase videos inside a no-referrer srcDoc iframe o
   }
 });
 
-it('ships complete, self-contained prompts and full 10-locale showcase translations while adapting masonry columns', async () => {
+it('ships complete, self-contained prompts and full 11-locale showcase translations while adapting masonry columns', async () => {
   const originalWidth = window.innerWidth;
   try {
     for (const [width, expectedCols] of [[375, 1], [768, 2], [1024, 3], [1440, 4]] as const) {
@@ -298,7 +298,7 @@ it('ships complete, self-contained prompts and full 10-locale showcase translati
       container.remove();
     }
 
-    const locales = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const;
+    const locales = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const;
     for (const hubId of ['seedance-2-5', 'gpt-image-2-6']) {
       for (const example of findModelHub(hubId)!.cases!) {
         expect(example.prompt, `placeholder ref in ${example.id}`).not.toMatch(/<<<image_|uploaded image|Transform your photo|Empower your digital identity|Surround yourself with/i);

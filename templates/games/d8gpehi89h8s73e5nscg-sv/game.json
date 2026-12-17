@@ -75,6 +75,11 @@
       "title": "Motorcycle Road 3",
       "description": "Gidon ve gösterge paneliyle birinci şahıs piksel sanatlı bir otoyol oyunu. Kaydırarak üç şerit arasında geçiş yap, zıplayıp eğilerek trafikten sıyrıl, hız giderek artarken altınları toplayıp mesafe rekoru kır.",
       "controls": "Şerit değiştirmek için sağa/sola, zıplamak için yukarı, eğilmek için aşağı kaydır."
+    },
+    "vi": {
+      "title": "Đường mô tô 3",
+      "description": "Một game Canvas di động có thể triển khai, Đường mô tô: cao tốc nghệ thuật pixel góc nhìn thứ nhất với tay lái/bảng điều khiển, 3 làn điều khiển bằng vuốt, trạng thái nhảy và trượt, giao thông thủ tục, xu, tốc độ tăng, giao diện khoảng cách/xu, Game Over khi va chạm và Chơi lại. Cả hai URL hình ảnh đã tải lên đều được tải và dùng làm hình nền/bầu trời tham khảo hiển thị; không bỏ sót ảnh nào.",
+      "controls": "Vuốt trái hoặc phải để chuyển làn, vuốt lên để nhảy, vuốt xuống để trượt."
     }
   }
 }

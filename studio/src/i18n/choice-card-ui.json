@@ -118,5 +118,17 @@
     "Start with defaults:": "Varsayılan seçimlerle başla:",
     "Creative direction choices": "Yaratıcı yön seçimleri",
     "Preparing direction choices…": "Yön seçenekleri hazırlanıyor…"
+  },
+  "vi": {
+    "Confirm & start": "Xác nhận & bắt đầu",
+    "Start with defaults": "Bắt đầu với mặc định",
+    "Direction confirmed": "Đã xác nhận hướng sáng tạo",
+    "Started with defaults": "Đã bắt đầu với mặc định",
+    "Skipped — continued in chat": "Đã bỏ qua — tiếp tục trong trò chuyện",
+    "Multi-select": "Chọn nhiều",
+    "Proceed with these choices:": "Hãy tiến hành với các lựa chọn này:",
+    "Start with defaults:": "Bắt đầu với các lựa chọn mặc định:",
+    "Creative direction choices": "Lựa chọn hướng sáng tạo",
+    "Preparing direction choices…": "Đang chuẩn bị các lựa chọn hướng…"
   }
 }

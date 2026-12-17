@@ -71,7 +71,7 @@ it('shares a pending route import and lets the lazy render retry a failed warm',
   expect(importer).toHaveBeenCalledTimes(2);
 });
 
-it.each(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'])(
+it.each(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'])(
   'warms only the NB3 URL locale %s before the shell mounts', async locale => {
     await start(`/${locale}/models/nano-banana-3`);
     if (locale === 'en') expect(importLocaleChunk).not.toHaveBeenCalled();

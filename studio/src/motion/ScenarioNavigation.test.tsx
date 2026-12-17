@@ -230,8 +230,8 @@ it('lists exactly the cloud studios in order: Game, Motion, Cinema, Shorts, Mark
   expect(labels).not.toContain('Design Studio');
 });
 
-it('localizes the sidebar studios and never lists OpenAds or Design Studio across all 11 supported locales', async () => {
-  const locales = ['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const;
+it('localizes the sidebar studios and never lists OpenAds or Design Studio across all 12 supported locales', async () => {
+  const locales = ['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const;
   for (const locale of locales) {
     await act(async () => {
       root!.render(

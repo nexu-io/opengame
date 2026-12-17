@@ -108,5 +108,16 @@
     "View in Assets": "Varlıklarda görüntüle",
     "Save to Assets": "Varlıklara kaydet",
     "Could not save to Assets. Please try again.": "Varlıklara kaydedilemedi. Lütfen tekrar deneyin."
+  },
+  "vi": {
+    "Not saved to Assets": "Chưa lưu vào Tài nguyên",
+    "Saved to Assets": "Đã lưu vào Tài nguyên",
+    "Too large to save to Assets": "Quá lớn để lưu vào Tài nguyên",
+    "Over the Assets storage limit, not saved": "Vượt giới hạn lưu trữ Tài nguyên, chưa lưu",
+    "Could not save to Assets": "Không lưu được vào Tài nguyên",
+    "Saving to Assets…": "Đang lưu vào Tài nguyên…",
+    "View in Assets": "Xem trong Tài nguyên",
+    "Save to Assets": "Lưu vào Tài nguyên",
+    "Could not save to Assets. Please try again.": "Không lưu được vào Tài nguyên. Hãy thử lại."
   }
 }

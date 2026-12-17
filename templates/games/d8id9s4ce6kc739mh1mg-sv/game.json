@@ -75,6 +75,11 @@
       "title": "Motorcycle Road 4",
       "description": "Birinci şahıs gidon kamerası ve 3 şeritli sonsuz otoyoluyla mobil öncelikli motosiklet oyunu. Kaydırma veya klavye kontrolleriyle para toplayın, zıplayıp eğilerek trafikten kaçın ve artan hızda ekran sarsıntısı, tarama çizgileri ile pikselli yol kenarı panoları eşliğinde yarışın.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Đường mô tô 4",
+      "description": "Một nguyên mẫu Đường mô tô ưu tiên di động một tệp trong index.html: tay lái góc nhìn thứ nhất, cao tốc vô tận 3 làn, điều khiển vuốt/bàn phím, xu, giao thông, né nhảy/cúi, tăng tốc độ, va chạm, kết thúc game, chơi lại, rung/đường quét. Cả hai URL PNG đã tải lên được dùng làm biển quảng cáo ven đường pixel hóa hiển thị; không bỏ sót tài nguyên đã tải lên nào. Xem trước bằng cách mở index.html.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }

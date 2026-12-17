@@ -138,5 +138,19 @@
     "This browser could not play the media file.": "Tarayıcı medya dosyasını oynatamadı.",
     "Enable WebGL 2 in your browser to preview 3D assets.": "3B varlıkları önizlemek için tarayıcınızda WebGL 2’yi etkinleştirin.",
     "Previous frame": "Önceki kare"
+  },
+  "vi": {
+    "Sprite sheet": "Bảng sprite",
+    "Sprite rows": "Số hàng sprite",
+    "Sprite columns": "Số cột sprite",
+    "Next frame": "Khung hình tiếp theo",
+    "Fit model": "Hiển thị toàn bộ mô hình",
+    "Check the atlas frames and companion image path.": "Kiểm tra các khung hình của atlas và đường dẫn hình ảnh đi kèm.",
+    "Use uncompressed glTF with its local buffers and textures.": "Dùng glTF không nén với các bộ đệm và texture cục bộ của nó.",
+    "Use FBX with embedded PNG or JPEG textures.": "Dùng FBX với texture PNG hoặc JPEG được nhúng.",
+    "OBJ geometry only. Export glTF to preview materials.": "Chỉ hình học OBJ. Xuất glTF để xem trước chất liệu.",
+    "This browser could not play the media file.": "Trình duyệt này không phát được tệp media.",
+    "Enable WebGL 2 in your browser to preview 3D assets.": "Bật WebGL 2 trong trình duyệt để xem trước tài nguyên 3D.",
+    "Previous frame": "Khung hình trước"
   }
 }

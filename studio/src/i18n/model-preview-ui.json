@@ -48,5 +48,10 @@
     "Animation position": "Animasyonun oynatma konumu",
     "Drag to orbit. Scroll or pinch to zoom.": "Döndürmek için sürükleyin. Yakınlaştırmak için kaydırın veya iki parmağınızı kullanın.",
     "Preview requires a GLB with embedded buffers and textures.": "Önizleme için tamponları ve dokuları gömülü bir GLB dosyası gerekir."
+  },
+  "vi": {
+    "Animation position": "Vị trí hoạt ảnh",
+    "Drag to orbit. Scroll or pinch to zoom.": "Kéo để xoay góc nhìn. Cuộn hoặc chụm để thu phóng.",
+    "Preview requires a GLB with embedded buffers and textures.": "Xem trước yêu cầu GLB với bộ đệm và texture được nhúng."
   }
 }

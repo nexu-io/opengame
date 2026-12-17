@@ -75,6 +75,11 @@
       "title": "Işın Bariyeri",
       "description": "Neon tarzı mobil uyumlu hayatta kalma oyunu. Başlat'a dokunun, ardından fare veya dokunmayla parlak camgöbeği bariyerler çizerek gelen sarı ışınları alttaki karaktere çarpmadan durdurun. Engellenen ışın sayısı ve hayatta kalma süresi skorunuza yansır.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Rào chắn tia",
+      "description": "Game sinh tồn canvas thân thiện di động \"Barreira Contra Raios\". Người chơi chạm Iniciar, rồi vẽ/vẽ lại một rào chắn xanh lam phát sáng bằng chuột hoặc cảm ứng để chặn các tia vàng đến trước khi chúng chạm vào người đàn ông ở phía dưới. Điểm là số tia đã chặn và giây sinh tồn hiển thị trên lớp phủ kết thúc game. Màn hình/thành phần gồm trạng thái HUD, đấu trường canvas, thẻ bắt đầu/thử lại và văn bản gợi ý. Phong cách hình ảnh là gradient tối, tia neon, nghệ thuật nhân vật đơn giản và một hình ảnh tham khảo đã tải mờ. Không trạng thái thắng, lưu trữ, âm thanh hay bảng xếp hạng bên ngoài.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }

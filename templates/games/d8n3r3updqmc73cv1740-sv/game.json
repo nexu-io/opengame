@@ -75,6 +75,11 @@
       "title": "Motorcycle Road",
       "description": "Birinci şahıs piksel otoyolda geçen mobil öncelikli motosiklet oyunu. Kaydırarak şerit değiştirin, ön kaldırın veya eğilerek trafikten kaçın ve hız arttıkça para toplayın; gösterge panelinde sürücü portresi, mesafe ve para sayacı yer alır.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Đường mô tô",
+      "description": "Một nguyên mẫu Đường mô tô chơi được ưu tiên di động: cao tốc pixel góc nhìn thứ nhất, chuyển làn bằng vuốt, hành động bốc đầu/cúi, giao thông thủ tục, xu, tốc độ tăng, HUD khoảng cách/xu, trạng thái bắt đầu và chơi lại khi kết thúc game. Cả ba hình ảnh đã tải lên đều được dùng trực tiếp: hai ảnh làm hình nền/tham khảo không khí và ảnh thứ ba làm chân dung nhận diện người lái trong bảng điều khiển. Không bỏ sót tài nguyên đã tải lên nào.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }
