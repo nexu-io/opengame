@@ -33,6 +33,8 @@ import type {
   V2GenerationFailureStage,
   V2Modality,
 } from '../../tracking/v2/enums.ts';
+import { classifyMediaGenerationFailure } from './media-generate-failure.ts';
+export { classifyMediaGenerationFailure } from './media-generate-failure.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
@@ -621,98 +623,6 @@ async function defaultProbeGeneratedMedia(filePath: string, modality: AssetModal
  *    then commit `assets` + `asset_versions` + `jobs`, publish progress on `om:job:{jobId}`,
  *    and ALWAYS clean up `/tmp` in `finally`.
  */
-export function classifyMediaGenerationFailure(
-  rawCode?: string,
-  stage?: string,
-  savePending = false,
-  options?: { upstreamCode?: string },
-): {
-  failureStage: V2GenerationFailureStage;
-  failureCode: V2GenerationFailureCode;
-  failureCategory: V2FailureCategory;
-} {
-  const code = normalizeGatewayErrorCode(rawCode ?? '').toUpperCase();
-  const upstreamUpper = (options?.upstreamCode ?? '').toUpperCase();
-  const explicitStage: V2GenerationFailureStage | null =
-    stage === 'saving' || stage === 'save'
-      ? 'save'
-      : stage === 'downloading' || stage === 'download'
-        ? 'download'
-        : stage === 'validation'
-          ? 'validation'
-          : stage === 'enqueue' || stage === 'queue'
-            ? 'queue'
-            : stage === 'upstream' || stage === 'generate' || stage === 'generating'
-              ? 'upstream'
-              : null;
-  const mappedStage: V2GenerationFailureStage = explicitStage ?? (savePending ? 'save' : 'upstream');
-
-  if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
-    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
-  }
-  if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-  }
-  if (
-    code.includes('ENTITLEMENT') ||
-    code.includes('NOT_ENTITLED') ||
-    code.includes('TIER_MODEL_NOT_ENTITLED') ||
-    code.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
-    code.includes('MODEL_ACCESS_DENIED') ||
-    code.includes('PLAN_REQUIRED') ||
-    code.includes('UPGRADE') ||
-    code.includes('SIGNUP_GRANT')
-  ) {
-    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-  }
-  if (
-    code.includes('TIER_LIMIT') ||
-    code.includes('VIDEO_CONCURRENCY_LIMIT') ||
-    code.includes('TENANT_CONCURRENCY') ||
-    code.includes('WORKSPACE_CONCURRENCY') ||
-    code === 'CONCURRENCY_LIMIT' ||
-    code === 'CONCURRENCY_LIMIT_EXCEEDED'
-  ) {
-    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
-  }
-  if (
-    code.includes('PROVIDER_CONCURRENCY') ||
-    code.includes('UPSTREAM_RATE_LIMIT') ||
-    code.includes('RATE_LIMIT') ||
-    code.includes('TOO_MANY') ||
-    upstreamUpper === 'HTTP_429'
-  ) {
-    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'upstream' };
-  }
-  if (code.includes('API_KEY') || code === 'UNAUTHORIZED' || code === 'UNAUTHENTICATED') {
-    return { failureStage: mappedStage, failureCode: 'internal_error', failureCategory: 'infra' };
-  }
-  if (code.includes('TIMEOUT') || upstreamUpper === 'HTTP_408' || upstreamUpper === 'HTTP_504') {
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
-      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-    };
-  }
-  if (code.includes('STORAGE')) {
-    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
-  }
-  if (mappedStage === 'download') {
-    return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
-  }
-  if (mappedStage === 'save') {
-    return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-  }
-  if (code.includes('INVALID') || code === 'UNSUPPORTED_MEDIA_TYPE' || code === 'ASSET_TOO_LARGE') {
-    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
-  }
-  return {
-    failureStage: mappedStage,
-    failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
-    failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-  };
-}
-
 export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   deps: MediaGenerateDeps,
   name: K,
@@ -739,6 +649,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let terminalResultTracked = false;
   const startedRunMs = Date.now();
 
+  // Set when AMR refused the synchronous submit call, so a policy refusal there is an input rejection.
+  let submitRefused = false;
   const classifyGenerationFailure = (
     rawCode?: string,
     stage?: string,
@@ -747,7 +659,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => classifyMediaGenerationFailure(rawCode, stage, savePending, { upstreamCode });
+  } => classifyMediaGenerationFailure(rawCode, stage, savePending, { upstreamCode, policyPhase: submitRefused ? 'submit' : 'result' });
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
@@ -1113,15 +1025,20 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
         currentStage = 'upstream';
         await publishProgress('running', 'submitting', 20);
-        const submitted = await deps.gateway.submitTask(callCtx, {
-          jobId,
-          modality: spec.modality,
-          mode: spec.mode,
-          modelId: spec.modelId,
-          prompt: spec.prompt,
-          parameters: spec.parameters,
-          inputs: uploadedInputs,
-        });
+        const submitted = await deps.gateway
+          .submitTask(callCtx, {
+            jobId,
+            modality: spec.modality,
+            mode: spec.mode,
+            modelId: spec.modelId,
+            prompt: spec.prompt,
+            parameters: spec.parameters,
+            inputs: uploadedInputs,
+          })
+          .catch((error: unknown) => {
+            submitRefused = error instanceof GatewayError && !error.outcomeUnknown;
+            throw error;
+          });
 
         remoteId = submitted.remoteTaskId;
       } catch (submitErr) {

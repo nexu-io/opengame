@@ -442,7 +442,7 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.equal(guestRes.status, 200);
     assert.equal(guestRes.headers.get('cache-control'), 'private, no-cache');
     assert.deepEqual(new Set(guestRes.headers.get('vary')?.toLowerCase().split(/,\s*/)), new Set([
-      'cookie', 'authorization', 'accept-encoding', 'cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code',
+      'cookie', 'authorization', 'accept-encoding', 'accept-language', 'cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code',
     ]));
     const guestHtml = await guestRes.text();
     assert.ok(!guestHtml.includes('data-motion-lane'));

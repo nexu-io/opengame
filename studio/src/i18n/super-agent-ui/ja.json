@@ -1526,5 +1526,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30秒でスッキリするブロック崩しデモを素早く作って：ネオン1ステージ、爽快ヒット音、コンボ倍率付き。あとでアイテムを足せるよう基本の手触りを先に仕上げて。",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6秒のミニマルな新製品リビール動效デモを素早く作って：黒×ゴールド背景、弾む中央タイトル、光のスイープ演出。まずテンポをプレビューしたい。",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "1画面のAI製品ヒーローWebデモを素早く作って：大胆な見出し、特徴カード3枚、ライト/ダーク切替付き。まずクリックできるプレビューを見たい。",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "ミニマルなWebポモドーロタイマーのデモを素早く作って：25分カウントダウン、一時停止/リセット、優しい通知音付き。拡張しやすい操作UIをまず動かして。"
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "ミニマルなWebポモドーロタイマーのデモを素早く作って：25分カウントダウン、一時停止/リセット、優しい通知音付き。拡張しやすい操作UIをまず動かして。",
+  "Generate scenario media": "シナリオ素材生成の承認",
+  "Submit transcription": "文字起こし送信の承認",
+  "Run content batch (may generate paid media)": "コンテンツバッチ実行の承認（有料生成が発生する場合があります）",
+  "Run or enable automation (may generate paid media)": "自動化の実行・有効化の承認（有料生成が発生する場合があります）"
 }

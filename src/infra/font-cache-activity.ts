@@ -101,7 +101,10 @@ export async function trackFontCacheWrites<T>(fn: (hooks: FontEmbedHooks) => Pro
         if (downloadedSinceCheck >= FONT_CACHE_PRESSURE_STEP_BYTES) {
           downloadedSinceCheck = 0;
           // The library has written every earlier subset; trim before it writes this one.
-          await listener.pressure().catch(() => {});
+          await listener.pressure().catch((error: unknown) => {
+            // The download continues; the next check or the end-of-preview pass trims the cache.
+            console.warn(`[WARN] Font cache pressure check failed: ${error instanceof Error ? error.message : String(error)}`);
+          });
         }
         return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
       }) as typeof fetch;

@@ -1581,6 +1581,8 @@
             "entitlement_required",
             "byok_auth_failed",
             "policy_blocked",
+            "input_policy_rejected",
+            "output_policy_rejected",
             "rate_limited",
             "queue_full",
             "upstream_error",
@@ -2417,6 +2419,8 @@
             "tool_execution_failed",
             "delivery_failed",
             "policy_blocked",
+            "input_policy_rejected",
+            "output_policy_rejected",
             "timeout",
             "internal_error",
             "unknown_error"

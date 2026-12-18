@@ -233,28 +233,28 @@ export const httpInFlight = new Gauge({
 // Pod-local scratch disk usage. A background sampler sets these values, so a scrape never walks the disk.
 // `dir` is a bounded label: `tmp` (the whole temporary directory) or `font_cache` (the font download cache).
 export const scratchDirBytes = new Gauge({
-  name: 'opengame_tmp_bytes',
+  name: `${METRIC_NAME_PREFIX}tmp_bytes`,
   help: 'Bytes allocated on disk under a pod-local scratch directory, from the latest background scan.',
   labelNames: ['dir'] as const,
   registers: [metricsRegistry],
 });
 
 export const scratchDirFiles = new Gauge({
-  name: 'opengame_tmp_files',
+  name: `${METRIC_NAME_PREFIX}tmp_files`,
   help: 'Number of files under a pod-local scratch directory, from the latest background scan.',
   labelNames: ['dir'] as const,
   registers: [metricsRegistry],
 });
 
 export const scratchDirScanTimestampSeconds = new Gauge({
-  name: 'opengame_tmp_scan_timestamp_seconds',
+  name: `${METRIC_NAME_PREFIX}tmp_scan_timestamp_seconds`,
   help: 'Unix time of the latest completed scan of a pod-local scratch directory.',
   labelNames: ['dir'] as const,
   registers: [metricsRegistry],
 });
 
 export const scratchCacheEvictedBytesTotal = new Counter({
-  name: 'opengame_tmp_cache_evicted_bytes_total',
+  name: `${METRIC_NAME_PREFIX}tmp_cache_evicted_bytes_total`,
   help: 'Bytes removed from a bounded pod-local cache to keep it within its size budget.',
   labelNames: ['dir'] as const,
   registers: [metricsRegistry],

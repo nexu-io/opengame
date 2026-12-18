@@ -1,3 +1,4 @@
+import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
@@ -1015,36 +1016,13 @@ async function readStaticResponse(
     headOnly?: boolean;
     etag?: boolean;
     ifNoneMatch?: string | null;
+    acceptEncoding?: string | null;
+    immutable?: boolean;
   } = {},
 ): Promise<Response | null> {
   const mimeType = STATIC_MIME_TYPES[path.extname(filePath).toLowerCase()];
   if (!mimeType) return null;
-  try {
-    const bytes = await readFile(filePath);
-    const headers = new Headers({
-      'Content-Type': mimeType,
-      'Content-Length': String(bytes.byteLength),
-      'X-Content-Type-Options': 'nosniff',
-    });
-    if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
-    if (options.corsAll) headers.set('Access-Control-Allow-Origin', '*');
-    if (options.etag) {
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
-      headers.set('ETag', etag);
-      if (matchesIfNoneMatch(options.ifNoneMatch, etag)) {
-        headers.delete('Content-Type');
-        headers.delete('Content-Length');
-        return new Response(null, { status: 304, headers });
-      }
-    }
-    return new Response(options.headOnly ? null : new Uint8Array(bytes), {
-      status: 200,
-      headers,
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
+  return buildCompressedStaticResponse(filePath, mimeType, matchesIfNoneMatch, options);
 }
 
 /**
@@ -1056,7 +1034,7 @@ export async function serveStaticAsset(
   pathname: string,
   runtimeRoot = DEFAULT_RUNTIME_ROOT,
   headOnly = false,
-  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null } = {},
+  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null; acceptEncoding?: string | null } = {},
 ): Promise<Response | null> {
   if (options.allowSourcemaps === false && pathname.toLowerCase().endsWith('.map')) {
     return null;
@@ -1075,6 +1053,7 @@ export async function serveStaticAsset(
         : 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
@@ -1085,19 +1064,17 @@ export async function serveStaticAsset(
       cacheControl: 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
 
-  // 3. Built Studio assets
+  // 3. Built Studio assets (content-hashed immutable JS/CSS precompressed + cached in RAM)
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
     const buildRoot = path.join(runtimeRoot, 'studio/build');
     const target = resolveSafeSubpath(buildRoot, pathname);
     if (!target) return null;
-    const response = await readStaticResponse(target, {
-      cacheControl: 'public, max-age=31536000, immutable',
-      headOnly,
-    });
+    const response = await readStaticResponse(target, { cacheControl: 'public, max-age=31536000, immutable', acceptEncoding: options.acceptEncoding, immutable: true, headOnly });
     return response ?? missingStudioBuildAssetResponse(buildRoot, headOnly);
   }
 
@@ -1113,7 +1090,7 @@ export async function serveStaticAsset(
   ) {
     const target = resolveSafeSubpath(runtimeRoot, pathname);
     if (!target) return null;
-    return readStaticResponse(target, { cacheControl: 'public, max-age=300', headOnly });
+    return readStaticResponse(target, { cacheControl: 'public, max-age=300', acceptEncoding: options.acceptEncoding, headOnly });
   }
 
   // 5. MCP Apps template-recommendations bundle
@@ -1122,7 +1099,7 @@ export async function serveStaticAsset(
     if (/^(?:build|assets|project-previews)\//.test(sub) || sub === 'inline.fragment.html') {
       const target = resolveSafeSubpath(path.join(runtimeRoot, 'mcp-ui/template-recommendations'), sub);
       if (!target) return null;
-      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', headOnly });
+      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', acceptEncoding: options.acceptEncoding, headOnly });
     }
   }
 
@@ -4885,7 +4862,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
       new URL(c.req.url).pathname,
       runtimeRoot,
       c.req.method === 'HEAD',
-      { allowSourcemaps, ifNoneMatch: c.req.header('if-none-match') },
+      {
+        allowSourcemaps,
+        ifNoneMatch: c.req.header('if-none-match'),
+        acceptEncoding: c.req.header('accept-encoding'),
+      },
     );
     if (response) return response;
     return c.notFound();
@@ -6519,20 +6500,30 @@ export function createApiApp(deps: CreateApiAppDeps): {
         routePreloadManifest,
         notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
+        {
+          acceptLanguage: c.req.header('accept-language'),
+          pathname: notFoundRoute ? undefined : pathname,
+          query: notFoundRoute ? undefined : requestUrl.searchParams,
+        },
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
+      const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
+        bytes,
+        c.req.header('accept-encoding'),
+      );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
       const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
+      const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
+      const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
+        Vary: htmlVary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed
@@ -6550,12 +6541,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         });
       }
-      return new Response(headOnly ? null : bytes, {
+      return new Response(headOnly ? null : new Uint8Array(htmlPayload), {
         status: notFoundRoute ? 404 : 200,
         headers: {
           ...documentSecurityHeaders,
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Length': String(bytes.byteLength),
+          'Content-Length': String(htmlPayload.byteLength),
+          ...(activeHtmlEncoding !== 'identity' ? { 'Content-Encoding': activeHtmlEncoding } : {}),
           ...htmlCacheHeaders,
           ...(notFoundRoute ? { 'Cache-Control': 'no-store' } : { ETag: etag }),
           'X-Content-Type-Options': 'nosniff',

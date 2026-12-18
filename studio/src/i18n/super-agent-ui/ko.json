@@ -1526,5 +1526,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30초 스트레스 해소 벽돌깨기 데모를 빠르게 만들어 줘: 네온 단일 스테이지, 경쾌한 타격음, 콤보 배수. 나중에 아이템을 추가할 수 있게 핵심 손맛부터 잡자.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6초 미니멀 신제품 공개 모션 데모를 빠르게 만들어 줘: 블랙·골드 그라데이션 배경, 탄력 있는 중앙 타이틀 등장, 빛 스윕 효과. 먼저 리듬감부터 미리 볼게.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "단일 화면 AI 제품 히어로 웹페이지 데모를 빠르게 만들어 줘: 강렬한 헤드라인, 기능 카드 3개, 라이트/다크 테마 전환 포함. 클릭해 볼 수 있는 프리뷰부터 줘.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "미니멀 웹 뽀모도로 타이머 데모를 빠르게 만들어 줘: 25분 카운트다운, 일시정지/리셋, 부드러운 알림음. 기능을 늘려갈 수 있게 인터랙티브 UI부터 먼저 띄워 줘."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "미니멀 웹 뽀모도로 타이머 데모를 빠르게 만들어 줘: 25분 카운트다운, 일시정지/리셋, 부드러운 알림음. 기능을 늘려갈 수 있게 인터랙티브 UI부터 먼저 띄워 줘.",
+  "Generate scenario media": "시나리오 미디어 생성 승인",
+  "Submit transcription": "전사 제출 승인",
+  "Run content batch (may generate paid media)": "콘텐츠 배치 실행 승인(유료 생성이 발생할 수 있음)",
+  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)"
 }

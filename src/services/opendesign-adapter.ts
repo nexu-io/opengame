@@ -12,6 +12,8 @@ import {
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
+import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
+import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { isSfxModel } from '../../shared/audio-kind.ts';
 import {
@@ -70,6 +72,8 @@ export interface OpenDesignGatewayOptions {
   maxRefImageBytes?: number;
   workspaceHeaderName?: string;
   userHeaderName?: string;
+  /** Product sent as `X-AMR-Client-Source` (defaults to the running product). */
+  clientSource?: ProductId;
   /** Custom HTTP fetcher (defaults to SSRF-pinned `publicProviderFetch` for HTTPS URLs). */
   fetcher?: Fetcher;
   /** Custom streaming media fetcher for credential-free output downloads (tests/local HTTP). */
@@ -308,6 +312,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly inFlightModelCatalog = new Map<string, Promise<Model[]>>();
   private readonly liveCatalogSnapshots = new WeakSet<Model[]>();
   private readonly inFlightBillingSummary = new Map<string, Promise<GatewayBillingSummary>>();
+  private readonly clientSource: ProductId;
 
   constructor(options: OpenDesignGatewayOptions) {
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
@@ -333,6 +338,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.cache = options.cache;
     this.retryBaseDelayMs = options.retryBaseDelayMs;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
+    this.clientSource = options.clientSource ?? currentProductId();
   }
 
   /**
@@ -340,34 +346,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
    * CRITICAL: NEVER attach `Authorization: Bearer` — AMR's `createAuthenticateRequest`
    * prioritizes Bearer and routes it into the control-key branch instead of internal trust.
    */
-  private buildHeaders(
-    ctx: GatewayCallContext,
-    extra: Record<string, string> = {},
-  ): Record<string, string> {
-    const headers: Record<string, string> = {
-      'x-internal-token': this.internalToken,
-      Accept: 'application/json',
-    };
-    if (ctx.externalWorkspaceId) {
-      headers['x-workspace-team-id'] = ctx.externalWorkspaceId;
-      headers[this.workspaceHeaderName] = ctx.externalWorkspaceId;
-    }
-    if (ctx.amrWorkspaceMemberId) {
-      headers['x-workspace-member-id'] = ctx.amrWorkspaceMemberId;
-    }
-    if (ctx.amrWorkspaceRole) {
-      headers['x-workspace-role'] = ctx.amrWorkspaceRole;
-    }
-    if (ctx.amrWorkspaceLifecycleState) {
-      headers['x-workspace-lifecycle-state'] = ctx.amrWorkspaceLifecycleState;
-    }
-    if (ctx.externalUserId) {
-      headers[this.userHeaderName] = ctx.externalUserId;
-    }
-    return {
-      ...headers,
-      ...extra,
-    };
+  private buildHeaders(ctx: GatewayCallContext, extra: Record<string, string> = {}): Record<string, string> {
+    const { internalToken, workspaceHeaderName, userHeaderName, clientSource } = this;
+    return buildAmrUpstreamHeaders({ internalToken, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
   }
 
   private async requestJson(

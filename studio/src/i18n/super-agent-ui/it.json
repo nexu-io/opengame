@@ -1532,5 +1532,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "Crea al volo una demo brick-breaker antistress da 30 s: un livello neon, suoni nitidi e moltiplicatore combo — centriamo prima il feeling di base per aggiungere i bonus dopo.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "Crea al volo una demo motion di presentazione prodotto da 6 s: sfondo sfumato nero e oro, titolo centrale elastico e scia luminosa — fammi prima vedere il ritmo.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Crea al volo una demo web hero per prodotto AI a schermo singolo: titolo forte, 3 schede funzione e selettore chiaro/scuro — dammi prima un’anteprima cliccabile.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea al volo una demo web minimalista di timer Pomodoro: conto alla rovescia di 25 min, pausa/reset e suono delicato — facciamo funzionare prima l’interfaccia interattiva."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea al volo una demo web minimalista di timer Pomodoro: conto alla rovescia di 25 min, pausa/reset e suono delicato — facciamo funzionare prima l’interfaccia interattiva.",
+  "Generate scenario media": "Genera media dello scenario",
+  "Submit transcription": "Invia trascrizione",
+  "Run content batch (may generate paid media)": "Esegui batch di contenuti (può generare media a pagamento)",
+  "Run or enable automation (may generate paid media)": "Esegui o attiva automazione (può generare media a pagamento)"
 }

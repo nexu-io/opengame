@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { injectDeterministicFontFaces } from '@hyperframes/core/fonts/embed';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { trackFontCacheWrites, tryBeginFamilyEviction } from '../../src/infra/font-cache-activity.ts';
 import { metricsRegistry, renderPrometheusMetrics } from '../../src/observability/metrics.ts';
 import {
@@ -68,30 +69,36 @@ function sampleValue(text: string, name: string, dir: string): number | undefine
   return line === undefined ? undefined : Number(line.split(' ').pop());
 }
 
-const exists = (file: string) => stat(file).then(() => true, () => false);
+const exists = (file: string) => stat(file).then(() => true, (error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+
+/** The live process environment the font library reads, through the runtime environment module. */
+const processEnv = runtimeEnv.source;
 
 describe('scratch disk guard', () => {
   let root: string;
   let monitor: ScratchDiskMonitor | undefined;
   const savedEnv = {
-    HOME: process.env.HOME,
-    HYPERFRAMES_FONT_CACHE_DIR: process.env.HYPERFRAMES_FONT_CACHE_DIR,
-    HYPERFRAMES_CACHE_DIR: process.env.HYPERFRAMES_CACHE_DIR,
+    HOME: processEnv.HOME,
+    HYPERFRAMES_FONT_CACHE_DIR: processEnv.HYPERFRAMES_FONT_CACHE_DIR,
+    HYPERFRAMES_CACHE_DIR: processEnv.HYPERFRAMES_CACHE_DIR,
   };
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'scratch-disk-test-'));
     metricsRegistry.resetMetrics();
-    delete process.env.HYPERFRAMES_FONT_CACHE_DIR;
-    delete process.env.HYPERFRAMES_CACHE_DIR;
+    delete processEnv.HYPERFRAMES_FONT_CACHE_DIR;
+    delete processEnv.HYPERFRAMES_CACHE_DIR;
   });
 
   afterEach(async () => {
     monitor?.stop();
     monitor = undefined;
     for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) delete processEnv[key];
+      else processEnv[key] = value;
     }
     await rm(root, { recursive: true, force: true });
   });
@@ -100,10 +107,10 @@ describe('scratch disk guard', () => {
     // Cloud pods set HOME to /tmp; the API moves the font cache to the data volume.
     const tmp = path.join(root, 'tmp');
     await mkdir(tmp, { recursive: true });
-    process.env.HOME = tmp;
+    processEnv.HOME = tmp;
     const env: NodeJS.ProcessEnv = {};
     const fontCache = relocateFontCacheToDataDir(path.join(root, 'data'), env);
-    process.env.HYPERFRAMES_FONT_CACHE_DIR = env.HYPERFRAMES_FONT_CACHE_DIR;
+    processEnv.HYPERFRAMES_FONT_CACHE_DIR = env.HYPERFRAMES_FONT_CACHE_DIR;
     assert.equal(fontCache.maxBytes, FONT_CACHE_DATA_DIR_MAX_BYTES);
     monitor = startScratchDiskMonitor({
       tmpDir: tmp, fontCacheDir: fontCache.dir, fontCacheMaxBytes: fontCache.maxBytes, intervalMs: 3_600_000,
@@ -131,7 +138,7 @@ describe('scratch disk guard', () => {
 
   it('keeps families used repeatedly when one-off previews scan through the cache', async () => {
     const dir = path.join(root, 'fonts');
-    process.env.HYPERFRAMES_FONT_CACHE_DIR = dir;
+    processEnv.HYPERFRAMES_FONT_CACHE_DIR = dir;
     const subsetBytes = 4096;
     const { fetchImpl, counter } = fakeGoogleFonts(
       { 'Kept SC': 300, 'Kept JP': 300, 'Once KR': 200, 'Once Serif': 400 },
@@ -163,7 +170,7 @@ describe('scratch disk guard', () => {
 
   it('bounds /tmp with a hard cap and keeps the prefix of a batch larger than the budget', async () => {
     const dir = path.join(root, 'tmp', '.cache', 'hyperframes', 'fonts');
-    process.env.HYPERFRAMES_FONT_CACHE_DIR = dir;
+    processEnv.HYPERFRAMES_FONT_CACHE_DIR = dir;
     const subsetBytes = 4096;
     const { fetchImpl, counter } = fakeGoogleFonts({ 'Big SC': 909, 'Big JP': 1116 }, subsetBytes);
     // The production batch shape against the /tmp budget: 2,025 subsets, about 2.2x the budget.
@@ -187,7 +194,7 @@ describe('scratch disk guard', () => {
     // Deployments without APP_DATA_DIR keep the cache on the 64Mi /tmp emptyDir.
     const tmp = path.join(root, 'tmp');
     const dir = path.join(tmp, '.cache', 'hyperframes', 'fonts');
-    process.env.HYPERFRAMES_FONT_CACHE_DIR = dir;
+    processEnv.HYPERFRAMES_FONT_CACHE_DIR = dir;
     const fontCache = relocateFontCacheToDataDir(undefined, { HYPERFRAMES_FONT_CACHE_DIR: dir });
     assert.equal(fontCache.maxBytes, FONT_CACHE_TMP_MAX_BYTES);
     // A family left by an earlier preview, used once and long ago.
@@ -341,6 +348,26 @@ describe('scratch disk guard', () => {
     assert.equal(resolveHyperframesFontCacheDir({ HYPERFRAMES_FONT_CACHE_DIR: '/x/fonts' }, '/home/u'), '/x/fonts');
     assert.equal(resolveHyperframesFontCacheDir({ HYPERFRAMES_CACHE_DIR: '/c' }, '/home/u'), path.join('/c', 'fonts'));
     assert.equal(resolveHyperframesFontCacheDir({}, '/home/u'), path.join('/home/u', '.cache', 'hyperframes', 'fonts'));
+  });
+
+  it('logs unreadable directories once per pass and stays silent about missing ones', async () => {
+    const tmp = path.join(root, 'tmp');
+    const locked = path.join(tmp, 'locked');
+    await mkdir(locked, { recursive: true });
+    await writeFile(path.join(locked, 'a'), 'x');
+    await chmod(locked, 0o000);
+    const warnings: { message: string; fields: Record<string, unknown> }[] = [];
+    const logger = { info() {}, warn: (message: string, fields: Record<string, unknown>) => { warnings.push({ message, fields }); } };
+    try {
+      await createScratchDiskMonitor({ tmpDir: tmp, fontCacheDir: path.join(root, 'missing-fonts'), logger }).tick();
+    } finally {
+      await chmod(locked, 0o700);
+    }
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].message, 'Scratch disk scan skipped unreadable entries');
+    assert.equal(warnings[0].fields.count, 1);
+    assert.equal(warnings[0].fields.path, locked);
+    assert.equal(warnings[0].fields.code, 'EACCES');
   });
 
   it('does not report scratch gauges before the first scan and tolerates missing directories', async () => {

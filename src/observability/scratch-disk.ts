@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fontCacheInFlightSince, setFontCacheListener, tryBeginFamilyEviction } from '../infra/font-cache-activity.ts';
 import type { Logger } from '../infra/logger.ts';
+import { runtimeEnv, type EnvSource } from '../../shared/runtime-env.ts';
 import {
   scratchCacheEvictedBytesTotal,
   scratchDirBytes,
@@ -49,7 +50,7 @@ export interface DirUsage {
 
 /** Mirrors the cache root used by `@hyperframes/core` font embedding and compression. */
 export function resolveHyperframesFontCacheDir(
-  env: NodeJS.ProcessEnv = process.env,
+  env: EnvSource = runtimeEnv.source,
   home: string = os.homedir(),
 ): string {
   const explicit = env.HYPERFRAMES_FONT_CACHE_DIR;
@@ -66,7 +67,7 @@ export function resolveHyperframesFontCacheDir(
  */
 export function relocateFontCacheToDataDir(
   dataDir: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
+  env: EnvSource = runtimeEnv.source,
 ): { dir: string; maxBytes: number } {
   if (dataDir && !env.HYPERFRAMES_FONT_CACHE_DIR && !env.HYPERFRAMES_CACHE_DIR) {
     env.HYPERFRAMES_FONT_CACHE_DIR = path.join(path.resolve(dataDir), '.cache', 'hyperframes-fonts');
@@ -82,13 +83,32 @@ function allocatedBytes(stats: { blocks?: number; size: number }): number {
     : stats.size;
 }
 
+/** Entries a pass could not read, reported once per pass. */
+export interface ScanErrors {
+  count: number;
+  sample?: { readonly path: string; readonly code: string };
+}
+
+/** Skips an entry the scan cannot read. Returns `null` so callers treat it as absent. */
+function skipUnreadable(errors: ScanErrors | undefined, target: string, error: unknown): null {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code ?? String(error);
+  // fail-open: previews and the guard itself remove cache files while a scan runs; a vanished
+  // entry is simply no longer there to count.
+  if (code === 'ENOENT') return null;
+  if (errors) {
+    errors.count += 1;
+    errors.sample ??= { path: target, code };
+  }
+  return null;
+}
+
 interface WalkResult extends DirUsage {
   readonly newestMtimeMs: number;
 }
 
 /** Walks `root` without following symbolic links, including the blocks of `root` itself. */
-async function walk(root: string, maxEntries: number): Promise<WalkResult> {
-  const rootStats = await lstat(root).catch(() => null);
+async function walk(root: string, maxEntries: number, errors?: ScanErrors): Promise<WalkResult> {
+  const rootStats = await lstat(root).catch((error: unknown) => skipUnreadable(errors, root, error));
   if (!rootStats) return { bytes: 0, files: 0, truncated: false, newestMtimeMs: 0 };
   let bytes = allocatedBytes(rootStats);
   if (!rootStats.isDirectory()) return { bytes, files: 1, truncated: false, newestMtimeMs: rootStats.mtimeMs };
@@ -102,13 +122,14 @@ async function walk(root: string, maxEntries: number): Promise<WalkResult> {
     let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
-      continue; // Removed concurrently or unreadable.
+    } catch (error) {
+      skipUnreadable(errors, dir, error);
+      continue;
     }
     for (const name of names) {
       if (entries >= maxEntries) return { bytes, files, truncated: true, newestMtimeMs };
       entries += 1;
-      const stats = await lstat(path.join(dir, name)).catch(() => null);
+      const stats = await lstat(path.join(dir, name)).catch((error: unknown) => skipUnreadable(errors, path.join(dir, name), error));
       if (!stats) continue;
       bytes += allocatedBytes(stats);
       if (stats.isDirectory()) {
@@ -126,16 +147,20 @@ async function collectFiles(
   root: string,
   maxEntries: number,
   out: { file: string; bytes: number; mtimeMs: number }[],
+  errors?: ScanErrors,
 ): Promise<void> {
   const stack: string[] = [root];
   let entries = 0;
   while (stack.length > 0) {
     const dir = stack.pop()!;
-    const names = await readdir(dir).catch(() => [] as string[]);
+    const names = await readdir(dir).catch((error: unknown) => {
+      skipUnreadable(errors, dir, error);
+      return [] as string[];
+    });
     for (const name of names) {
       if (entries++ >= maxEntries) return;
       const file = path.join(dir, name);
-      const stats = await lstat(file).catch(() => null);
+      const stats = await lstat(file).catch((error: unknown) => skipUnreadable(errors, file, error));
       if (!stats) continue;
       if (stats.isDirectory()) stack.push(file);
       else out.push({ file, bytes: allocatedBytes(stats), mtimeMs: stats.mtimeMs });
@@ -146,9 +171,9 @@ async function collectFiles(
 /** Sums allocated bytes (files and directories) and the file count below `root`. */
 export async function measureDirUsage(
   root: string,
-  options: { maxEntries?: number } = {},
+  options: { maxEntries?: number; errors?: ScanErrors } = {},
 ): Promise<DirUsage> {
-  const { bytes, files, truncated } = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES);
+  const { bytes, files, truncated } = await walk(root, options.maxEntries ?? DEFAULT_MAX_SCAN_ENTRIES, options.errors);
   return { bytes, files, truncated };
 }
 
@@ -171,6 +196,8 @@ export interface PruneOptions {
   /** Opens the exclusive family-removal window; returns `undefined` if a preview is in flight. */
   readonly beginEviction?: () => (() => void) | undefined;
   readonly maxEntries?: number;
+  /** Collects entries the pass could not read. */
+  readonly errors?: ScanErrors;
 }
 
 export interface FontCachePruneResult {
@@ -238,14 +265,15 @@ export class FontCacheBudget {
     let names: string[];
     try {
       names = await readdir(this.root);
-    } catch {
+    } catch (error) {
+      skipUnreadable(options.errors, this.root, error);
       return { evicted: [], removedBytes: 0, remainingBytes: 0 };
     }
-    const rootStats = await lstat(this.root).catch(() => null);
+    const rootStats = await lstat(this.root).catch((error: unknown) => skipUnreadable(options.errors, this.root, error));
     let total = rootStats ? allocatedBytes(rootStats) : 0;
     const entries: CacheEntry[] = [];
     for (const name of names) {
-      const usage = await walk(path.join(this.root, name), maxEntries);
+      const usage = await walk(path.join(this.root, name), maxEntries, options.errors);
       const use = this.uses.get(name);
       // A family cached before this process started counts as used once, when it was last written.
       entries.push({
@@ -269,7 +297,7 @@ export class FontCacheBudget {
       if (!closeWindow) activeSince = options.activeSince?.() ?? Date.now();
     }
     try {
-      return await this.evict(entries, total, activeSince, maxEntries);
+      return await this.evict(entries, total, activeSince, maxEntries, options.errors);
     } finally {
       closeWindow?.();
     }
@@ -280,6 +308,7 @@ export class FontCacheBudget {
     startTotal: number,
     activeSince: number | undefined,
     maxEntries: number,
+    errors: ScanErrors | undefined,
   ): Promise<FontCachePruneResult> {
     const busy = activeSince !== undefined;
     let total = startTotal;
@@ -301,7 +330,7 @@ export class FontCacheBudget {
     const removeNewestFiles = async (written: (mtimeMs: number) => boolean) => {
       const files: { file: string; bytes: number; mtimeMs: number }[] = [];
       for (const entry of entries.filter(e => !evicted.includes(e.name))) {
-        await collectFiles(path.join(this.root, entry.name), maxEntries, files);
+        await collectFiles(path.join(this.root, entry.name), maxEntries, files, errors);
       }
       files.sort((a, b) => b.mtimeMs - a.mtimeMs);
       for (const entry of files) {
@@ -375,7 +404,8 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
 
   const run = async () => {
     try {
-      const pruned = await fontCache.prune({ activeSince: fontCacheInFlightSince, beginEviction: tryBeginFamilyEviction });
+      const errors: ScanErrors = { count: 0 };
+      const pruned = await fontCache.prune({ activeSince: fontCacheInFlightSince, beginEviction: tryBeginFamilyEviction, errors });
       if (pruned.removedBytes > 0) {
         scratchCacheEvictedBytesTotal.inc({ dir: 'font_cache' }, pruned.removedBytes);
         options.logger?.info('Trimmed font cache to its size budget', {
@@ -384,8 +414,15 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
           remainingBytes: pruned.remainingBytes,
         });
       }
-      recordUsage('font_cache', await measureDirUsage(fontCache.root), now());
-      recordUsage('tmp', await measureDirUsage(tmpDir), now());
+      recordUsage('font_cache', await measureDirUsage(fontCache.root, { errors }), now());
+      recordUsage('tmp', await measureDirUsage(tmpDir, { errors }), now());
+      if (errors.count > 0) {
+        options.logger?.warn('Scratch disk scan skipped unreadable entries', {
+          count: errors.count,
+          path: errors.sample?.path,
+          code: errors.sample?.code,
+        });
+      }
     } catch (error) {
       options.logger?.warn('Scratch disk scan failed', { error });
     }
