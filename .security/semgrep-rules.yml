@@ -28,7 +28,7 @@ rules:
     severity: ERROR
     paths:
       exclude:
-        - "design-projects.ts"
+        - "scripts/check-security.ts"
         - "tests/**"
         - "**/*.test.*"
     message: "Do not hardcode --no-sandbox / --disable-setuid-sandbox; use launchDesignHeadlessBrowser."

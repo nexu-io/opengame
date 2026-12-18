@@ -17,8 +17,24 @@ describe('repository security gate', () => {
     const sqlRes = scanFileContent('src/example.ts', 'db.execute(sql.raw(userInput));\n');
     assert.ok(sqlRes.findings.some((f) => f.ruleId === 'forbid-sql-raw' && f.tier === 'L0'));
 
-    const k8sRes = scanFileContent('deploy/k8s/api.yaml', '            - name: AUTH_MODE\n              value: dev\n');
-    assert.equal(k8sRes.findings.length, 0);
+    const k8sListRes = scanFileContent('deploy/k8s/api.yaml', '            - name: AUTH_MODE\n              value: dev\n');
+    assert.ok(k8sListRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
+
+    const k8sBoolRes = scanFileContent('deploy/k8s/api.yaml', '            - name: ALLOW_INSECURE_DEV_AUTH\n              value: "true"\n');
+    assert.ok(k8sBoolRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
+
+    const k8sReversedRes = scanFileContent('deploy/k8s/api.yaml', '            - value: "1"\n              name: ALLOW_INSECURE_DEV_AUTH\n');
+    assert.ok(k8sReversedRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
+
+    const k8sFlowRes = scanFileContent('deploy/k8s/api.yaml', '            - { name: AUTH_MODE, value: dev }\n');
+    assert.ok(k8sFlowRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
+
+    const k8sSafeRes = scanFileContent(
+      'deploy/k8s/api.yaml',
+      '            - name: AUTH_MODE\n              value: production\n            - name: OTHER_ENV\n              value: dev\n            - name: ALLOW_INSECURE_DEV_AUTH\n              value: "false"\n',
+    );
+    assert.equal(k8sSafeRes.findings.length, 0);
+
     const k8sInlineRes = scanFileContent('deploy/k8s/api.yaml', 'AUTH_MODE: dev\n');
     assert.ok(k8sInlineRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
   });
@@ -73,6 +89,12 @@ describe('repository security gate', () => {
       "puppeteer.launch({ args: ['--no-sandbox'] });\n",
     );
     assert.ok(noSandbox.findings.some((f) => f.ruleId === 'forbid-browser-no-sandbox'));
+
+    const designNoSandbox = scanFileContent(
+      'design-projects.ts',
+      "args.push('--no-sandbox');\n",
+    );
+    assert.ok(designNoSandbox.findings.some((f) => f.ruleId === 'forbid-browser-no-sandbox'));
 
     const ffmpegUnsafe = scanFileContent(
       'gateway/bad.ts',

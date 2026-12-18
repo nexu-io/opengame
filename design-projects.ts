@@ -826,7 +826,8 @@ export async function launchDesignHeadlessBrowser(
   }
   const noSandboxAllowed = options.mode === 'export' && allowDesignExportNoSandbox(env, platform);
   if (noSandboxAllowed) {
-    args.push('--no-sandbox', '--disable-setuid-sandbox');
+    // security-waiver: guarded Linux export opt-in via allowDesignExportNoSandbox (owner: @AmyShang-alt, expires: 2027-06-30)
+    args.push('--no-sandbox', '--disable-setuid-sandbox'); // nosemgrep: opengame-forbid-browser-no-sandbox
   }
   const launchOpts = {
     executablePath: options.executablePath,

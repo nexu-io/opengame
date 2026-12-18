@@ -156,20 +156,106 @@ export const SECURITY_RULES: readonly SecurityRule[] = [
     fileFilter: isProductionTsOrJs,
     regex: /\bsql\.raw\s*\(/,
   }),
-  makeLineRegexRule({
+  {
     id: 'forbid-k8s-dev-auth',
     tier: 'L0',
     message: 'Never enable AUTH_MODE=dev or ALLOW_INSECURE_DEV_AUTH in deploy/k8s manifests.',
     fileFilter: (relPath) => relPath.startsWith('deploy/k8s/') && /\.(?:ya?ml)$/.test(relPath),
-    regex: /(?:AUTH_MODE["']?\s*[:=]\s*["']?dev\b|ALLOW_INSECURE_DEV_AUTH["']?\s*[:=]\s*["']?(?:true|1)\b)/i,
-  }),
+    scan(relPath, _content, lines) {
+      const findings: SecurityFinding[] = [];
+      const inlineRegex = /(?:AUTH_MODE["']?\s*[:=]\s*["']?dev\b|ALLOW_INSECURE_DEV_AUTH["']?\s*[:=]\s*["']?(?:true|1)\b)/i;
+      const flowMapRegex = /\{[^}]*\bname\s*:\s*["']?(AUTH_MODE|ALLOW_INSECURE_DEV_AUTH)["']?[^}]*\bvalue\s*:\s*["']?([^"',}\s]+)["']?|\{[^}]*\bvalue\s*:\s*["']?([^"',}\s]+)["']?[^}]*\bname\s*:\s*["']?(AUTH_MODE|ALLOW_INSECURE_DEV_AUTH)["']?/i;
+      const stripYamlComment = (raw: string): string => raw.replace(/\s+#.*$/, '');
+      const isForbiddenEnvPair = (name: string, value: string): boolean => {
+        const normName = name.toUpperCase();
+        const normVal = value.toLowerCase();
+        if (normName === 'AUTH_MODE') return normVal === 'dev';
+        if (normName === 'ALLOW_INSECURE_DEV_AUTH') return normVal === 'true' || normVal === '1';
+        return false;
+      };
+      const reportedLines = new Set<number>();
+      const pushFinding = (lineNum: number, snippet: string) => {
+        if (reportedLines.has(lineNum)) return;
+        reportedLines.add(lineNum);
+        findings.push({
+          ruleId: 'forbid-k8s-dev-auth',
+          tier: 'L0',
+          file: relPath,
+          line: lineNum,
+          snippet: snippet.trim().slice(0, 160),
+          message: 'Never enable AUTH_MODE=dev or ALLOW_INSECURE_DEV_AUTH in deploy/k8s manifests.',
+        });
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isCommentLine(line)) continue;
+        const cleanLine = stripYamlComment(line);
+        if (inlineRegex.test(cleanLine)) {
+          pushFinding(i + 1, line);
+          continue;
+        }
+        const flowMatch = cleanLine.match(flowMapRegex);
+        if (flowMatch) {
+          const envName = flowMatch[1] ?? flowMatch[4] ?? '';
+          const envVal = flowMatch[2] ?? flowMatch[3] ?? '';
+          if (isForbiddenEnvPair(envName, envVal)) {
+            pushFinding(i + 1, line);
+            continue;
+          }
+        }
+        const listStart = cleanLine.match(/^(\s*)-\s+(.*)$/);
+        if (!listStart) continue;
+        const dashIndent = listStart[1].length;
+        const parseEnvField = (text: string): { field: 'name' | 'value'; value: string } | null => {
+          const nameMatch = text.match(/^\s*name\s*:\s*["']?([^"'\s#]+)["']?\s*$/);
+          if (nameMatch) return { field: 'name', value: nameMatch[1] };
+          const valMatch = text.match(/^\s*value\s*:\s*["']?([^"'\s#]+)["']?\s*$/);
+          if (valMatch) return { field: 'value', value: valMatch[1] };
+          return null;
+        };
+
+        let envName: string | undefined;
+        let envVal: string | undefined;
+        let nameLine = i + 1;
+        let valLine = i + 1;
+
+        const firstField = parseEnvField(listStart[2]);
+        if (firstField?.field === 'name') {
+          envName = firstField.value;
+        } else if (firstField?.field === 'value') {
+          envVal = firstField.value;
+        }
+        for (let j = i + 1; j < lines.length; j++) {
+          const nextRaw = lines[j];
+          const trimmed = nextRaw.trim();
+          if (trimmed === '' || trimmed.startsWith('#')) continue;
+          const indent = nextRaw.match(/^(\s*)/)?.[1].length ?? 0;
+          if (indent <= dashIndent) break;
+          const nextField = parseEnvField(stripYamlComment(nextRaw));
+          if (nextField?.field === 'name') {
+            envName = nextField.value;
+            nameLine = j + 1;
+          } else if (nextField?.field === 'value') {
+            envVal = nextField.value;
+            valLine = j + 1;
+          }
+        }
+        if (envName !== undefined && envVal !== undefined && isForbiddenEnvPair(envName, envVal)) {
+          const reportIdx = Math.max(nameLine, valLine);
+          pushFinding(reportIdx, `${envName}=${envVal} (${lines[reportIdx - 1].trim()})`);
+        }
+      }
+      return findings;
+    },
+  },
 
   // L1: Baseline-tracked rules (new violations fail CI; fix debt to ratchet baseline down)
   makeLineRegexRule({
     id: 'forbid-browser-no-sandbox',
     tier: 'L1',
     message: 'Do not hardcode --no-sandbox / --disable-setuid-sandbox; use launchDesignHeadlessBrowser.',
-    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath !== 'design-projects.ts',
+    fileFilter: isProductionTsOrJs,
     regex: /--(?:no-sandbox|disable-setuid-sandbox)/,
   }),
   makeLineRegexRule({
