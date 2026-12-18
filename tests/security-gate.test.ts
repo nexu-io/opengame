@@ -124,6 +124,89 @@ describe('repository security gate', () => {
     );
     assert.equal(ffmpegSafe.findings.length, 0);
 
+    const ffmpegScopedVarSafe = scanFileContent(
+      'gateway/good.ts',
+      [
+        'function safe(cond: boolean, input: string, output: string) {',
+        "  const args = ['-protocol_whitelist', 'file'];",
+        "  args.push('-i', input, output);",
+        '  if (cond) {',
+        "    const args = ['-i', 'unrelated'];",
+        '    void args;',
+        '  }',
+        '  if (args.length > 0) {',
+        "    spawn('ffmpeg', args);",
+        '  }',
+        '}',
+      ].join('\n') + '\n',
+    );
+    assert.equal(ffmpegScopedVarSafe.findings.length, 0);
+
+    const ffmpegTwoFunctions = scanFileContent(
+      'gateway/bad.ts',
+      [
+        'function safe(a: string, outA: string) {',
+        "  const args = ['-protocol_whitelist', 'file', '-i', a, outA];",
+        "  spawn('ffmpeg', args);",
+        '}',
+        'function bad(b: string, outB: string) {',
+        "  const args = ['-i', b, outB];",
+        "  spawn('ffmpeg', args);",
+        '}',
+      ].join('\n') + '\n',
+    );
+    const twoFnFindings = ffmpegTwoFunctions.findings.filter(
+      (f) => f.ruleId === 'require-ffmpeg-protocol-whitelist',
+    );
+    assert.equal(twoFnFindings.length, 1);
+    assert.equal(twoFnFindings[0].line, 7);
+
+    const ffmpegParamShadow = scanFileContent(
+      'gateway/bad.ts',
+      [
+        "const args = ['-protocol_whitelist', 'file', '-i', 'a', 'b'];",
+        'function bad(args: string[]): void {',
+        "  spawn('ffmpeg', args);",
+        '}',
+      ].join('\n') + '\n',
+    );
+    assert.equal(
+      ffmpegParamShadow.findings.filter((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist').length,
+      1,
+    );
+
+    const ffmpegReassigned = scanFileContent(
+      'gateway/bad.ts',
+      [
+        'function bad(a: string, b: string, out: string) {',
+        "  let args = ['-protocol_whitelist', 'file', '-i', a, out];",
+        "  args = ['-i', b, out];",
+        "  spawn('ffmpeg', args);",
+        '}',
+      ].join('\n') + '\n',
+    );
+    assert.equal(
+      ffmpegReassigned.findings.filter((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist').length,
+      1,
+    );
+
+    const ffmpegBranchReassigned = scanFileContent(
+      'gateway/bad.ts',
+      [
+        'function bad(cond: boolean, a: string, b: string, out: string) {',
+        "  let args = ['-protocol_whitelist', 'file', '-i', a, out];",
+        '  if (cond) {',
+        "    args = ['-i', b, out];",
+        '  }',
+        "  spawn('ffmpeg', args);",
+        '}',
+      ].join('\n') + '\n',
+    );
+    assert.equal(
+      ffmpegBranchReassigned.findings.filter((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist').length,
+      1,
+    );
+
     const sharpUnsafe = scanFileContent('src/workers/bad.ts', 'await sharp(rawBytes).webp().toBuffer();\n');
     assert.ok(sharpUnsafe.findings.some((f) => f.ruleId === 'require-sharp-pixel-limit'));
 

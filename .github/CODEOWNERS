@@ -21,6 +21,7 @@
 # Protect security gate rules, preview sandboxing, and untrusted media/game runtime boundaries.
 /.security/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
 /scripts/check-security.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/security-scan-utils.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
 /tests/security-gate.test.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
 /shared/design-catalog-http.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
 /preview.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt

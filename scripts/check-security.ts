@@ -7,6 +7,7 @@ import { isMain } from '../shared/entry.ts';
 import {
   buildLineOffsets,
   extractBalancedParenContent,
+  hasScopedVarInitializerToken,
   isCommentLine,
   splitTopLevelArgs,
   stripJsComments,
@@ -293,20 +294,14 @@ export const SECURITY_RULES: readonly SecurityRule[] = [
           if (!targetRegex.test(firstArg)) continue;
           const secondArgCode = stripJsComments(callArgs[1]);
           if (secondArgCode.includes('protocol_whitelist')) continue;
-          // Allow a local args array variable defined in the same function/block if it explicitly sets protocol_whitelist.
+          // Allow a local args array variable defined in the same lexical scope if its nearest declaration explicitly sets protocol_whitelist and it is not reassigned before use.
           const identMatch = secondArgCode.trim().match(/^([A-Za-z_$][A-Za-z0-9_$]*)$/);
           if (identMatch) {
             const varName = identMatch[1];
             const callOffset = lineOffsets[i] + (match.index ?? 0);
-            const beforeCall = content.slice(Math.max(0, callOffset - 2000), callOffset);
-            const declRegex = new RegExp(`\\b(?:const|let|var)\\s+${varName}\\b[^=]*=([\\s\\S]*?)(?:;\\s*$|\\n(?=\\s*(?:const|let|var|return|await|if|for|while|try|function)\\b))`, 'gm');
-            let varHasWhitelist = false;
-            for (const decl of beforeCall.matchAll(declRegex)) {
-              if (stripJsComments(decl[1] ?? '').includes('protocol_whitelist')) {
-                varHasWhitelist = true;
-              }
+            if (hasScopedVarInitializerToken(content, callOffset, varName, 'protocol_whitelist')) {
+              continue;
             }
-            if (varHasWhitelist) continue;
           }
           findings.push({
             ruleId: 'require-ffmpeg-protocol-whitelist',
