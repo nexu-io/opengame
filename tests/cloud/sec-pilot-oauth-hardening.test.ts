@@ -8,7 +8,10 @@ import { InMemoryAuthCache, InMemoryAuthStore, type AuthKeyValueCache } from '..
 import { createAuthMiddleware, type AuthEnv } from '../../src/auth/middleware.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
-import { amrPilotSession, resolveCloudPilotWriteAccess } from '../../src/entrypoints/api.ts';
+import { amrPilotSession, canUseBrowserPilotSession, resolveCloudPilotWriteAccess } from '../../src/auth/cloud-pilot-session.ts';
+import { createApiApp, type CreateApiAppDeps } from '../../src/entrypoints/api.ts';
+import { createPat } from '../../src/auth/pat.ts';
+import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
 
 function oidcConfig(extra: Record<string, string> = {}) {
   return parseConfig({
@@ -203,6 +206,173 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       actor: 'amr-actor-alice',
       workspace: 'ext-team-ws',
     });
+
+    // 4. Request targeting an unlinked workspace (externalWorkspaceId: null) must NOT fall back to session workspace
+    const { workspace: unlinkedWs } = store.seedWorkspace({
+      userId: user.id,
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      role: 'editor',
+      oidcSub: 'oidc-sub-alice',
+      name: 'Unlinked Workspace',
+      slug: 'unlinked-ws',
+    });
+    unlinkedWs.externalWorkspaceId = null;
+    const unlinkedReqSession = amrPilotSession(tokenHash, cache, store, {
+      workspaceId: unlinkedWs.id,
+      externalWorkspaceId: null,
+    });
+    assert.equal(await unlinkedReqSession.readIdentity(), 'unknown');
+
+    // 5. Switching to an unlinked workspace clears cached Pilot identity and resolves as 'unknown'
+    const switchUnlinkedRes = await app.request('/account/workspaces/switch', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `om_session=${rawToken}`,
+        origin: 'https://motion.example.com',
+      },
+      body: JSON.stringify({ workspaceId: unlinkedWs.id }),
+    });
+    assert.equal(switchUnlinkedRes.status, 200);
+    assert.equal(await cache.get(amrPilotSessionCacheKey(tokenHash)), null);
+    assert.equal(await amrPilotSession(tokenHash, cache, store).readIdentity(), 'unknown');
+
+    // 6. Removed membership on detached turn recovery must fail closed with null
+    const removedStore = {
+      findActiveSessionByTokenHash: (h: string) => store.findActiveSessionByTokenHash(h),
+      findMembership: async () => null,
+    };
+    await cache.set(
+      amrPilotSessionCacheKey(tokenHash),
+      JSON.stringify({ actor: 'amr-actor-alice', workspace: 'ext-team-ws' }),
+      3600,
+    );
+    assert.equal(await amrPilotSession(tokenHash, cache, removedStore).readIdentity(), null);
+  });
+
+  it('R2-H1 wiring: createApiApp blocks cloud bridge mutations for AMR read_only sessions and missing projects:write PATs', async () => {
+    const config = oidcConfig({ PAT_AUTH_ENABLED: 'true' });
+    const store = new InMemoryAuthStore();
+    const cache = new InMemoryAuthCache();
+
+    const { user, workspace } = store.seedWorkspace({
+      email: 'frozen@example.com',
+      displayName: 'Frozen Editor',
+      role: 'editor',
+      oidcSub: 'oidc-sub-frozen',
+    });
+    workspace.externalWorkspaceId = 'ext-ws-frozen';
+
+    const rawSession = 'frozen-session-token-1234567890';
+    const sessionHash = createHash('sha256').update(rawSession).digest('hex');
+    await store.createSession({
+      workspaceId: workspace.id,
+      userId: user.id,
+      tokenHash: sessionHash,
+      csrfTokenHash: createHash('sha256').update('csrf-frozen').digest('hex'),
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+
+    const readOnlyPat = await createPat(
+      store,
+      {
+        workspaceId: workspace.id,
+        userId: user.id,
+        role: 'editor',
+        scopes: ['assets:read', 'projects:read', 'projects:write'],
+        authMode: 'oidc',
+        authMethod: 'session_cookie',
+        effectiveWriteAccess: 'writable',
+      },
+      {
+        name: 'assets-only',
+        scopes: ['assets:read'],
+      },
+    );
+
+    const { app } = createApiApp({
+      config,
+      authStore: store,
+      authCache: cache,
+      disableWelcomeBootstrap: true,
+      db: {} as CreateApiAppDeps['db'],
+      storage: {} as CreateApiAppDeps['storage'],
+      queues: {} as CreateApiAppDeps['queues'],
+      eventBus: {} as CreateApiAppDeps['eventBus'],
+      amrIdentity: {
+        lookupIdentity: async () => ({
+          kind: 'ok' as const,
+          data: {
+            active: true,
+            status: 'active',
+            authUserId: 'oidc-sub-frozen',
+            appUserId: user.id,
+            email: user.email,
+            name: user.displayName,
+            image: null,
+            workspace: {
+              workspaceId: 'ext-ws-frozen',
+              workspaceName: 'Frozen WS',
+              workspaceType: 'team' as const,
+              workspaceMemberId: 'mem-1',
+              role: 'member' as const,
+              lifecycleState: 'suspended',
+              effectiveWriteAccess: 'read_only' as const,
+            },
+          },
+        }),
+        verifyAndEnrichAuthContext: async (_s: unknown, auth: { workspaceId: string; userId: string }) => ({
+          ...auth,
+          role: 'editor' as const,
+          scopes: ['projects:read', 'assets:read'],
+          authMode: 'oidc' as const,
+          authMethod: 'session_cookie' as const,
+          externalWorkspaceId: 'ext-ws-frozen',
+          effectiveWriteAccess: 'read_only' as const,
+        }),
+      } as never,
+    });
+
+    // Browser session in AMR read_only workspace is rejected on cloud bridge mutation
+    const frozenRes = await app.request(`${CLOUD_API_PREFIX}/super-agent/chats`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `om_session=${rawSession}`,
+        origin: 'https://motion.example.com',
+      },
+      body: JSON.stringify({ prompt: 'should be blocked' }),
+    });
+    assert.equal(frozenRes.status, 403);
+
+    // PAT without projects:write is rejected on cloud bridge mutation
+    const patRes = await app.request(`${CLOUD_API_PREFIX}/games`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${readOnlyPat.token}`,
+      },
+      body: JSON.stringify({ prompt: 'should be blocked' }),
+    });
+    assert.equal(patRes.status, 403);
+
+    // canUseBrowserPilotSession fails closed on read_only or missing projects:write
+    assert.equal(
+      canUseBrowserPilotSession(
+        {
+          workspaceId: workspace.id,
+          userId: user.id,
+          role: 'editor',
+          scopes: ['projects:write'],
+          authMode: 'oidc',
+          authMethod: 'session_cookie',
+          effectiveWriteAccess: 'read_only',
+        },
+        sessionHash,
+      ),
+      false,
+    );
   });
 
   it('R2-H3: OAuth 2.1 /oauth/authorize enforces anti-clickjacking headers, binds consent_token to authorize params, and consumes atomically via getdel', async () => {

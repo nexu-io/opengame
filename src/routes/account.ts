@@ -150,23 +150,29 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     if (deps.cache && sessionTokenHash) {
       await deps.cache.del(sessionCacheKey(sessionTokenHash));
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
-      const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => {
-        // fail-open: cache read failure during workspace switch falls back to live DB workspace resolution
-        return null;
-      });
-      if (cachedPilotRaw && membership.workspace.externalWorkspaceId) {
-        try {
-          const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
-          await deps.cache.set(
-            pilotCacheKey,
-            JSON.stringify({ ...parsed, workspace: membership.workspace.externalWorkspaceId }),
-            DEFAULT_SESSION_TTL_SEC,
-          );
-        } catch {
-          // fail-open: malformed cached AMR identity is cleared on best-effort basis
-          await deps.cache.del(pilotCacheKey).catch(() => {
-            // fail-open: best-effort cache cleanup
-          });
+      if (!membership.workspace.externalWorkspaceId) {
+        await deps.cache.del(pilotCacheKey).catch(() => {
+          // fail-open: best-effort cache cleanup when switching to an unlinked workspace
+        });
+      } else {
+        const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => {
+          // fail-open: cache read failure during workspace switch falls back to live DB workspace resolution
+          return null;
+        });
+        if (cachedPilotRaw) {
+          try {
+            const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
+            await deps.cache.set(
+              pilotCacheKey,
+              JSON.stringify({ ...parsed, workspace: membership.workspace.externalWorkspaceId }),
+              DEFAULT_SESSION_TTL_SEC,
+            );
+          } catch {
+            // fail-open: malformed cached AMR identity is cleared on best-effort basis
+            await deps.cache.del(pilotCacheKey).catch(() => {
+              // fail-open: best-effort cache cleanup
+            });
+          }
         }
       }
     }

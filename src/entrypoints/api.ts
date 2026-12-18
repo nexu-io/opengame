@@ -651,7 +651,7 @@ let cloudBridge: Promise<CloudBridge> | undefined;
  * cache flush is not taken for a sign-out. Built per request, and by the cloud bridge for turns it picks up
  * (OPEND-6259).
  */
-import { amrPilotSession, resolveCloudPilotWriteAccess } from '../auth/cloud-pilot-session.ts';
+import { amrPilotSession, canUseBrowserPilotSession, resolveCloudPilotWriteAccess } from '../auth/cloud-pilot-session.ts';
 export { amrPilotSession, resolveCloudPilotWriteAccess };
 
 /**
@@ -5825,11 +5825,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       delete incoming.headers['sec-fetch-site'];
     }
     const sessionKey = auth.authMethod === 'session_cookie' ? c.get('sessionTokenHash') : undefined;
-    const canUseBrowserPilot =
-      Boolean(sessionKey)
-      && hasMinRole(auth, 'editor')
-      && isWorkspaceWritable(auth)
-      && hasScope(auth, 'projects:write');
+    const canUseBrowserPilot = canUseBrowserPilotSession(auth, sessionKey);
     const canUsePatPilot =
       config.PAT_AUTH_ENABLED
       && auth.authMethod === 'pat'
@@ -5840,7 +5836,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       && hasScope(auth, 'mcp:tools');
     const session = config.OPENGAME_INTERNAL_API_TOKEN
       ? canUseBrowserPilot
-        ? amrPilotSession(sessionKey!, authCache, authStore, { externalWorkspaceId: auth.externalWorkspaceId })
+        ? amrPilotSession(sessionKey!, authCache, authStore, {
+            workspaceId: auth.workspaceId,
+            externalWorkspaceId: auth.externalWorkspaceId,
+          })
         : canUsePatPilot
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined

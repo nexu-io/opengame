@@ -1,22 +1,21 @@
 import type { CloudDataOwner } from '../contracts/cloud-data-owner.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import { amrPilotIdentitySchema, type AmrPilotSession } from './amr-pilot-auth.ts';
-import { hasMinRole } from './rbac.ts';
+import { hasMinRole, hasScope, isWorkspaceWritable } from './rbac.ts';
 import { amrPilotSessionCacheKey } from './session.ts';
 import type { AuthKeyValueCache, AuthStore } from './store.ts';
 import type { AuthContext } from './types.ts';
 
 /**
  * The AMR identity of a signed-in browser session, by the hash of its session token. Null once the person signed
- * out or the session expired; `unknown` when the session is active but the auth cache lost its AMR identity, so a
- * cache flush is not taken for a sign-out. Built per request, and by the cloud bridge for turns it picks up
- * (OPEND-6259).
+ * out, the session expired, or membership in the target workspace was revoked; `unknown` when the session is active
+ * but the auth cache lost its AMR identity or the target workspace has no AMR external workspace mapping.
  */
 export function amrPilotSession(
   sessionKey: string,
   authCache: Pick<AuthKeyValueCache, 'get'>,
   authStore: Pick<AuthStore, 'findActiveSessionByTokenHash'> & Partial<Pick<AuthStore, 'findMembership'>>,
-  options?: { externalWorkspaceId?: string | null },
+  options?: { workspaceId?: string; externalWorkspaceId?: string | null },
 ): AmrPilotSession {
   return {
     key: sessionKey,
@@ -24,18 +23,42 @@ export function amrPilotSession(
       const raw = await authCache.get(amrPilotSessionCacheKey(sessionKey));
       const activeSession = await authStore.findActiveSessionByTokenHash(sessionKey);
       if (!activeSession) return null;
+
+      const targetWorkspaceId = options?.workspaceId ?? activeSession.workspaceId;
+      const hasExplicitExternal = Boolean(options && 'externalWorkspaceId' in options);
+      let resolvedExternalWorkspaceId: string | null | undefined = hasExplicitExternal
+        ? (options?.externalWorkspaceId ?? null)
+        : undefined;
+
+      if (authStore.findMembership) {
+        const membership = await authStore.findMembership(targetWorkspaceId, activeSession.userId);
+        if (!membership) return null;
+        if (!hasExplicitExternal) {
+          resolvedExternalWorkspaceId = membership.workspace.externalWorkspaceId ?? null;
+        }
+      }
+
       if (!raw) return 'unknown';
       const parsed = amrPilotIdentitySchema.parse(JSON.parse(raw));
-      let targetExternalWorkspaceId = options?.externalWorkspaceId ?? undefined;
-      if (targetExternalWorkspaceId === undefined && authStore.findMembership) {
-        const membership = await authStore.findMembership(activeSession.workspaceId, activeSession.userId);
-        targetExternalWorkspaceId = membership?.workspace.externalWorkspaceId ?? undefined;
+      if (resolvedExternalWorkspaceId !== undefined) {
+        if (!resolvedExternalWorkspaceId) return 'unknown';
+        return { ...parsed, workspace: resolvedExternalWorkspaceId };
       }
-      return targetExternalWorkspaceId
-        ? { ...parsed, workspace: targetExternalWorkspaceId }
-        : parsed;
+      return parsed;
     },
   };
+}
+
+/**
+ * Whether an authenticated browser cookie request may attach an AMR Pilot session on the cloud bridge.
+ */
+export function canUseBrowserPilotSession(auth: AuthContext, sessionKey: string | undefined): boolean {
+  return (
+    Boolean(sessionKey)
+    && hasMinRole(auth, 'editor')
+    && isWorkspaceWritable(auth)
+    && hasScope(auth, 'projects:write')
+  );
 }
 
 /**
