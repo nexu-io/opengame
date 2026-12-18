@@ -192,6 +192,22 @@ describe('merged-host sign-in routes', () => {
     const foreign = await api.request('/auth/logout', { method: 'POST', headers: { ...GATEWAY, origin: 'https://other.example.test' } });
     assert.equal(foreign.status, 403);
   });
+
+  it('accept same-origin tracking beacons from the merged host only through the gateway', async () => {
+    const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    const send = (path: string, headers: Record<string, string>) => api.request(path, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ events: [] }),
+    });
+    const browser = { origin: MERGED_ORIGIN, 'sec-fetch-site': 'same-origin' };
+    const tracking = (product: string) => `/${product}-api/tracking`;
+    for (const path of [tracking('motion'), `${tracking('motion')}/webmcp`, `${tracking('cloud')}/webmcp`]) {
+      assert.equal((await send(path, { ...GATEWAY, ...browser })).status, 202, path);
+      assert.equal((await send(path, browser)).status, 403, `${path} without the gateway`);
+      assert.equal((await send(path, { ...GATEWAY, origin: MERGED_ORIGIN })).status, 403, `${path} without Sec-Fetch-Site`);
+      assert.equal((await send(path, { ...GATEWAY, origin: 'https://other.example.test', 'sec-fetch-site': 'same-origin' })).status, 403, `${path} from another origin`);
+      assert.equal((await send(path, { origin: PUBLIC_ORIGIN, 'sec-fetch-site': 'same-origin' })).status, 202, `${path} on the old host`);
+    }
+  });
 });
 
 describe('transition: one backend serves both hosts', () => {
