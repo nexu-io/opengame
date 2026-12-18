@@ -86,7 +86,7 @@ export type CloudBridgeOptions = {
    * Rebuilds a signed-in session from its token hash, so a cloud turn left by a restart is picked up and its Pilot
    * grant renewed while nobody has the conversation open (OPEND-6259). Without it turns are picked up on request only.
    */
-  pilotSession?: (sessionKey: string) => AmrPilotSession;
+  pilotSession?: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession;
   /** Issues each Pilot turn's OpenGame MCP tokens (OPEND-6188); without it turns run without them. */
   pilotTurnTokens?: PilotTurnTokenIssuer;
   /** Hard limit of one Pilot turn (`PILOT_TURN_TIMEOUT_MINUTES`); `SUPER_AGENT_TURN_TIMEOUT_MS` without it. */
@@ -361,7 +361,7 @@ export async function createCloudBridge(
       if (pilotAuthorization && pilotSession) {
         superAgent.setSuperAgentPilotAccessResolver(
           store.directory,
-          sessionKey => pilotAuthorization.access(pilotSession(sessionKey)),
+          sessionKey => pilotAuthorization.access(pilotSession(sessionKey, owner)),
         );
       }
       if (shelf) {
@@ -444,14 +444,14 @@ export async function createCloudBridge(
     }
     return undefined;
   };
-  const resumeDetachedPilotTurns = async (session: (sessionKey: string) => AmrPilotSession) => {
+  const resumeDetachedPilotTurns = async (session: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession) => {
     for (const owner of await ownersWithDetachedTurns()) {
       if (closing || draining) return;
       const store = await storeFor(owner);
       const recoveredActor = await ensureOwnerTrackingActor(owner, store.directory);
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey)))));
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey, owner)))));
     }
   };
   const scanPilotTurns = () => {
@@ -482,13 +482,13 @@ export async function createCloudBridge(
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumePilot(
           chatId,
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey))),
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey, owner))),
         ));
       return;
     }
     await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
       superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey)))));
+        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey, owner)))));
   };
 
   const [releaseSessionRevoked, releaseTurnDetached] = await Promise.all([

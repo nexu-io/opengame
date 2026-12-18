@@ -597,7 +597,7 @@ interface CloudBridgeModule {
     publicOrigin: string;
     amrPilotAuth?: AmrPilotAuthClient;
     pilotTurnTokens?: PilotTurnTokenIssuer;
-    pilotSession?: (sessionKey: string) => AmrPilotSession;
+    pilotSession?: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession;
     pilotTurnLimitMs?: number;
     turns?: PilotTurnStores;
     pilotWriteAccess?: (owner: CloudDataOwner) => Promise<boolean>;
@@ -789,7 +789,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(cluster ? { cluster } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
-            pilotSession: (sessionKey: string) =>
+            pilotSession: (sessionKey: string, owner?: CloudDataOwner) =>
               sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)
                 ? amrPilotPatSession(
                     sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
@@ -798,7 +798,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
                     amrPilotAuth,
                     { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
                   )
-                : amrPilotSession(sessionKey, authCache, authStore),
+                : amrPilotSession(sessionKey, authCache, authStore, owner ? { workspaceId: owner.workspaceId } : undefined),
           }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,

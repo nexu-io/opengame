@@ -207,6 +207,18 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       workspace: 'ext-team-ws',
     });
 
+    // 3b. Owner-scoped bridge recovery resolves the turn owner's workspace even after session switches to another linked workspace
+    await cache.set(
+      amrPilotSessionCacheKey(tokenHash),
+      JSON.stringify({ actor: 'amr-actor-alice', workspace: 'ext-team-ws' }),
+      3600,
+    );
+    const ownerScopedSession = amrPilotSession(tokenHash, cache, store, { workspaceId: personalWs.id });
+    assert.deepEqual(await ownerScopedSession.readIdentity(), {
+      actor: 'amr-actor-alice',
+      workspace: 'ext-personal-ws',
+    });
+
     // 4. Request targeting an unlinked workspace (externalWorkspaceId: null) must NOT fall back to session workspace
     const { workspace: unlinkedWs } = store.seedWorkspace({
       userId: user.id,
