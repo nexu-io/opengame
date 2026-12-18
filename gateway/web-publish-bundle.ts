@@ -639,12 +639,19 @@ export async function buildPublishBundle(input: {
   async function readAsset(assetId: string, versionId: string) {
     if (input.motionSource) return input.motionSource.resolveAsset(assetId, versionId);
     assetLibrary ??= new AssetLibrary(new WorkspaceStore(input.dataDirectory));
+    let resolved;
+    let data: Buffer;
     try {
-      const { filename, version } = await assetLibrary.resolve({ assetId, versionId });
-      return { data: await readFile(filename), filename: version.filename, mimeType: version.mimeType };
-    } catch {
-      return null;
+      resolved = await assetLibrary.resolve({ assetId, versionId }, true);
+      data = await readFile(resolved.filename);
+    } catch (cause) {
+      throw new Error(`ASSET_VERSION_UNAVAILABLE: Cannot bundle pinned asset ${assetId}/${versionId}`, { cause });
     }
+    const { version } = resolved;
+    if (data.length !== version.bytes || createHash('sha256').update(data).digest('hex') !== version.sha256) {
+      throw new Error(`ASSET_CONTENT_CHANGED: Bytes no longer match pinned asset ${assetId}/${versionId}`);
+    }
+    return { data, filename: version.filename, mimeType: version.mimeType };
   }
 
   const bundledAssets = new Map<string, StagedPublishFile>();
@@ -661,7 +668,6 @@ export async function buildPublishBundle(input: {
     if (existing) return existing.file;
 
     const asset = await readAsset(assetId, versionId);
-    if (!asset) return null;
     const rawBytes = asset.data;
     originalBytes += rawBytes.length;
 
