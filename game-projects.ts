@@ -4317,11 +4317,15 @@ export class GameProjects {
   }); }
   async delete(id: string) { return this.mutate(async () => {
     const { dir, resolvedId } = await this.locate(id, true);
+    // Read and prepare viewer state before removing any game records or source.
+    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
+    delete state[id];
     // What is kept beside the game goes first, so a failure leaves the game in place to delete again.
     await this.media.remove(resolvedId); await this.trailers.remove(resolvedId);
     await rm(dir, { recursive: true, force: true }); await this.games.remove(resolvedId);
     await rm(this.playtestDiagnosticsDir(id), { recursive: true, force: true }).catch(() => {});
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true, id };
+    await saveJson(path.join(this.root, '.state.json'), state);
+    return { deleted: true, id };
   }); }
   private async inspectLogicModule(
     id: string,
