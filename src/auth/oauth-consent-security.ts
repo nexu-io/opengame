@@ -61,9 +61,9 @@ export async function verifyAndConsumeOAuthConsentToken(
   consentToken: string | undefined,
   userId: string,
   validated: ValidatedAuthorizeConsentInput,
-): Promise<{ ok: true } | { ok: false; status: 400 | 403; error: string; description: string }> {
+): Promise<{ status: 400 | 403; error: string; description: string } | null> {
   if (!consentToken) {
-    return { ok: false, status: 400, error: 'invalid_request', description: 'Missing consent_token' };
+    return { status: 400, error: 'invalid_request', description: 'Missing consent_token' };
   }
   const key = `om:oauth:consent:${sha256Hex(consentToken)}`;
   const stored = cache.getdel
@@ -74,7 +74,7 @@ export async function verifyAndConsumeOAuthConsentToken(
         return val;
       })();
   if (!stored) {
-    return { ok: false, status: 400, error: 'invalid_request', description: 'Consent token expired or already used' };
+    return { status: 400, error: 'invalid_request', description: 'Consent token expired or already used' };
   }
   const parsed = JSON.parse(stored) as { userId: string; clientId: string; requestDigest?: string };
   const submittedDigest = computeOAuthConsentRequestDigest(validated);
@@ -84,7 +84,7 @@ export async function verifyAndConsumeOAuthConsentToken(
     || !parsed.requestDigest
     || !timingSafeStringEqual(parsed.requestDigest, submittedDigest)
   ) {
-    return { ok: false, status: 403, error: 'access_denied', description: 'Consent token mismatch' };
+    return { status: 403, error: 'access_denied', description: 'Consent token mismatch' };
   }
-  return { ok: true };
+  return null;
 }

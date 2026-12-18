@@ -2648,8 +2648,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     // Require and verify single-use consent token atomically whenever cache is available.
     if (deps.cache) {
-      const check = await verifyAndConsumeOAuthConsentToken(deps.cache, fields.consent_token, auth.userId, validated);
-      if (!check.ok) return c.json({ error: check.error, error_description: check.description }, check.status);
+      const checkErr = await verifyAndConsumeOAuthConsentToken(deps.cache, fields.consent_token, auth.userId, validated);
+      if (checkErr) return c.json({ error: checkErr.error, error_description: checkErr.description }, checkErr.status);
     }
 
     applyOAuthRedirectSecurityHeaders(c);
