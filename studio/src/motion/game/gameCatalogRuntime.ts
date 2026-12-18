@@ -6,7 +6,7 @@ import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, 
 import { apiRelativePath, apiUrl } from '../../../../shared/api-paths';
 import { gameFetch, gameResourceUrl } from '../../gameHostBoundary/api';
 import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
-import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
+import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type CancelledGameTrailer, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
@@ -907,7 +907,7 @@ export const gameApi = {
     });
   },
   create: (brief: GameBrief) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() })),
-  delete: (id: string) => motionApi<{ deleted: boolean; id: string }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   remix: (id: string, overrides?: GameRemixOptions) =>
     motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() })),
   remixState: (id: string) => motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`),

@@ -8,6 +8,7 @@ import {
 import {
   TRIGGERS_API,
   type TriggerKind,
+  type TriggerRunErrorCode,
   type TriggerSummary,
 } from '../../../shared/triggers';
 import { Select } from '../components/ui/Select';
@@ -32,6 +33,29 @@ function WebhookInstructions({ trigger, secret }: { trigger: TriggerSummary; sec
         {!secret && <span>{t('Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.')}</span>}
       </div>
     </details>
+  );
+}
+
+const TRIGGER_FAILURE_HINTS: Record<TriggerRunErrorCode, string> = {
+  paid_generation_needs_approval:
+    'Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.',
+  paid_generation_forbidden: 'Paid generation is turned off for this workspace.',
+  webhook_paid_generation: "Webhooks can't run paid generation. Use a scheduled or manual run instead.",
+};
+
+/** Explains a failed last run; a trigger whose last run succeeded keeps its usual row. */
+function TriggerLastRunFailure({ trigger }: { trigger: TriggerSummary }) {
+  const { t } = useI18n();
+  if (trigger.lastRunState !== 'failed') return null;
+  const hint = trigger.lastRunErrorCode ? TRIGGER_FAILURE_HINTS[trigger.lastRunErrorCode] : undefined;
+  return (
+    <p className="om-runtime-row-failure" data-trigger-failure={trigger.lastRunErrorCode ?? 'unknown'}>
+      <RemixIcon name="alert-line" size={13} aria-hidden="true" />
+      <span>
+        <strong>{t('Last run failed')}</strong>
+        {hint && <> · {t(hint)}</>}
+      </span>
+    </p>
   );
 }
 
@@ -411,6 +435,7 @@ export function AgentAutomationCard({
                   <p className="om-muted">
                     {trigger.target.kind} · {trigger.runCount} {t('runs')}
                   </p>
+                  <TriggerLastRunFailure trigger={trigger} />
                   {trigger.kind === 'webhook' && <WebhookInstructions trigger={trigger} />}
                 </div>
               </div>

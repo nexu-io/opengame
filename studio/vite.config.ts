@@ -90,11 +90,13 @@ function openmotionPreloadMainPlugin() {
     type: string;
     fileName: string;
     name?: string;
+    code?: string;
     facadeModuleId?: string | null;
     isEntry?: boolean;
     imports?: string[];
     viteMetadata?: { importedCss?: Set<string> };
   };
+  const MIN_DEP_PRELOAD_BYTES = 32 * 1024;
   return {
     name: 'openmotion-preload-main',
     apply: 'build' as const,
@@ -133,13 +135,28 @@ function openmotionPreloadMainPlugin() {
       ) => {
         const modules = new Set<string>();
         const styles = new Set<string>();
-        for (const [chunkName, suffix] of chunkSpecs) {
-          const chunk = findChunk(chunkName, suffix);
-          if (!chunk) continue;
+        const addChunkAndDirectImports = (chunk: BundleEntry | undefined) => {
+          if (!chunk || chunk.type !== 'chunk' || chunk.isEntry) return;
           if (!mainPreloadedJs.has(chunk.fileName)) modules.add(`/${chunk.fileName}`);
           for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
             if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
           }
+          for (const importedFile of chunk.imports ?? []) {
+            const dep = bundle[importedFile];
+            if (!dep || dep.type !== 'chunk' || dep.isEntry) continue;
+            // Only preload substantial direct JS dependencies (>=32KB); this avoids
+            // preloading tiny/empty CSS-only stub chunks Vite removes during build
+            // and keeps HTTP/2 priority clean for LCP images and core chunks.
+            if (!mainPreloadedJs.has(dep.fileName) && (dep.code?.length ?? 0) >= MIN_DEP_PRELOAD_BYTES) {
+              modules.add(`/${dep.fileName}`);
+            }
+            for (const cssFile of dep.viteMetadata?.importedCss ?? []) {
+              if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
+            }
+          }
+        };
+        for (const [chunkName, suffix] of chunkSpecs) {
+          addChunkAndDirectImports(findChunk(chunkName, suffix));
         }
         const images = imageAssets.filter((file): file is string => Boolean(file)).map(file => `/${file}`);
         return {
@@ -148,6 +165,20 @@ function openmotionPreloadMainPlugin() {
           styles: [...styles].sort(),
         };
       };
+
+      // Map built locale namespace chunks (`locale-<locale>-<ns>`) via Rollup chunk name
+      // so the cloud server can emit `<link rel="modulepreload">` matching Accept-Language
+      // and eliminate the serial locale download round-trip before React mounts.
+      const locales: Record<string, Record<string, string>> = {};
+      const localeChunkNamePattern = /^locale-(zh-CN|pt-BR|[a-z]{2})-([a-z-]+)$/;
+      for (const entry of entries) {
+        if (entry.type !== 'chunk' || !entry.name) continue;
+        const match = localeChunkNamePattern.exec(entry.name);
+        if (!match) continue;
+        const [, localeCode, namespace] = match;
+        locales[localeCode] ??= {};
+        locales[localeCode][namespace] = `/${entry.fileName}`;
+      }
 
       const agentChunk: [string, string] = ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'];
       const manifest = {
@@ -174,6 +205,7 @@ function openmotionPreloadMainPlugin() {
           ],
           [],
         ),
+        ...(Object.keys(locales).length > 0 ? { locales } : {}),
       };
 
       this.emitFile({

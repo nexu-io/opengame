@@ -342,3 +342,35 @@ it('sends Fire now to the authenticated manual endpoint even for a webhook trigg
   await act(async () => findButton('Fire now').click());
   expect(posts).toEqual([{ url: TRIGGERS_API + '/abc/manual', token: 'fixture-token' }]);
 });
+
+it('explains why the last trigger run failed and leaves successful triggers unchanged', async () => {
+  const base = { kind: 'schedule', enabled: true, target: { kind: 'mcp-tool', tool: 'openmotion_assets_use', arguments: {} }, runCount: 1, createdAt: 1, updatedAt: 1 };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === TRIGGERS_API) {
+      return Response.json({
+        triggers: [
+          { ...base, id: 'ask', name: 'Nightly art', lastRunState: 'failed', lastRunErrorCode: 'paid_generation_needs_approval' },
+          { ...base, id: 'hook', name: 'Launch hook', kind: 'webhook', lastRunState: 'failed', lastRunErrorCode: 'webhook_paid_generation' },
+          { ...base, id: 'other', name: 'Broken', lastRunState: 'failed' },
+          { ...base, id: 'ok', name: 'Healthy', lastRunState: 'completed' },
+        ],
+      });
+    }
+    return Response.json({ batches: [] });
+  }));
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="en"><AgentAutomationCard showToast={vi.fn()} /></I18nProvider>);
+  });
+  await flush();
+  const rows = [...document.querySelectorAll<HTMLElement>('.om-runtime-row')];
+  const row = (name: string) => rows.find(el => el.querySelector('strong')?.textContent === name)!;
+  expect(row('Nightly art').querySelector('[data-trigger-failure]')?.textContent).toBe(
+    'Last run failed · Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.',
+  );
+  expect(row('Launch hook').querySelector('[data-trigger-failure]')?.textContent).toBe(
+    "Last run failed · Webhooks can't run paid generation. Use a scheduled or manual run instead.",
+  );
+  expect(row('Broken').querySelector('[data-trigger-failure]')?.textContent).toBe('Last run failed');
+  expect(row('Healthy').querySelector('[data-trigger-failure]')).toBeNull();
+});

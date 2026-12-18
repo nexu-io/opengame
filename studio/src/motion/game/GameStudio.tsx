@@ -16,6 +16,7 @@ import { WebPublishPopover } from '../../components/WebPublishPopover';
 import { gameSharePlayCounts, normalizeWebPublishStats } from '../../components/webPublishStats';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
+import { trailerStepLabel } from './trailerStepLabel';
 import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -1226,8 +1227,6 @@ export function trailerProjectHref(projectId: string, currentSearch = ''): strin
 // One-click trailers are hidden this release; the service and MCP tool stay available.
 const trailersEnabled = false;
 
-const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | 'failed', string> = {
-  recording: 'Recording gameplay…', composing: 'Cutting the trailer…', rendering: 'Rendering video…', ready: 'Watch the trailer', failed: 'Make a trailer' };
 
 // A draft waits for the user's Agent until the Agent itself sets building (openmotion_game_set_status).
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
@@ -1468,6 +1467,7 @@ function GameProject({
   // Trailer: record gameplay headlessly, compose an OpenMotion video and render it (runs in the local service).
   const trailer = game.trailer;
   const trailerBusy = trailer && ['recording', 'composing', 'rendering'].includes(trailer.status);
+  const trailerStep = trailer ? trailerStepLabel(trailer) : null;
   const trailerReady = trailersEnabled && trailer?.status === 'ready' && Boolean(trailer.videoUrl);
   const canTrailer = trailersEnabled && playable && !game.external && !offline;
   const trailerFailureGate = trailer?.status === 'failed'
@@ -1774,7 +1774,7 @@ function GameProject({
         {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
         <a className="om-button h-auto" href={game.external.postUrl} target="_blank" rel="noopener noreferrer"><RemixIcon name="external-link-line" size={15} />{t('Made by {author} · {model}', { author: game.external.author, model: game.external.model })}</a></footer>}
       {canTrailer && <div className="om-game-trailer">
-        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{t(trailerSteps[trailer!.status])}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
+        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{trailerStep && t(trailerStep.message, trailerStep.values)}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
           : trailerReady ? <>
             <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => setView('trailer')}><RemixIcon name="film-line" size={16} />{t('Trailer')}</Button>
             <span className="om-game-actions">

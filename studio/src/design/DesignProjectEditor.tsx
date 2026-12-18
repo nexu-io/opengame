@@ -2215,9 +2215,7 @@ export function DesignProjectEditor({
                     key={`${project.id}:${previewFile}:${previewVersion?.id ?? project.revision}:${reloadNonce}`}
                     title={project.title}
                     className="om-design-iframe"
-                    sandbox={embedded && !project.previewBase
-                      ? 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads'
-                      : 'allow-scripts allow-forms allow-modals allow-popups allow-downloads'}
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
                     src={src}
                     srcDoc={srcDoc}
                     onLoad={() => {

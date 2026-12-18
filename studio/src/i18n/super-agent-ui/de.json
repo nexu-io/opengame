@@ -1532,5 +1532,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "Baue schnell eine 30-Sekunden-Brick-Breaker-Demo zum Abschalten: ein Neon-Level, knackige Sounds und Kombo-Multiplikator – zuerst das Grundgefühl perfektionieren.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "Erstelle schnell eine 6-Sekunden-Produkt-Reveal-Demo: Schwarz-Gold-Verlauf, federnder zentraler Titel und Lichtschweif – zuerst möchte ich das Timing ansehen.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Baue schnell eine einseitige AI-Hero-Webdemo: starke Headline, 3 Feature-Karten und Hell/Dunkel-Schalter – zuerst eine klickbare Vorschau.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Baue schnell eine minimalistische Web-Pomodoro-Demo: 25-Minuten-Timer, Pause/Reset und sanfter Ton – zuerst soll die interaktive Oberfläche stehen."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Baue schnell eine minimalistische Web-Pomodoro-Demo: 25-Minuten-Timer, Pause/Reset und sanfter Ton – zuerst soll die interaktive Oberfläche stehen.",
+  "Generate scenario media": "Szenario-Medien generieren",
+  "Submit transcription": "Transkription übermitteln",
+  "Run content batch (may generate paid media)": "Content-Batch ausführen (kann kostenpflichtige Medien erzeugen)",
+  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)"
 }

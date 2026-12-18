@@ -12,6 +12,7 @@ import {
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  CREATOR_TRACERT_SPM_A,
   isClarityDisabledValue,
   parseClarityProjectId,
   parseTracertEndpoint,
@@ -466,6 +467,17 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (!/^[1-9]\d*$/.test(config.GAME_RUNTIME_TRACERT_SPM_A) || !Number.isSafeInteger(parsedGameSpmA)) {
       throw new Error(
         'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must be a positive safe integer.',
+      );
+    }
+    // Player-runtime events (opengame-sdk) must stay on their own Tracert site. Reusing the creator
+    // site mixes player and creator traffic so neither can be counted by site.
+    const creatorSites = new Set<string>([String(CREATOR_TRACERT_SPM_A)]);
+    const configuredCreatorSite = config.APP_TRACERT_SPM_A ? parseTracertSpmA(config.APP_TRACERT_SPM_A) : null;
+    if (configuredCreatorSite !== null) creatorSites.add(String(configuredCreatorSite));
+    if (creatorSites.has(String(parsedGameSpmA))) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site '
+          + `(APP_TRACERT_SPM_A or the built-in creator site ${CREATOR_TRACERT_SPM_A}).`,
       );
     }
   }

@@ -335,7 +335,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     if (files.length > MAX_SNAPSHOT_FILES) throw fail('Too many game files', 413, 'GAME_TOO_LARGE');
     if (files.reduce((sum, file) => sum + file.bytes, 0) > MAX_SNAPSHOT_BYTES) throw fail('Game files exceed 64 MiB', 413, 'GAME_TOO_LARGE');
     return copyGameRevision({
-      gameId: location.id, metadata, files, runtimeRoot: games.runtimeRoot, tmpDir: options.tmpDir,
+      gameId: location.id, metadata, files, runtimeRoot: games.runtimeRoot, tmpDir: options.tmpDir, tenantKey: games.executionTenantKey(),
       read: async relative => {
         try { return await bundles!.read(location, relative, revision); }
         catch (error) { throw shelfFailure(error, revision); }

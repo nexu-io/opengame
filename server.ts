@@ -1,5 +1,5 @@
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
-import { GameError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
+import { GameError, markSafeClientHttpError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
@@ -380,11 +380,11 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data));
 }
 async function input(req: IncomingMessage, maxBytes = 9 * 1024 * 1024) {
-  if (!req.headers['content-type']?.startsWith('application/json')) throw Object.assign(new Error('需要 application/json'), { status: 415 });
+  if (!req.headers['content-type']?.startsWith('application/json')) throw markSafeClientHttpError(new Error('需要 application/json'), 415);
   let size = 0; const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw Object.assign(new Error('提交内容超过大小限制'), { status: 413 });
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString());
@@ -395,9 +395,7 @@ async function readRawBuffer(req: IncomingMessage, maxBytes = 50 * 1024 * 1024):
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > maxBytes) {
-      throw Object.assign(new Error('提交内容超过大小限制'), { status: 413 });
-    }
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -407,7 +405,7 @@ async function readRawBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promis
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw Object.assign(new Error('提交内容超过大小限制'), { status: 413 });
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -947,6 +945,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
@@ -993,12 +992,6 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-      });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
         if (req.headers['sec-fetch-site'] === 'same-origin' && isDirectLoopback(req) && !mcpHttpFor(store).isAuthRequired()) {
           const token = manualTokens.get(context) ?? crypto.randomUUID();
@@ -1048,7 +1041,17 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             try { payload = JSON.parse(rawBody); } catch { return json(res, 400, { error: 'Invalid JSON trigger payload' }); }
           }
           const wait = url.searchParams.get('wait') === '1' || payload?.wait === true;
-          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, action === 'fire' ? 'webhook' : 'manual', { wait }));
+          const source = action === 'fire' ? 'webhook' : 'manual';
+          // A webhook authenticates an unattended trigger, not an interactive
+          // paid-media approval. Only a manual launch grants this execution.
+          const automationHost = createAutomationHost({
+            store: store.workspaceStore ?? store,
+            origin: () => originUrl,
+            phase1: () => ensurePhase1(store, context, originUrl),
+            runtimeRoot: context.runtimeRoot,
+            paidRunApproved: source === 'manual',
+          });
+          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
       return json(res, 404, { error: 'Trigger endpoint not found' });

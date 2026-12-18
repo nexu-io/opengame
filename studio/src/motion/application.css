@@ -932,6 +932,9 @@
 .om-runtime-row-main { display: grid; gap: var(--motion-space-2); min-width: 0; flex: 1 1 0; }
 .om-runtime-row-main small { overflow-wrap: anywhere; }
 .om-runtime-row-title { display: flex; align-items: center; gap: var(--motion-space-8); flex-wrap: wrap; min-width: 0; }
+.om-runtime-row-failure { display: flex; align-items: flex-start; gap: var(--motion-space-6); margin: 0; color: var(--motion-muted); font-size: var(--motion-text-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.om-runtime-row-failure > svg { flex-shrink: 0; margin-top: 0.15em; color: var(--motion-warning); }
+.om-runtime-row-failure strong { color: var(--motion-text); font-weight: var(--motion-weight-medium); }
 .om-runtime-row-actions { display: flex; align-items: center; gap: var(--motion-space-8); flex-wrap: wrap; flex-shrink: 0; }
 .om-runtime-dot { width: 8px; height: 8px; border-radius: var(--motion-radius-full); background: var(--motion-border); flex-shrink: 0; transition: background var(--motion-duration-fast) var(--motion-ease-out); }
 .om-runtime-dot[data-online="true"] { background: var(--motion-status-on); }

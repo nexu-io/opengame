@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from 'quickjs-emscripten-core';
-import { GameError } from '../shared/game-error.ts';
+import { GameError, getSafeClientHttpErrorStatus } from '../shared/game-error.ts';
 // Vendored so packaged builds, which ship without node_modules, can still parse game logic.
 import { parse as parseModule } from '../shared/vendor/acorn.mjs';
 
@@ -174,8 +174,9 @@ function inspectLogicAst(root: unknown): void {
 
 /**
  * Maps an unexpected error in `gameHttp` without leaking raw internal messages or filesystem paths.
- * Known domain errors (`GameError`, `GameTuningError`, and explicit 4xx client validation errors)
- * preserve their status and client-facing message.
+ * Only explicitly tagged 4xx client validation errors (`markSafeClientHttpError`), `ENOENT`,
+ * `SyntaxError`, and `URIError` map to client 4xx responses; untagged downstream errors that
+ * happen to carry a numeric `.status` are redacted to a generic 500.
  */
 export function classifyUnexpectedGameHttpError(error: unknown): { status: number; message: string } {
   if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
@@ -187,11 +188,9 @@ export function classifyUnexpectedGameHttpError(error: unknown): { status: numbe
   if (error instanceof URIError) {
     return { status: 400, message: 'Invalid URL encoding' };
   }
-  if (error instanceof Error) {
-    const status = (error as { status?: unknown }).status;
-    if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500) {
-      return { status, message: error.message };
-    }
+  const safeStatus = getSafeClientHttpErrorStatus(error);
+  if (safeStatus !== undefined && error instanceof Error) {
+    return { status: safeStatus, message: error.message };
   }
   return { status: 500, message: 'Internal game service error' };
 }
