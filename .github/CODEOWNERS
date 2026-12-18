@@ -1,36 +1,36 @@
 # Protect CI/CD workflows, container build/deploy definitions, release tooling,
 # and dependency/runtime lockfiles that control automated releases.
-/.github/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/deploy/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.dockerignore @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/package.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/package-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/scripts/runtime-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/scripts/runtime-*.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/scripts/release-version.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/scripts/install-guide.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/scripts/package-npm.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/integrations/dsh/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.github/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/deploy/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.dockerignore @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/package.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/package-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/runtime-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/runtime-*.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/release-version.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/install-guide.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/package-npm.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/integrations/dsh/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
 
 # Protect cloud backend services, database migrations, auth/security middleware,
 # server entrypoints, and model gateway adapters while keeping Studio UI (`studio/src/`) open.
-/src/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
-/server.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
-/gateway/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018
+/src/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/server.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/gateway/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
 
 # Use the existing build owners for harness configuration and generated hooks.
-/.harness/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.node-version @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.oxlintrc.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/oxlint-suppressions.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/knip.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.gitattributes @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/CLAUDE.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.agents/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.codex/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.codex/rules/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.claude/settings.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.agents/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.agents/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.claude/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
-/.claude/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.harness/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.node-version @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.oxlintrc.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/oxlint-suppressions.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/knip.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.gitattributes @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/CLAUDE.md @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.agents/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.codex/hooks.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.codex/rules/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.claude/settings.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.agents/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.agents/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.claude/skills/od-feature-intake/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/.claude/skills/od-pre-pr-review/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
