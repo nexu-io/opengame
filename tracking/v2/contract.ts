@@ -5,11 +5,14 @@
  */
 
 import { sha256Bytes } from './sha256.ts';
+import { isV2PlatformScopeConflict } from './attribution.ts';
+export { normalizeWorkspaceType } from './attribution.ts';
 import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
   V2_AREAS,
   V2_ATTACHMENT_KINDS,
+  V2_ATTRIBUTION_SCOPES,
   V2_BILLING_CYCLES,
   V2_BILLING_ROUTES,
   V2_CALLERS,
@@ -68,6 +71,7 @@ import {
 import type {
   V2Area,
   V2AttachmentKind,
+  V2AttributionScope,
   V2BillingCycle,
   V2BillingRoute,
   V2Caller,
@@ -155,6 +159,7 @@ export interface V2CommonEnvelope {
   // Context
   studio: V2Studio;
   work_type: V2WorkType;
+  attribution_scope?: V2AttributionScope; // platform marker, see `tracking/v2/attribution.ts`
   // Client context (nullable; non-client MUST set visit_id..browser to null)
   device_id: string | null;
   visit_id: string | null;
@@ -556,6 +561,7 @@ export const V2_COMMON_FIELD_SPECS: Readonly<Record<keyof V2CommonEnvelope, V2Fi
   is_bot: { type: 'boolean', required: true },
   studio: { type: 'enum', required: true, enumValues: V2_STUDIOS, enumGroup: 'studio' },
   work_type: { type: 'enum', required: true, enumValues: V2_WORK_TYPES, enumGroup: 'work_type' },
+  attribution_scope: { type: 'enum', required: false, enumValues: V2_ATTRIBUTION_SCOPES, enumGroup: 'attribution_scope' },
   device_id: { type: 'uuid', required: false, nullable: true },
   visit_id: { type: 'uuid', required: false, nullable: true },
   locale: { type: 'string', required: false, nullable: true, maxLength: 32 },
@@ -1343,14 +1349,6 @@ export function normalizeStudio(raw: string | null | undefined): V2Studio {
   return 'none';
 }
 
-export function normalizeWorkspaceType(raw: string | null | undefined): V2WorkspaceType {
-  if (!raw) return 'none';
-  const norm = raw.trim().toLowerCase();
-  if (norm === 'personal' || norm === 'team' || norm === 'none') return norm;
-  if (norm === 'org' || norm === 'organization' || norm === 'enterprise') return 'team';
-  return 'personal';
-}
-
 export function normalizeClientApp(raw: string | null | undefined): {
   clientApp: V2ClientApp;
   clientAppRaw?: string;
@@ -1606,6 +1604,7 @@ export function validateV2Event(record: Record<string, unknown>): V2ValidationRe
   if (record.emitter !== spec.emitter) {
     errors.push(`${spec.name} requires emitter=${spec.emitter}, got ${String(record.emitter)}`);
   }
+  if (isV2PlatformScopeConflict(record)) errors.push('attribution_scope=platform requires studio=none and work_type=none');
   if (record.test_run_id !== undefined && record.env !== 'test') {
     errors.push('test_run_id is only allowed when env=test');
   }

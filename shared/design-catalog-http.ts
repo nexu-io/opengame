@@ -45,15 +45,58 @@ export function designMimeFor(filePath: string): string {
   return DESIGN_MIME_BY_EXT[path.extname(filePath).slice(1).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** Response headers of a project or template file served for preview: HTML runs sandboxed with an opaque origin. */
+const SANDBOXED_XML_PREVIEW_MIMES = new Set([
+  'image/svg+xml',
+  'application/xml',
+  'text/xml',
+  'application/xhtml+xml',
+]);
+
+export const DESIGN_XML_PREVIEW_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+function normalizeMediaType(mime: string): string {
+  return mime.split(';', 1)[0].trim().toLowerCase();
+}
+
+export function isSandboxedXmlPreviewMime(mime: string): boolean {
+  return SANDBOXED_XML_PREVIEW_MIMES.has(normalizeMediaType(mime));
+}
+
+export function designIsolatedSnapshotCsp(mime: string, origin: string, allowLocalFrames?: boolean): string | undefined {
+  const mediaType = normalizeMediaType(mime);
+  if (mediaType === 'text/html') {
+    return [
+      'sandbox allow-scripts',
+      "default-src 'none'",
+      ...(allowLocalFrames ? [`frame-src ${origin}`] : []),
+      `script-src ${origin} 'unsafe-inline'`,
+      `style-src ${origin} 'unsafe-inline'`,
+      `img-src ${origin} data: blob:`,
+      `font-src ${origin} data:`,
+      `media-src ${origin} data: blob:`,
+      `connect-src ${origin}`,
+      "form-action 'none'",
+      "base-uri 'none'",
+    ].join('; ');
+  }
+  return SANDBOXED_XML_PREVIEW_MIMES.has(mediaType) ? DESIGN_XML_PREVIEW_CSP : undefined;
+}
+
+/** Response headers of a project or template file served for preview: HTML and SVG/XML run sandboxed with an opaque origin. */
 export function designPreviewHeaders(mime: string, cacheControl: string): Record<string, string> {
+  const mediaType = normalizeMediaType(mime);
+  const csp = mediaType === 'text/html'
+    ? 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads'
+    : SANDBOXED_XML_PREVIEW_MIMES.has(mediaType)
+      ? DESIGN_XML_PREVIEW_CSP
+      : undefined;
   return {
     // Sandboxed preview frames run without allow-same-origin (origin 'null'), so relative fetches need ACAO.
     'Access-Control-Allow-Origin': '*',
     'Content-Type': mime,
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
-    ...(mime.startsWith('text/html') ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads' } : {}),
+    ...(csp ? { 'Content-Security-Policy': csp } : {}),
   };
 }
 

@@ -1,3 +1,4 @@
+import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, scenarioBundleHandler } from './cloud-scenarios.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
@@ -358,7 +359,7 @@ import {
   lensRequestContextProvider,
 } from '../infra/node-lens.ts';
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
-import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
+import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
@@ -373,6 +374,7 @@ import {
   recordHttpRequest,
   renderPrometheusMetrics,
 } from '../observability/metrics.ts';
+import { relocateFontCacheToDataDir, startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
   workspaceCatalogChannel,
   HotTextCache,
@@ -385,6 +387,7 @@ import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
   CloudImportAssetsService,
@@ -621,6 +624,7 @@ interface CloudBridgeModule {
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
     trailerServices?: CloudTrailerServices;
+    rateLimiter?: RateLimitConsumer;
   }): Promise<CloudBridge>;
 }
 
@@ -767,8 +771,6 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
-
-
 /**
  * Loads `gateway/cloud-bridge.ts` once. The module URL is computed so `tsc -p tsconfig.cloud.json`
  * does not follow it into `server.ts`, which is outside the strict cloud type check. With the auth store,
@@ -780,7 +782,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus }): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -799,6 +801,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
       amrPilotAuth,
       ...(pilotTurnTokens ? { pilotTurnTokens } : {}),
       ...(cluster ? { cluster } : {}),
+      ...(clusterDeps?.rateLimiter ? { rateLimiter: clusterDeps.rateLimiter } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
             pilotSession: (sessionKey: string) =>
@@ -1013,36 +1016,13 @@ async function readStaticResponse(
     headOnly?: boolean;
     etag?: boolean;
     ifNoneMatch?: string | null;
+    acceptEncoding?: string | null;
+    immutable?: boolean;
   } = {},
 ): Promise<Response | null> {
   const mimeType = STATIC_MIME_TYPES[path.extname(filePath).toLowerCase()];
   if (!mimeType) return null;
-  try {
-    const bytes = await readFile(filePath);
-    const headers = new Headers({
-      'Content-Type': mimeType,
-      'Content-Length': String(bytes.byteLength),
-      'X-Content-Type-Options': 'nosniff',
-    });
-    if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
-    if (options.corsAll) headers.set('Access-Control-Allow-Origin', '*');
-    if (options.etag) {
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
-      headers.set('ETag', etag);
-      if (matchesIfNoneMatch(options.ifNoneMatch, etag)) {
-        headers.delete('Content-Type');
-        headers.delete('Content-Length');
-        return new Response(null, { status: 304, headers });
-      }
-    }
-    return new Response(options.headOnly ? null : new Uint8Array(bytes), {
-      status: 200,
-      headers,
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
+  return buildCompressedStaticResponse(filePath, mimeType, matchesIfNoneMatch, options);
 }
 
 /**
@@ -1054,7 +1034,7 @@ export async function serveStaticAsset(
   pathname: string,
   runtimeRoot = DEFAULT_RUNTIME_ROOT,
   headOnly = false,
-  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null } = {},
+  options: { allowSourcemaps?: boolean; ifNoneMatch?: string | null; acceptEncoding?: string | null } = {},
 ): Promise<Response | null> {
   if (options.allowSourcemaps === false && pathname.toLowerCase().endsWith('.map')) {
     return null;
@@ -1073,6 +1053,7 @@ export async function serveStaticAsset(
         : 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
@@ -1083,23 +1064,18 @@ export async function serveStaticAsset(
       cacheControl: 'public, max-age=3600, stale-while-revalidate=86400',
       etag: true,
       ifNoneMatch: options.ifNoneMatch,
+      acceptEncoding: options.acceptEncoding,
       headOnly,
     });
   }
 
-  // 3. Built Studio assets
+  // 3. Built Studio assets (content-hashed immutable JS/CSS precompressed + cached in RAM)
   if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(pathname) || /^\/guide-assets\/viewer\.(js|css)$/.test(pathname)) {
-    const target = resolveSafeSubpath(path.join(runtimeRoot, 'studio/build'), pathname);
+    const buildRoot = path.join(runtimeRoot, 'studio/build');
+    const target = resolveSafeSubpath(buildRoot, pathname);
     if (!target) return null;
-    const response = await readStaticResponse(target, {
-      cacheControl: 'public, max-age=31536000, immutable',
-      headOnly,
-    });
-    if (response) return response;
-    return new Response('Studio bundle asset not found. Run npm run build:studio.', {
-      status: 503,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    const response = await readStaticResponse(target, { cacheControl: 'public, max-age=31536000, immutable', acceptEncoding: options.acceptEncoding, immutable: true, headOnly });
+    return response ?? missingStudioBuildAssetResponse(buildRoot, headOnly);
   }
 
   // 4. Web catalog static metadata & covers + inline-video player assets
@@ -1114,7 +1090,7 @@ export async function serveStaticAsset(
   ) {
     const target = resolveSafeSubpath(runtimeRoot, pathname);
     if (!target) return null;
-    return readStaticResponse(target, { cacheControl: 'public, max-age=300', headOnly });
+    return readStaticResponse(target, { cacheControl: 'public, max-age=300', acceptEncoding: options.acceptEncoding, headOnly });
   }
 
   // 5. MCP Apps template-recommendations bundle
@@ -1123,7 +1099,7 @@ export async function serveStaticAsset(
     if (/^(?:build|assets|project-previews)\//.test(sub) || sub === 'inline.fragment.html') {
       const target = resolveSafeSubpath(path.join(runtimeRoot, 'mcp-ui/template-recommendations'), sub);
       if (!target) return null;
-      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', headOnly });
+      return readStaticResponse(target, { cacheControl: 'public, max-age=3600', acceptEncoding: options.acceptEncoding, headOnly });
     }
   }
 
@@ -4886,7 +4862,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
       new URL(c.req.url).pathname,
       runtimeRoot,
       c.req.method === 'HEAD',
-      { allowSourcemaps, ifNoneMatch: c.req.header('if-none-match') },
+      {
+        allowSourcemaps,
+        ifNoneMatch: c.req.header('if-none-match'),
+        acceptEncoding: c.req.header('accept-encoding'),
+      },
     );
     if (response) return response;
     return c.notFound();
@@ -6520,20 +6500,30 @@ export function createApiApp(deps: CreateApiAppDeps): {
         routePreloadManifest,
         notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
+        {
+          acceptLanguage: c.req.header('accept-language'),
+          pathname: notFoundRoute ? undefined : pathname,
+          query: notFoundRoute ? undefined : requestUrl.searchParams,
+        },
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
-      const etag = `"sha256:${createHash('sha256').update(bytes).digest('hex')}"`;
+      const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
+        bytes,
+        c.req.header('accept-encoding'),
+      );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
       const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
+      const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
+      const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary,
+        Vary: htmlVary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed
@@ -6551,12 +6541,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         });
       }
-      return new Response(headOnly ? null : bytes, {
+      return new Response(headOnly ? null : new Uint8Array(htmlPayload), {
         status: notFoundRoute ? 404 : 200,
         headers: {
           ...documentSecurityHeaders,
           'Content-Type': 'text/html; charset=utf-8',
-          'Content-Length': String(bytes.byteLength),
+          'Content-Length': String(htmlPayload.byteLength),
+          ...(activeHtmlEncoding !== 'identity' ? { 'Content-Encoding': activeHtmlEncoding } : {}),
           ...htmlCacheHeaders,
           ...(notFoundRoute ? { 'Cache-Control': 'no-store' } : { ETag: etag }),
           'X-Content-Type-Options': 'nosniff',
@@ -6691,7 +6682,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
 
   // Load the cloud bridge before serving so a wrong deployment mode or working directory stops startup.
   if (isCloudBridgeEnabled(config)) {
-    await loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus });
+    await loadCloudBridge(config, authStore, authCache, dbHandle.db, { redis: redisCmd, eventBus, rateLimiter });
     logger.info('Cloud bridge enabled', { dataDir: cloudDataRoot(config) });
   }
 
@@ -6700,6 +6691,15 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     lifetimeMs: 30 * 60_000, drainMs: 120_000,
   });
   startTrailerCleanup(broker, shutdown);
+  // Keep preview font downloads off the pod's size-limited temporary directory when a data directory
+  // exists, bound that cache, and publish scratch disk usage so /tmp cannot fill up and evict the pod.
+  const fontCache = relocateFontCacheToDataDir(config.APP_DATA_DIR);
+  const scratchDisk = startScratchDiskMonitor({
+    logger,
+    fontCacheDir: fontCache.dir,
+    fontCacheMaxBytes: fontCache.maxBytes,
+  });
+  shutdown.register('scratch-disk-monitor', () => scratchDisk.stop());
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;

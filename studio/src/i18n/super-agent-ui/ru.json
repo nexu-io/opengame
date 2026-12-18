@@ -1531,5 +1531,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "Быстро сделай 30-секундную антистресс-демо арканоида: один неоновый уровень, чёткие звуки ударов и множитель комбо — сначала отточим базовую физику, бонусы добавим потом.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "Быстро сделай 6-секундную минималистичную моушн-демо анонса продукта: чёрно-золотой градиент, упругое появление заголовка по центру и световой блик — сначала оценю ритм.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Быстро сделай одноэкранную демо-страницу AI-продукта: выразительный заголовок, 3 карточки преимуществ и переключатель светлой/тёмной темы — сначала кликабельный превью-вариант.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Быстро сделай минималистичное веб-демо таймера Помодоро: отсчёт 25 минут, пауза/сброс и мягкий сигнал — сначала запустим интерактивный интерфейс для дальнейшего развития."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Быстро сделай минималистичное веб-демо таймера Помодоро: отсчёт 25 минут, пауза/сброс и мягкий сигнал — сначала запустим интерактивный интерфейс для дальнейшего развития.",
+  "Generate scenario media": "Создать медиа сценария",
+  "Submit transcription": "Отправить транскрипцию",
+  "Run content batch (may generate paid media)": "Запустить пакет контента (может создать платные медиа)",
+  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)"
 }

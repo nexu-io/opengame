@@ -627,7 +627,9 @@ describe('DesignProjectEditor', () => {
     await act(async () => {
       root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
     });
-    expect(container.querySelector('.om-design-iframe')?.getAttribute('src')).toContain('/index.html?r=0');
+    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe');
+    expect(frame?.getAttribute('src')).toContain('/index.html?r=0');
+    expect(frame?.sandbox.contains('allow-same-origin')).toBe(false);
     project = { ...project, versionId: 'v-1', versionLabel: 'v1', entry: 'cover.html' };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(container.querySelector('.om-design-iframe')?.getAttribute('src')).toContain('/cover.html?r=0');

@@ -1526,5 +1526,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "30 saniyelik rahatlatıcı bir tuğla kırma demosu yap: tek neon bölüm, net vuruş sesleri ve kombo çarpanı — sonra güçlendirmeler eklemek için önce temel hissiyatı oturtalım.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "6 saniyelik minimalist bir ürün tanıtım motion demosu yap: siyah-altın geçişli arka plan, yaylanan ortalanmış başlık girişi ve ışık geçişi — önce temposunu göreyim.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Tek ekranlık bir AI ürün hero web sayfası demosu yap: güçlü başlık, 3 özellik kartı ve açık/koyu tema anahtarı — önce tıklanabilir önizleme ver.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Minimalist bir web Pomodoro zamanlayıcı demosu yap: 25 dakikalık geri sayım, duraklat/sıfırla ve yumuşak zil sesi — geliştirebilmem için önce etkileşimli arayüz çalışsın."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Minimalist bir web Pomodoro zamanlayıcı demosu yap: 25 dakikalık geri sayım, duraklat/sıfırla ve yumuşak zil sesi — geliştirebilmem için önce etkileşimli arayüz çalışsın.",
+  "Generate scenario media": "Senaryo medyası oluştur",
+  "Submit transcription": "Transkripsiyonu gönder",
+  "Run content batch (may generate paid media)": "İçerik grubunu çalıştır (ücretli medya oluşturabilir)",
+  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)"
 }

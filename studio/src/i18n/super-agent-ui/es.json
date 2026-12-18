@@ -1532,5 +1532,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "Crea rápido una demo relajante de rompeladrillos de 30 s: un nivel neón, sonidos nítidos y multiplicador de combos — afina primero la sensación base para luego sumar poderes.",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "Crea rápido una demo motion de revelación de producto de 6 s: fondo degradado negro y dorado, título centrado elástico y destello de luz — primero quiero ver el ritmo.",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "Crea rápido una demo web hero de producto IA en una pantalla: titular potente, 3 tarjetas clave y selector claro/oscuro — dame primero una vista previa interactiva.",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea rápido una demo web minimalista de temporizador Pomodoro: cuenta atrás de 25 min, pausa/reinicio y sonido suave — pon primero en marcha la interfaz interactiva."
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "Crea rápido una demo web minimalista de temporizador Pomodoro: cuenta atrás de 25 min, pausa/reinicio y sonido suave — pon primero en marcha la interfaz interactiva.",
+  "Generate scenario media": "Generar medios del escenario",
+  "Submit transcription": "Enviar transcripción",
+  "Run content batch (may generate paid media)": "Ejecutar lote de contenido (puede generar medios de pago)",
+  "Run or enable automation (may generate paid media)": "Ejecutar o activar automatización (puede generar medios de pago)"
 }

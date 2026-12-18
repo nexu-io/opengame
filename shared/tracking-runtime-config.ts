@@ -6,6 +6,20 @@ export const TRACKING_RUNTIME_CONFIG_ELEMENT_ID = 'openmotion-tracking-config' a
 export const TRACKING_RUNTIME_CONFIG_PLACEHOLDER = '<!-- openmotion:tracking-config -->' as const;
 
 /**
+ * Tracert site (`spm_a`) shared by the OpenMotion and OpenGame creator surfaces: Studio
+ * (`tracert-browser`), the Node runtime and MCP (`tracert-node`). Events on this site carry
+ * their product attribution in `product` (legacy) or `work_type` (v2).
+ */
+export const CREATOR_TRACERT_SPM_A = 3 as const;
+
+/**
+ * Tracert site (`spm_a`) reserved for the OpenGame player runtime (`opengame-sdk` inside
+ * published games). Player events must never share the creator site, otherwise player and
+ * creator activity cannot be separated by site.
+ */
+export const GAME_RUNTIME_TRACERT_SPM_A = 5 as const;
+
+/**
  * OpenDesign Cloud v2 browser client event allowlist (direct replacement, no legacy dual-run).
  */
 export const CLOUD_V2_CLIENT_EVENTS: ReadonlySet<string> = new Set(V2_CLIENT_EVENT_NAMES);

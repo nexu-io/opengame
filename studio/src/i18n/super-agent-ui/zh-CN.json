@@ -1526,5 +1526,9 @@
   "Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.": "快速做一个 30 秒解压打砖块小游戏 Demo：单关霓虹配色、清脆音效和连击加分，先跑通核心手感方便我后续加道具。",
   "Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.": "快速做一个 6 秒极简新品揭晓动效 Demo：黑金渐变背景、居中大标题弹性入场加光效扫过，先看节奏效果再细调。",
   "Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.": "快速做一个单屏 AI 产品首屏网页 Demo：强视觉主标题、3 张特性卡片和深浅主题切换，先出可点击预览让我挑风格。",
-  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "快速做一个极简网页版番茄钟小工具 Demo：25 分钟倒计时、暂停重置和轻柔提示音，先跑通交互界面方便我继续加功能。"
+  "Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.": "快速做一个极简网页版番茄钟小工具 Demo：25 分钟倒计时、暂停重置和轻柔提示音，先跑通交互界面方便我继续加功能。",
+  "Generate scenario media": "生成场景素材确认",
+  "Submit transcription": "提交转写确认",
+  "Run content batch (may generate paid media)": "运行内容批次确认（可能产生付费生成）",
+  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）"
 }
