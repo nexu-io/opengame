@@ -301,6 +301,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       queues: {} as CreateApiAppDeps['queues'],
       eventBus: {} as CreateApiAppDeps['eventBus'],
       amrIdentity: {
+        isOneTapConfigured: () => false,
         lookupIdentity: async () => ({
           kind: 'ok' as const,
           data: {
@@ -340,11 +341,14 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       headers: {
         'content-type': 'application/json',
         cookie: `om_session=${rawSession}`,
+        'x-csrf-token': 'csrf-frozen',
         origin: 'https://motion.example.com',
       },
       body: JSON.stringify({ prompt: 'should be blocked' }),
     });
     assert.equal(frozenRes.status, 403);
+    const frozenBody = await frozenRes.text();
+    assert.doesNotMatch(frozenBody, /csrf/i);
 
     // PAT without projects:write is rejected on cloud bridge mutation
     const patRes = await app.request(`${CLOUD_API_PREFIX}/games`, {

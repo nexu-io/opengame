@@ -1,10 +1,9 @@
-import type { CloudDataOwner } from '../contracts/cloud-data-owner.ts';
+import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { hasMinRole, hasScope, isWorkspaceWritable, type AuthContext } from '../contracts/auth.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import { amrPilotIdentitySchema, type AmrPilotSession } from './amr-pilot-auth.ts';
-import { hasMinRole, hasScope, isWorkspaceWritable } from './rbac.ts';
 import { amrPilotSessionCacheKey } from './session.ts';
 import type { AuthKeyValueCache, AuthStore } from './store.ts';
-import type { AuthContext } from './types.ts';
 
 /**
  * The AMR identity of a signed-in browser session, by the hash of its session token. Null once the person signed

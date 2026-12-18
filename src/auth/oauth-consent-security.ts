@@ -1,6 +1,5 @@
 import type { Context } from 'hono';
-import { sha256Hex, timingSafeStringEqual } from './session.ts';
-import type { AuthKeyValueCache } from './store.ts';
+import { sha256Hex, timingSafeStringEqual, type AuthKeyValueCache } from './store.ts';
 
 export const OAUTH_CONSENT_CSP =
   "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
