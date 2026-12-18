@@ -78,12 +78,9 @@ export function isAllowedFilmstripRequest(input: {
     return FILMSTRIP_BLOB_RESOURCE_TYPES.has(resourceType)
       && (url.startsWith('blob:null/') || url.startsWith(`blob:${allowedOrigin}/`));
   }
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' && parsed.origin === allowedOrigin;
-  } catch {
-    return false;
-  }
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return parsed.protocol === 'http:' && parsed.origin === allowedOrigin;
 }
 
 export async function configureFilmstripPageIsolation(page: Page, allowedOrigin: string): Promise<void> {
@@ -109,10 +106,8 @@ export async function configureFilmstripPageIsolation(page: Page, allowedOrigin:
         resourceType: request.resourceType(),
       });
       const action = allowed ? request.continue() : request.abort('blockedbyclient');
-      void action.then(undefined, (err: unknown) => {
-        if (typeof page.isClosed === 'function' && page.isClosed()) return;
-        throw err;
-      });
+      // fail-open: Puppeteer rejects continue/abort when navigation cancels or supersedes an in-flight request.
+      void action.catch(() => {});
     });
   }
 }

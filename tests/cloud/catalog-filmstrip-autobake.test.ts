@@ -1250,6 +1250,15 @@ describe('Prism catalog filmstrip auto-bake', () => {
       });
     dispatch('http://127.0.0.1:43124/preview', 'document');
     dispatch('http://169.254.169.254/latest/meta-data/', 'fetch');
+    // Cancelled/superseded request rejections must be absorbed without crashing the worker.
+    listeners[0]!({
+      url: () => 'http://127.0.0.1:43124/slow.png',
+      resourceType: () => 'image',
+      isInterceptResolutionHandled: () => false,
+      continue: () => Promise.reject(new Error('Request is already handled')),
+      abort: () => Promise.reject(new Error('Request is already handled')),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.deepEqual(actions, [
       'continue:http://127.0.0.1:43124/preview',
       'abort:blockedbyclient:http://169.254.169.254/latest/meta-data/',
