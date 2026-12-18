@@ -655,16 +655,61 @@ let cloudBridge: Promise<CloudBridge> | undefined;
 export function amrPilotSession(
   sessionKey: string,
   authCache: Pick<AuthKeyValueCache, 'get'>,
-  authStore: Pick<AuthStore, 'findActiveSessionByTokenHash'>,
+  authStore: Pick<AuthStore, 'findActiveSessionByTokenHash'> & Partial<Pick<AuthStore, 'findMembership'>>,
+  options?: { externalWorkspaceId?: string | null },
 ): AmrPilotSession {
   return {
     key: sessionKey,
     async readIdentity() {
       const raw = await authCache.get(amrPilotSessionCacheKey(sessionKey));
-      if (!await authStore.findActiveSessionByTokenHash(sessionKey)) return null;
-      return raw ? amrPilotIdentitySchema.parse(JSON.parse(raw)) : 'unknown';
+      const activeSession = await authStore.findActiveSessionByTokenHash(sessionKey);
+      if (!activeSession) return null;
+      if (!raw) return 'unknown';
+      const parsed = amrPilotIdentitySchema.parse(JSON.parse(raw));
+      let targetExternalWorkspaceId = options?.externalWorkspaceId ?? undefined;
+      if (targetExternalWorkspaceId === undefined && authStore.findMembership) {
+        const membership = await authStore.findMembership(activeSession.workspaceId, activeSession.userId);
+        targetExternalWorkspaceId = membership?.workspace.externalWorkspaceId ?? undefined;
+      }
+      return targetExternalWorkspaceId
+        ? { ...parsed, workspace: targetExternalWorkspaceId }
+        : parsed;
     },
   };
+}
+
+/**
+ * Resolves whether a cloud Pilot turn may mount Shelf projects read-write (`rw`).
+ * Requires an active local editor+ membership AND, in OIDC mode when AMR identity lookup is available,
+ * live AMR confirmation that `effectiveWriteAccess === 'writable'` and the live AMR workspace role is editor+.
+ * Fails closed to read-only whenever AMR reports `read_only`, `unknown`, or lookup failure.
+ */
+export async function resolveCloudPilotWriteAccess(
+  authStore: Pick<AuthStore, 'findMembership'>,
+  owner: CloudDataOwner,
+  options?: {
+    authMode?: AuthContext['authMode'];
+    amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
+  },
+): Promise<boolean> {
+  const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
+  if (!membership || !hasMinRole(membership, 'editor')) return false;
+  if (options?.authMode === 'oidc' && options.amrIdentity) {
+    if (!membership.user.oidcSub) return false;
+    try {
+      const lookup = await options.amrIdentity.lookupIdentity(membership.user.oidcSub, {
+        externalWorkspaceId: membership.workspace.externalWorkspaceId ?? undefined,
+      });
+      if (lookup.kind !== 'ok' || !lookup.data.workspace) return false;
+      if (lookup.data.workspace.effectiveWriteAccess !== 'writable') return false;
+      if (!hasMinRole({ role: lookup.data.workspace.role === 'member' ? 'editor' : lookup.data.workspace.role }, 'editor')) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -755,6 +800,7 @@ export async function trailerRecordJobState(queue: Pick<ApiQueuesPort['renderExp
   return state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : state === 'unknown' ? 'missing' : 'pending';
 }
 let activeCloudBridgeTrackingHooks: CloudTrackingBridgeHooks | undefined;
+let activeCloudBridgeAmrIdentity: Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
 
 const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onWorkCreated: (actor, event) => activeCloudBridgeTrackingHooks?.onWorkCreated(actor, event),
@@ -818,11 +864,12 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(authStore
         ? {
             resolveTrackingActor: (owner: CloudDataOwner) => resolveCloudTrackingActorForOwner(authStore, owner),
-            // A cloud Agent session of someone below editor mounts every project read-only (OPEND-6489).
-            pilotWriteAccess: async (owner: CloudDataOwner) => {
-              const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
-              return Boolean(membership && hasMinRole(membership, 'editor'));
-            },
+            // A cloud Agent session of someone below editor or in a non-writable AMR workspace mounts every project read-only (OPEND-6489).
+            pilotWriteAccess: (owner: CloudDataOwner) =>
+              resolveCloudPilotWriteAccess(authStore, owner, {
+                authMode: config.AUTH_MODE,
+                amrIdentity: activeCloudBridgeAmrIdentity,
+              }),
           }
         : {}),
       ...(db
@@ -4175,6 +4222,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           lens.createFetch({ spanNamePrefix: 'amr-identity' }),
         )
       : undefined);
+  activeCloudBridgeAmrIdentity = amrIdentity;
 
   const authDeps: AuthMiddlewareDeps = {
     config,
@@ -5835,16 +5883,22 @@ export function createApiApp(deps: CreateApiAppDeps): {
       delete incoming.headers['sec-fetch-site'];
     }
     const sessionKey = auth.authMethod === 'session_cookie' ? c.get('sessionTokenHash') : undefined;
+    const canUseBrowserPilot =
+      Boolean(sessionKey)
+      && hasMinRole(auth, 'editor')
+      && isWorkspaceWritable(auth)
+      && hasScope(auth, 'projects:write');
     const canUsePatPilot =
       config.PAT_AUTH_ENABLED
       && auth.authMethod === 'pat'
       && Boolean(auth.tokenId)
       && hasMinRole(auth, 'editor')
+      && isWorkspaceWritable(auth)
       && hasScope(auth, 'projects:write')
       && hasScope(auth, 'mcp:tools');
     const session = config.OPENGAME_INTERNAL_API_TOKEN
-      ? sessionKey
-        ? amrPilotSession(sessionKey, authCache, authStore)
+      ? canUseBrowserPilot
+        ? amrPilotSession(sessionKey!, authCache, authStore, { externalWorkspaceId: auth.externalWorkspaceId })
         : canUsePatPilot
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined

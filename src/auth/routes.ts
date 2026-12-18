@@ -2524,12 +2524,45 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     const userWorkspaces = await deps.store.listUserWorkspaces(userId);
 
-    // Bind consent submission to a single-use CSRF token stored in cache.
+    const oauthConsentRequestDigest = (input: {
+      clientId: string;
+      redirectUri: string;
+      responseType: string;
+      codeChallenge: string;
+      codeChallengeMethod: string;
+      scope: string;
+      state?: string | null;
+      resource?: string | null;
+    }) =>
+      sha256Hex(
+        JSON.stringify({
+          clientId: input.clientId,
+          redirectUri: input.redirectUri,
+          responseType: input.responseType,
+          codeChallenge: input.codeChallenge,
+          codeChallengeMethod: input.codeChallengeMethod,
+          scope: input.scope,
+          state: input.state ?? '',
+          resource: input.resource ?? '',
+        }),
+      );
+
+    // Bind consent submission to a single-use CSRF token + exact authorize parameters stored in cache.
     const consentToken = randomBase64Url(24);
+    const requestDigest = oauthConsentRequestDigest({
+      clientId: validated.client.clientId,
+      redirectUri: validated.redirectUri,
+      responseType: 'code',
+      codeChallenge: validated.codeChallenge,
+      codeChallengeMethod: 'S256',
+      scope: validated.scope,
+      state: validated.state,
+      resource: validated.resource,
+    });
     if (deps.cache) {
       await deps.cache.set(
         `om:oauth:consent:${sha256Hex(consentToken)}`,
-        JSON.stringify({ userId, workspaceId, clientId: validated.client.clientId }),
+        JSON.stringify({ userId, workspaceId, clientId: validated.client.clientId, requestDigest }),
         OAUTH_CONSENT_TTL_SEC,
       );
     }
@@ -2560,6 +2593,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...(validated.resource ? { resource: validated.resource } : {}),
       },
     });
+    c.header('X-Frame-Options', 'DENY');
+    c.header(
+      'Content-Security-Policy',
+      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    c.header('Cache-Control', 'no-store');
+    c.header('Referrer-Policy', 'no-referrer');
     return c.html(html, 200);
   });
 
@@ -2631,26 +2671,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return c.json({ error: 'access_denied', error_description: 'Authentication required' }, 401);
     }
 
-    // Require and verify single-use consent token whenever cache is available.
-    if (deps.cache) {
-      if (!fields.consent_token) {
-        return c.json({ error: 'invalid_request', error_description: 'Missing consent_token' }, 400);
-      }
-      const key = `om:oauth:consent:${sha256Hex(fields.consent_token)}`;
-      const stored = await deps.cache.get(key);
-      await deps.cache.del(key);
-      if (!stored) {
-        return c.json(
-          { error: 'invalid_request', error_description: 'Consent token expired or already used' },
-          400,
-        );
-      }
-      const parsed = JSON.parse(stored) as { userId: string; clientId: string };
-      if (!timingSafeStringEqual(parsed.userId, auth.userId) || parsed.clientId !== fields.client_id) {
-        return c.json({ error: 'access_denied', error_description: 'Consent token mismatch' }, 403);
-      }
-    }
-
     let validated;
     try {
       validated = await validateAuthorizeRequest(deps.store, oauthCfg, {
@@ -2670,6 +2690,50 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       throw error;
     }
 
+    // Require and verify single-use consent token atomically whenever cache is available.
+    if (deps.cache) {
+      if (!fields.consent_token) {
+        return c.json({ error: 'invalid_request', error_description: 'Missing consent_token' }, 400);
+      }
+      const key = `om:oauth:consent:${sha256Hex(fields.consent_token)}`;
+      const stored = deps.cache.getdel
+        ? await deps.cache.getdel(key)
+        : await (async () => {
+            const val = await deps.cache!.get(key);
+            await deps.cache!.del(key);
+            return val;
+          })();
+      if (!stored) {
+        return c.json(
+          { error: 'invalid_request', error_description: 'Consent token expired or already used' },
+          400,
+        );
+      }
+      const parsed = JSON.parse(stored) as { userId: string; clientId: string; requestDigest?: string };
+      const submittedDigest = sha256Hex(
+        JSON.stringify({
+          clientId: validated.client.clientId,
+          redirectUri: validated.redirectUri,
+          responseType: 'code',
+          codeChallenge: validated.codeChallenge,
+          codeChallengeMethod: 'S256',
+          scope: validated.scope,
+          state: validated.state ?? '',
+          resource: validated.resource ?? '',
+        }),
+      );
+      if (
+        !timingSafeStringEqual(parsed.userId, auth.userId)
+        || parsed.clientId !== validated.client.clientId
+        || !parsed.requestDigest
+        || !timingSafeStringEqual(parsed.requestDigest, submittedDigest)
+      ) {
+        return c.json({ error: 'access_denied', error_description: 'Consent token mismatch' }, 403);
+      }
+    }
+
+    c.header('Cache-Control', 'no-store');
+    c.header('Referrer-Policy', 'no-referrer');
     if (fields.decision === 'deny') {
       const denyUrl = new URL(validated.redirectUri);
       denyUrl.searchParams.set('error', 'access_denied');

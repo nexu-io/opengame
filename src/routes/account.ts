@@ -4,9 +4,10 @@ import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
+import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
-import { sessionCacheKey } from '../auth/session.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
@@ -148,6 +149,20 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     const sessionTokenHash = c.get('sessionTokenHash');
     if (deps.cache && sessionTokenHash) {
       await deps.cache.del(sessionCacheKey(sessionTokenHash));
+      const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
+      const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => null);
+      if (cachedPilotRaw && membership.workspace.externalWorkspaceId) {
+        try {
+          const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
+          await deps.cache.set(
+            pilotCacheKey,
+            JSON.stringify({ ...parsed, workspace: membership.workspace.externalWorkspaceId }),
+            DEFAULT_SESSION_TTL_SEC,
+          );
+        } catch {
+          await deps.cache.del(pilotCacheKey).catch(() => {});
+        }
+      }
     }
 
     return c.json({
