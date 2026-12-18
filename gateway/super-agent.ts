@@ -260,7 +260,7 @@ import {
   PILOT_STOP_CONFIRM_MS,
   pilotInputRequestId,
   pilotTurnLimitMs,
-  pilotTurnTokenAccess,
+  pilotTurnIdentity,
   resumePilotTurn,
   runPilotTurn,
   type PilotInputClient,
@@ -8518,7 +8518,6 @@ export class SuperAgentConversations {
   }
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
-    const turnToken = pilotTurnTokenAccess(this.store.directory, runtimeEnv.get('dataDir'));
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
@@ -8537,7 +8536,7 @@ export class SuperAgentConversations {
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
-      ...(turnToken ? { turnToken } : {}),
+      ...pilotTurnIdentity(this.store.directory, runtimeEnv.get('dataDir'), active.pilotGrant?.grant),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
     };

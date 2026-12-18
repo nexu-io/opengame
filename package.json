@@ -65,7 +65,7 @@
     "desktop:pack:win": "npm run build:studio && npm run desktop:build && npm run desktop:stage && npm --prefix desktop run pack:win",
     "desktop:pack:linux": "npm run build:studio && npm run desktop:build && npm run desktop:stage && npm --prefix desktop run pack:linux",
     "build:observability": "tsc -p packages/observability/tsconfig.json",
-    "test:cloud": "node --experimental-strip-types --test tests/cloud/*.test.ts",
+    "test:cloud": "node --experimental-strip-types --test tests/cloud/*.test.ts gateway/cloud/pilot/observation.test.ts",
     "worker:media": "WORKER_ROLE=media node --experimental-strip-types src/entrypoints/worker.ts",
     "worker:render": "WORKER_ROLE=render node --experimental-strip-types src/entrypoints/worker.ts",
     "typecheck:cloud": "tsc -p tsconfig.cloud.json",
@@ -122,7 +122,7 @@
     "zod": "4.6.7"
   },
   "optionalDependencies": {
-    "@powerformer-internal/pilot-sdk": "0.8.1",
+    "@powerformer-internal/pilot-sdk": "0.8.3",
     "@powerformer-internal/shelf-sdk": "0.1.0"
   },
   "overrides": {
