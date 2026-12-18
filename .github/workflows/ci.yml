@@ -162,7 +162,7 @@ jobs:
     environment: &ci-environment
       name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
@@ -356,7 +356,7 @@ jobs:
     name: Game product contracts
     needs: policy
     if: needs.policy.outputs.full == 'true'
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe' && 12 || 5 }}
     environment: *ci-environment
     steps:
@@ -436,7 +436,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
@@ -477,7 +477,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
     defaults:
       run:
@@ -698,7 +698,7 @@ jobs:
     needs: policy
     if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')))
     environment: *ci-environment
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     services:
       postgres:
@@ -831,7 +831,7 @@ jobs:
     needs: policy
     if: needs.policy.outputs.full == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')
     environment: *ci-environment
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     steps:
       - name: Record job start

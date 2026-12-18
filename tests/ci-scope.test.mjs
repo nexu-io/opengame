@@ -197,7 +197,7 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.equal(classifyChanges(['packages/game/src/App.tsx']).full, true);
   assert.match(game, /^    needs: policy$/m);
   assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true'\n"));
-  assert.ok(game.includes("\n    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}\n"));
+  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
   assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
   assert.doesNotMatch(game, /secrets\./);
   assert(game.includes("github.base_ref == 'pilot/mfe' && 12 || 5"));
