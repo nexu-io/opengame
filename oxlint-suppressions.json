@@ -13348,9 +13348,6 @@
   },
   "tests/cloud/game-trailer-store.test.ts": {
     "od/no-process-env": {
-      "count": 8
-    },
-    "od/no-swallowed-catch": {
       "count": 1
     }
   },

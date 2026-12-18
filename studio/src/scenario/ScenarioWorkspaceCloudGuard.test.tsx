@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { findScenario } from '../../../shared/scenarios';
 import { I18nProvider } from '../i18n/I18n';
@@ -86,7 +87,7 @@ describe('ScenarioWorkspace cloud Agent handoff guard', () => {
       if (url.includes('/integration')) {
         return new Promise<Response>(() => {});
       }
-      if (url === '/motion-api/phase1/call') {
+      if (url === apiUrl('phase1/call')) {
         return jsonResponse({ runs: [], run });
       }
       return jsonResponse({ models: [], status: { providers: [] } });
@@ -132,7 +133,7 @@ describe('ScenarioWorkspace cloud Agent handoff guard', () => {
       if (url.includes('/integration')) {
         return jsonResponse({ error: 'offline' }, 503);
       }
-      if (url === '/motion-api/phase1/call') {
+      if (url === apiUrl('phase1/call')) {
         return jsonResponse({ runs: [], run });
       }
       return jsonResponse({ models: [], status: { providers: [] } });

@@ -49,7 +49,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { GameError, markSafeClientHttpError } from './shared/game-error.ts';
-import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';
+import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { encodeTrailerClip, screencastVideoFilter, startJpegFrameCapture, type TrailerClipCapture } from './gateway/trailer-clip-recorder.ts';
 export { GameError, markSafeClientHttpError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
 export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
 import { browserExecutable, browserAutomation } from './browser.ts';
@@ -2229,6 +2229,8 @@ async function selectVisibleCaptureTarget(page: Page): Promise<{ target: Element
 export const GAME_DEFAULT_READY_TIMEOUT_MS = 10_000;
 export const GAME_3D_READY_TIMEOUT_MS = 15_000;
 export const GAME_RECORDING_READY_TIMEOUT_MS = 12_000;
+/** Trailer pauses (default mode): after the game is visibly playing before the first clip, and between clips. */
+const TRAILER_SETTLE_MS = 500, TRAILER_CLIP_GAP_MS = 1000;
 
 /** Resolve headless browser readiness timeouts, giving 3D/WebGL and trailer recording extra headroom under SwiftShader. */
 export function gameReadinessTimeouts(
@@ -6142,12 +6144,14 @@ server.listen(port, '127.0.0.1', () => {
     return publicTrailer(job);
     }finally{if(!started)await copy?.dispose();}
   }));}
-  protected async recordTrailer(id:string,root:string,runId:string,onClip:(clips:string[])=>Promise<void>,options:{mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener}={}):Promise<{clips:string[];hasAudio:boolean}> {
+  protected async recordTrailer(id:string,root:string,runId:string,onClip:(clips:string[])=>Promise<void>,options:{mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;onCaptured?:(clips:string[])=>Promise<void>}={}):Promise<{clips:string[];hasAudio:boolean}> {
     const {ffmpeg}=verificationBinaries();const phaseDone=trailerPhaseClock(options.onPhase);
     const available=await execute(ffmpeg,['-version'],pluginRoot,10000);if(available.code)throw new GameError('Local ffmpeg is unavailable; configure FFMPEG_PATH. No download was attempted.');phaseDone('ffmpeg_check');
     const mode = options.mode === 'playable_fail_close' ? 'playable_fail_close' : 'default';
-    const result=await this.runBrowser(id,1,[[]],0,undefined,true,mode==='playable_fail_close'?{viewport:{width:720,height:1280}}:{}, {root,runId,ffmpeg,onClip,mode,onPhase:options.onPhase});phaseDone('browser_session',{clips:result.recordedClips.length});
-    return {clips:result.recordedClips,hasAudio:Boolean(result.recordedWithAudio)};
+    const captures:TrailerClipCapture[]=[],clips:string[]=[];let hasAudio=false;try{await this.runBrowser(id,1,[[]],0,undefined,true,mode==='playable_fail_close'?{viewport:{width:720,height:1280}}:{}, {root,runId,ffmpeg,onClip,mode,onPhase:options.onPhase,captures,onCaptured:options.onCaptured});phaseDone('browser_session',{clips:captures.length});
+    // Clips are encoded once the browser closed, so the game no longer renders while FFmpeg encodes.
+    for(const capture of captures){if(await encodeTrailerClip(capture,ffmpeg,root,execute))hasAudio=true;if(!(await lstat(capture.target)).size)throw new GameError('Gameplay encoder produced an empty clip');clips.push(capture.relative);phaseDone('encode',{clip:clips.length});await onClip([...clips]);}}finally{await Promise.all(captures.map(capture=>rm(capture.dir,{recursive:true,force:true})));}
+    return {clips,hasAudio};
   }
   protected async composeTrailer(game:GameCard,root:string,clips:string[],onProject:(id:string)=>Promise<void>,options:{mode?:'default'|'playable_fail_close';withAudio?:boolean;gameDir?:string}={}):Promise<string> {
     const {Phase1Service}=await import('./phase1.ts');
@@ -6181,10 +6185,11 @@ server.listen(port, '127.0.0.1', () => {
   /**
    * Records a trailer's gameplay clips and picks its cover, and composes and renders nothing (OPEND-6533): the cloud
    * records on worker-render and leaves the rest to the api. Clips are relative to `root`; the cover file is absolute.
-   * `hooks.onClip` hears each finished clip and may throw to stop; `hooks.onPhase` hears how long each step took. */
+   * `hooks.onClip` hears each clip as soon as it is captured (clips are encoded after the browser closed) and may
+   * throw to stop; `hooks.onPhase` hears how long each step took. */
   async recordTrailerClips(id:string,runId:string,mode:'default'|'playable_fail_close'='default',hooks:{onClip?:(clips:string[])=>Promise<void>;onPhase?:TrailerRecordingPhaseListener}={}):Promise<{root:string;clips:string[];hasAudio:boolean;cover:{file:string;path:string}}> {
     const {root}=await this.trailerLocation(id,true);
-    const recorded=await this.recordTrailer(id,root,runId,hooks.onClip??(async()=>{}),{mode,onPhase:hooks.onPhase});const coverStarted=performance.now();
+    const recorded=await this.recordTrailer(id,root,runId,async()=>{},{mode,onPhase:hooks.onPhase,onCaptured:hooks.onClip});const coverStarted=performance.now();
     const located=await this.locate(id);const cover=await this.trailerCover(root,located.dir,await this.gameMetadata(located),recorded.clips[0]);reportTrailerPhase(hooks.onPhase,'cover',coverStarted);
     return {root,...recorded,cover};
   }
@@ -6437,7 +6442,7 @@ server.listen(port, '127.0.0.1', () => {
     }
     return result;
   }
-  private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
+  private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     const readyStarted=performance.now();if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
     // Wait for the surfaces the trailer cover can capture (canvas, #game, or a visible #app, #root, main or svg root),
     // not only canvas/#game: DOM games pass the page check and must record too (OPEND-6533).
@@ -6445,15 +6450,14 @@ server.listen(port, '127.0.0.1', () => {
       if((error as Error)?.name!=='TimeoutError')throw error;
       throw new GameError(`Game page rendered no visible canvas, #game, #app, #root, main, or svg element to record within ${selectorTimeoutMs}ms.`,422,'GAME_ROOT_NOT_FOUND',false);
     });
-    await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:2000));reportTrailerPhase(recording.onPhase,'recording_ready',readyStarted);
+    await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:TRAILER_SETTLE_MS));reportTrailerPhase(recording.onPhase,'recording_ready',readyStarted);
     const keys=['w','d','s','a'];
     const cx = Math.round(viewport.width / 2);
     const cy = Math.round(viewport.height / 2);
     const scaleFilter = `fps=30,scale=${viewport.width}:${viewport.height}:force_original_aspect_ratio=decrease,pad=${viewport.width}:${viewport.height}:(ow-iw)/2:(oh-ih)/2,tpad=stop_mode=clone:stop_duration=5`;
     const frameScaleFilter = `fps=30,scale=${viewport.width}:${viewport.height}`;
-    let anyAudioMuxed = false;
     for(let index=0;index<3;index++){const clipStarted=performance.now();
-      if(index)await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?900:2000+index*1000));
+      if(index)await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?900:TRAILER_CLIP_GAP_MS));
       const ended=await page.evaluate((terminalPhases: readonly string[])=>{const h=(window as any).__omGame;const s=typeof h?.getState==='function'?h.getState():typeof h?.state==='function'?h.state():undefined;return Boolean(s?.result||(typeof s?.phase==='string'&&terminalPhases.includes(s.phase)));},[...TERMINAL_GAME_PHASES]);
       if(ended && (recording.mode !== 'playable_fail_close' || index < 2)){const restart=await page.$('#restart:not([disabled]), #play-again:not([disabled])');if(restart)await restart.click();else await page.evaluate(()=>{const h=(window as any).__omGame;if(typeof h?.restart==='function'){h.restart();if(typeof h?.start==='function')h.start();}});}
       const isKit=await page.evaluate(()=>{const h=(window as any).__omGame;const s=typeof h?.getState==='function'?h.getState():typeof h?.state==='function'?h.state():undefined;return Boolean(s?.rules);});
@@ -6495,9 +6499,9 @@ server.listen(port, '127.0.0.1', () => {
       if(recording.mode !== 'playable_fail_close' && !isKit){actions.unshift({type:'mouse',event:'down',x:cx,y:cy});actions.push({type:'mouse',event:'up',x:cx,y:cy});}
       const relative=`trailer/clips/${recording.runId}-${index+1}.mp4`,target=await safeFile(recording.root,relative,true);
       await mkdir(path.dirname(target),{recursive:true});
-      const temp=await mkdtemp(path.join(tmpdir(),'openmotion-trailer-frames-'));
+      const temp=await mkdtemp(path.join(tmpdir(),'openmotion-trailer-frames-'));let kept=false;
       try{
-        const raw=path.join(temp,'recording.webm');let recorded=false;const clipTiming=trailerClipTiming(index+1,clipStarted),{timing,lap}=clipTiming;
+        const clipTiming=trailerClipTiming(index+1,clipStarted),{timing,lap}=clipTiming;
         const captureInPageAudio = recording.mode === 'playable_fail_close';
         if (captureInPageAudio) {
           await page.evaluate(() => { (window as any).__omTrailerAudio?.start?.(); }).catch(() => {});
@@ -6510,36 +6514,28 @@ server.listen(port, '127.0.0.1', () => {
           await writeFile(audioPath, Buffer.from(b64, 'base64'));
           return audioPath;
         };
-        const encodeClip = async (inputArgs: string[], vf: string, audioPath: string | null) => {
-          if (audioPath) {
-            const withAudio = await execute(recording.ffmpeg, ['-y', ...inputArgs, '-i', audioPath, '-vf', vf, '-t', '5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', target], recording.root, 60000);
-            if (!withAudio.code) { anyAudioMuxed = true; return withAudio; }
-          }
-          return execute(recording.ffmpeg, ['-y', ...inputArgs, '-an', '-vf', vf, '-t', '5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', target], recording.root, 60000);
-        };
+        let input:string[],videoFilter:string,audio:string|null,driven=false;
         try{
-          timing.capture='screencast';clipTiming.restart();const recorder=await page.screencast({path:raw as `${string}.webm`,format:'webm',fps:30,ffmpegPath:recording.ffmpeg});
-          recorder.on('error',()=>{});
-          try{await drive(page,actions);lap('driveMs');}finally{await recorder.stop();lap('screencastStopMs');}
-          const audioPath = await stopInPageAudio();
-          const converted=await encodeClip(['-i', raw], scaleFilter, audioPath);lap('encodeMs');
-          if(converted.code)throw new Error(converted.stderr.slice(-800));recorded=true;
-        }catch(error){timing.capture='frames';timing.screencastError=String((error as Error)?.message??error).slice(0,200);clipTiming.restart();
+          // JPEG screencast frames are kept as they are; the clip is encoded once, after the browser closed.
+          timing.capture='screencast';clipTiming.restart();const capture=await startJpegFrameCapture(page,temp);
+          driven=true;try{await drive(page,actions);lap('driveMs');}finally{const stopped=await capture.stop();input=stopped.input;timing.frames=stopped.captured;lap('screencastStopMs');}
+          audio = await stopInPageAudio();videoFilter=screencastVideoFilter(viewport,scaleFilter);
+        }catch(error){if(driven)throw error;// Once the inputs ran, a second playthrough would record a different game; only a capture that never started falls back.
+          timing.capture='frames';timing.screencastError=String((error as Error)?.message??error).slice(0,200);clipTiming.restart();
           // Browser builds without screencast support still use real page frames, never placeholder video.
           let frames=0;const start=performance.now();
           await Promise.all([drive(page,actions),(async()=>{while(performance.now()-start<5000){await page.screenshot({path:path.join(temp,`frame-${String(frames++).padStart(4,'0')}.jpg`) as `${string}.jpg`,type:'jpeg',quality:85});const wait=frames*100-(performance.now()-start);if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));}})()]);
-          lap('driveMs');timing.frames=frames;const audioPath = await stopInPageAudio();
+          lap('driveMs');timing.frames=frames;audio = await stopInPageAudio();
           if(frames<2)throw new GameError('Too few real gameplay frames were captured');
-          const converted=await encodeClip(['-framerate', String(frames/5), '-i', path.join(temp,'frame-%04d.jpg')], frameScaleFilter, audioPath);lap('encodeMs');
-          if(converted.code)throw new GameError('Gameplay frame encoding failed: '+converted.stderr.slice(-800));recorded=true;
+          input=['-framerate', String(frames/5), '-i', path.join(temp,'frame-%04d.jpg')];videoFilter=frameScaleFilter;
         }
-        if(recorded){if(!(await lstat(target)).size)throw new GameError('Gameplay encoder produced an empty clip');clips.push(relative);reportTrailerPhase(recording.onPhase,'clip',clipStarted,timing);await recording.onClip([...clips]);}
-      }finally{await rm(temp,{recursive:true,force:true});}
+        recording.captures?.push({relative,target,dir:temp,input,videoFilter,audio,timing});kept=true;reportTrailerPhase(recording.onPhase,'clip',clipStarted,timing);await recording.onCaptured?.((recording.captures??[]).map(capture=>capture.relative));
+      }finally{if(!kept)await rm(temp,{recursive:true,force:true});}
     }
-    return anyAudioMuxed;
+    return false;
   }
 
-  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener}) {
+  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>}) {
     const located=await this.locate(id,!recording),dir=recording?.root??located.dir,game=await this.get(id);
     if(clients>game.maxPlayers)throw new GameError('Requested clients exceed game capacity', 400, 'GAME_SCRIPT_INVALID', false);
     const viewport = gameViewportFor(game, expectations.viewport);
