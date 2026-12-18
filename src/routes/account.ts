@@ -150,7 +150,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     if (deps.cache && sessionTokenHash) {
       await deps.cache.del(sessionCacheKey(sessionTokenHash));
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
-      const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => null);
+      const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => {
+        // fail-open: cache read failure during workspace switch falls back to live DB workspace resolution
+        return null;
+      });
       if (cachedPilotRaw && membership.workspace.externalWorkspaceId) {
         try {
           const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
@@ -160,7 +163,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
             DEFAULT_SESSION_TTL_SEC,
           );
         } catch {
-          await deps.cache.del(pilotCacheKey).catch(() => {});
+          // fail-open: malformed cached AMR identity is cleared on best-effort basis
+          await deps.cache.del(pilotCacheKey).catch(() => {
+            // fail-open: best-effort cache cleanup
+          });
         }
       }
     }

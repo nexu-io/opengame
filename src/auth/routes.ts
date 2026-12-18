@@ -14,6 +14,7 @@ import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/reque
 import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
+import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
@@ -2524,48 +2525,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     const userWorkspaces = await deps.store.listUserWorkspaces(userId);
 
-    const oauthConsentRequestDigest = (input: {
-      clientId: string;
-      redirectUri: string;
-      responseType: string;
-      codeChallenge: string;
-      codeChallengeMethod: string;
-      scope: string;
-      state?: string | null;
-      resource?: string | null;
-    }) =>
-      sha256Hex(
-        JSON.stringify({
-          clientId: input.clientId,
-          redirectUri: input.redirectUri,
-          responseType: input.responseType,
-          codeChallenge: input.codeChallenge,
-          codeChallengeMethod: input.codeChallengeMethod,
-          scope: input.scope,
-          state: input.state ?? '',
-          resource: input.resource ?? '',
-        }),
-      );
-
     // Bind consent submission to a single-use CSRF token + exact authorize parameters stored in cache.
     const consentToken = randomBase64Url(24);
-    const requestDigest = oauthConsentRequestDigest({
-      clientId: validated.client.clientId,
-      redirectUri: validated.redirectUri,
-      responseType: 'code',
-      codeChallenge: validated.codeChallenge,
-      codeChallengeMethod: 'S256',
-      scope: validated.scope,
-      state: validated.state,
-      resource: validated.resource,
-    });
-    if (deps.cache) {
-      await deps.cache.set(
-        `om:oauth:consent:${sha256Hex(consentToken)}`,
-        JSON.stringify({ userId, workspaceId, clientId: validated.client.clientId, requestDigest }),
-        OAUTH_CONSENT_TTL_SEC,
-      );
-    }
+    if (deps.cache) await storeOAuthConsentToken(deps.cache, consentToken, userId, workspaceId, validated, OAUTH_CONSENT_TTL_SEC);
 
     const html = renderOAuthConsentHtml({
       productName: deps.config.APP_PRODUCT === 'opengame' ? 'OpenGame' : 'OpenMotion',
@@ -2593,13 +2555,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         ...(validated.resource ? { resource: validated.resource } : {}),
       },
     });
-    c.header('X-Frame-Options', 'DENY');
-    c.header(
-      'Content-Security-Policy',
-      "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    );
-    c.header('Cache-Control', 'no-store');
-    c.header('Referrer-Policy', 'no-referrer');
+    applyOAuthConsentSecurityHeaders(c);
     return c.html(html, 200);
   });
 
@@ -2692,48 +2648,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     // Require and verify single-use consent token atomically whenever cache is available.
     if (deps.cache) {
-      if (!fields.consent_token) {
-        return c.json({ error: 'invalid_request', error_description: 'Missing consent_token' }, 400);
-      }
-      const key = `om:oauth:consent:${sha256Hex(fields.consent_token)}`;
-      const stored = deps.cache.getdel
-        ? await deps.cache.getdel(key)
-        : await (async () => {
-            const val = await deps.cache!.get(key);
-            await deps.cache!.del(key);
-            return val;
-          })();
-      if (!stored) {
-        return c.json(
-          { error: 'invalid_request', error_description: 'Consent token expired or already used' },
-          400,
-        );
-      }
-      const parsed = JSON.parse(stored) as { userId: string; clientId: string; requestDigest?: string };
-      const submittedDigest = sha256Hex(
-        JSON.stringify({
-          clientId: validated.client.clientId,
-          redirectUri: validated.redirectUri,
-          responseType: 'code',
-          codeChallenge: validated.codeChallenge,
-          codeChallengeMethod: 'S256',
-          scope: validated.scope,
-          state: validated.state ?? '',
-          resource: validated.resource ?? '',
-        }),
-      );
-      if (
-        !timingSafeStringEqual(parsed.userId, auth.userId)
-        || parsed.clientId !== validated.client.clientId
-        || !parsed.requestDigest
-        || !timingSafeStringEqual(parsed.requestDigest, submittedDigest)
-      ) {
-        return c.json({ error: 'access_denied', error_description: 'Consent token mismatch' }, 403);
-      }
+      const check = await verifyAndConsumeOAuthConsentToken(deps.cache, fields.consent_token, auth.userId, validated);
+      if (!check.ok) return c.json({ error: check.error, error_description: check.description }, check.status);
     }
 
-    c.header('Cache-Control', 'no-store');
-    c.header('Referrer-Policy', 'no-referrer');
+    applyOAuthRedirectSecurityHeaders(c);
     if (fields.decision === 'deny') {
       const denyUrl = new URL(validated.redirectUri);
       denyUrl.searchParams.set('error', 'access_denied');

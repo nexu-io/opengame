@@ -163,12 +163,12 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       workspace: 'ext-team-ws',
     });
 
-    // 2. POST /motion-api/account/workspaces/switch updates both PG session and cached AMR Pilot workspace
+    // 2. POST /account/workspaces/switch updates both PG session and cached AMR Pilot workspace
     const app = new Hono<AuthEnv>();
     const authMw = createAuthMiddleware({ config, store, cache });
-    app.use('/motion-api/account/*', authMw);
+    app.use('/account/*', authMw);
     app.route(
-      '/motion-api/account',
+      '/account',
       createAccountRoutes({
         config,
         authStore: store,
@@ -177,7 +177,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       }),
     );
 
-    const switchRes = await app.request('/motion-api/account/workspaces/switch', {
+    const switchRes = await app.request('/account/workspaces/switch', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
