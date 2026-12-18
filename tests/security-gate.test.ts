@@ -11,8 +11,17 @@ describe('repository security gate', () => {
     const vmRes = scanFileContent('src/example.ts', "import vm from 'node:vm';\n");
     assert.ok(vmRes.findings.some((f) => f.ruleId === 'forbid-node-vm' && f.tier === 'L0'));
 
+    const vmDynamicRes = scanFileContent('src/example.ts', "const vm = await import('node:vm');\n");
+    assert.ok(vmDynamicRes.findings.some((f) => f.ruleId === 'forbid-node-vm' && f.tier === 'L0'));
+
+    const vmSideEffectRes = scanFileContent('src/example.ts', "import 'node:vm';\n");
+    assert.ok(vmSideEffectRes.findings.some((f) => f.ruleId === 'forbid-node-vm' && f.tier === 'L0'));
+
     const shellRes = scanFileContent('src/example.ts', "spawn('ls', ['-la'], { shell: true });\n");
     assert.ok(shellRes.findings.some((f) => f.ruleId === 'forbid-shell-true' && f.tier === 'L0'));
+
+    const shellTwoArgRes = scanFileContent('src/example.ts', "spawn('ls', { shell: true });\n");
+    assert.ok(shellTwoArgRes.findings.some((f) => f.ruleId === 'forbid-shell-true' && f.tier === 'L0'));
 
     const sqlRes = scanFileContent('src/example.ts', 'db.execute(sql.raw(userInput));\n');
     assert.ok(sqlRes.findings.some((f) => f.ruleId === 'forbid-sql-raw' && f.tier === 'L0'));
@@ -102,6 +111,13 @@ describe('repository security gate', () => {
     );
     assert.ok(ffmpegUnsafe.findings.some((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist'));
 
+    const ffmpegAdjacent = scanFileContent(
+      'gateway/bad.ts',
+      "spawn('ffmpeg', ['-protocol_whitelist', 'file', '-i', a, b]);\nspawn('ffmpeg', ['-i', c, d]);\n",
+    );
+    assert.equal(ffmpegAdjacent.findings.filter((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist').length, 1);
+    assert.equal(ffmpegAdjacent.findings[0].line, 2);
+
     const ffmpegSafe = scanFileContent(
       'gateway/good.ts',
       "spawn('ffmpeg', ['-protocol_whitelist', 'file', '-i', inputPath, outputPath]);\n",
@@ -110,6 +126,13 @@ describe('repository security gate', () => {
 
     const sharpUnsafe = scanFileContent('src/workers/bad.ts', 'await sharp(rawBytes).webp().toBuffer();\n');
     assert.ok(sharpUnsafe.findings.some((f) => f.ruleId === 'require-sharp-pixel-limit'));
+
+    const sharpAdjacent = scanFileContent(
+      'src/workers/bad.ts',
+      'const a = sharp(bufA).png();\nconst b = sharp(bufB, { limitInputPixels: 4096 * 4096 }).png();\n',
+    );
+    assert.equal(sharpAdjacent.findings.filter((f) => f.ruleId === 'require-sharp-pixel-limit').length, 1);
+    assert.equal(sharpAdjacent.findings[0].line, 1);
 
     const sharpSafe = scanFileContent(
       'src/workers/good.ts',
@@ -128,6 +151,18 @@ describe('repository security gate', () => {
       'return c.json({ error: error.message }, 500);\n',
     );
     assert.ok(raw500.findings.some((f) => f.ruleId === 'forbid-500-raw-error-message'));
+
+    const raw500Multiline = scanFileContent(
+      'src/routes/bad.ts',
+      "return c.json(\n  {\n    code: 'INTERNAL_ERROR',\n    error: err instanceof Error ? err.message : 'Internal server error',\n  },\n  500,\n);\n",
+    );
+    assert.ok(raw500Multiline.findings.some((f) => f.ruleId === 'forbid-500-raw-error-message'));
+
+    const latestQuoted = scanFileContent(
+      'deploy/k8s/api.yaml',
+      '          image: "ghcr.io/nexu-io/app:latest"\n          image: ghcr.io/nexu-io/worker:latest # pending pin\n          image: \'ghcr.io/nexu-io/job:v1.2.3\'\n',
+    );
+    assert.equal(latestQuoted.findings.filter((f) => f.ruleId === 'forbid-deploy-latest-tag').length, 2);
   });
 
   it('passes against the current repository and committed baseline', async () => {

@@ -2,6 +2,13 @@
   "version": 1,
   "description": "Pre-existing L1 security gate findings tracked for progressive remediation. L0 rules cannot be baselined. Never increase counts; ratchet down via `npm run security:check -- --update-baseline` after fixing debt.",
   "counts": {
+    "forbid-500-raw-error-message": {
+      "src/routes/archives.ts": 1,
+      "src/routes/assets.ts": 1,
+      "src/routes/exports.ts": 1,
+      "src/routes/projects.ts": 1,
+      "src/routes/sessions.ts": 1
+    },
     "forbid-browser-no-sandbox": {
       "src/workers/filmstrip-renderer.ts": 2
     },

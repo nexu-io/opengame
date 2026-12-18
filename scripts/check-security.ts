@@ -4,6 +4,13 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../shared/entry.ts';
+import {
+  buildLineOffsets,
+  extractBalancedParenContent,
+  isCommentLine,
+  splitTopLevelArgs,
+  stripJsComments,
+} from './security-scan-utils.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const baselinePath = path.join(root, '.security/baseline.json');
@@ -59,16 +66,6 @@ function isTestFile(relPath: string): boolean {
 
 function isProductionTsOrJs(relPath: string): boolean {
   return /\.[cm]?[jt]sx?$/.test(relPath) && !relPath.endsWith('.d.ts') && !isTestFile(relPath);
-}
-
-function isCommentLine(line: string): boolean {
-  const trimmed = line.trim();
-  return (
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('/*') ||
-    trimmed.startsWith('*') ||
-    trimmed.startsWith('#')
-  );
 }
 
 export function parseInlineWaiver(
@@ -140,7 +137,7 @@ export const SECURITY_RULES: readonly SecurityRule[] = [
     tier: 'L0',
     message: 'Do not use node:vm (not a security boundary). Use QuickJS WASM or an isolated subprocess.',
     fileFilter: isProductionTsOrJs,
-    regex: /(?:from\s+['"](?:node:)?vm['"]|require\(\s*['"](?:node:)?vm['"]\s*\))/,
+    regex: /(?:(?:from|import)\s+['"](?:node:)?vm['"]|(?:require|import)\s*\(\s*['"](?:node:)?vm['"]\s*\))/,
   }),
   makeLineRegexRule({
     id: 'forbid-shell-true',
@@ -277,22 +274,49 @@ export const SECURITY_RULES: readonly SecurityRule[] = [
     tier: 'L1',
     message: 'ffmpeg/ffprobe invocations must explicitly pass -protocol_whitelist (e.g. file) to prevent HLS/SSRF local file reads.',
     fileFilter: isProductionTsOrJs,
-    scan(relPath, _content, lines) {
+    scan(relPath, content, lines) {
       const findings: SecurityFinding[] = [];
-      const callRegex = /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*(?:['"](?:ffmpeg|ffprobe)['"]|(?:ffmpeg|ffprobe)(?:Path|Bin)?\b)/;
+      const lineOffsets = buildLineOffsets(lines);
+      const callRegex = /\b(?:execFile|spawn)(?:Sync)?\s*\(/g;
+      const targetRegex = /^(?:['"](?:ffmpeg|ffprobe)['"]|(?:ffmpeg|ffprobe)(?:Path|Bin)?)$/;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        if (isCommentLine(line) || !callRegex.test(line)) continue;
-        const windowText = lines.slice(Math.max(0, i - 15), Math.min(lines.length, i + 20)).join('\n');
-        if (windowText.includes('protocol_whitelist')) continue;
-        findings.push({
-          ruleId: 'require-ffmpeg-protocol-whitelist',
-          tier: 'L1',
-          file: relPath,
-          line: i + 1,
-          snippet: line.trim().slice(0, 160),
-          message: 'ffmpeg/ffprobe invocations must explicitly pass -protocol_whitelist (e.g. file) to prevent HLS/SSRF local file reads.',
-        });
+        if (isCommentLine(line)) continue;
+        const codeLine = stripJsComments(line);
+        for (const match of codeLine.matchAll(callRegex)) {
+          const openParenIdx = lineOffsets[i] + (match.index ?? 0) + match[0].length - 1;
+          const argSlice = extractBalancedParenContent(content, openParenIdx);
+          if (argSlice === null) continue;
+          const callArgs = splitTopLevelArgs(argSlice);
+          if (callArgs.length < 2) continue;
+          const firstArg = stripJsComments(callArgs[0]).trim();
+          if (!targetRegex.test(firstArg)) continue;
+          const secondArgCode = stripJsComments(callArgs[1]);
+          if (secondArgCode.includes('protocol_whitelist')) continue;
+          // Allow a local args array variable defined in the same function/block if it explicitly sets protocol_whitelist.
+          const identMatch = secondArgCode.trim().match(/^([A-Za-z_$][A-Za-z0-9_$]*)$/);
+          if (identMatch) {
+            const varName = identMatch[1];
+            const callOffset = lineOffsets[i] + (match.index ?? 0);
+            const beforeCall = content.slice(Math.max(0, callOffset - 2000), callOffset);
+            const declRegex = new RegExp(`\\b(?:const|let|var)\\s+${varName}\\b[^=]*=([\\s\\S]*?)(?:;\\s*$|\\n(?=\\s*(?:const|let|var|return|await|if|for|while|try|function)\\b))`, 'gm');
+            let varHasWhitelist = false;
+            for (const decl of beforeCall.matchAll(declRegex)) {
+              if (stripJsComments(decl[1] ?? '').includes('protocol_whitelist')) {
+                varHasWhitelist = true;
+              }
+            }
+            if (varHasWhitelist) continue;
+          }
+          findings.push({
+            ruleId: 'require-ffmpeg-protocol-whitelist',
+            tier: 'L1',
+            file: relPath,
+            line: i + 1,
+            snippet: line.trim().slice(0, 160),
+            message: 'ffmpeg/ffprobe invocations must explicitly pass -protocol_whitelist (e.g. file) to prevent HLS/SSRF local file reads.',
+          });
+        }
       }
       return findings;
     },
@@ -302,41 +326,83 @@ export const SECURITY_RULES: readonly SecurityRule[] = [
     tier: 'L1',
     message: 'sharp(input) must specify limitInputPixels to prevent image decompression bombs / OOM.',
     fileFilter: isProductionTsOrJs,
-    scan(relPath, _content, lines) {
+    scan(relPath, content, lines) {
       const findings: SecurityFinding[] = [];
-      const sharpCallRegex = /\bsharp\s*\(/;
+      const lineOffsets = buildLineOffsets(lines);
+      const sharpCallRegex = /\bsharp\s*\(/g;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        if (isCommentLine(line) || !sharpCallRegex.test(line)) continue;
-        // Skip synthetic canvas creation: sharp({ create: ... })
-        if (/\bsharp\s*\(\s*\{/.test(line)) continue;
-        const windowText = lines.slice(i, Math.min(lines.length, i + 6)).join(' ');
-        if (windowText.includes('limitInputPixels')) continue;
-        findings.push({
-          ruleId: 'require-sharp-pixel-limit',
-          tier: 'L1',
-          file: relPath,
-          line: i + 1,
-          snippet: line.trim().slice(0, 160),
-          message: 'sharp(input) must specify limitInputPixels to prevent image decompression bombs / OOM.',
-        });
+        if (isCommentLine(line)) continue;
+        const codeLine = stripJsComments(line);
+        for (const match of codeLine.matchAll(sharpCallRegex)) {
+          const col = match.index ?? 0;
+          const prefix = codeLine.slice(Math.max(0, col - 12), col);
+          if (/(?:\.|function\s+)$/.test(prefix)) continue;
+          const openParenIdx = lineOffsets[i] + col + match[0].length - 1;
+          const argSlice = extractBalancedParenContent(content, openParenIdx);
+          if (argSlice === null) continue;
+          const callArgs = splitTopLevelArgs(argSlice);
+          if (callArgs.length === 0) continue;
+          // Skip synthetic canvas creation: sharp({ create: ... })
+          const firstArg = stripJsComments(callArgs[0]).trim();
+          if (firstArg.startsWith('{')) continue;
+          const secondArgCode = callArgs[1] ? stripJsComments(callArgs[1]) : '';
+          if (/\blimitInputPixels\b/.test(secondArgCode)) continue;
+          findings.push({
+            ruleId: 'require-sharp-pixel-limit',
+            tier: 'L1',
+            file: relPath,
+            line: i + 1,
+            snippet: line.trim().slice(0, 160),
+            message: 'sharp(input) must specify limitInputPixels to prevent image decompression bombs / OOM.',
+          });
+        }
+      }
+      return findings;
+    },
+  },
+  {
+    id: 'forbid-500-raw-error-message',
+    tier: 'L1',
+    message: 'Do not leak raw error.message in HTTP 500 JSON responses; sanitize or delegate to root app.onError.',
+    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath.startsWith('src/'),
+    scan(relPath, content, lines) {
+      const findings: SecurityFinding[] = [];
+      const lineOffsets = buildLineOffsets(lines);
+      const jsonCallRegex = /\.json\s*\(/g;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isCommentLine(line)) continue;
+        const codeLine = stripJsComments(line);
+        for (const match of codeLine.matchAll(jsonCallRegex)) {
+          const openParenIdx = lineOffsets[i] + (match.index ?? 0) + match[0].length - 1;
+          const argSlice = extractBalancedParenContent(content, openParenIdx);
+          if (argSlice === null) continue;
+          const callArgs = splitTopLevelArgs(argSlice);
+          if (callArgs.length < 2) continue;
+          const statusArg = stripJsComments(callArgs[1]).trim();
+          if (!/^500\b/.test(statusArg)) continue;
+          const bodyArg = stripJsComments(callArgs[0]);
+          if (!/(?:error|message)\s*:\s*[^,}]*\.message\b/.test(bodyArg)) continue;
+          findings.push({
+            ruleId: 'forbid-500-raw-error-message',
+            tier: 'L1',
+            file: relPath,
+            line: i + 1,
+            snippet: line.trim().slice(0, 160),
+            message: 'Do not leak raw error.message in HTTP 500 JSON responses; sanitize or delegate to root app.onError.',
+          });
+        }
       }
       return findings;
     },
   },
   makeLineRegexRule({
-    id: 'forbid-500-raw-error-message',
-    tier: 'L1',
-    message: 'Do not leak raw error.message in HTTP 500 JSON responses; sanitize or delegate to root app.onError.',
-    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath.startsWith('src/'),
-    regex: /\.json\s*\([^)]*(?:error|message)\s*:\s*[^,}]*\.message\b[^)]*,\s*500\s*\)/,
-  }),
-  makeLineRegexRule({
     id: 'forbid-deploy-latest-tag',
     tier: 'L1',
     message: 'Do not use mutable :latest container image tags in deploy/k8s manifests; pin an immutable tag or digest.',
     fileFilter: (relPath) => relPath.startsWith('deploy/k8s/') && /\.(?:ya?ml)$/.test(relPath),
-    regex: /^\s*image:\s*\S+:latest\s*$/,
+    regex: /^\s*(?:-\s*)?image\s*:\s*["']?[^"'\s#]+:latest["']?\s*(?:#.*)?$/,
   }),
 ];
 
