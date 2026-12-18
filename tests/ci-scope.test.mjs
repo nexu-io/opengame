@@ -24,9 +24,11 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
     full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
+    gamePackage: false, windowsShim: false,
   });
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
     full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
+    gamePackage: false, windowsShim: false,
   });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
   assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
@@ -117,7 +119,10 @@ test('Git selection covers all push commits, renames, missing history and manual
   const beforeInstructions = git('rev-parse', 'HEAD');
   await writeFile(path.join(dir, 'README.md'), 'PR copy\n```sh\nnpm ci\n```\n');
   commit();
-  assert.equal((await select(beforeInstructions)).full, true, 'README command changes keep the full gate');
+  const instructionsScope = await select(beforeInstructions);
+  assert.equal(instructionsScope.full, true, 'README command changes keep the full gate');
+  assert.equal(instructionsScope.gamePackage, true, 'README command promotion enables gamePackage');
+  assert.equal(instructionsScope.windowsShim, true, 'README command promotion enables windowsShim');
 });
 
 const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);
@@ -195,8 +200,15 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.ok(ci.includes('\n  game:\n'), 'Missing Game package CI job');
   const game = jobBody(ci, 'game');
   assert.equal(classifyChanges(['packages/game/src/App.tsx']).full, true);
+  assert.equal(classifyChanges(['packages/game/src/App.tsx']).gamePackage, true);
+  assert.equal(classifyChanges(['packages/game/src/App.tsx']).windowsShim, false);
+  assert.equal(classifyChanges(['src/routes/games.ts']).gamePackage, false);
+  assert.equal(classifyChanges(['src/routes/games.ts']).windowsShim, false);
+  assert.equal(classifyChanges(['gateway/agent-discovery.ts']).windowsShim, true);
+  assert.equal(classifyChanges(['gateway/agent-discovery.ts']).gamePackage, false);
+  assert.equal(classifyChanges(['.github/CODEOWNERS']).full, false);
   assert.match(game, /^    needs: policy$/m);
-  assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true'\n"));
+  assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))\n"));
   assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
   assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
   assert.doesNotMatch(game, /secrets\./);
@@ -255,21 +267,31 @@ test('CI computes scope once without credentials and gates each full job before 
   const validation = stepBody(policy, 'Validate scope outputs');
   assert(validation.includes('FULL: ${{ steps.scope.outputs.full }}'));
   assert(validation.includes('DOCUMENTS: ${{ steps.scope.outputs.documents }}'));
-  const validate = (full, documents) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
-    env: { FULL: full, DOCUMENTS: documents }, encoding: 'utf8',
+  assert(validation.includes('GAME_PACKAGE: ${{ steps.scope.outputs.gamePackage }}'));
+  assert(validation.includes('WINDOWS_SHIM: ${{ steps.scope.outputs.windowsShim }}'));
+  const validate = (full, documents, gamePackage = full, windowsShim = full) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
+    env: { FULL: full, DOCUMENTS: documents, GAME_PACKAGE: gamePackage, WINDOWS_SHIM: windowsShim }, encoding: 'utf8',
   }).status;
-  assert.equal(validate('true', '[]'), 0);
-  assert.equal(validate('false', '["README.md"]'), 0);
-  for (const [full, docs] of [['', '[]'], ['TRUE', '[]'], ['invalid', '[]'], ['false', ''], ['true', 'null'], ['false', '[123]']]) {
-    assert.equal(validate(full, docs), 1, `${full}, ${docs}`);
+  assert.equal(validate('true', '[]', 'true', 'false'), 0);
+  assert.equal(validate('false', '["README.md"]', 'false', 'false'), 0);
+  for (const [full, docs, gp, ws] of [
+    ['', '[]', 'false', 'false'], ['TRUE', '[]', 'false', 'false'], ['invalid', '[]', 'false', 'false'],
+    ['false', '', 'false', 'false'], ['true', 'null', 'true', 'true'], ['false', '[123]', 'false', 'false'],
+    ['true', '[]', '', 'false'], ['true', '[]', 'true', 'invalid'],
+  ]) {
+    assert.equal(validate(full, docs, gp, ws), 1, `${full}, ${docs}, ${gp}, ${ws}`);
   }
 
   for (const job of ['checks', 'game', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert.match(lane, /^    needs: policy$/m, job);
     const platform = ['platform-reliability', 'studio'].includes(job) ? "github.event_name != 'pull_request' && " : '';
-    const templateRules = job === 'checks' ? " || needs.policy.outputs.game_rules == 'true'" : '';
-    assert(lane.includes(`\n    if: ${platform}needs.policy.outputs.full == 'true'${templateRules}\n`), job);
+    const suffix = job === 'checks'
+      ? " || needs.policy.outputs.game_rules == 'true'"
+      : job === 'game'
+        ? " && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))"
+        : '';
+    assert(lane.includes(`\n    if: ${platform}needs.policy.outputs.full == 'true'${suffix}\n`), job);
     assert(!lane.includes('steps.scope.'), job);
   }
   const checks = jobBody(ci, 'checks');
@@ -354,9 +376,9 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
   const gate = jobBody(ci, 'standalone');
-  assert(gate.includes("runs-on: ${{ needs.policy.outputs.full == 'true' && 'windows-2025' || 'ubuntu-24.04' }}"));
+  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}"));
   const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
-  assert(shim.includes("needs.policy.outputs.full == 'true'"));
+  assert(shim.includes("needs.policy.outputs.windows_shim == 'true'"));
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
   assert(gate.includes('WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}'));
   const smoke = stepBody(checks, 'Studio regression on the shared install');
@@ -649,11 +671,17 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
     { label: 'pilot/mfe', ref: 'refs/heads/pilot/mfe', baseRef: 'pilot/mfe', cloud: false },
     { label: 'other', ref: 'refs/heads/release/other', baseRef: 'release/other', cloud: false },
   ]) {
-    for (const [event, full, gameRules = 'false'] of [['push', 'true'], ['pull_request', 'true'], ['workflow_dispatch', 'true'],
-      ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true']]) {
+    for (const [event, full, gameRules = 'false', gamePackage = full, windowsShim = full] of [
+      ['push', 'true'], ['pull_request', 'true'], ['pull_request', 'true', 'false', 'false', 'false'],
+      ['workflow_dispatch', 'true'],
+      ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true'],
+    ]) {
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
-      results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
+      results.policy = { result: 'success', outputs: { full, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
       if (gameRules === 'true') results.checks.result = 'success';
+      if (full === 'true' && gamePackage === 'false' && !(event === 'pull_request' && target.baseRef === 'pilot/mfe')) {
+        results.game.result = 'skipped';
+      }
       if (event === 'pull_request') {
         results['platform-reliability'].result = 'skipped';
         results.studio.result = 'skipped';
@@ -663,7 +691,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
         results.cloud.result = 'skipped';
         results['cloud-unit'].result = 'skipped';
       }
-      assert.equal(run(results, event, target, true).status, 0, `${target.label} ${event}, full=${full}`);
+      assert.equal(run(results, event, target, true).status, 0, `${target.label} ${event}, full=${full}, gamePackage=${gamePackage}`);
       for (const job of jobs) {
         for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
           if (result === results[job].result) continue;
@@ -674,8 +702,10 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
         }
       }
       for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: gameRules, game_package: invalid, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: gameRules, game_package: gamePackage, windows_shim: invalid } } }, event, target).status, 1);
       }
     }
   }

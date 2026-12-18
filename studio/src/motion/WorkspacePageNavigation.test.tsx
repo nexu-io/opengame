@@ -1228,18 +1228,13 @@ it('opens the design workflow directly while preserving the OpenAds game context
     expect(button('OpenAds')).toBeUndefined();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
-    const sampleBoard = container.querySelector('.om-ads-platform-stage');
-    expect(sampleBoard?.textContent).toContain('AeroNote v2.0 Launch Promo');
-    expect(sampleBoard?.textContent).not.toMatch(/Steam|TapTap|PALE MERIDIAN/);
+    const setupCard = container.querySelector('.om-ads-workspace[data-layout="focus"] .om-ads-inspector--clean');
+    expect(setupCard).not.toBeNull();
+    expect(setupCard?.textContent).not.toMatch(/Steam|TapTap|PALE MERIDIAN/);
     expect(button('Games')).toBeUndefined();
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/phase1/call'))).toBe(false);
     expect(readRunVisualSeed('design-full-chain')).toEqual(gameContext);
     expect(peekAdsStudioSeed('design-full-chain')).toMatchObject(gameContext);
-
-    await click('Step by step');
-    expect(page()).toMatchObject({ scenarioEntry: 'design', scenarioMode: 'manual' });
-    await traverse(-1);
-    expect(page()).toMatchObject({ scenarioEntry: 'design', scenarioMode: null });
   } finally {
     clearAdsStudioSeed();
     saveRunVisualSeed('design-full-chain', null);
@@ -3225,7 +3220,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   const design = await fill(0);
   expect(new Set([home, game, motion, design]).size).toBe(4);
   await visitOpenAds();
-  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-proof-input-row input')!;
+  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
   await waitForMount(brief, 'OpenAds brief');
   expect(brief().value).toBe('');
   await act(async () => {

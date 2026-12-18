@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import type { Context } from 'hono';
+import type { Context, Hono, MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { brand } from '../../packages/design-system/index.js';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { getAuthContext, type AuthEnv } from '../auth/index.ts';
 import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { signScenarioBundleDownload, verifyScenarioBundleDownload } from '../../gateway/scenario-bundle-auth.ts';
 import type { ScenarioRecordStore, ScenarioStoresByOwner } from '../contracts/scenario-store.ts';
+import type { StoragePort } from '../contracts/storage.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import { createPgScenarioStores } from '../services/scenario-stores.ts';
 import { buildContentDisposition } from '../studio/etag.ts';
@@ -180,6 +183,13 @@ export async function runCloudScenario(
         }
         return deps.archives.readArchiveBytes(auth, archive.archiveId);
       },
+      signBundleDownload: ({ bundleId, runId }: { bundleId: string; runId: string }) =>
+        signScenarioBundleDownload({
+          bundleId,
+          runId,
+          ownerScope: `${auth.workspaceId}:${auth.userId}`,
+          secret: deps.config.SESSION_SECRET,
+        }),
     });
   } catch (error) {
     mapScenarioErrorToCloudError(error);
@@ -187,17 +197,143 @@ export async function runCloudScenario(
 }
 
 const bundleIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const CLOUD_BUNDLE_DOWNLOAD_TTL_SEC = 600;
+const CLOUD_BUNDLE_LINK_MAX_BODY_BYTES = 64 * 1024;
 
-export function scenarioBundleHandler(stores: ScenarioStoresByOwner) {
-  return async (c: Context<AuthEnv>) => {
-    const auth = getAuthContext(c);
-    if (!hasScope(auth, 'assets:read') || !hasScope(auth, 'projects:read')) {
-      return c.json({ code: 'INSUFFICIENT_SCOPE', error: 'Missing required scopes: assets:read, projects:read' }, 403);
+async function readBoundedOptionalJsonBody(
+  req: Request,
+  maxBytes: number,
+): Promise<{ body: Record<string, unknown> } | { error: 'BODY_TOO_LARGE' | 'INVALID_BODY'; status: 400 | 413 }> {
+  const declared = Number(req.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { error: 'BODY_TOO_LARGE', status: 413 };
+  }
+  if (!req.body) return { body: {} };
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {
+          // fail-open: Stream may already be closed when aborting an oversized payload.
+        });
+        return { error: 'BODY_TOO_LARGE', status: 413 };
+      }
+      chunks.push(value);
     }
-    const bundleId = c.req.param('bundleId') ?? '';
-    const missing = () => c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
-    if (!bundleIdPattern.test(bundleId)) return missing();
-    const { bundles } = stores.forOwner({ workspaceId: auth.workspaceId, userId: auth.userId });
+  } finally {
+    reader.releaseLock();
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return { body: {} };
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? { body: parsed as Record<string, unknown> }
+      : { error: 'INVALID_BODY', status: 400 };
+  } catch {
+    // fail-open: Return explicit 400 INVALID_BODY matching local scenarioHttp behavior.
+    return { error: 'INVALID_BODY', status: 400 };
+  }
+}
+
+async function resolveAuthorizedScenarioBundle(c: Context<AuthEnv>, stores: ScenarioStoresByOwner) {
+  const auth = getAuthContext(c);
+  if (!hasScope(auth, 'assets:read') || !hasScope(auth, 'projects:read')) {
+    return {
+      error: c.json({ code: 'INSUFFICIENT_SCOPE', error: 'Missing required scopes: assets:read, projects:read' }, 403),
+    };
+  }
+  const bundleId = c.req.param('bundleId') ?? '';
+  const missing = () => c.json({ error: 'BUNDLE_NOT_FOUND' }, 404, { 'Cache-Control': 'no-store' });
+  if (!bundleIdPattern.test(bundleId)) return { error: missing() };
+  const { bundles } = stores.forOwner({ workspaceId: auth.workspaceId, userId: auth.userId });
+  const meta = await bundles.readBundleMetadata(bundleId);
+  if (!meta || !(await bundles.hasBundle(bundleId))) return { error: missing() };
+  return { auth, bundleId, bundles, meta, missing };
+}
+
+export function scenarioBundleDownloadLinkHandler(
+  stores: ScenarioStoresByOwner,
+  storage: Pick<StoragePort, 'presignGet'>,
+  signingSecret?: string,
+) {
+  return async (c: Context<AuthEnv>) => {
+    const resolved = await resolveAuthorizedScenarioBundle(c, stores);
+    if ('error' in resolved) return resolved.error;
+    const { auth, meta } = resolved;
+    const parsed = await readBoundedOptionalJsonBody(c.req.raw, CLOUD_BUNDLE_LINK_MAX_BODY_BYTES);
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, parsed.status, { 'Cache-Control': 'no-store' });
+    }
+    const body = parsed.body;
+    const requestedRunId = typeof body?.runId === 'string' ? body.runId.trim() : '';
+    if (requestedRunId && requestedRunId !== meta.runId) {
+      return c.json({ error: 'RUN_BUNDLE_MISMATCH' }, 403, { 'Cache-Control': 'no-store' });
+    }
+    const name = meta.filename || `${brand.productName}-workflow.zip`;
+    const ownerScope = `${auth.workspaceId}:${auth.userId}`;
+    const expiresAt = Date.now() + CLOUD_BUNDLE_DOWNLOAD_TTL_SEC * 1000;
+    try {
+      const presignedUrl = await storage.presignGet(meta.storageKey, {
+        expiresInSec: CLOUD_BUNDLE_DOWNLOAD_TTL_SEC,
+        responseContentDisposition: buildContentDisposition('attachment', name),
+        responseContentType: 'application/zip',
+        cacheWindowSec: 0,
+      });
+      return c.json({
+        bundleId: meta.bundleId,
+        runId: meta.runId,
+        filename: name,
+        bytes: meta.sizeBytes,
+        signedDownloadUrl: presignedUrl,
+        expiresAt,
+        ttlSeconds: CLOUD_BUNDLE_DOWNLOAD_TTL_SEC,
+        delivery: 'presigned-storage',
+      }, 200, { 'Cache-Control': 'private, no-store' });
+    } catch {
+      const signed = signScenarioBundleDownload({
+        bundleId: meta.bundleId,
+        runId: meta.runId,
+        ownerScope,
+        secret: signingSecret,
+      });
+      return c.json({
+        bundleId: meta.bundleId,
+        runId: meta.runId,
+        filename: name,
+        bytes: meta.sizeBytes,
+        signedDownloadUrl: signed.signedDownloadUrl,
+        expiresAt: signed.expiresAt,
+        ttlSeconds: signed.ttlSeconds,
+        delivery: 'signed-cloud',
+      }, 200, { 'Cache-Control': 'private, no-store' });
+    }
+  };
+}
+
+export function scenarioBundleHandler(stores: ScenarioStoresByOwner, signingSecret?: string) {
+  return async (c: Context<AuthEnv>) => {
+    const resolved = await resolveAuthorizedScenarioBundle(c, stores);
+    if ('error' in resolved) return resolved.error;
+    const { auth, bundleId, bundles, meta, missing } = resolved;
+    const reqUrl = new URL(c.req.url);
+    const verified = verifyScenarioBundleDownload({
+      bundleId,
+      runId: meta.runId,
+      ownerScope: `${auth.workspaceId}:${auth.userId}`,
+      expiresParam: reqUrl.searchParams.get('expires'),
+      sigParam: reqUrl.searchParams.get('sig'),
+      secret: signingSecret,
+    });
+    if ('code' in verified) {
+      return c.json({ error: verified.code }, verified.status, { 'Cache-Control': 'no-store' });
+    }
     const headers = (file: { filename: string; sizeBytes: number }) => ({
       'Content-Type': 'application/zip',
       'Content-Length': String(file.sizeBytes),
@@ -206,12 +342,29 @@ export function scenarioBundleHandler(stores: ScenarioStoresByOwner) {
       'Cache-Control': 'private, no-store',
     });
     if (c.req.method === 'HEAD') {
-      const meta = await bundles.readBundleMetadata(bundleId);
-      if (!meta || !(await bundles.hasBundle(bundleId))) return missing();
       return new Response(null, { headers: headers(meta) });
     }
     const download = await bundles.openBundleStream(bundleId);
     if (!download) return missing();
     return new Response(Readable.toWeb(download.stream) as ReadableStream, { headers: headers(download) });
   };
+}
+
+export function registerScenarioBundleRoutes(
+  app: Hono<AuthEnv>,
+  authMiddleware: MiddlewareHandler<AuthEnv>,
+  stores: ScenarioStoresByOwner,
+  storage: Pick<StoragePort, 'presignGet'>,
+  signingSecret?: string,
+) {
+  app.post(
+    '/motion-api/scenarios/bundles/:bundleId/download-link',
+    authMiddleware,
+    bodyLimit({
+      maxSize: CLOUD_BUNDLE_LINK_MAX_BODY_BYTES,
+      onError: c => c.json({ error: 'BODY_TOO_LARGE' }, 413, { 'Cache-Control': 'no-store' }),
+    }),
+    scenarioBundleDownloadLinkHandler(stores, storage, signingSecret),
+  );
+  app.on(['GET', 'HEAD'], '/motion-api/scenarios/bundles/:bundleId/file', authMiddleware, scenarioBundleHandler(stores, signingSecret));
 }

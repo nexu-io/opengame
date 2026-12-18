@@ -26,7 +26,7 @@ function resolveImpressionObserverRoot(container: HTMLElement, scope: Element): 
  * One observer per card kind serves the gallery. `resultKey` names the current search, filter and sort combination: when it
  * changes, cards still on screen are timed again. `onSeen` returns false to be asked again after another second.
  */
-export function useCardImpressions(root: RefObject<HTMLElement | null>, catalogKey: string, enabled: boolean, resultKey: string, onSeen: (id: string) => boolean, attribute: 'data-template-id' | 'data-series-id' | 'data-reference-entry' | 'data-generation-offer' | 'data-leaderboard-id' | 'data-collection-banner' = 'data-template-id') {
+export function useCardImpressions(root: RefObject<HTMLElement | null>, catalogKey: string, enabled: boolean, resultKey: string, onSeen: (id: string) => boolean, attribute: 'data-template-id' | 'data-series-id' | 'data-reference-entry' | 'data-generation-offer' | 'data-leaderboard-id' | 'data-collection-banner' | 'data-hub' = 'data-template-id') {
   const seen = useRef(onSeen); seen.current = onSeen;
   const restart = useRef<() => void>(() => {});
   useEffect(() => {

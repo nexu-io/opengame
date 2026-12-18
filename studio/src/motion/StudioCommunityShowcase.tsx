@@ -28,6 +28,7 @@ import { aspectRatioLabel } from './showcaseAspectRatio';
 import { ModelShowcaseGallery, type ShowcaseCaseEntry, type ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import { send, slugField } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
+import { isSeedance26, useSeedanceImpression } from './seedanceTracking';
 import { isDesktopApp } from '../utils/platformHost';
 import { routeUpgradeClick } from './upgradeRouting';
 
@@ -332,8 +333,10 @@ export function StudioCommunityShowcase({
       : selectedTarget?.id ?? null
   );
 
+  const campaignActive = isSeedance26(selectedTarget?.id);
+  const communityHeader = useSeedanceImpression('community', visible && campaignActive);
   const modelSwitcher = (
-    <div className="om-studio-community-bar">
+    <div className="om-studio-community-bar" ref={communityHeader} data-hub={campaignActive ? selectedTarget?.id : undefined}>
       <div className="om-studio-community-models" role="tablist" aria-label={t('Community models')}>
         <Button
           type="button"
@@ -358,7 +361,12 @@ export function StudioCommunityShowcase({
               aria-selected={active}
               className="om-studio-community-model-tab"
               data-active={active ? 'true' : undefined}
-              onClick={() => onSelectHub(target.id)}
+              onClick={() => {
+                if (!active && isSeedance26(target.id)) {
+                  reportHubClick(target.id, 'hub_header', 'community_tab', { signedIn });
+                }
+                onSelectHub(target.id);
+              }}
             >
               <ModelAvatar name={hub.latestModel} modelId={target.id} preferMark />
               <span>{hub.latestModel}</span>

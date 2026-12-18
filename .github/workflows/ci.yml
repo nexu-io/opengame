@@ -20,12 +20,15 @@ jobs:
     # Drafts use the required check's runner for the source scan only.
     if: github.event.pull_request.draft != true
     name: Source policy checks
-    runs-on: ubuntu-24.04
+    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
     timeout-minutes: 7
     outputs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
       full: ${{ steps.scope.outputs.full }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
+      game_package: ${{ steps.scope.outputs.gamePackage }}
+      windows_shim: ${{ steps.scope.outputs.windowsShim }}
       # Pilot PRs use the Game runner for the third shard because they skip cloud.
       studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || '2' }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
@@ -89,9 +92,13 @@ jobs:
         env:
           FULL: ${{ steps.scope.outputs.full }}
           DOCUMENTS: ${{ steps.scope.outputs.documents }}
+          GAME_PACKAGE: ${{ steps.scope.outputs.gamePackage }}
+          WINDOWS_SHIM: ${{ steps.scope.outputs.windowsShim }}
         run: |
-          const { FULL, DOCUMENTS } = process.env;
+          const { FULL, DOCUMENTS, GAME_PACKAGE, WINDOWS_SHIM } = process.env;
           if (FULL !== 'true' && FULL !== 'false') throw new Error('Missing or invalid full scope');
+          if (GAME_PACKAGE !== 'true' && GAME_PACKAGE !== 'false') throw new Error('Missing or invalid game package scope');
+          if (WINDOWS_SHIM !== 'true' && WINDOWS_SHIM !== 'false') throw new Error('Missing or invalid windows shim scope');
           const docs = JSON.parse(DOCUMENTS);
           if (!Array.isArray(docs) || !docs.every(doc => typeof doc === 'string')) {
             throw new Error('Invalid presentation document list');
@@ -355,7 +362,7 @@ jobs:
   game:
     name: Game product contracts
     needs: policy
-    if: needs.policy.outputs.full == 'true'
+    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe' && 12 || 5 }}
     environment: *ci-environment
@@ -816,7 +823,9 @@ jobs:
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
             tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
-            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/template-attribution.test.ts tests/tracking.test.ts \
+            tests/scenario-runs.test.ts tests/scenario-bundle.test.ts \
+            tests/scenario-deliverables-loop.test.ts tests/scenario-fact-safety.test.ts tests/scenario-source-persistence.test.ts \
+            tests/template-attribution.test.ts tests/tracking.test.ts \
             tests/mcp-tracking-host.test.ts tests/strategy-tracking-enrichment.test.ts
       - name: Report job timing and warn on PR budget overruns
         if: always()
@@ -873,12 +882,13 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ${{ needs.policy.outputs.full == 'true' && 'windows-2025' || 'ubuntu-24.04' }}
+    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
+    runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}
     timeout-minutes: 7
     steps:
       - name: Record Windows validation start
         id: windows
-        if: needs.policy.outputs.full == 'true'
+        if: needs.policy.outputs.windows_shim == 'true'
         shell: bash
         run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Checkout tracked source for draft scan
@@ -908,20 +918,25 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const results = JSON.parse(process.env.VALIDATION_RESULTS);
-          const { full, game_rules: gameRules } = results.policy?.outputs ?? {};
+          const { full, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } = results.policy?.outputs ?? {};
           if (full !== 'true' && full !== 'false') throw new Error('Missing or invalid full scope from policy');
           if (gameRules !== 'true' && gameRules !== 'false') throw new Error('Missing or invalid game rules scope from policy');
+          if (gamePackage !== 'true' && gamePackage !== 'false') throw new Error('Missing or invalid game package scope from policy');
+          if (windowsShim !== 'true' && windowsShim !== 'false') throw new Error('Missing or invalid windows shim scope from policy');
           const cloudTarget =
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
+          const pilotPr = process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'pilot/mfe';
           for (const job of ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';
+            const gameRequired = gamePackage === 'true' || pilotPr;
             const required =
               job === 'policy' ||
               (job === 'checks' && gameRules === 'true') ||
               (full === 'true' && (!cloudJob || cloudTarget) &&
+                (job !== 'game' || gameRequired) &&
                 (!separateOutsidePR || process.env.GITHUB_EVENT_NAME !== 'pull_request'));
             const expected = required ? 'success' : 'skipped';
             if (result !== expected) {
@@ -948,7 +963,7 @@ jobs:
             /package.json
             /package-lock.json
       - name: Setup pinned Node on Windows
-        if: "!cancelled() && needs.policy.outputs.full == 'true'"
+        if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
         uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
@@ -970,7 +985,7 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: node .github/scripts/check-internal-sdk.mjs
       - name: Check real batch argument handling and shim resolution
-        if: "!cancelled() && needs.policy.outputs.full == 'true'"
+        if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
         timeout-minutes: 5
         run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Report workflow timing and warn on PR budget overruns

@@ -1012,3 +1012,11 @@
     scrollbar-color: color-mix(in srgb, var(--motion-text) 18%, transparent) transparent;
   }
 }
+
+/* Borderless single-selection rows share visible keyboard and unavailable states. */
+[data-motion-studio] .om-choice-row { border: 0; background: transparent; color: var(--motion-text); cursor: pointer; }
+[data-motion-studio] .om-choice-row:enabled:hover { background: var(--motion-nav-hover); }
+[data-motion-studio] .om-choice-row[aria-pressed="true"] { background: var(--motion-chrome-active); color: var(--motion-strong); }
+[data-motion-studio] .om-choice-row:focus-visible { outline: 1px solid var(--motion-focus); outline-offset: 1px; box-shadow: none; }
+[data-motion-studio] .om-choice-row:disabled { background: transparent; color: var(--motion-control-disabled); cursor: not-allowed; }
+[data-motion-studio] .om-choice-row:disabled :is(strong, small, svg) { color: var(--motion-control-disabled); }

@@ -65,6 +65,7 @@ import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
+import './appSidebarMotion.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
 
@@ -149,8 +150,7 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
 const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
-  motion: 'film-ai-line',
-  design: 'pencil-ruler-2-line',
+  ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
 };
 
 /** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */

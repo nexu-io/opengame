@@ -1713,7 +1713,7 @@ export function DesignProjectEditor({
               projectId={project.id}
               filePath={isHtmlActive ? activeFile : project.entry}
               title={project.title}
-              revisionKey={project.revision}
+              revisionKey={project.revision} triggerClassName="om-design-header-action"
               onNotify={(message, variant = 'info') => showToast(message, variant, 'feedback')}
               onCopyUrl={async url => {
                 try {
@@ -1728,7 +1728,7 @@ export function DesignProjectEditor({
             {/* Export menu */}
             <Popover.Root modal={false} open={exportOpen} onOpenChange={setExportOpen}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="secondary" loading={Boolean(exporting)} icon={<RemixIcon name="download-2-line" size={14} />}>
+                <Button type="button" size="sm" variant="secondary" className="om-design-header-action" loading={Boolean(exporting)} icon={<RemixIcon name="download-2-line" size={14} />}>
                   {t('Export')}
                 </Button>
               } />
@@ -1767,7 +1767,7 @@ export function DesignProjectEditor({
             {/* Copy to Agent (MCP) */}
             <Popover.Root modal={false} open={agentOpen} onOpenChange={setAgentOpen}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="primary" icon={<RemixIcon name="plug-line" size={14} />}>
+                <Button type="button" size="sm" variant="primary" className="om-design-header-primary" icon={<RemixIcon name="plug-line" size={14} />}>
                   {t('Copy to Agent')}
                 </Button>
               } />

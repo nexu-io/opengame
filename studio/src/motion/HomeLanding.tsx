@@ -11,6 +11,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
+import { isSeedance26, useSeedanceImpression } from './seedanceTracking';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { homeBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
@@ -236,6 +237,8 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
   const hostedGame = cloudMode && currentProductId() === 'opengame';
   const showAgent = !hostedGame || gamesEnabled;
   const hubs = modelHubCards.filter(hub => gamesEnabled || hub.id !== 'fable-5-2');
+  const campaignIndex = hubs.findIndex(hub => isSeedance26(hub.id));
+  const modelRail = useSeedanceImpression('rail', active && campaignIndex >= 0, campaignIndex + 1);
   const [allowPreviewPlayback, setAllowPreviewPlayback] = useState(false);
   useEffect(() => {
     if (typeof IntersectionObserver !== 'function' || typeof window.matchMedia !== 'function') return;
@@ -277,7 +280,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
       motion.removeEventListener('change', update);
     };
   }, []);
-  const track = (extra: Record<string, string>) =>
+  const track = (extra: Record<string, string | number>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
 
   return (
@@ -300,7 +303,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           onOpenAgent();
         }} />
       </div>}
-      <section className="om-home-row-studios-section" aria-label={t('Models')}>
+      <section ref={modelRail} className="om-home-row-studios-section" aria-label={t('Models')}>
         <HorizontalRail label="Models" className="om-home-row-studios-rail" viewportClassName="om-home-row om-home-row-studios">
           {hubs.map((hub, index) => (
             <ModelHubCard
@@ -314,9 +317,9 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
                   element: 'open',
                   position: index + 1,
                   option_value: sanitizeSnakeEnum(hub.id),
-                  nav_target: 'explore',
+                  nav_target: isSeedance26(hub.id) ? 'studio' : 'explore',
                 });
-                track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>);
+                track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub', ...(isSeedance26(hub.id) ? { position: index + 1 } : {}) });
                 onOpenModelHub(hub.id);
               }}
             />

@@ -1,3 +1,4 @@
+import { scenarioDeliveryIssues, type ScenarioDeliveryIssue } from '../shared/scenario-delivery.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { localizedScenarioDraftTitle, localizedScenarioMediaLabel } from '../sha
 import { findOutputIteration, SCENARIO_LIMITS, type ScenarioBundleReceipt, type ScenarioRun, type SocialPost } from '../shared/scenario-runs.ts';
 import { findScenarioStep, type ScenarioDefinition } from '../shared/scenarios.ts';
 import { sessionPath } from '../shared/workspace-url.ts';
+import { signScenarioBundleDownload } from './scenario-bundle-auth.ts';
 import type { ScenarioHost } from './scenario-runs.ts';
 import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
@@ -150,12 +152,26 @@ export async function buildScenarioBundle(
       }
       if (records) {
         if (await records.bundles.hasBundle(existing.result.bundleId)) {
-          return existing.result;
+          const refreshed = host.signBundleDownload
+            ? host.signBundleDownload({ bundleId: existing.result.bundleId, runId: run.id })
+            : signScenarioBundleDownload({ bundleId: existing.result.bundleId, runId: run.id });
+          return {
+            ...existing.result,
+            runId: existing.result.runId ?? run.id,
+            signedDownloadUrl: refreshed.signedDownloadUrl,
+            downloadExpiresAt: refreshed.expiresAt,
+          };
         }
       } else {
         const existingStat = await stat(existing.result.archivePath).catch(() => null);
         if (existingStat?.isFile()) {
-          return existing.result;
+          const refreshed = signScenarioBundleDownload({ bundleId: existing.result.bundleId, runId: run.id });
+          return {
+            ...existing.result,
+            runId: existing.result.runId ?? run.id,
+            signedDownloadUrl: refreshed.signedDownloadUrl,
+            downloadExpiresAt: refreshed.expiresAt,
+          };
         }
       }
     }
@@ -198,6 +214,7 @@ export async function buildScenarioBundle(
 
     const stepOutputs: Record<string, string[]> = Object.fromEntries(selectedSteps.map(id => [id, []]));
     const poolExportPaths = new Map<string, string>();
+    const packagingIssues: ScenarioDeliveryIssue[] = [];
     const recordStepOutput = (stepId: string, rel: string) => {
       if (stepOutputs[stepId] && !stepOutputs[stepId].includes(rel)) {
         stepOutputs[stepId].push(rel);
@@ -210,14 +227,25 @@ export async function buildScenarioBundle(
       if (item.ref.type !== 'asset') return null;
       let data: Buffer;
       let resolvedName: string;
-      if (host.readAssetBytes) {
-        const loaded = await host.readAssetBytes({ assetId: item.ref.assetId, versionId: item.ref.versionId });
-        data = loaded.data;
-        resolvedName = loaded.filename;
-      } else {
-        const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
-        data = await readFile(resolved.filename);
-        resolvedName = resolved.filename;
+      try {
+        if (host.readAssetBytes) {
+          const loaded = await host.readAssetBytes({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+          data = loaded.data;
+          resolvedName = loaded.filename;
+        } else {
+          const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+          data = await readFile(resolved.filename);
+          resolvedName = resolved.filename;
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Asset file unavailable';
+        packagingIssues.push({
+          stepId: item.stepId ?? `pool:${item.id}`,
+          title: localizedScenarioMediaLabel(item, run, scenario, locale),
+          state: 'missing',
+          message: `Artifact file unreadable during ZIP packaging: ${reason}`,
+        });
+        return null;
       }
       const folder = item.kind === 'image' ? 'images' : item.kind === 'video' ? 'video' : 'audio';
       const ext = path.extname(resolvedName).toLowerCase() || '.bin';
@@ -383,18 +411,28 @@ export async function buildScenarioBundle(
         const activeIter = sourceStepState?.iterations.find(it => it.id === sourceStepState.activeIterationId);
         const versionId = activeIter?.design?.projectId === projectId ? activeIter.design.versionId : undefined;
 
-        const { paths: addedPaths, entryRel } = await addDesignProjectFiles(
-          projectId,
-          versionId,
-          stepDef.id,
-          rel => recordStepOutput(stepDef.id, rel),
-        );
+        try {
+          const { paths: addedPaths, entryRel } = await addDesignProjectFiles(
+            projectId,
+            versionId,
+            stepDef.id,
+            rel => recordStepOutput(stepDef.id, rel),
+          );
 
-        exportedDesignProjects.set(projectId, { targetStepId: stepDef.id, paths: addedPaths, entryRel });
-        for (const poolItem of run.pool) {
-          if (poolItem.ref.type === 'design' && poolItem.ref.projectId === projectId) {
-            poolExportPaths.set(poolItem.id, entryRel);
+          exportedDesignProjects.set(projectId, { targetStepId: stepDef.id, paths: addedPaths, entryRel });
+          for (const poolItem of run.pool) {
+            if (poolItem.ref.type === 'design' && poolItem.ref.projectId === projectId) {
+              poolExportPaths.set(poolItem.id, entryRel);
+            }
           }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'Design project unavailable';
+          packagingIssues.push({
+            stepId: stepDef.id,
+            title: stepDef.title,
+            state: 'missing',
+            message: `Design project unreadable during ZIP packaging: ${reason}`,
+          });
         }
       }
 
@@ -457,16 +495,26 @@ export async function buildScenarioBundle(
         const projectId = stepState?.links.motionProjectId;
         if (!projectId) continue;
         const sessionId = stepState.links.motionSessionId ?? null;
-        const metaRel = await addMotionProjectFiles(
-          projectId,
-          sessionId,
-          stepDef.id,
-          rel => recordStepOutput(stepDef.id, rel),
-        );
-        for (const poolItem of run.pool) {
-          if (poolItem.ref.type === 'motion' && poolItem.ref.projectId === projectId) {
-            poolExportPaths.set(poolItem.id, metaRel);
+        try {
+          const metaRel = await addMotionProjectFiles(
+            projectId,
+            sessionId,
+            stepDef.id,
+            rel => recordStepOutput(stepDef.id, rel),
+          );
+          for (const poolItem of run.pool) {
+            if (poolItem.ref.type === 'motion' && poolItem.ref.projectId === projectId) {
+              poolExportPaths.set(poolItem.id, metaRel);
+            }
           }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'Motion project unavailable';
+          packagingIssues.push({
+            stepId: stepDef.id,
+            title: stepDef.title,
+            state: 'missing',
+            message: `Motion project unreadable during ZIP packaging: ${reason}`,
+          });
         }
       }
 
@@ -477,7 +525,18 @@ export async function buildScenarioBundle(
       manifestPool = run.pool.filter(item => !filtered || poolExportPaths.has(item.id));
     }
 
+    const includedCount = entries.filter(entry => !entry.name.endsWith('/README.md')).length;
+    const deliveryIssues = scenarioDeliveryIssues(run, scenario, hasStepFilter ? selectedSteps : undefined);
+    const issues: ScenarioDeliveryIssue[] = [...deliveryIssues, ...packagingIssues];
+    const partial = hasPoolFilter || filtered || issues.length > 0;
+    if (partial) addEntry('DELIVERY-STATUS.md', Buffer.from([
+      '# Partial export',
+      'This archive is a selection or an incomplete workflow. It is not a complete delivered kit.',
+      ...issues.map(issue => `- ${issue.title}: ${issue.state}${issue.message ? ` — ${issue.message}` : ''}`),
+      'Only available saved materials are included. Review failed, pending and missing outputs before publishing.',
+    ].join('\n\n'), 'utf8'));
     const manifest = {
+      delivery: { partial, includedCount, missingCount: issues.length, issues },
       schema: 'openmotion.scenario-bundle/1',
       scenario: { id: scenario.id, title: scenario.title, category: scenario.category },
       run: { id: run.id, title: run.title, revision: run.revision },
@@ -524,14 +583,24 @@ export async function buildScenarioBundle(
     const digest = sha256(bytes);
 
     if (records) {
+      const signed = host.signBundleDownload
+        ? host.signBundleDownload({ bundleId, runId: run.id })
+        : signScenarioBundleDownload({ bundleId, runId: run.id });
       const result: ScenarioBundleReceipt = {
+        runId: run.id,
         bundleId,
         filename,
         bytes: bytes.length,
         sha256: digest,
         archivePath: '',
         downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+        signedDownloadUrl: signed.signedDownloadUrl,
+        downloadExpiresAt: signed.expiresAt,
+        includedCount,
+        missingCount: issues.length,
         entries: entries.length,
+        partial,
+        issues,
       };
       await records.bundles.saveBundle({
         bundleId,
@@ -555,14 +624,22 @@ export async function buildScenarioBundle(
       requestId: options.requestId,
     });
 
+    const signed = signScenarioBundleDownload({ bundleId, runId: run.id });
     const result: ScenarioBundleReceipt = {
+      runId: run.id,
       bundleId,
       filename,
       bytes: bytes.length,
       sha256: digest,
       archivePath,
       downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+      signedDownloadUrl: signed.signedDownloadUrl,
+      downloadExpiresAt: signed.expiresAt,
+      includedCount,
+      missingCount: issues.length,
       entries: entries.length,
+      partial,
+      issues,
     };
     await atomicJson(receiptPath, { inputHash, result });
     return result;

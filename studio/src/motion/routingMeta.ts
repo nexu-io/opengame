@@ -270,7 +270,7 @@ export const SCENARIO_ROUTING_META: readonly ScenarioRoutingMeta[] = [
     id: 'design-full-chain',
     title: 'Landing Page & Launch Kit',
     studioTitle: 'Launch Kit Studio',
-    studioZhTitle: '宣发全套交付',
+    studioZhTitle: '新品官网与宣发套件',
     steps: ['brief', 'landing-page', 'page-images', 'embed-images', 'promo-video', 'social'],
   },
   {

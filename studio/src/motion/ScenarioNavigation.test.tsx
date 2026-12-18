@@ -246,7 +246,7 @@ it('localizes the sidebar studios and never lists OpenAds or Design Studio acros
     const labels = [...container.querySelectorAll<HTMLElement>('.om-app-sidebar-sublist .om-app-sidebar-item-label')].map(el => el.textContent?.trim());
     expect(labels, locale).toHaveLength(6);
     expect(labels, locale).not.toContain('OpenAds');
-    expect(labels, locale).not.toContain('宣发工作室');
+    expect(labels, locale).not.toContain('广告工作室');
     expect(labels, locale).not.toContain('Design Studio');
     if (locale === 'zh-CN') {
       expect(labels).toEqual(['游戏工作室', 'Motion 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);

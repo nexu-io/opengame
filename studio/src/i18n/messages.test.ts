@@ -19,6 +19,7 @@ import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { historyEntryLabel } from './historyMessages';
 
 const superAgentUi = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
+const scenarioUi = import.meta.glob<Record<string, string>>('./scenario-ui/*.json', { eager: true, import: 'default' });
 
 describe('editor language resources', () => {
   it('localizes all authentication recovery and embedded sign-in messages in every supported locale', () => {
@@ -95,7 +96,7 @@ describe('editor language resources', () => {
       for (const label of [...creativeStudios.map(studio => studio.title), 'More Studio']) {
         const translated = translate(locale, label);
         expect(translated.trim(), `${locale}: ${label}`).not.toBe('');
-        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "宣发工作室" in zh-CN.
+        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "广告工作室" in zh-CN.
         if (label !== 'OpenAds' || locale === 'zh-CN') {
           expect(translated, `${locale}: ${label}`).not.toBe(label);
         }
@@ -216,7 +217,12 @@ it('keeps Chinese additions interpolated and preserves fallback for unexposed ad
   const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
     const entries = [errorUi, templateUi, settingsUi].map(resource =>
       resource[locale as keyof typeof resource]);
-    const additions: Record<string, string> = Object.assign({}, ...entries, superAgentUi[`./super-agent-ui/${locale}.json`]);
+    const additions: Record<string, string> = Object.assign(
+      {},
+      ...entries,
+      scenarioUi[`./scenario-ui/${locale}.json`],
+      superAgentUi[`./super-agent-ui/${locale}.json`],
+    );
     return { locale, additions };
   });
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {

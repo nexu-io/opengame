@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { Hono } from 'hono';
+import { apiUrl } from '../../shared/api-paths.ts';
+import type { AuthEnv } from '../../src/auth/index.ts';
+import { registerScenarioBundleRoutes } from '../../src/entrypoints/cloud-scenarios.ts';
 import type {
   ScenarioBundleDownload,
   ScenarioBundleStore,
@@ -267,6 +271,8 @@ test('ScenarioRuns diskless cloud mode: CRUD, generation sync, ZIP bundle export
   const receipt = exported.bundle;
   assert.equal(receipt.archivePath, '');
   assert.equal(receipt.downloadUrl, `/motion-api/scenarios/bundles/${receipt.bundleId}/file`);
+  assert.ok(receipt.signedDownloadUrl?.includes('expires=') && receipt.signedDownloadUrl?.includes('sig='));
+  assert.ok(typeof receipt.downloadExpiresAt === 'number' && receipt.downloadExpiresAt > Date.now());
   assert.equal(await store.bundles.hasBundle(receipt.bundleId), true);
 
   const download = await store.bundles.openBundleStream(receipt.bundleId);
@@ -474,3 +480,67 @@ test('PostgreSQL scenario stores: multi-replica runs, per-user isolation, receip
       await handle.close();
     }
   });
+
+test('cloud scenario bundle download-link caps JSON body at 64 KB and rejects malformed JSON', async () => {
+  const store = createInMemoryScenarioStore();
+  const storage = createMemoryStoragePort();
+  const runId = randomUUID();
+  const bundleId = randomUUID();
+  const payload = Buffer.from('PK\x03\x04tiny');
+  await store.bundles.saveBundle({
+    bundleId,
+    runId,
+    filename: 'promo.zip',
+    bytes: payload,
+    receipt: { bundleId, filename: 'promo.zip', bytes: payload.length },
+  });
+
+  const app = new Hono<AuthEnv>();
+  const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+  registerScenarioBundleRoutes(
+    app,
+    async (c, next) => {
+      c.set('auth', {
+        workspaceId: owner.workspaceId,
+        userId: owner.userId,
+        role: 'owner',
+        scopes: ['assets:read', 'projects:read'],
+        authMode: 'oidc',
+        authMethod: 'session_cookie',
+        entry: 'web',
+      });
+      await next();
+    },
+    { forOwner: () => store },
+    storage,
+    'test-signing-secret',
+  );
+
+  const downloadLinkPath = apiUrl(`scenarios/bundles/${bundleId}/download-link`);
+  const oversized = JSON.stringify({ runId, pad: 'x'.repeat(70 * 1024) });
+  const tooLargeRes = await app.request(downloadLinkPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: oversized,
+  });
+  assert.equal(tooLargeRes.status, 413);
+  assert.equal((await tooLargeRes.json()).error, 'BODY_TOO_LARGE');
+
+  const malformedRes = await app.request(downloadLinkPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{not-valid-json',
+  });
+  assert.equal(malformedRes.status, 400);
+  assert.equal((await malformedRes.json()).error, 'INVALID_BODY');
+
+  const okRes = await app.request(downloadLinkPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId }),
+  });
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.runId, runId);
+  assert.ok(okBody.signedDownloadUrl);
+});

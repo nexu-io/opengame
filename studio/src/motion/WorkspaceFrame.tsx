@@ -1215,7 +1215,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (navCurrentPage === 'mcp') return 'MCP';
     if (navCurrentPage === 'plugins') return t('Plugins');
     if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Workflows');
+    if (navPage.scenario || navPage.scenarioHub) return t('Ads Studio');
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');

@@ -112,7 +112,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/model-catalog-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/campaign-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/monetization-hooks-ui.json', namespace: 'core' },
-  { kind: 'multi-locale-json', path: 'studio/src/i18n/scenario-ui.json', namespace: 'scenario' },
+  { kind: 'per-locale-dir', dir: 'studio/src/i18n/scenario-ui', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'shared/scenario-media-titles.json', namespace: 'scenario' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
 ];

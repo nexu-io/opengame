@@ -166,27 +166,24 @@ it('reports Ads Studio hub/workbench page views, clicks and upload outcomes with
   );
 });
 
-it('restores the same ad template form and reference until submitted', async () => {
+it('clears any stale template draft when launching the studio with a visual style reference', async () => {
   vi.spyOn(tracking, 'trackMotion').mockResolvedValue('queued');
   const uploadedReference = { reference: { assetId: 'product', versionId: 'v1' }, name: 'Bottle' };
   const draft: { current: AdsTemplateDraft | null } = { current: {
     templateId: SAMPLE_TEMPLATE.id, brand: 'Amber', priceTag: '10', sellingPoint: 'Fresh',
     sizePack: 'single', selectedSpecId: 'product-square', uploadedReference,
   } };
-  const create = vi.fn();
-  const open = async () => act(async () => root!.render(
+  const upgrade = vi.fn();
+  await act(async () => root!.render(
     <I18nProvider initialLocale="en">
-      <AdsTemplateRecreateDialog draft={draft} template={SAMPLE_TEMPLATE} onClose={vi.fn()} onCreateSingle={create} />
+      <AdsTemplateRecreateDialog draft={draft} template={SAMPLE_TEMPLATE} onClose={vi.fn()} onUpgradeToKit={upgrade} />
     </I18nProvider>,
   ));
-  await open();
-  await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-recreate-pack-btn')!.click());
-  await act(async () => root!.render(null));
-  await open();
-  expect(document.querySelector<HTMLInputElement>('.om-ads-recreate-input')?.value).toBe('Amber');
-  expect(document.querySelector('.om-ads-recreate-pack-btn')?.getAttribute('aria-pressed')).toBe('true');
   await act(async () => document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!.click());
-  expect(create).toHaveBeenCalledWith(expect.objectContaining({ uploadedReference, sizePack: 'multi-channel', sellingPoint: 'Fresh' }));
+  expect(upgrade).toHaveBeenCalledWith(
+    SAMPLE_TEMPLATE.scenarioId ?? 'black-friday',
+    expect.objectContaining({ template: SAMPLE_TEMPLATE, brand: '', sellingPoint: '' }),
+  );
   expect(draft.current).toBeNull();
 });
 
@@ -226,11 +223,8 @@ it('deduplicates recreate modal surface_view across rerenders and tracks CTA cli
 
   const primaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-recreate-primary')!;
   await act(async () => primaryBtn.click());
-  expect(onCreateSingle).toHaveBeenCalledOnce();
-
-  const upsellBtn = document.querySelector<HTMLButtonElement>('.om-ads-recreate-upsell')!;
-  await act(async () => upsellBtn.click());
   expect(onUpgradeToKit).toHaveBeenCalledOnce();
+  expect(onCreateSingle).not.toHaveBeenCalled();
 
   const serialized = JSON.stringify(spy.mock.calls);
   expect(serialized).not.toContain('AMBRE');
