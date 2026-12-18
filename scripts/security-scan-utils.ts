@@ -12,10 +12,10 @@ export function isCommentLine(line: string): boolean {
  * Compute starting character offset of each line in `content`.
  */
 export function buildLineOffsets(lines: readonly string[]): number[] {
-  const offsets: number[] = new Array(lines.length);
+  const offsets: number[] = [];
   let pos = 0;
   for (let i = 0; i < lines.length; i++) {
-    offsets[i] = pos;
+    offsets.push(pos);
     pos += lines[i].length + 1; // +1 for '\n'
   }
   return offsets;
