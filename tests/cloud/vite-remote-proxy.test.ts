@@ -119,14 +119,16 @@ test('extractCloudShellTags pulls only allow-listed cloud meta and boot scripts'
     <meta name="openmotion-auth" content="guest" data-one-tap="1" data-embedded-auth="0">
     <meta name="cloud-features" content="gameStudio,designStudio">
     <meta name="openmotion-preview-origin" content="https://preview.example.com">
+    <meta name="opendesign-site-origin" content="https://site.example.com">
   </head><body></body></html>`;
 
   const tags = extractCloudShellTags(html);
-  assert.equal(tags.length, 6);
+  assert.equal(tags.length, 7);
   assert.ok(tags.some(t => t.includes('name="openmotion-runtime"')));
   assert.ok(tags.some(t => t.includes('name="openmotion-auth"')));
   assert.ok(tags.some(t => t.includes('name="cloud-features"')));
   assert.ok(tags.some(t => t.includes('name="openmotion-preview-origin"')));
+  assert.ok(tags.some(t => t.includes('name="opendesign-site-origin"')));
   assert.ok(tags.some(t => t.includes('window.__OM_SOURCE_PRODUCT__="opengame"')));
   assert.ok(tags.some(t => t.includes('window.__OM_IP_COUNTRY__="US"')));
   assert.equal(tags.some(t => t.includes('untrusted')), false);

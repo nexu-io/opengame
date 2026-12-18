@@ -35,7 +35,6 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
-import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -51,11 +50,9 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { FeedbackPopover } from './FeedbackPopover';
-import { GitHubLink } from './GitHubLink';
+import { CollapsedBarLinks, SidebarFootLinks, SidebarSiteExits } from './AppChromeLinks';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
-import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
@@ -1918,6 +1915,7 @@ export function AppSidebar({
           isCreatePage={isNewTaskActive}
         />
       </div>
+      <SidebarSiteExits />
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <div className="om-app-sidebar-foot-account">
           <ApplicationAccountMenu
@@ -1927,11 +1925,7 @@ export function AppSidebar({
             trackingPage={trackingPage}
           />
         </div>
-        <div className="om-app-sidebar-links">
-          <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
-          <CommunityLink />
-          <GitHubLink />
-        </div>
+        <SidebarFootLinks />
       </div>
       {flyoutPortal}
     </aside>
@@ -2093,12 +2087,7 @@ export function AppCollapsedTopBar({
         <div className="om-app-collapsed-bar-right">
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
             {sidebarCollapsed && (
-              <div className="om-app-header-links">
-                <FeedbackPopover />
-                <CommunityLink />
-                <PricingEntry trackingPage={trackingPage} layout="header" />
-                <GitHubLink />
-              </div>
+              <CollapsedBarLinks trackingPage={trackingPage} />
             )}
             {sidebarCollapsed && (
               <ApplicationAccountMenu

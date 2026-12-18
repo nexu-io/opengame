@@ -1,0 +1,54 @@
+/* Sidebar row for the website and download links; the sidebar foot has no room for two more icons. */
+.om-site-exit-row {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-2);
+  padding: 0 var(--motion-space-8) var(--motion-space-2);
+  background: var(--design-shell);
+}
+
+.om-site-exit-row-link {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-6);
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-8);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: transparent;
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-site-exit-row-link > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.om-site-exit-row-link > svg {
+  flex: none;
+}
+
+.om-site-exit-row-link:is(:hover, :focus-visible) {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-site-exit-row-link { transition: none; }
+}
+
+/* Narrow layouts move the exits into the account menu (SiteExitMenuItems uses the same 767px query). */
+@media (max-width: 767px) {
+  .om-app-header-links [data-site-exit] { display: none; }
+}

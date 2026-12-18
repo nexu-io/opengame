@@ -301,6 +301,12 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: OPENDESIGN_CONSOLE_URL
+            - name: APP_SITE_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_SITE_ORIGIN
+                  optional: true
             - name: OPENDESIGN_PRICING_URL
               valueFrom:
                 configMapKeyRef:

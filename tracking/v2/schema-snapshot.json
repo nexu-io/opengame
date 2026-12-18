@@ -646,7 +646,9 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "open_official_site",
+            "download_app"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -701,6 +703,8 @@
             "external",
             "nano3",
             "happywan",
+            "official_site",
+            "download_page",
             "none"
           ],
           "maxLength": 128,
@@ -1115,7 +1119,9 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "open_official_site",
+            "download_app"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",

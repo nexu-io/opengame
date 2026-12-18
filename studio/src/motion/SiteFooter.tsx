@@ -24,23 +24,8 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import { openDesignSiteUrl } from '../utils/openDesignSite';
 import './siteFooter.css';
-
-const OPEN_DESIGN_SITE = 'https://open-design.ai';
-const openDesignSiteLocalePrefix: Partial<Record<Locale, string>> = {
-  'zh-CN': '/zh',
-  ja: '/ja',
-  ko: '/ko',
-  de: '/de',
-  fr: '/fr',
-  ru: '/ru',
-  es: '/es',
-  'pt-BR': '/pt-br',
-  it: '/it',
-  tr: '/tr',
-};
-export const openDesignSiteUrl = (locale: Locale, path: string) =>
-  `${OPEN_DESIGN_SITE}${openDesignSiteLocalePrefix[locale] ?? ''}${path}`;
 
 type FooterSocialIcon = 'x' | 'discord' | 'feishu' | 'github' | 'youtube';
 const footerSocialLinks: ReadonlyArray<{ id: FooterSocialIcon; label: string; href: string }> = [

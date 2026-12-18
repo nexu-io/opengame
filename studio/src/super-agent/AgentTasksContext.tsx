@@ -32,6 +32,7 @@ import {
   updateSuperAgentChat,
 } from './superAgentClient';
 import { useReadTaskResults } from './useReadTaskResults';
+import { registerSiteLeaveBusy } from '../motion/siteLeaveBusy';
 
 export function upsertChatSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
   const next = list.filter(item => item.id !== chat.id);
@@ -303,6 +304,10 @@ export function AgentTasksProvider({
     taskResultRead,
     setViewedChat,
   ]);
+
+  // Leaving for the website asks first while a task is still running.
+  const running = conversations.some(isTaskInProgress);
+  useEffect(() => running ? registerSiteLeaveBusy(() => true) : undefined, [running]);
 
   return (
     <AgentTasksContext.Provider value={value}>

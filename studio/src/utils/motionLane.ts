@@ -52,10 +52,22 @@ export function newMotionTarget(): string | null {
 }
 
 const draftGuards = new Set<() => void>();
+const pendingDrafts = new Set<symbol>();
 
-/** A retained composer can still have unsent input while Account settings is open. */
-export function guardLaneDraft() {
-  if (!motionLaneEnabled()) return;
+/** Record unsent composer input for the lifetime of the returned release callback. */
+export function trackPendingDraft(): () => void {
+  const key = Symbol('draft');
+  pendingDrafts.add(key);
+  return () => { pendingDrafts.delete(key); };
+}
+
+/** True while any composer reports unsent input. */
+export function hasPendingDraft(): boolean {
+  return pendingDrafts.size > 0;
+}
+
+/** Ask the browser to confirm leaving the document until the returned callback runs. */
+export function armUnloadWarning(): () => void {
   const warn = (event: BeforeUnloadEvent) => {
     event.preventDefault();
     event.returnValue = true;
@@ -67,6 +79,12 @@ export function guardLaneDraft() {
   window.addEventListener('beforeunload', warn);
   draftGuards.add(remove);
   return remove;
+}
+
+/** A retained composer can still have unsent input while Account settings is open. */
+export function guardLaneDraft() {
+  if (!motionLaneEnabled()) return;
+  return armUnloadWarning();
 }
 
 export function redirectAfterLogout(): void {

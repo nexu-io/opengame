@@ -121,6 +121,19 @@ describe('HomeTopNav external product links', () => {
     expect(document.getElementById(happy.getAttribute('aria-describedby') || '')?.textContent).toContain('HappyWan');
   });
 
+  it('places the website and download links in the action area before the account menu', () => {
+    const el = renderTopNav('zh-CN');
+    const actions = el.querySelector('.om-home-topnav-actions')!;
+    const website = actions.querySelector<HTMLAnchorElement>('a[data-site-exit="website"]');
+    const download = actions.querySelector<HTMLAnchorElement>('a[data-site-exit="download"]');
+    expect(website?.getAttribute('href')).toBe('https://open-design.ai/zh/');
+    expect(download?.getAttribute('href')).toBe('https://open-design.ai/zh/download/');
+    const order = Array.from(actions.querySelectorAll('[data-site-exit], [data-testid="github-link"], [data-testid="account-menu"]'))
+      .map(node => node.getAttribute('data-site-exit') ?? node.getAttribute('data-testid'));
+    expect(order).toEqual(['github-link', 'website', 'download', 'account-menu']);
+    expect(el.querySelectorAll('[data-site-exit]')).toHaveLength(2);
+  });
+
   it('routes HappyWan to /zh when the active locale is zh-CN', () => {
     const el = renderTopNav('zh-CN');
     const nano = el.querySelector('a[data-external-product="nano3"]') as HTMLAnchorElement;

@@ -6,6 +6,7 @@ const ALLOWED_META_NAMES = new Set([
   'openmotion-auth',
   'cloud-features',
   'openmotion-preview-origin',
+  'opendesign-site-origin',
 ]);
 
 const ALLOWED_WINDOW_SCRIPT_RE =

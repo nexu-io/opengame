@@ -448,7 +448,7 @@ export const V2_ELEMENTS = [
   'manage_api_tokens',
   'cursor_deeplink',
   'card',
-  'open_external',
+  'open_external', 'open_official_site', 'download_app',
 ] as const;
 export type V2Element = string;
 
@@ -456,7 +456,7 @@ export const V2_NAV_TARGETS = [
   ...V2_PAGES,
   'external',
   'nano3',
-  'happywan',
+  'happywan', 'official_site', 'download_page',
   'none',
 ] as const;
 export type V2NavTarget = string;

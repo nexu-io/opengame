@@ -179,6 +179,9 @@ const rawConfigSchema = z.object({
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
   OPENDESIGN_CONSOLE_URL: z.string().url().default('https://open-design.ai/cloud'),
   OPENDESIGN_PRICING_URL: optionalUrl,
+  // OpenDesign website origin for the Studio "Back to website" and "Download app" links.
+  // Unset falls back to the origin of OPENDESIGN_CONSOLE_URL, so each environment links to its own website.
+  APP_SITE_ORIGIN: optionalUrl,
   OPENDESIGN_BILLING_RETURN_ENABLED: booleanEnv.default(false),
   OPENDESIGN_ONE_TAP_INTERNAL_URL: optionalUrl,
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,

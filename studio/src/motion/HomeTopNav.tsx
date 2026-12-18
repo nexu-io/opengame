@@ -22,6 +22,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { GitHubLink } from './GitHubLink';
+import { SiteExitLinks } from './SiteExitLinks';
 import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
@@ -358,6 +359,7 @@ export function HomeTopNav({
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
+        <SiteExitLinks area="header" />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>

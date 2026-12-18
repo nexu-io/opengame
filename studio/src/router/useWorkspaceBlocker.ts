@@ -6,6 +6,7 @@ import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { requestedProject } from '../motion/workspaceRouting';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
+import { registerSiteLeaveFlush } from '../motion/siteExit';
 
 export type WorkspaceBlockerOptions = {
   enabled: boolean;
@@ -48,6 +49,8 @@ export function useWorkspaceBlocker({
   latestLocation.current = routerLocation;
   const latestWait = useRef(waitForSaves);
   latestWait.current = waitForSaves;
+  // "Back to website" leaves the document: send the same pending saves as a guarded view change first.
+  useEffect(() => registerSiteLeaveFlush(() => latestWait.current()), []);
   const latestOnError = useRef(onBlockedError);
   latestOnError.current = onBlockedError;
   const latestOnProceed = useRef(onProjectChangeProceed);
