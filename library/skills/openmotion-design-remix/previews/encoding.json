@@ -8,7 +8,7 @@
     "audio": false,
     "files": [
       {
-        "file": "ui-3d-reveal.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee.mp4",
         "bytes": 444119,
         "sha256": "d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee"
       },
@@ -33,7 +33,7 @@
     "audio": false,
     "files": [
       {
-        "file": "wireframe-portal-title.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6.mp4",
         "bytes": 1943815,
         "sha256": "fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6"
       },
@@ -58,7 +58,7 @@
     "audio": false,
     "files": [
       {
-        "file": "canopy-part-title.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587.mp4",
         "bytes": 1068254,
         "sha256": "080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587"
       },
@@ -83,7 +83,7 @@
     "audio": false,
     "files": [
       {
-        "file": "code-3d-extrude.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64.mp4",
         "bytes": 297695,
         "sha256": "a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64"
       },
@@ -108,7 +108,7 @@
     "audio": false,
     "files": [
       {
-        "file": "code-particle-assemble.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703.mp4",
         "bytes": 1674994,
         "sha256": "c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703"
       },
@@ -133,7 +133,7 @@
     "audio": false,
     "files": [
       {
-        "file": "liquid-glass-widgets.mp4",
+        "file": "https://releases.open-design.ai/open-game/media/sha256/2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9.mp4",
         "bytes": 615295,
         "sha256": "2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9"
       },
