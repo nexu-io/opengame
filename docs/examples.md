@@ -19,7 +19,7 @@ These are reference-led creative inputs, not new runtime tools, automatic platfo
 
 **Three minutes of footage. One sharp story.**
 
-[Watch reference: Ali Abdaal · 5 tools I use every day](../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4)
+[Watch reference: Ali Abdaal · 5 tools I use every day](https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4)
 
 ![AI talking-head edits](readme/examples/talking-head.jpg)
 
@@ -29,7 +29,7 @@ These are reference-led creative inputs, not new runtime tools, automatic platfo
 
 ```text
 Use OpenMotion. Creative reference: hf-reference-aroll-ali-abdaal-workflow
-../library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4
 
 Make a 30-second, 9:16 cut from my three-minute recording and timed
 transcript. Lead with the strongest complete statement. Remove only the
@@ -47,7 +47,7 @@ approval.
 
 **Scattered clips become a 100-day story.**
 
-[100 days with stickers and photo cards · Hyperframes catalog](https://www.instagram.com/reel/Dd6vHlQgpok/) · [▶ Full reference](readme/media/hundred-days-story-reference.mp4)
+[100 days with stickers and photo cards · Hyperframes catalog](https://www.instagram.com/reel/Dd6vHlQgpok/) · [▶ Full reference](https://releases.open-design.ai/open-game/media/sha256/a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4.mp4)
 
 ![AI recuts & revisions](readme/examples/story-recut.jpg)
 
@@ -57,7 +57,7 @@ approval.
 
 ```text
 Use OpenMotion. Creative reference: hf-reference-aroll-hundred-days-story
-readme/media/hundred-days-story-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4.mp4
 
 Build a 25-second, 9:16 story from my clips, photos and voice-over about [my
 100-day project]. Organize it into the decision, the obstacle and what
@@ -100,7 +100,7 @@ Deliver editable scenes and a reviewed MP4.
 
 **Remix the rhythm. Make it yours.**
 
-[Watch reference: Lovable: Aesthetics Update · @lovable_dev](readme/media/jake-lovable-reference.mp4)
+[Watch reference: Lovable: Aesthetics Update · @lovable_dev](https://releases.open-design.ai/open-game/media/sha256/25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031.mp4)
 
 ![Viral video recreation](readme/examples/viral-remix.jpg)
 
@@ -110,7 +110,7 @@ Deliver editable scenes and a reviewed MP4.
 
 ```text
 Use OpenMotion. Creative reference: hf-reference-jake-lovable
-readme/media/jake-lovable-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031.mp4
 
 Study this reference and build a new 12-second, 16:9 film for [my product /
 idea]. First break down its opening, type changes, visual contrasts and
@@ -127,7 +127,7 @@ with the agreed shot list before exporting.
 
 **One workflow. Three clear steps.**
 
-[Watch reference: Authorize Once, Everyone Connected](readme/media/remix-authorize-once-reference.mp4)
+[Watch reference: Authorize Once, Everyone Connected](https://releases.open-design.ai/open-game/media/sha256/cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484.mp4)
 
 ![Explainers & tutorials](readme/examples/explainer.jpg)
 
@@ -137,7 +137,7 @@ with the agreed shot list before exporting.
 
 ```text
 Use OpenMotion. Creative reference: hf-reference-remix-authorize-once
-readme/media/remix-authorize-once-reference.mp4
+https://releases.open-design.ai/open-game/media/sha256/cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484.mp4
 
 Explain [my workflow] in a 20-second, 16:9 film with three steps. Start with
 the user’s problem, show the three actions, then show the outcome. Use the
@@ -154,7 +154,7 @@ Deliver an editable project for review before MP4 export.
 
 **Give every number a point.**
 
-[Animated comparison bars · @Vintage_god](https://x.com/Vintage_god/status/2106817967967056165) · [▶ Full reference](readme/media/M1128-clip.mp4)
+[Animated comparison bars · @Vintage_god](https://x.com/Vintage_god/status/2106817967967056165) · [▶ Full reference](https://releases.open-design.ai/open-game/media/sha256/8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5.mp4)
 
 ![Data stories & charts](readme/examples/data-story.jpg)
 
@@ -164,7 +164,7 @@ Deliver an editable project for review before MP4 export.
 
 ```text
 Use OpenMotion. Creative reference: hf-moment-M1128
-readme/media/M1128-clip.mp4
+https://releases.open-design.ai/open-game/media/sha256/8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5.mp4
 
 Turn my supplied dataset into a 15-second, 16:9 data story. Establish the
 baseline, reveal the change and finish with one supported conclusion. Use the
@@ -182,7 +182,7 @@ after review.
 
 **Give your track a visual identity.**
 
-[Lyria 3 visual sequence · @GoogleAI](https://x.com/GoogleAI/status/2024154215182926027) · [▶ Full reference](readme/media/M1139-clip.mp4)
+[Lyria 3 visual sequence · @GoogleAI](https://x.com/GoogleAI/status/2024154215182926027) · [▶ Full reference](https://releases.open-design.ai/open-game/media/sha256/5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0.mp4)
 
 ![Music & art visuals](readme/examples/music-visual.jpg)
 
@@ -192,7 +192,7 @@ after review.
 
 ```text
 Use OpenMotion. Creative reference: hf-moment-M1139
-readme/media/M1139-clip.mp4
+https://releases.open-design.ai/open-game/media/sha256/5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0.mp4
 
 Create a 10-second, 16:9 visual passage for my audio track. Use the supplied
 beat markers or propose cue points for confirmation first. Take the
