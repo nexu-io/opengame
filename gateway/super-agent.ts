@@ -49,13 +49,11 @@ import {
 import type {
   V2AttachmentKind,
   V2CanonicalToolName,
-  V2FailureCategory,
   V2FeedbackReasonTag,
   V2Studio,
-  V2TurnFailureCode,
-  V2TurnFailureStage,
   V2WorkType,
 } from '../tracking/v2/enums.ts';
+import { classifySuperAgentTurnFailure } from './super-agent-turn-failure.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
 import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
@@ -262,7 +260,7 @@ import {
   PILOT_STOP_CONFIRM_MS,
   pilotInputRequestId,
   pilotTurnLimitMs,
-  pilotTurnTokenAccess,
+  pilotTurnIdentity,
   resumePilotTurn,
   runPilotTurn,
   type PilotInputClient,
@@ -8520,7 +8518,6 @@ export class SuperAgentConversations {
   }
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
-    const turnToken = pilotTurnTokenAccess(this.store.directory, runtimeEnv.get('dataDir'));
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
@@ -8539,7 +8536,7 @@ export class SuperAgentConversations {
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
-      ...(turnToken ? { turnToken } : {}),
+      ...pilotTurnIdentity(this.store.directory, runtimeEnv.get('dataDir'), active.pilotGrant?.grant),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
     };
@@ -13393,47 +13390,20 @@ export class SuperAgentConversations {
 
       const v2Outcome =
         turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
-      let v2FailureStage: V2TurnFailureStage | undefined;
-      let v2FailureCode: V2TurnFailureCode | undefined;
-      let v2FailureCategory: V2FailureCategory | undefined;
-      if (v2Outcome === 'failure') {
-        const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
-        const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-        if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
-          v2FailureStage = 'model';
-          v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
-          v2FailureCategory = 'user';
-        } else if (options?.pilotFailure?.code === 'model_not_entitled') {
-          // Pilot can reject the plan before the first progress event advances the stage.
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
-          v2FailureStage = 'runtime_start';
-          v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
-          v2FailureCategory = 'infra';
-        } else if (isTimeout || rawErrCode === 'TIMEOUT') {
-          v2FailureStage = 'timeout';
-          v2FailureCode = 'timeout';
-          v2FailureCategory = 'infra';
-        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'policy_blocked';
-          v2FailureCategory = 'policy';
-        } else if (toolFailureCount > 0 && failedStage !== 'turn') {
-          v2FailureStage = 'tool';
-          v2FailureCode = 'tool_execution_failed';
-          v2FailureCategory = 'product';
-        } else {
-          v2FailureStage = 'model';
-          v2FailureCode = 'model_error';
-          v2FailureCategory = 'upstream';
-        }
-      }
+      const v2Failure = v2Outcome === 'failure'
+        ? classifySuperAgentTurnFailure({
+          errorCode: errorAttribution?.error_code,
+          errorDetail: errorAttribution?.error_detail,
+          pilotFailureCode: options?.pilotFailure?.code,
+          failedStage,
+          isTimeout,
+          toolFailureCount,
+          rawError,
+        })
+        : undefined;
+      const v2FailureStage = v2Failure?.stage;
+      const v2FailureCode = v2Failure?.code;
+      const v2FailureCategory = v2Failure?.category;
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
       const assistantReplyText = capturedTurnMessages

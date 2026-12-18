@@ -193,7 +193,7 @@ export function cloudTrailerRunner(options: {
   const readJson = async <T>(key: string): Promise<T> => JSON.parse((await storage.getObjectBuffer(key, MAX_STAGED_BYTES)).toString('utf8')) as T;
 
   /** Builds the trailer's Motion project from the recording and starts its cloud export; gives the run's rendering fields. */
-  const compose = async (gameId: string, job: StoredGameTrailer): Promise<Pick<StoredGameTrailer, 'status' | 'progress' | 'projectId' | 'exportJobId'>> => {
+  const compose = async (gameId: string, job: StoredGameTrailer): Promise<Pick<StoredGameTrailer, 'status' | 'progress' | 'projectId' | 'exportJobId' | 'stepStartedAt'>> => {
     const prefix = prefixOf(job.runId);
     const [recording, card] = await Promise.all([
       readJson<GameTrailerRecording>(`${prefix}${GAME_TRAILER_RECORDING_FILE}`),
@@ -222,7 +222,7 @@ export function cloudTrailerRunner(options: {
       skipArchive: true,
       expected: { width: composition.width, height: composition.height, fps: composition.fps, duration: composition.duration, audio: recording.hasAudio ? 'optional' : 'silent' },
     });
-    return { status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id };
+    return { status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id, stepStartedAt: new Date().toISOString() };
   };
 
   /** Keeps the finished MP4 and the clips with the game's other trailer files, and forgets the staged copy. */
