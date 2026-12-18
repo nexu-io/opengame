@@ -188,13 +188,13 @@
     },
     {
       "path": "assets/style.css",
-      "bytes": 10440,
-      "sha256": "2ab1aa8b3ffa31c97403bd9a2c97c7987513623192902cb67ce77e024c0a9d1b"
+      "bytes": 10645,
+      "sha256": "e6fe83417631c04c7614281ffc3226df0ddd7dadc494394d39ba874fbf790012"
     },
     {
       "path": "compositions/catalog-scene.html",
-      "bytes": 18939,
-      "sha256": "44835ed919380194d3ee4f9f3a8647f557d424cc0b9ac4aeb09aa9f8c92e21d4"
+      "bytes": 19030,
+      "sha256": "bba32812184870135a362db4fa1a2c7bb02756c101692d0feee60005944f9d7b"
     },
     {
       "path": "demos/bridge.js",
