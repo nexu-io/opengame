@@ -59,7 +59,7 @@ export function durationTicks(min: number, max: number): number[] {
 }
 
 /** Map shot preferences to choices the current provider actually publishes. */
-export function shotParameters(model: Model, preferences?: { aspect: string; duration?: number }): ParameterDraft {
+export function shotParameters(model: Model, preferences?: { aspect?: string; duration?: number }): ParameterDraft {
   if (!preferences) return emptyParameters;
   const values: Record<string, unknown> = {};
   for (const field of model.generationOptions?.fields ?? []) {

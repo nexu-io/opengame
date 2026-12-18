@@ -3046,3 +3046,110 @@ it('keeps hub: preferredModel out of AssetDraft.model when same-scene Community 
   expect(remixed?.preferredModel).toBe('hub:nano-banana-3');
   expect(chooseModel).not.toHaveBeenCalled();
 });
+
+it('prefills video studio prompt, ratio, and duration from URL params once without losing route or history state', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const original = window.location.href;
+  const state = window.history.state;
+  const basePath = '/cinema/text-to-video?tab=community&hub=seedance-2-6&model=opendesign%3Adoubao-seedance-2-6-261215';
+  window.history.replaceState({ idx: 3 }, '', `${basePath}&ratio=9%3A16&duration=10s&prompt=A%20neon%20dragon#keep`);
+  try {
+    const remember = vi.fn();
+    const chooseModel = vi.fn();
+    const destination = mediaEditorDestination('text-to-video', 'opendesign:doubao-seedance-2-6-261215');
+    await act(async () => root.render(<AssetsPage key="url-prefill-video" active studio={{
+      destination,
+      draftKey: 'cinema/text-to-video',
+      initialTab: 'community',
+      communityHub: 'seedance-2-6',
+      initialDraft: {
+        modality: 'video',
+        prompt: 'Stale draft prompt',
+        parameters: { ratio: '16:9', duration: 5 },
+        references: [{ reference: { assetId: 'A', versionId: 'A-v1' }, name: 'Picture A' }],
+        source: { hubId: 'seedance-2-6', templateId: 'sd26-hfl-532' },
+      },
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember,
+      chooseModel,
+    }} />));
+    await flush();
+
+    const prefilled = remember.mock.lastCall?.[0];
+    expect(prefilled).toMatchObject({
+      modality: 'video',
+      prompt: 'A neon dragon',
+      model: 'opendesign:doubao-seedance-2-6-261215',
+      shotPreferences: { aspect: '9:16', duration: 10 },
+      parameters: undefined,
+      references: [],
+      source: undefined,
+    });
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Creation draft"]')?.dataset.prompt).toBe('A neon dragon');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(`${basePath}#keep`);
+    expect(window.history.state).toEqual({ idx: 3 });
+  } finally {
+    window.history.replaceState(state, '', original);
+  }
+});
+
+it('leaves remix links and invalid prefill params untouched while handling ratio-only and image-studio URLs', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const original = window.location.href;
+  const state = window.history.state;
+  try {
+    const remixPath = '/cinema/text-to-video?tab=community&hub=seedance-2-6&remix=sd26-hfl-532&prompt=Ignored';
+    window.history.replaceState({ idx: 1 }, '', remixPath);
+    const remixRemember = vi.fn();
+    await act(async () => root.render(<AssetsPage key="url-prefill-remix" active studio={{
+      destination: mediaEditorDestination('text-to-video'),
+      draftKey: 'cinema/text-to-video',
+      initialDraft: { modality: 'video', prompt: 'Keep me', references: [] },
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: remixRemember,
+      chooseModel: vi.fn(),
+    }} />));
+    await flush();
+    expect(remixRemember.mock.lastCall?.[0]?.prompt).toBe('Keep me');
+    expect(window.location.pathname + window.location.search).toBe(remixPath);
+
+    window.history.replaceState({ idx: 2 }, '', '/cinema/text-to-video?ratio=4%3A3&duration=8');
+    const ratioRemember = vi.fn();
+    await act(async () => root.render(<AssetsPage key="url-prefill-ratio-only" active studio={{
+      destination: mediaEditorDestination('text-to-video'),
+      draftKey: 'cinema/text-to-video',
+      initialDraft: { modality: 'video', prompt: 'Existing prompt', parameters: { ratio: '16:9', duration: 5 }, references: [] },
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: ratioRemember,
+      chooseModel: vi.fn(),
+    }} />));
+    await flush();
+    expect(ratioRemember.mock.lastCall?.[0]).toMatchObject({
+      prompt: 'Existing prompt',
+      shotPreferences: { aspect: '4:3', duration: 8 },
+      parameters: undefined,
+    });
+    expect(window.location.pathname + window.location.search).toBe('/cinema/text-to-video');
+
+    window.history.replaceState({ idx: 3 }, '', '/design/text-to-image?prompt=Glass%20vase&aspect=3%3A4&duration=10s');
+    const imageRemember = vi.fn();
+    await act(async () => root.render(<AssetsPage key="url-prefill-image" active studio={{
+      destination: mediaEditorDestination('text-to-image'),
+      draftKey: 'design/text-to-image',
+      initialDraft: { modality: 'image', prompt: '', references: [] },
+      catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      remember: imageRemember,
+      chooseModel: vi.fn(),
+    }} />));
+    await flush();
+    expect(imageRemember.mock.lastCall?.[0]).toMatchObject({
+      modality: 'image',
+      prompt: 'Glass vase',
+      shotPreferences: { aspect: '3:4' },
+    });
+    expect(imageRemember.mock.lastCall?.[0]?.shotPreferences?.duration).toBeUndefined();
+    expect(window.location.pathname + window.location.search).toBe('/design/text-to-image');
+  } finally {
+    window.history.replaceState(state, '', original);
+  }
+});

@@ -105,6 +105,34 @@ function hasUnseenJobOutput(
   return false;
 }
 
+const STUDIO_URL_RATIO_PATTERN = /^\d{1,2}:\d{1,2}$/;
+const STUDIO_URL_DURATION_PATTERN = /^(\d+)s?$/i;
+
+/** Parse landing-page composer query parameters (`prompt`, `ratio`/`aspect`, `duration`). */
+function readStudioUrlPrefill(
+  params: URLSearchParams,
+  modality: AssetDraft['modality'],
+): { prompt?: string; shotPreferences?: AssetDraft['shotPreferences'] } | null {
+  // Template remix links are resolved by StudioCommunityShowcase from catalog metadata.
+  if (params.has('remix')) return null;
+  const prompt = params.get('prompt')?.trim() || undefined;
+  const rawRatio = (params.get('ratio') ?? params.get('aspect'))?.trim();
+  const aspect = modality !== 'audio' && rawRatio && STUDIO_URL_RATIO_PATTERN.test(rawRatio)
+    ? rawRatio
+    : undefined;
+  const rawDuration = params.get('duration')?.trim();
+  const durationMatch = modality === 'video' && rawDuration
+    ? rawDuration.match(STUDIO_URL_DURATION_PATTERN)
+    : null;
+  const parsedDuration = durationMatch ? Number(durationMatch[1]) : undefined;
+  const duration = parsedDuration && parsedDuration > 0 ? parsedDuration : undefined;
+  const shotPreferences = aspect || duration !== undefined
+    ? { ...(aspect ? { aspect } : {}), ...(duration !== undefined ? { duration } : {}) }
+    : undefined;
+  if (!prompt && !shotPreferences) return null;
+  return { ...(prompt ? { prompt } : {}), ...(shotPreferences ? { shotPreferences } : {}) };
+}
+
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
   const cloudWeb = useCloudWebMode();
@@ -118,6 +146,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const initialLibraryDraft = !studio && cloudWeb ? readPersistedStudioDrafts<AssetDraft>()['assets/create'] : undefined;
   const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(() => Boolean((studio && !studio.openCreate) || initialLibraryDraft)), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
   const [draft, setDraft] = useState<AssetDraft>(() => studio?.initialDraft ?? initialLibraryDraft ?? { modality: studio?.destination.scene.modality ?? 'image', prompt: '', references: [] });
+  const latestDraftRef = useRef(draft);
+  latestDraftRef.current = draft;
   const libraryDraftUntouchedRef = useRef(true);
   libraryDraftUntouchedRef.current = !creating && !draft.prompt.trim() && draft.references.length === 0 && !draft.target && !draft.parameters && !(draft.batchCount && draft.batchCount > 1);
   const restoredLibraryDraftRef = useRef(Boolean(initialLibraryDraft));
@@ -616,6 +646,36 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (nextMode === 'agent') setAgentReferences([]);
     setTaskIds(current => ({ ...current, [nextMode]: undefined })); setTaskEpoch(value => value + 1); setPromptAppliedToken(0); setCreating(true);
   };
+  // Landing-page composers pass prompt/ratio/duration in the URL. Consume them once so
+  // refreshes or tab switches cannot overwrite later user edits.
+  const prefillModality = studio?.destination.scene.modality;
+  const prefillPinnedModel = studio?.destination.model;
+  const prefillOpenCreate = Boolean(studio?.openCreate);
+  const prefillSceneId = studio?.destination.scene.id;
+  const prefillDraftKey = studio?.draftKey;
+  useEffect(() => {
+    if (!active || !prefillModality || prefillOpenCreate || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const prefill = readStudioUrlPrefill(url.searchParams, prefillModality);
+    if (!prefill) return;
+    url.searchParams.delete('prompt');
+    url.searchParams.delete('ratio');
+    url.searchParams.delete('aspect');
+    url.searchParams.delete('duration');
+    window.history.replaceState(window.history.state, '', url);
+    const current = latestDraftRef.current;
+    startDraft({
+      modality: prefillModality,
+      prompt: prefill.prompt ?? current.prompt,
+      preferredModel: prefillPinnedModel ? undefined : current.preferredModel,
+      model: prefillPinnedModel ?? current.model,
+      shotPreferences: prefill.shotPreferences ?? current.shotPreferences,
+      parameters: prefill.shotPreferences ? undefined : current.parameters,
+      references: prefill.prompt ? [] : current.references,
+      source: prefill.prompt ? undefined : current.source,
+    });
+    setDockCollapsedState(false);
+  }, [active, prefillModality, prefillPinnedModel, prefillOpenCreate, prefillSceneId, prefillDraftKey, setDockCollapsedState]);
   const edit = () => {
     if (!selected || !version || selected.modality === '3d') return;
     tracking.reportAssetsClick('asset_detail', 'edit_version', { modality: selected.modality });
