@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  checkSecurity,
+  parseInlineWaiver,
+  scanFileContent,
+} from '../scripts/check-security.ts';
+
+describe('repository security gate', () => {
+  it('blocks L0 dangerous execution and query primitives', () => {
+    const vmRes = scanFileContent('src/example.ts', "import vm from 'node:vm';\n");
+    assert.ok(vmRes.findings.some((f) => f.ruleId === 'forbid-node-vm' && f.tier === 'L0'));
+
+    const shellRes = scanFileContent('src/example.ts', "spawn('ls', ['-la'], { shell: true });\n");
+    assert.ok(shellRes.findings.some((f) => f.ruleId === 'forbid-shell-true' && f.tier === 'L0'));
+
+    const sqlRes = scanFileContent('src/example.ts', 'db.execute(sql.raw(userInput));\n');
+    assert.ok(sqlRes.findings.some((f) => f.ruleId === 'forbid-sql-raw' && f.tier === 'L0'));
+
+    const k8sRes = scanFileContent('deploy/k8s/api.yaml', '            - name: AUTH_MODE\n              value: dev\n');
+    assert.equal(k8sRes.findings.length, 0);
+    const k8sInlineRes = scanFileContent('deploy/k8s/api.yaml', 'AUTH_MODE: dev\n');
+    assert.ok(k8sInlineRes.findings.some((f) => f.ruleId === 'forbid-k8s-dev-auth' && f.tier === 'L0'));
+  });
+
+  it('rejects waivers on L0 rules and expired or malformed waivers on L1 rules', () => {
+    const now = new Date('2026-12-18T00:00:00Z');
+
+    const l0Waived = scanFileContent(
+      'src/example.ts',
+      "// security-waiver: temporary (owner: @sec, expires: 2027-01-01)\nimport vm from 'node:vm';\n",
+      now,
+    );
+    assert.equal(l0Waived.waiverErrors.length, 1);
+    assert.match(l0Waived.waiverErrors[0].message, /cannot be waived/i);
+
+    const expired = parseInlineWaiver(
+      ['// security-waiver: legacy (owner: @sec, expires: 2026-01-01)', 'sharp(buf)'],
+      1,
+      now,
+    );
+    assert.equal(expired.valid, false);
+    assert.match(expired.error ?? '', /Expired security-waiver/);
+
+    const malformed = parseInlineWaiver(['// security-waiver: trust me', 'sharp(buf)'], 1, now);
+    assert.equal(malformed.valid, false);
+    assert.match(malformed.error ?? '', /Malformed security-waiver/);
+
+    const validL1 = scanFileContent(
+      'src/workers/example.ts',
+      '// security-waiver: tracked fix #1234 (owner: @sec, expires: 2027-06-01)\nconst out = await sharp(buf).png().toBuffer();\n',
+      now,
+    );
+    assert.equal(validL1.findings.length, 0);
+    assert.equal(validL1.waiverErrors.length, 0);
+  });
+
+  it('flags worker secret inheritance, direct game-projects import, and unsafe browser/media calls', () => {
+    const workerEnv = scanFileContent(
+      'src/workers/bad.ts',
+      "spawn('node', ['x.js'], { env: process.env });\n",
+    );
+    assert.ok(workerEnv.findings.some((f) => f.ruleId === 'forbid-worker-full-env-inherit'));
+
+    const workerImport = scanFileContent(
+      'src/workers/bad.ts',
+      "const u = new URL('../../game-projects.ts', import.meta.url).href;\n",
+    );
+    assert.ok(workerImport.findings.some((f) => f.ruleId === 'forbid-worker-direct-game-projects-import'));
+
+    const noSandbox = scanFileContent(
+      'src/workers/bad.ts',
+      "puppeteer.launch({ args: ['--no-sandbox'] });\n",
+    );
+    assert.ok(noSandbox.findings.some((f) => f.ruleId === 'forbid-browser-no-sandbox'));
+
+    const ffmpegUnsafe = scanFileContent(
+      'gateway/bad.ts',
+      "spawn('ffmpeg', ['-i', inputPath, outputPath]);\n",
+    );
+    assert.ok(ffmpegUnsafe.findings.some((f) => f.ruleId === 'require-ffmpeg-protocol-whitelist'));
+
+    const ffmpegSafe = scanFileContent(
+      'gateway/good.ts',
+      "spawn('ffmpeg', ['-protocol_whitelist', 'file', '-i', inputPath, outputPath]);\n",
+    );
+    assert.equal(ffmpegSafe.findings.length, 0);
+
+    const sharpUnsafe = scanFileContent('src/workers/bad.ts', 'await sharp(rawBytes).webp().toBuffer();\n');
+    assert.ok(sharpUnsafe.findings.some((f) => f.ruleId === 'require-sharp-pixel-limit'));
+
+    const sharpSafe = scanFileContent(
+      'src/workers/good.ts',
+      'await sharp(rawBytes, { limitInputPixels: 4096 * 4096 }).webp().toBuffer();\n',
+    );
+    assert.equal(sharpSafe.findings.length, 0);
+
+    const sharpCanvas = scanFileContent(
+      'src/workers/good.ts',
+      'await sharp({ create: { width: 100, height: 100, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } } }).png().toBuffer();\n',
+    );
+    assert.equal(sharpCanvas.findings.length, 0);
+
+    const raw500 = scanFileContent(
+      'src/routes/bad.ts',
+      'return c.json({ error: error.message }, 500);\n',
+    );
+    assert.ok(raw500.findings.some((f) => f.ruleId === 'forbid-500-raw-error-message'));
+  });
+
+  it('passes against the current repository and committed baseline', async () => {
+    await checkSecurity();
+  });
+});

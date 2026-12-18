@@ -19,6 +19,7 @@
     "update": "node --experimental-strip-types scripts/update.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "check": "node --experimental-strip-types scripts/check.ts && node --experimental-strip-types scripts/check-skills-v2.ts",
+    "security:check": "node --experimental-strip-types scripts/check-security.ts",
     "skills:check": "node --experimental-strip-types scripts/check-skills-v2.ts",
     "package:plugin": "node --experimental-strip-types scripts/package.ts",
     "package:phase1": "npm run build:studio && node --experimental-strip-types scripts/package.ts --mcp-profile=phase1",

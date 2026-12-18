@@ -1,0 +1,466 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMain } from '../shared/entry.ts';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const baselinePath = path.join(root, '.security/baseline.json');
+
+export type SecurityRuleTier = 'L0' | 'L1';
+
+export interface SecurityFinding {
+  ruleId: string;
+  tier: SecurityRuleTier;
+  file: string;
+  line: number;
+  snippet: string;
+  message: string;
+}
+
+export interface SecurityBaseline {
+  version: 1;
+  description: string;
+  counts: Record<string, Record<string, number>>;
+}
+
+interface SecurityRule {
+  id: string;
+  tier: SecurityRuleTier;
+  message: string;
+  fileFilter: (relPath: string) => boolean;
+  scan: (relPath: string, content: string, lines: string[]) => SecurityFinding[];
+}
+
+const SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  '.turbo',
+  'docs-site',
+]);
+
+const CODE_SCAN_ROOTS = ['src', 'shared', 'gateway', 'studio/src'];
+const DEPLOY_SCAN_ROOTS = ['deploy'];
+
+const WAIVER_REGEX = /security-waiver:\s*(.+?)\s*\(owner:\s*(@[A-Za-z0-9_/-]+),\s*expires:\s*(\d{4}-\d{2}-\d{2})\)/;
+
+function isTestFile(relPath: string): boolean {
+  return (
+    relPath.startsWith('tests/') ||
+    /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(relPath) ||
+    relPath.includes('/__tests__/')
+  );
+}
+
+function isProductionTsOrJs(relPath: string): boolean {
+  return /\.[cm]?[jt]sx?$/.test(relPath) && !relPath.endsWith('.d.ts') && !isTestFile(relPath);
+}
+
+function isCommentLine(line: string): boolean {
+  const trimmed = line.trim();
+  return (
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/*') ||
+    trimmed.startsWith('*') ||
+    trimmed.startsWith('#')
+  );
+}
+
+export function parseInlineWaiver(
+  lines: string[],
+  lineIndex: number,
+  nowDate = new Date(),
+): { valid: boolean; reason?: string; error?: string } {
+  const candidates = [lines[lineIndex] ?? '', lines[lineIndex - 1] ?? ''];
+  for (const text of candidates) {
+    if (!text.includes('security-waiver:')) continue;
+    const match = text.match(WAIVER_REGEX);
+    if (!match) {
+      return {
+        valid: false,
+        error: 'Malformed security-waiver comment; expected: // security-waiver: <reason> (owner: @handle, expires: YYYY-MM-DD)',
+      };
+    }
+    const [, reason, , expires] = match;
+    const today = nowDate.toISOString().slice(0, 10);
+    if (expires < today) {
+      return {
+        valid: false,
+        error: `Expired security-waiver (${expires} < ${today}): ${reason.trim()}`,
+      };
+    }
+    return { valid: true, reason: reason.trim() };
+  }
+  return { valid: false };
+}
+
+function makeLineRegexRule(options: {
+  id: string;
+  tier: SecurityRuleTier;
+  message: string;
+  fileFilter: (relPath: string) => boolean;
+  regex: RegExp;
+  skipLine?: (line: string, relPath: string, lines: string[], idx: number) => boolean;
+}): SecurityRule {
+  return {
+    id: options.id,
+    tier: options.tier,
+    message: options.message,
+    fileFilter: options.fileFilter,
+    scan(relPath, _content, lines) {
+      const findings: SecurityFinding[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isCommentLine(line)) continue;
+        if (!options.regex.test(line)) continue;
+        if (options.skipLine?.(line, relPath, lines, i)) continue;
+        findings.push({
+          ruleId: options.id,
+          tier: options.tier,
+          file: relPath,
+          line: i + 1,
+          snippet: line.trim().slice(0, 160),
+          message: options.message,
+        });
+      }
+      return findings;
+    },
+  };
+}
+
+export const SECURITY_RULES: readonly SecurityRule[] = [
+  // L0: Zero-tolerance rules (cannot be baselined or waived)
+  makeLineRegexRule({
+    id: 'forbid-node-vm',
+    tier: 'L0',
+    message: 'Do not use node:vm (not a security boundary). Use QuickJS WASM or an isolated subprocess.',
+    fileFilter: isProductionTsOrJs,
+    regex: /(?:from\s+['"](?:node:)?vm['"]|require\(\s*['"](?:node:)?vm['"]\s*\))/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-shell-true',
+    tier: 'L0',
+    message: 'Do not pass shell: true to child_process calls; use explicit argument arrays.',
+    fileFilter: isProductionTsOrJs,
+    regex: /\bshell\s*:\s*true\b/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-sql-raw',
+    tier: 'L0',
+    message: 'Do not use sql.raw(); use parameterized Drizzle queries or explicit allowlists.',
+    fileFilter: isProductionTsOrJs,
+    regex: /\bsql\.raw\s*\(/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-k8s-dev-auth',
+    tier: 'L0',
+    message: 'Never enable AUTH_MODE=dev or ALLOW_INSECURE_DEV_AUTH in deploy/k8s manifests.',
+    fileFilter: (relPath) => relPath.startsWith('deploy/k8s/') && /\.(?:ya?ml)$/.test(relPath),
+    regex: /(?:AUTH_MODE["']?\s*[:=]\s*["']?dev\b|ALLOW_INSECURE_DEV_AUTH["']?\s*[:=]\s*["']?(?:true|1)\b)/i,
+  }),
+
+  // L1: Baseline-tracked rules (new violations fail CI; fix debt to ratchet baseline down)
+  makeLineRegexRule({
+    id: 'forbid-browser-no-sandbox',
+    tier: 'L1',
+    message: 'Do not hardcode --no-sandbox / --disable-setuid-sandbox; use launchDesignHeadlessBrowser.',
+    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath !== 'design-projects.ts',
+    regex: /--(?:no-sandbox|disable-setuid-sandbox)/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-worker-full-env-inherit',
+    tier: 'L1',
+    message: 'Worker subprocesses must strip host secrets via buildRenderSubprocessEnv instead of inheriting process.env.',
+    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath.startsWith('src/workers/'),
+    regex: /\benv\s*:\s*(?:process\.env|\{\s*\.\.\.process\.env\b)/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-worker-direct-game-projects-import',
+    tier: 'L1',
+    message: 'Cloud workers must not load game-projects.ts in-process (leaks worker secrets into browser/FFmpeg); run via isolated subprocess with buildRenderSubprocessEnv.',
+    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath.startsWith('src/workers/'),
+    regex: /(?:from\s+|import\(\s*|new\s+URL\(\s*)['"][^'"]*game-projects(?:\.ts)?['"]/,
+  }),
+  {
+    id: 'require-ffmpeg-protocol-whitelist',
+    tier: 'L1',
+    message: 'ffmpeg/ffprobe invocations must explicitly pass -protocol_whitelist (e.g. file) to prevent HLS/SSRF local file reads.',
+    fileFilter: isProductionTsOrJs,
+    scan(relPath, _content, lines) {
+      const findings: SecurityFinding[] = [];
+      const callRegex = /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*(?:['"](?:ffmpeg|ffprobe)['"]|(?:ffmpeg|ffprobe)(?:Path|Bin)?\b)/;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isCommentLine(line) || !callRegex.test(line)) continue;
+        const windowText = lines.slice(Math.max(0, i - 15), Math.min(lines.length, i + 20)).join('\n');
+        if (windowText.includes('protocol_whitelist')) continue;
+        findings.push({
+          ruleId: 'require-ffmpeg-protocol-whitelist',
+          tier: 'L1',
+          file: relPath,
+          line: i + 1,
+          snippet: line.trim().slice(0, 160),
+          message: 'ffmpeg/ffprobe invocations must explicitly pass -protocol_whitelist (e.g. file) to prevent HLS/SSRF local file reads.',
+        });
+      }
+      return findings;
+    },
+  },
+  {
+    id: 'require-sharp-pixel-limit',
+    tier: 'L1',
+    message: 'sharp(input) must specify limitInputPixels to prevent image decompression bombs / OOM.',
+    fileFilter: isProductionTsOrJs,
+    scan(relPath, _content, lines) {
+      const findings: SecurityFinding[] = [];
+      const sharpCallRegex = /\bsharp\s*\(/;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isCommentLine(line) || !sharpCallRegex.test(line)) continue;
+        // Skip synthetic canvas creation: sharp({ create: ... })
+        if (/\bsharp\s*\(\s*\{/.test(line)) continue;
+        const windowText = lines.slice(i, Math.min(lines.length, i + 6)).join(' ');
+        if (windowText.includes('limitInputPixels')) continue;
+        findings.push({
+          ruleId: 'require-sharp-pixel-limit',
+          tier: 'L1',
+          file: relPath,
+          line: i + 1,
+          snippet: line.trim().slice(0, 160),
+          message: 'sharp(input) must specify limitInputPixels to prevent image decompression bombs / OOM.',
+        });
+      }
+      return findings;
+    },
+  },
+  makeLineRegexRule({
+    id: 'forbid-500-raw-error-message',
+    tier: 'L1',
+    message: 'Do not leak raw error.message in HTTP 500 JSON responses; sanitize or delegate to root app.onError.',
+    fileFilter: (relPath) => isProductionTsOrJs(relPath) && relPath.startsWith('src/'),
+    regex: /\.json\s*\([^)]*(?:error|message)\s*:\s*[^,}]*\.message\b[^)]*,\s*500\s*\)/,
+  }),
+  makeLineRegexRule({
+    id: 'forbid-deploy-latest-tag',
+    tier: 'L1',
+    message: 'Do not use mutable :latest container image tags in deploy/k8s manifests; pin an immutable tag or digest.',
+    fileFilter: (relPath) => relPath.startsWith('deploy/k8s/') && /\.(?:ya?ml)$/.test(relPath),
+    regex: /^\s*image:\s*\S+:latest\s*$/,
+  }),
+];
+
+async function collectFiles(baseDir: string, dirRel: string, out: string[]): Promise<void> {
+  const fullDir = path.join(baseDir, dirRel);
+  if (!existsSync(fullDir)) return;
+  const entries = await readdir(fullDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      await collectFiles(baseDir, rel, out);
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+}
+
+export async function collectSecurityScanFiles(baseDir = root): Promise<string[]> {
+  const files: string[] = [];
+  for (const dir of [...CODE_SCAN_ROOTS, ...DEPLOY_SCAN_ROOTS]) {
+    await collectFiles(baseDir, dir, files);
+  }
+  const rootEntries = await readdir(baseDir, { withFileTypes: true });
+  for (const entry of rootEntries) {
+    if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      files.push(entry.name);
+    }
+  }
+  return files.sort();
+}
+
+export function scanFileContent(
+  relPath: string,
+  content: string,
+  nowDate = new Date(),
+): { findings: SecurityFinding[]; waiverErrors: SecurityFinding[] } {
+  const lines = content.split('\n');
+  const findings: SecurityFinding[] = [];
+  const waiverErrors: SecurityFinding[] = [];
+
+  for (const rule of SECURITY_RULES) {
+    if (!rule.fileFilter(relPath)) continue;
+    for (const finding of rule.scan(relPath, content, lines)) {
+      const waiver = parseInlineWaiver(lines, finding.line - 1, nowDate);
+      if (waiver.error) {
+        waiverErrors.push({
+          ...finding,
+          message: waiver.error,
+        });
+        continue;
+      }
+      if (waiver.valid) {
+        if (rule.tier === 'L0') {
+          waiverErrors.push({
+            ...finding,
+            message: `L0 rule "${rule.id}" cannot be waived: ${rule.message}`,
+          });
+        }
+        continue;
+      }
+      findings.push(finding);
+    }
+  }
+
+  return { findings, waiverErrors };
+}
+
+export function buildBaselineFromFindings(findings: SecurityFinding[]): SecurityBaseline {
+  const counts: Record<string, Record<string, number>> = {};
+  for (const finding of findings) {
+    if (finding.tier === 'L0') continue;
+    counts[finding.ruleId] ??= {};
+    counts[finding.ruleId][finding.file] = (counts[finding.ruleId][finding.file] ?? 0) + 1;
+  }
+  const sortedCounts: Record<string, Record<string, number>> = {};
+  for (const ruleId of Object.keys(counts).sort()) {
+    sortedCounts[ruleId] = {};
+    for (const file of Object.keys(counts[ruleId]).sort()) {
+      sortedCounts[ruleId][file] = counts[ruleId][file];
+    }
+  }
+  return {
+    version: 1,
+    description: 'Pre-existing L1 security gate findings tracked for progressive remediation. L0 rules cannot be baselined. Never increase counts; ratchet down via `npm run security:check -- --update-baseline` after fixing debt.',
+    counts: sortedCounts,
+  };
+}
+
+export interface SecurityCheckResult {
+  ok: boolean;
+  blocking: SecurityFinding[];
+  waiverErrors: SecurityFinding[];
+  baselinedCount: number;
+  staleBaselineEntries: string[];
+  allFindings: SecurityFinding[];
+}
+
+export async function runSecurityScan(options?: {
+  baseDir?: string;
+  baseline?: SecurityBaseline;
+  nowDate?: Date;
+}): Promise<SecurityCheckResult> {
+  const baseDir = options?.baseDir ?? root;
+  const nowDate = options?.nowDate ?? new Date();
+  const files = await collectSecurityScanFiles(baseDir);
+
+  const allFindings: SecurityFinding[] = [];
+  const waiverErrors: SecurityFinding[] = [];
+
+  for (const relPath of files) {
+    const content = await readFile(path.join(baseDir, relPath), 'utf8');
+    const result = scanFileContent(relPath, content, nowDate);
+    allFindings.push(...result.findings);
+    waiverErrors.push(...result.waiverErrors);
+  }
+
+  const baseline = options?.baseline ?? (existsSync(path.join(baseDir, '.security/baseline.json'))
+    ? (JSON.parse(await readFile(path.join(baseDir, '.security/baseline.json'), 'utf8')) as SecurityBaseline)
+    : { version: 1, description: '', counts: {} });
+
+  const grouped = new Map<string, SecurityFinding[]>();
+  for (const finding of allFindings) {
+    const key = `${finding.ruleId}::${finding.file}`;
+    const list = grouped.get(key) ?? [];
+    list.push(finding);
+    grouped.set(key, list);
+  }
+
+  const blocking: SecurityFinding[] = [];
+  let baselinedCount = 0;
+
+  for (const [key, list] of grouped.entries()) {
+    const [ruleId, file] = key.split('::');
+    const tier = list[0].tier;
+    if (tier === 'L0') {
+      blocking.push(...list);
+      continue;
+    }
+    const allowed = baseline.counts[ruleId]?.[file] ?? 0;
+    if (list.length <= allowed) {
+      baselinedCount += list.length;
+    } else {
+      baselinedCount += allowed;
+      blocking.push(...list.slice(allowed));
+    }
+  }
+
+  const staleBaselineEntries: string[] = [];
+  for (const [ruleId, fileMap] of Object.entries(baseline.counts)) {
+    for (const [file, expectedCount] of Object.entries(fileMap)) {
+      const actualCount = grouped.get(`${ruleId}::${file}`)?.length ?? 0;
+      if (actualCount < expectedCount) {
+        staleBaselineEntries.push(`${ruleId} in ${file}: baseline=${expectedCount}, actual=${actualCount}`);
+      }
+    }
+  }
+
+  return {
+    ok: blocking.length === 0 && waiverErrors.length === 0,
+    blocking,
+    waiverErrors,
+    baselinedCount,
+    staleBaselineEntries,
+    allFindings,
+  };
+}
+
+export async function checkSecurity(options?: { updateBaseline?: boolean }): Promise<void> {
+  const result = await runSecurityScan();
+
+  if (options?.updateBaseline) {
+    assert.equal(
+      result.waiverErrors.length,
+      0,
+      `Cannot update baseline while waiver errors exist:\n${result.waiverErrors.map((f) => `- ${f.file}:${f.line} [${f.ruleId}] ${f.message}`).join('\n')}`,
+    );
+    const l0Findings = result.allFindings.filter((f) => f.tier === 'L0');
+    assert.equal(
+      l0Findings.length,
+      0,
+      `L0 findings cannot be baselined:\n${l0Findings.map((f) => `- ${f.file}:${f.line} [${f.ruleId}] ${f.message}`).join('\n')}`,
+    );
+    const nextBaseline = buildBaselineFromFindings(result.allFindings);
+    await mkdir(path.dirname(baselinePath), { recursive: true });
+    await writeFile(baselinePath, `${JSON.stringify(nextBaseline, null, 2)}\n`, 'utf8');
+    console.log(`Updated .security/baseline.json with ${result.allFindings.length} tracked L1 findings.`);
+    return;
+  }
+
+  const failures = [...result.waiverErrors, ...result.blocking];
+  if (failures.length > 0) {
+    const formatted = failures
+      .map((f) => `- [${f.tier}][${f.ruleId}] ${f.file}:${f.line}\n  ${f.message}\n  > ${f.snippet}`)
+      .join('\n');
+    assert.fail(`Security gate failed (${failures.length} blocking violation(s)):\n${formatted}`);
+  }
+
+  if (result.staleBaselineEntries.length > 0) {
+    console.log(
+      `Security gate passed (${result.baselinedCount} baselined L1 items). ` +
+      `Tip: ${result.staleBaselineEntries.length} baseline entry(ies) can be ratcheted down via \`npm run security:check -- --update-baseline\`.`,
+    );
+  }
+}
+
+if (isMain(import.meta.url)) {
+  const updateBaseline = process.argv.includes('--update-baseline');
+  await checkSecurity({ updateBaseline });
+  if (!updateBaseline) {
+    console.log('Security gate checks passed.');
+  }
+}

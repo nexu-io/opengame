@@ -18,6 +18,16 @@
 /server.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
 /gateway/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
 
+# Protect security gate rules, preview sandboxing, and untrusted media/game runtime boundaries.
+/.security/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/scripts/check-security.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/tests/security-gate.test.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+/shared/design-catalog-http.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/preview.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/game-projects.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/design-projects.ts @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @chenlele-cll @hust2018 @AmyShang-alt
+/studio/src/design/DesignProjectEditor.tsx @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
+
 # Use the existing build owners for harness configuration and generated hooks.
 /.harness/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
 /.node-version @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao @AmyShang-alt
