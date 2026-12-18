@@ -4,7 +4,7 @@ This change makes font choice actionable: **40 inspectable families, role and br
 
 ![Original on the left; final treatment on the right, both at 12 seconds](../../examples/typography-eva/comparison-12s.png)
 
-[Watch the synchronized 24-second comparison](../../examples/typography-eva/synchronized-comparison.mp4) · [Case, source delta and evidence](../../examples/typography-eva/README.md) · [Catalog and usage](../fonts.md)
+[Watch the synchronized 24-second comparison](https://releases.open-design.ai/open-game/media/sha256/d5005998f085ae9c6657aac4a31667294d59652b5e898717173fb533501641f9.mp4) · [Case, source delta and evidence](../../examples/typography-eva/README.md) · [Catalog and usage](../fonts.md)
 
 ## The problem and the implemented response
 
