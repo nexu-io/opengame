@@ -217,6 +217,18 @@
     "docs": "https://openrouter.ai/docs/quick-start"
   },
   {
+    "id": "martllm",
+    "label": "MartLLM",
+    "protocol": "openai",
+    "baseUrl": "https://api.martllm.com/v1",
+    "kinds": [
+      "text"
+    ],
+    "category": "language",
+    "website": "https://martllm.com/signup",
+    "docs": "https://martllm.com/docs/quickstart"
+  },
+  {
     "id": "ollama",
     "label": "Ollama",
     "protocol": "anthropic",
