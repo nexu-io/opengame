@@ -813,11 +813,12 @@ export async function mediaUse(
   if (args.action === 'generate') {
     if (args.provider === 'codex') throw new ToolInputError('Generate Codex images with openmotion_assets_use (model codex:image-generation); project-direct generation does not accept Codex', 'provider', 'invalid_enum');
     const missing = ['provider', 'model', 'requestId', 'modality'].find(field => !args[field]);
-    if (missing || typeof args.prompt !== 'string') {
+    const prompt = typeof args.prompt === 'string' ? args.prompt : '';
+    if (missing || (args.prompt !== undefined && typeof args.prompt !== 'string') || (args.modality !== 'audio' && !prompt.trim())) {
       throw new ToolInputError('provider, model, projectId, requestId, modality and prompt are required', missing ?? 'prompt', 'missing');
     }
     const job = await gateway.submit({ projectId: args.projectId, model: `${args.provider}:${args.model}`, modality: args.modality,
-      prompt: args.prompt, parameters: args.parameters, mode: args.mode, referenceAsset: args.referenceAsset, idempotencyKey: args.requestId } as GenerateInput, host, { entrySurface: 'mcp_media_use' });
+      prompt, parameters: args.parameters, mode: args.mode, referenceAsset: args.referenceAsset, idempotencyKey: args.requestId } as GenerateInput, host, { entrySurface: 'mcp_media_use' });
     return { projectId: job.projectId, job, ...busyQueueGuidanceForJob(job, Date.now(), gateway.effectiveNextAttemptAt(job)), next: { action: 'status', projectId: job.projectId, jobId: job.id } };
   }
   if (args.action === 'status' || args.action === 'cancel' || args.action === 'retry_save' || args.action === 'resume') {

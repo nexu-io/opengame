@@ -1,5 +1,6 @@
 import type { Model, Modality } from './gateway.ts';
-import { isSfxModel, isSpeechModel } from './audio-kind.ts';
+import { isAudioGenerationModel, isMusicModel, isSfxModel, isSpeechModel } from './audio-kind.ts';
+import { validateAudioGenerationRequest, type AudioGenerationReference } from './audio-generation.ts';
 import { isGatewayProvider } from './provider-registry.ts';
 import {
   AMR_VERIFIED_SPEECH_VOICES,
@@ -598,7 +599,7 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
       }
     }
   }
-  if (isOpenDesignMedia(model) && model.modality === 'audio' && !isSpeechModel(model) && !isSfxModel(model)) {
+  if (isOpenDesignMedia(model) && model.modality === 'audio' && isMusicModel(model)) {
     // Let an explicit per-request duration or music_length_ms override a saved default of the other unit
     // instead of triggering a false conflict when both are not supplied together.
     if (parameters.music_length_ms !== undefined && parameters.duration === undefined) {
@@ -922,7 +923,11 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
   // Transitional AMR audio_music contract (ADR 0005 returns `capabilities: {}`).
   // Both account (`--duration`) and Cloud API (`duration` -> `music_length_ms`) accept whole-second music durations.
   // Dedicated sound-effects models (e.g. elevenlabs-sound-v3) use /audio/sound-effects with duration_seconds/loop/prompt_influence instead.
-  if (isOpenDesignMedia(model) && model.modality === 'audio' && !isSpeechModel(model) && !isSfxModel(model)) {
+  if (isOpenDesignMedia(model) && model.modality === 'audio' && isAudioGenerationModel(model)) {
+    // Seed Audio flat body: output_format is the one scalar quick control; audio_config/dubbing_config/include stay in parameters.
+    fields = [choice('output_format', 'Output format', ['wav', 'mp3', 'ogg_opus'], 'wav')];
+  }
+  if (isOpenDesignMedia(model) && model.modality === 'audio' && isMusicModel(model)) {
     const isElevenLabsMusic = /^elevenlabs-music/i.test(model.modelId);
     if (model.provider === 'opendesign' && model.modelId === 'elevenlabs-music-v2') {
       fields = [number('music_length_ms', 'Duration (seconds)', undefined, 3_000, 300_000, 1_000)];
@@ -992,7 +997,7 @@ export function validateGenerationOptions(
 ) {
   const isEdit = hasInputImage || (Array.isArray(parameters.images) && parameters.images.length > 0);
   const schema = generationOptions(model, isEdit) ?? resolvedOptions ?? model.generationOptions;
-  if (isOpenDesignMedia(model) && model.modality === 'audio' && !isSpeechModel(model) && !isSfxModel(model)) {
+  if (isOpenDesignMedia(model) && model.modality === 'audio' && isMusicModel(model)) {
     validateMusicLength(model, parameters);
   }
   for (const field of schema?.fields ?? []) {
@@ -1054,9 +1059,18 @@ export function assertOpenDesignMediaRequestParameters(
   model: Model,
   resolvedParameters: Record<string, unknown>,
   prompt: string,
+  references?: readonly AudioGenerationReference[],
 ): void {
   if (!isOpenDesignMedia(model)) return;
   const audio = model.modality === 'audio';
+  const generation = audio && isAudioGenerationModel(model);
+  if (!generation && references?.some(reference => Boolean(reference && reference.role && !['first_frame', 'last_frame', 'reference'].includes(reference.role)))) {
+    throw new Error('Audio generation reference roles are only supported for audio_generations models.');
+  }
+  if (generation) {
+    validateAudioGenerationRequest(model, resolvedParameters, prompt, references ?? [], { allowUnresolved: true });
+    return;
+  }
   const speech = audio && isSpeechModel(model);
   const music = audio && !speech;
   const soundEffects = music && isSfxModel(model);

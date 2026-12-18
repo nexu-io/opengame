@@ -1076,7 +1076,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!selected || !version || !studio) return;
     tracking.reportAssetsClick('asset_detail', 'edit_version', { modality: selected.modality });
     const classified = classifyAudioTrackTab(version.model, detailModels, version.source, version.audioKind);
-    const targetTab = classified === 'upload' ? (studio.soundTab === 'sfx' || studio.soundTab === 'speech' ? studio.soundTab : 'music') : classified;
+    const targetTab = classified === 'upload' || classified === 'generation' ? (studio.soundTab === 'sfx' || studio.soundTab === 'speech' ? studio.soundTab : 'music') : classified;
     const nextDraft: AssetDraft = {
       modality: 'audio',
       prompt: version.prompt ?? '',

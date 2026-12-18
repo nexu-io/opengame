@@ -27,6 +27,7 @@ import {
   OPENDESIGN_TEMPLATE_APP_NAME,
 } from './opendesign-kernel-tool-names.ts';
 import { ToolInputError } from './tool-input-error.ts';
+import { audioGenerationReferenceRoles, videoReferenceRoles } from './asset-library.ts';
 export { OPENDESIGN_TEMPLATE_APP_NAME } from './opendesign-kernel-tool-names.ts';
 
 export type KernelToolAnnotations = {
@@ -423,7 +424,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         name: { type: 'string', minLength: 1, maxLength: 200 },
         assetId: uuid,
         parentVersionId: uuid,
-        references: { type: 'array', items: obj({ assetId: uuid, versionId: uuid }, ['assetId', 'versionId']) },
+        references: { type: 'array', items: obj({ assetId: uuid, versionId: uuid, role: { enum: [...videoReferenceRoles, ...audioGenerationReferenceRoles] } }, ['assetId', 'versionId']) },
         conversationId: uuid,
         projectId: idStr,
         sourcePath: { type: 'string', minLength: 1, maxLength: 4096 },

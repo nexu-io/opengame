@@ -26,6 +26,7 @@ import {
   findCapability,
   resolveCapabilityOptions,
 } from '../../../shared/capability-registry';
+import { isAudioGenerationModel } from '../../../shared/audio-kind';
 import { isModelRunnableOnProvider, type GenerationJob, type Model } from '../../../shared/gateway';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../../shared/generation-options';
 import { Select } from '../components/ui/Select';
@@ -64,7 +65,9 @@ export function resolveSoundModels(studio: StudioCreation, tabId: SoundLiveTabId
   const gateway = studio.catalog.catalog;
   const scene = studio.destination.scene;
   const modelId = studio.destination.model;
-  const allForScene = gateway?.models.filter(model => model.modality === 'audio' && supportsScene(model, scene)) ?? [];
+  // Audio-generation models (Seed Audio) need role-aware references and flat parameters that the
+  // Sound Studio composer does not expose yet; keep them out of the Music/SFX/Speech pickers.
+  const allForScene = gateway?.models.filter(model => model.modality === 'audio' && !isAudioGenerationModel(model) && supportsScene(model, scene)) ?? [];
 
   // Keep dedicated SFX endpoints out of Music and never silently fall back SFX to Music generators.
   const compatible = tabId === 'sfx'

@@ -1,3 +1,4 @@
+import { audioGenerationReferenceRoles, videoReferenceRoles } from './asset-library.ts';
 import { externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import { brandKitToolArguments } from './brand-kit-tool.ts';
 
@@ -16,7 +17,7 @@ const object = <T extends Record<string, unknown>>(properties: T, required: stri
   required,
   additionalProperties: false,
 });
-const reference = object({ assetId: uuid, versionId: uuid, role: { enum: ['first_frame', 'last_frame', 'reference'] } }, ['assetId', 'versionId']);
+const reference = object({ assetId: uuid, versionId: uuid, role: { enum: [...videoReferenceRoles, ...audioGenerationReferenceRoles] } }, ['assetId', 'versionId']);
 const animation = { type: 'string', minLength: 1, maxLength: 512 };
 const workspacePath = { type: 'string', minLength: 1, maxLength: 2048 };
 const catalogId = { type: 'string', minLength: 1, maxLength: 256 };

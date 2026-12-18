@@ -1,22 +1,31 @@
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
   ProviderError,
   isTransientNetworkError,
   publicProviderFetch,
+  readCappedBytes,
   readCappedText,
   retryRead,
   streamMedia,
   type Fetcher,
 } from '../../gateway/network.ts';
 import {
+  mergeAudioGenerationMetadata,
   OPEN_DESIGN_MEDIA_MODELS_PATH,
+  openDesignAssetContentPath,
+  openDesignAudioKind,
+  openDesignCatalogMode,
 } from '../../gateway/opendesign.ts';
+import { OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES } from '../../shared/asset-limits.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
-import { isSfxModel } from '../../shared/audio-kind.ts';
+import { isAudioGenerationModel, isAudioGenerationModelId, isSfxModel } from '../../shared/audio-kind.ts';
+import { audioGenerationSubtitleFiles, buildAudioGenerationBody } from '../../shared/audio-generation.ts';
 import {
+  assertOpenDesignMediaRequestParameters,
   generationOptions,
   musicWireParameters,
   resolveGenerationParameters,
@@ -43,6 +52,7 @@ const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
 const DEFAULT_MAX_REF_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_AUDIO_SUBTITLE_BYTES = 128 * 1024;
 
 export interface ModelCatalogCache {
   get(key: string): Promise<string | null>;
@@ -456,7 +466,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         if (typeof row.model !== 'string' || !VALID_MODEL_ID_REGEX.test(row.model)) continue;
         if (
           typeof row.kind !== 'string' ||
-          !['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects'].includes(row.kind)
+          !['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects', 'audio_generations'].includes(row.kind)
         ) {
           continue;
         }
@@ -467,20 +477,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         const modality: Modality = row.kind.startsWith('audio')
           ? 'audio'
           : (row.kind as 'image' | 'video');
-        const mode =
-          row.kind === 'audio_music' || row.kind === 'audio_sound_effects'
-            ? 'text-to-audio'
-            : row.kind.startsWith('audio')
-              ? 'text-to-speech'
-              : `text-to-${row.kind}`;
-        const audioKind =
-          row.kind === 'audio_sound_effects'
-            ? ('sfx' as const)
-            : row.kind === 'audio_music'
-              ? ('music' as const)
-              : row.kind === 'audio_speech'
-                ? ('speech' as const)
-                : undefined;
+        const mode = openDesignCatalogMode(row.kind);
+        const audioKind = openDesignAudioKind(row.kind);
 
         const rawDisplayName =
           typeof row.display_name === 'string' && row.display_name.trim()
@@ -576,10 +574,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
   ): Promise<{ remoteAssetId: string }> {
-    if (input.bytes.byteLength === 0 || input.bytes.byteLength > this.maxRefImageBytes) {
+    const maxBytes = input.mimeType.startsWith('image/')
+      ? this.maxRefImageBytes
+      : Math.max(this.maxRefImageBytes, OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES);
+    if (input.bytes.byteLength === 0 || input.bytes.byteLength > maxBytes) {
       throw new GatewayError(
         'asset_too_large',
-        `Reference upload must be between 1 and ${this.maxRefImageBytes} bytes`,
+        `Reference upload must be between 1 and ${maxBytes} bytes`,
         { status: 400 },
       );
     }
@@ -749,7 +750,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       input.model ??
       (input.modality === 'image'
         ? await this.hydrateImageModel(ctx, input.modelId)
-        : (input.modality === 'audio' && input.mode === 'text-to-audio'
+        :           (input.modality === 'audio' && input.mode === 'text-to-audio'
             ? await this.hydrateAudioModel(ctx, input.modelId, input.mode)
             : undefined) ?? {
             id: `opendesign:${input.modelId}`,
@@ -758,6 +759,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             label: input.modelId,
             modality: input.modality,
             mode: input.mode,
+            ...(input.modality === 'audio' && isAudioGenerationModelId(input.modelId) ? { audioKind: 'generation' as const } : {}),
             source: 'live',
           });
 
@@ -766,6 +768,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     try {
       resolved = resolveGenerationParameters(modelForValidation, input.parameters, hasInputs);
       validateGenerationOptions(modelForValidation, resolved, hasInputs);
+      assertOpenDesignMediaRequestParameters(
+        modelForValidation,
+        resolved,
+        input.prompt,
+        input.inputs.map(entry => ({ role: entry.role, mimeType: entry.mimeType })),
+      );
     } catch (error) {
       if (error instanceof GatewayError) throw error;
       throw new GatewayError(
@@ -783,7 +791,15 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     let payload: Record<string, unknown>;
 
     if (isAudio) {
-      if (isSpeech) {
+      if (isAudioGenerationModel(modelForValidation)) {
+        endpoint = '/audio/generations';
+        payload = buildAudioGenerationBody(
+          modelForValidation,
+          input.prompt,
+          resolved,
+          input.inputs.map(entry => ({ assetId: entry.remoteAssetId, role: entry.role, mimeType: entry.mimeType })),
+        );
+      } else if (isSpeech) {
         const { voice, ...speechOptions } = resolved;
         if (typeof voice !== 'string' || !voice.trim()) {
           throw new GatewayError('invalid_request', 'Choose a provider voice ID in parameters.voice', {
@@ -903,9 +919,57 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     return { ...rest, output: { aspect_ratio, resolution } };
   }
 
+  private async fetchAudioSubtitles(
+    ctx: GatewayCallContext,
+    taskId: string,
+    files: readonly string[],
+  ): Promise<{ subtitleFiles: Array<{ file: string; text: string; bytes: number; sha256: string }>; missingSubtitles: string[] }> {
+    const signal = ctx.signal ?? new AbortController().signal;
+    const headers = this.buildHeaders(ctx);
+    const subtitleFiles: Array<{ file: string; text: string; bytes: number; sha256: string }> = [];
+    const missingSubtitles: string[] = [];
+    for (const file of files) {
+      const url = `${this.apiUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}/subtitles/${encodeURIComponent(file)}`;
+      const response = await retryRead(async () => {
+        const res = await this.fetcher(url, { method: 'GET', headers, redirect: 'error', signal });
+        if (res.status === 404) return res;
+        if (!res.ok) {
+          let rawText = '';
+          try {
+            rawText = await readCappedText(res, MAX_JSON_BYTES);
+          } catch {
+            // fail-open: subtitle error body text is optional diagnostics; the HTTP status classifies the failure.
+          }
+          const retryAfterHeader = typeof res.headers?.get === 'function' ? res.headers.get('retry-after') : null;
+          throw httpGatewayError(res.status, parseErrorBody(rawText), parseGatewayRetryAfterMs(retryAfterHeader));
+        }
+        return res;
+      }, signal, 3);
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
+        missingSubtitles.push(file);
+        continue;
+      }
+      let bytes: Buffer;
+      try {
+        bytes = await readCappedBytes(response, MAX_AUDIO_SUBTITLE_BYTES);
+      } catch {
+        throw new GatewayError('provider_error', `OpenDesign subtitle ${file} exceeds ${MAX_AUDIO_SUBTITLE_BYTES} bytes`, { status: 502 });
+      }
+      let text: string;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch {
+        throw new GatewayError('provider_error', `OpenDesign subtitle ${file} is not valid UTF-8`, { status: 502 });
+      }
+      subtitleFiles.push({ file, text, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') });
+    }
+    return { subtitleFiles, missingSubtitles };
+  }
+
   async pollTask(
     ctx: GatewayCallContext,
-    input: { modality: Modality; remoteTaskId: string },
+    input: { modality: Modality; remoteTaskId: string; parameters?: Record<string, unknown>; modelId?: string },
   ): Promise<GatewayTaskPollResult> {
     if (!VALID_REMOTE_ID_REGEX.test(input.remoteTaskId)) {
       throw new GatewayError('invalid_request', 'Invalid OpenDesign task ID', { status: 400 });
@@ -958,16 +1022,31 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       for (const rawAsset of rawAssets) {
         if (!rawAsset || typeof rawAsset !== 'object') continue;
         const asset = rawAsset as Record<string, unknown>;
-        if (typeof asset.url !== 'string') continue;
+        const remoteAssetId = typeof asset.asset_id === 'string' && VALID_REMOTE_ID_REGEX.test(asset.asset_id) ? asset.asset_id : undefined;
+        const downloadUrl = typeof asset.url === 'string' ? asset.url : undefined;
+        const contentPath = !downloadUrl && remoteAssetId ? openDesignAssetContentPath(remoteAssetId) : undefined;
+        if (!downloadUrl && !contentPath) continue;
         outputs.push({
-          remoteAssetId: typeof asset.asset_id === 'string' ? asset.asset_id : undefined,
-          downloadUrl: asset.url,
+          ...(remoteAssetId ? { remoteAssetId } : {}),
+          ...(downloadUrl ? { downloadUrl } : {}),
+          ...(contentPath ? { contentPath } : {}),
           mimeType: typeof asset.mime_type === 'string' ? asset.mime_type : undefined,
           sizeBytes: typeof asset.size_bytes === 'number' ? asset.size_bytes : undefined,
         });
       }
       if (outputs.length === 0) {
         throw new GatewayError('provider_error', 'OpenDesign completed without media outputs');
+      }
+      if (input.modality === 'audio' && outputs.length > 1) {
+        outputs.sort((a, b) => Number(!a.mimeType?.startsWith('audio/')) - Number(!b.mimeType?.startsWith('audio/')));
+      }
+      if (input.modality === 'audio' && input.parameters
+        && (input.modelId === undefined || isAudioGenerationModelId(input.modelId))) {
+        const files = audioGenerationSubtitleFiles(input.parameters);
+        if (files.length) {
+          const fetched = await this.fetchAudioSubtitles(ctx, input.remoteTaskId, files);
+          metadata = mergeAudioGenerationMetadata(metadata, fetched);
+        }
       }
       return {
         remoteTaskId: input.remoteTaskId,

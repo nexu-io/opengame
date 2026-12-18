@@ -7,7 +7,9 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
-import type { AssetReference } from '../../shared/asset-library.ts';
+import { isAssetReferenceRole, type AssetReference, type AssetReferenceRole } from '../../shared/asset-library.ts';
+import { isAudioGenerationModelId } from '../../shared/audio-kind.ts';
+import { validateAudioGenerationRequest } from '../../shared/audio-generation.ts';
 import type { Model } from '../../shared/gateway.ts';
 import {
   BALANCE_GATE_ERROR_CODES,
@@ -80,7 +82,8 @@ export interface GatewayCallContext {
 
 export interface GatewayUploadedInput {
   readonly remoteAssetId: string;
-  readonly role?: 'first_frame' | 'last_frame' | 'reference';
+  readonly role?: AssetReferenceRole;
+  readonly mimeType?: string;
 }
 
 export interface GatewaySubmitInput {
@@ -127,7 +130,7 @@ export interface PlatformModelGateway {
   submitTask(ctx: GatewayCallContext, input: GatewaySubmitInput): Promise<{ remoteTaskId: string }>;
   pollTask(
     ctx: GatewayCallContext,
-    input: { modality: AssetModality; remoteTaskId: string },
+    input: { modality: AssetModality; remoteTaskId: string; parameters?: Record<string, unknown>; modelId?: string },
   ): Promise<GatewayTaskPollResult>;
   downloadOutput(
     ctx: GatewayCallContext,
@@ -197,7 +200,7 @@ interface ParsedGenerationInput {
     versionId: string;
     sha256: string;
     mimeType: string;
-    role?: 'first_frame' | 'last_frame' | 'reference';
+    role?: AssetReferenceRole;
     /** Where the referenced file is in Shelf; absent for versions still in the S3 blob store. */
     location?: LibraryFileLocation;
   }>;
@@ -468,10 +471,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
       versionId: entry.versionId as string,
       sha256: entry.sha256 as string,
       mimeType: entry.mimeType as string,
-      role:
-        entry.role === 'first_frame' || entry.role === 'last_frame' || entry.role === 'reference'
-          ? (entry.role as 'first_frame' | 'last_frame' | 'reference')
-          : undefined,
+      role: isAssetReferenceRole(entry.role) ? entry.role : undefined,
       location: parseLocation(entry.location),
     }));
 
@@ -536,9 +536,8 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
           .filter((entry) => typeof entry.remoteAssetId === 'string' && entry.remoteAssetId.trim().length > 0)
           .map((entry) => ({
             remoteAssetId: (entry.remoteAssetId as string).trim(),
-            ...(entry.role === 'first_frame' || entry.role === 'last_frame' || entry.role === 'reference'
-              ? { role: entry.role }
-              : {}),
+            ...(isAssetReferenceRole(entry.role) ? { role: entry.role } : {}),
+            ...(typeof entry.mimeType === 'string' ? { mimeType: entry.mimeType } : {}),
           }))
       : [],
   };
@@ -986,6 +985,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
     if (!remoteId) {
       try {
+        if (spec.modality === 'audio' && isAudioGenerationModelId(spec.modelId)) {
+          try {
+            validateAudioGenerationRequest(
+              { modelId: spec.modelId, nativeOptions: undefined },
+              spec.parameters,
+              spec.prompt,
+              spec.references.map((ref) => ({ role: ref.role, mimeType: ref.mimeType })),
+            );
+          } catch (error) {
+            throw new GatewayError('invalid_request', error instanceof Error ? error.message : 'Invalid audio generation request', {
+              status: 400,
+              retryable: false,
+            });
+          }
+        }
         const uploadedInputs: GatewayUploadedInput[] = [];
         if (
           spec.references.length > 0
@@ -1014,6 +1028,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             const entry: GatewayUploadedInput = {
               remoteAssetId: uploaded.remoteAssetId,
               ...(ref.role ? { role: ref.role } : {}),
+              ...(spec.modality === 'audio' && isAudioGenerationModelId(spec.modelId) ? { mimeType: ref.mimeType } : {}),
             };
             uploadedInputs.push(entry);
             uploadedInputsSnapshot = [...uploadedInputs];
@@ -1103,6 +1118,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         pollResult = await deps.gateway.pollTask(callCtx, {
           modality: spec.modality,
           remoteTaskId: remoteId,
+          ...(spec.modality === 'audio' ? { parameters: spec.parameters, modelId: spec.modelId } : {}),
         });
         transientErrors = 0;
       } catch (pollErr) {
@@ -1277,7 +1293,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       );
     }
 
-    const outputs = pollResult.outputs ?? [];
+    const outputs = [...(pollResult.outputs ?? [])];
+    if (spec.modality === 'audio' && outputs.length > 1) {
+      outputs.sort((a, b) => Number(!a.mimeType?.startsWith('audio/')) - Number(!b.mimeType?.startsWith('audio/')));
+    }
     if (outputs.length === 0) {
       throw new GatewayError('provider_error', 'Upstream generation completed without media outputs', {
         status: 502,
@@ -1305,7 +1324,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       abortController.signal.throwIfAborted();
       const localPath = path.join(workDir, `output-${index}.bin`);
       await writeGatewayOutputToFile(deps.gateway, callCtx, output, localPath);
-      const probed = await probeFn(localPath, spec.modality);
+      const probeModality = spec.modality === 'audio' && output.mimeType?.startsWith('video/') ? 'video' : spec.modality;
+      const probed = await probeFn(localPath, probeModality);
       const normalized = await normalizeSdrPngFileIfApplicable(localPath, probed.mimeType);
       const bytes = await readFile(localPath);
       const sha256 = normalized.sha256;
@@ -1327,6 +1347,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
 
       preparedOutputs.push({ sha256, sizeBytes: bytes.byteLength, bytes, probed });
+    }
+    if (spec.modality === 'audio') {
+      preparedOutputs.sort((a, b) => Number(a.probed.modality !== 'audio') - Number(b.probed.modality !== 'audio'));
+      if (!preparedOutputs.some(item => item.probed.modality === 'audio')) {
+        throw new GatewayError('provider_error', 'Upstream audio generation returned no audio output', { status: 502 });
+      }
     }
 
     savePending = true;
@@ -1396,11 +1422,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       for (const [index, item] of preparedOutputs.entries()) {
         let assetId: string | undefined = placements[index].assetId;
         const found = await tx
-          .select({ id: assets.id })
+          .select({ id: assets.id, modality: assets.modality })
           .from(assets)
           .where(and(eq(assets.id, assetId), eq(assets.workspaceId, workspaceId)))
           .for('update')
           .limit(1);
+        if (found.length > 0 && found[0].modality !== item.probed.modality) {
+          throw new GatewayError('invalid_request', `Target asset modality ${found[0].modality} does not match generated ${item.probed.modality} media`, { status: 400 });
+        }
         if (found.length === 0) {
           // A requested asset deleted meanwhile gets a new one; the file keeps the path it was written to.
           if (index === 0 && spec.assetId) assetId = deterministicUuid(`${jobId}:asset:${index}`);

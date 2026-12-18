@@ -28,6 +28,8 @@ import type { WorkspaceStore } from '../workspace.ts';
 import { assetMediaUrl, type AssetReference, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../shared/gateway.ts';
 import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
+import { isAudioGenerationModel } from '../shared/audio-kind.ts';
+import { audioGenerationReferenceLimit } from '../shared/audio-generation.ts';
 import {
   assertOpenDesignMediaRequestParameters,
   compactModelParameterSummary,
@@ -2527,7 +2529,7 @@ export async function capabilityRun(
         return resolved;
       });
       withOptionsInvalidCode(() => {
-        assertOpenDesignMediaRequestParameters(resolvedModel, resolvedParameters, effectivePrompt);
+        assertOpenDesignMediaRequestParameters(resolvedModel, resolvedParameters, effectivePrompt, references);
       });
       if (resolvedModel.provider === 'opendesign' && references.length > 0 && resolvedParameters.images !== undefined) {
         throw new Error('Choose pinned references or parameters.images for Cloud input');
@@ -2573,7 +2575,8 @@ export async function capabilityRun(
       throw new ToolInputError('modality must be image, video, or audio when calling by raw model', 'modality', args.modality ? 'invalid_enum' : 'missing');
     }
     const rawModality = args.modality as Modality;
-    if (typeof args.prompt !== 'string' || !args.prompt.trim()) {
+    if ((args.prompt !== undefined && typeof args.prompt !== 'string')
+      || (rawModality !== 'audio' && (typeof args.prompt !== 'string' || !args.prompt.trim()))) {
       throw new ToolInputError('prompt is required when calling by raw model', 'prompt', 'missing');
     }
     if (args.mode !== undefined) {
@@ -2629,6 +2632,10 @@ export async function capabilityRun(
         throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Generation mode ${args.mode} does not match the selected ${chosen.provider === 'account' ? 'account' : 'Cloud'} model`);
       }
       const resolvedModel: Model = args.mode ? { ...chosen, mode: args.mode } : chosen;
+      const audioGenerationModel = resolvedModel.modality === 'audio' && isAudioGenerationModel(resolvedModel);
+      if (!(typeof args.prompt === 'string' && args.prompt.trim()) && !audioGenerationModel) {
+        throw new ToolInputError('prompt is required when calling by raw model', 'prompt', 'missing');
+      }
       const rawRefs: AssetReference[] = Array.isArray(args.references) ? args.references : [];
       const rawParams = args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
         ? args.parameters as Record<string, unknown>
@@ -2636,10 +2643,10 @@ export async function capabilityRun(
       const resolvedParameters = withOptionsInvalidCode(() => {
         const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs.length > 0);
         validateGenerationOptions(resolvedModel, resolved, rawRefs.length > 0, resolvedModel.generationOptions);
-        assertOpenDesignMediaRequestParameters(resolvedModel, resolved, args.prompt);
+        assertOpenDesignMediaRequestParameters(resolvedModel, resolved, typeof args.prompt === 'string' ? args.prompt : '', rawRefs);
         return resolved;
       });
-      const referenceLimit = modelReferenceLimit(resolvedModel);
+      const referenceLimit = audioGenerationModel ? audioGenerationReferenceLimit(resolvedModel) : modelReferenceLimit(resolvedModel);
       if (rawRefs.length && resolvedModel.provider === 'opendesign' && resolvedModel.modality === 'image' && resolvedModel.supportsImageReference === undefined) {
         throw new Error('Image editing capability is unknown. Sync Cloud models before using references.');
       }
@@ -2649,7 +2656,9 @@ export async function capabilityRun(
           : 'This model does not support asset references. Choose an image model that supports editing, or remove the reference.');
       }
       if (rawRefs.length > referenceLimit) {
-        throw new Error(`This model accepts at most ${referenceLimit} input image${referenceLimit === 1 ? '' : 's'}`);
+        throw new Error(audioGenerationModel
+          ? `Audio generation accepts at most ${referenceLimit} references`
+          : `This model accepts at most ${referenceLimit} input image${referenceLimit === 1 ? '' : 's'}`);
       }
       if (resolvedModel.provider === 'opendesign' && rawRefs.length && resolvedParameters.images !== undefined) {
         throw new Error('Choose pinned references or parameters.images for Cloud input');
@@ -2675,7 +2684,7 @@ export async function capabilityRun(
     telemetryOwned = true;
     const job = await gateway.submit({
       modality: rawModality,
-      prompt: args.prompt,
+      prompt: typeof args.prompt === 'string' ? args.prompt : '',
       model: args.model,
       mode: args.mode,
       idempotencyKey: args.requestId,

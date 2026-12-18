@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { videoReferenceRoles, type AssetReferenceRole } from '../shared/asset-library.ts';
+import { isVideoReferenceRole, type AssetReferenceRole } from '../shared/asset-library.ts';
 import { modelReferenceLimit, type GenerationJob, type MediaModalityLimit, type MediaModelLimits, type Model } from '../shared/gateway.ts';
-import { isSfxModel, isSpeechModel } from '../shared/audio-kind.ts';
+import { isAudioGenerationModel, isSfxModel, isSpeechModel, type ModelAudioKind } from '../shared/audio-kind.ts';
+import { audioGenerationSubtitleFiles, buildAudioGenerationBody, type AudioGenerationReference } from '../shared/audio-generation.ts';
+import { OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES } from '../shared/asset-limits.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
 import { assertOpenDesignMediaRequestParameters, musicWireParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import {
@@ -12,7 +15,7 @@ import {
   getAmrSpatialParameters,
   type AmrSpatialParameter,
 } from '../shared/amr-media-contract.ts';
-import { apiJson, isPreConnectNetworkError, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, isPreConnectNetworkError, publicProviderFetch, ProviderError, readCappedBytes, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import type { ProviderAdapter, ProviderContext } from './providers.ts';
 import {
@@ -174,18 +177,26 @@ function routingMetadata(row: any): { description?: string; recommendedCapabilit
 }
 
 /** Shared parser for `/api/v1/media/models` rows across OpenDesign Cloud (API key) and signed-in Account. */
-function openDesignAudioKind(kind: unknown): 'speech' | 'music' | 'sfx' | undefined {
+export function openDesignAudioKind(kind: unknown): ModelAudioKind | undefined {
+  if (kind === 'audio_generations') return 'generation';
   if (kind === 'audio_sound_effects') return 'sfx';
   if (kind === 'audio_music') return 'music';
   if (kind === 'audio_speech' || kind === 'audio') return 'speech';
   return undefined;
 }
 
+/** Shared catalog `kind` -> opengame generation mode mapping for both OpenDesign parsers. */
+export function openDesignCatalogMode(kind: string): string {
+  return kind === 'audio_music' || kind === 'audio_sound_effects' || kind === 'audio_generations'
+    ? 'text-to-audio'
+    : kind.startsWith('audio') ? 'text-to-speech' : 'text-to-' + kind;
+}
+
 export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesign' | 'account'): ParsedOpenDesignMediaModel[] {
   const idPattern = provider === 'account' ? ACCOUNT_MODEL_ID_PATTERN : CLOUD_MODEL_ID_PATTERN;
   return rows
     .filter((row: any) => typeof row?.model === 'string' && idPattern.test(row.model)
-      && ['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects'].includes(row.kind))
+      && ['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects', 'audio_generations'].includes(row.kind))
     .map((row: any) => {
       const audioKind = openDesignAudioKind(row.kind);
       const limits = parseMediaModelLimits(row.limits);
@@ -195,7 +206,7 @@ export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesi
         modelId: row.model,
         label: publishedDisplayName(row) ?? row.model,
         modality: row.kind.startsWith('audio') ? 'audio' : row.kind,
-        mode: row.kind === 'audio_music' || row.kind === 'audio_sound_effects' ? 'text-to-audio' : row.kind.startsWith('audio') ? 'text-to-speech' : 'text-to-' + row.kind,
+        mode: openDesignCatalogMode(row.kind),
         ...(audioKind ? { audioKind } : {}),
         enabled: row.enabled !== false,
         source: 'live' as const,
@@ -304,14 +315,22 @@ function inputImages(row: any, provider: 'opendesign' | 'account' = 'opendesign'
 
 /** Shared OpenDesign `/api/v1/media/*` endpoint and request payload builder for Cloud API key and signed-in Account. */
 export function buildOpenDesignMediaRequest(
-  job: Pick<GenerationJob, 'modality' | 'model' | 'prompt'>,
+  job: Pick<GenerationJob, 'modality' | 'model' | 'prompt'> & { references?: readonly { mimeType?: string; role?: AssetReferenceRole }[] },
   parameters: Record<string, unknown>,
   uploadedIds: string[],
   referenceRoles?: readonly (AssetReferenceRole | undefined)[],
 ): { endpoint: string; payload: Record<string, unknown> } {
   const audio = job.modality === 'audio';
+  if (audio && isAudioGenerationModel(job.model)) {
+    const references: AudioGenerationReference[] = uploadedIds.map((assetId, index) => ({
+      assetId,
+      role: referenceRoles?.[index] ?? job.references?.[index]?.role,
+      mimeType: job.references?.[index]?.mimeType,
+    }));
+    return { endpoint: '/audio/generations', payload: buildAudioGenerationBody(job.model, job.prompt, parameters, references) };
+  }
   const speech = audio && isSpeechModel(job.model);
-  const soundEffects = audio && !speech && isSfxModel(job.model);
+  const soundEffects = audio && isSfxModel(job.model);
   if (audio) {
     const { voice, ...audioOptions } = parameters;
     if (speech) {
@@ -346,7 +365,7 @@ export function buildOpenDesignMediaRequest(
           const explicitRole = referenceRoles?.[index];
           const role: AssetReferenceRole = singleVideoInputOnly
             ? 'first_frame'
-            : explicitRole && videoReferenceRoles.includes(explicitRole)
+            : explicitRole && isVideoReferenceRole(explicitRole)
               ? explicitRole
               : uploadedIds.length === 1
                 ? 'first_frame'
@@ -375,8 +394,9 @@ export function cloudImageParameters(parameters: Record<string, unknown>): Recor
 }
 
 /** Three-step Cloud upload: create, PUT the bytes without credentials, then commit.
- * Automatically adapts oversized references to fit the rollout soft budget (8 MiB/image, 32 MiB/job)
- * and recovers once from a legacy pre-OPEND-5519 AMR HTTP 413 (`asset_too_large`) at `/uploads` or `/commit`.
+ * Image references are adapted to fit the rollout soft budget (8 MiB/image, 32 MiB/job) and recover
+ * once from a legacy pre-OPEND-5519 AMR HTTP 413 (`asset_too_large`) at `/uploads` or `/commit`;
+ * audio/video references upload raw bytes with their exact MIME type and no image compression.
  */
 export async function uploadInputs(
   fetcher: Fetcher,
@@ -391,127 +411,279 @@ export async function uploadInputs(
   if (!references.length) return [];
   const origin = normalizeUploadLimitOrigin(api);
   const isOfficialOrigin = origin === productionApi;
+  const changedMessage = (mimeType: string) => mimeType.startsWith('image/')
+    ? 'Reference image changed after it was queued'
+    : 'Reference media changed after it was queued';
   // Pre-verify snapshot sizes via stat() before uploading without retaining every Buffer in memory at once.
   for (const input of references) {
     const info = await stat(input.file);
-    if (info.size !== input.bytes) throw new Error('Reference image changed after it was queued');
+    if (info.size !== input.bytes) throw new Error(changedMessage(input.mimeType));
   }
+  const imageReferences = references.filter(item => item.mimeType.startsWith('image/'));
   const budgetBytes = computeOpenDesignPerImageBudget(
-    references.map(item => item.bytes),
+    imageReferences.map(item => item.bytes),
     { origin, knownMaxBytes: constraints.maxInputImageBytes },
   );
   const ids: string[] = [];
   for (const [index, input] of references.entries()) {
     const bytes = await readFile(input.file);
     // Re-check exact byte length right after reading before any upload adaptation.
-    if (bytes.length !== input.bytes) throw new Error('Reference image changed after it was queued');
-    const { assetId } = await uploadOpenDesignReference({
-      origin,
-      bytes,
-      filename: path.basename(input.file),
-      budgetBytes,
-      knownMaxBytes: constraints.maxInputImageBytes,
-      preserveAlpha: constraints.preserveAlpha,
-      transport: {
-        uploadAttempt: async (prepared, keySuffix) => {
-          await ctx.progress('uploading');
-          // AMR allocates a fresh asset_id on every POST /uploads call rather than replaying Idempotency-Key.
-          // Only retry pre-connect network failures (where no TCP/TLS connection reached AMR) — never
-          // post-connect drops or HTTP responses.
-          const maxCreateAttempts = 3;
-          let created!: Record<string, unknown>;
-          for (let createAttempt = 1; ; createAttempt++) {
-            try {
-              if (createAttempt > 1) {
-                await ctx.progress('uploading');
-                await retryOptions?.verifyBeforeRetry?.();
-              }
-              created = await apiJson(
-                fetcher,
-                api + '/uploads',
-                {
-                  method: 'POST',
-                  headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
-                  body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
-                  signal: ctx.signal,
-                },
-                { timeoutMs: 45_000 },
-              );
-              break;
-            } catch (error) {
-              if (ctx.signal.aborted || !isPreConnectNetworkError(error) || createAttempt >= maxCreateAttempts) {
-                throw error;
-              }
-              await ctx.progress('reconnecting');
-              ctx.signal.throwIfAborted();
-              const baseDelayMs = retryOptions?.baseDelayMs ?? 2000;
-              await delay(Math.min(baseDelayMs * createAttempt, 10_000), undefined, { signal: ctx.signal });
-            }
+    if (bytes.length !== input.bytes) throw new Error(changedMessage(input.mimeType));
+    const uploadPrepared = async (prepared: { bytes: Buffer; mimeType: string }, keySuffix: '' | '-compressed'): Promise<string> => {
+      await ctx.progress('uploading');
+      // AMR allocates a fresh asset_id on every POST /uploads call rather than replaying Idempotency-Key.
+      // Only retry pre-connect network failures (where no TCP/TLS connection reached AMR) — never
+      // post-connect drops or HTTP responses.
+      const maxCreateAttempts = 3;
+      let created!: Record<string, unknown>;
+      for (let createAttempt = 1; ; createAttempt++) {
+        try {
+          if (createAttempt > 1) {
+            await ctx.progress('uploading');
+            await retryOptions?.verifyBeforeRetry?.();
           }
-          if (typeof created.asset_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(created.asset_id) || typeof created.upload_url !== 'string' || !created.upload_url.startsWith('https://')) {
-            throw new Error('OpenDesign Cloud did not return an upload target');
-          }
-          const createdAssetId = created.asset_id;
-          const uploadUrl = created.upload_url;
-          // Presigned storage PUT is idempotent: retry transient network drops and 5xx/429, never 4xx (e.g. 413/403).
-          let putAttempt = 0;
-          await retryRead(
-            async () => {
-              if (++putAttempt > 1) {
-                // Re-verify bound credentials and provider availability before retransmitting after backoff.
-                await ctx.progress('uploading');
-                await retryOptions?.verifyBeforeRetry?.();
-              }
-              const put = await fetcher(uploadUrl, {
-                method: 'PUT',
-                headers: { 'Content-Type': prepared.mimeType, 'Content-Length': String(prepared.bytes.length) },
-                body: prepared.bytes as unknown as BodyInit,
-                redirect: 'error',
-                signal: ctx.signal,
-              });
-              // Storage, not the API key, rejected this presigned PUT; do not report it as a credential failure.
-              if (!put.ok) {
-                throw withErrorMeta(
-                  new Error(`OpenDesign Cloud reference upload storage HTTP ${put.status}; the job was not submitted`),
-                  { status: put.status, errorSource: 'storage' },
-                );
-              }
-            },
-            ctx.signal,
-            3,
-            () => ctx.progress('reconnecting'),
-            undefined,
-            retryOptions?.baseDelayMs !== undefined ? { baseDelayMs: retryOptions.baseDelayMs } : undefined,
-          );
-          const committed = await retryIdempotentSubmit(
-            async attempt => {
-              if (attempt > 1) {
-                // Re-verify bound credentials and provider availability immediately after backoff before sending the retry.
-                await ctx.progress('uploading');
-                await retryOptions?.verifyBeforeRetry?.();
-              }
-              return apiJson(fetcher, api + `/uploads/${createdAssetId}/commit`, {
-                method: 'POST',
-                headers: { ...headers, 'Idempotency-Key': `${jobId}-commit-${index}${keySuffix}` },
-                body: '{}',
-                signal: ctx.signal,
-              });
-            },
-            ctx.signal,
+          created = await apiJson(
+            fetcher,
+            api + '/uploads',
             {
-              enabled: isOfficialOrigin,
-              ...(retryOptions?.baseDelayMs !== undefined ? { baseDelayMs: retryOptions.baseDelayMs } : {}),
-              onRetry: () => ctx.progress('reconnecting'),
+              method: 'POST',
+              headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
+              body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
+              signal: ctx.signal,
             },
+            { timeoutMs: 45_000 },
           );
-          if (committed.status !== 'ready') throw new Error('OpenDesign Cloud did not accept the reference image');
-          return createdAssetId;
+          break;
+        } catch (error) {
+          if (ctx.signal.aborted || !isPreConnectNetworkError(error) || createAttempt >= maxCreateAttempts) {
+            throw error;
+          }
+          await ctx.progress('reconnecting');
+          ctx.signal.throwIfAborted();
+          const baseDelayMs = retryOptions?.baseDelayMs ?? 2000;
+          await delay(Math.min(baseDelayMs * createAttempt, 10_000), undefined, { signal: ctx.signal });
+        }
+      }
+      if (typeof created.asset_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(created.asset_id) || typeof created.upload_url !== 'string' || !created.upload_url.startsWith('https://')) {
+        throw new Error('OpenDesign Cloud did not return an upload target');
+      }
+      const createdAssetId = created.asset_id;
+      const uploadUrl = created.upload_url;
+      // Presigned storage PUT is idempotent: retry transient network drops and 5xx/429, never 4xx (e.g. 413/403).
+      let putAttempt = 0;
+      await retryRead(
+        async () => {
+          if (++putAttempt > 1) {
+            // Re-verify bound credentials and provider availability before retransmitting after backoff.
+            await ctx.progress('uploading');
+            await retryOptions?.verifyBeforeRetry?.();
+          }
+          const put = await fetcher(uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': prepared.mimeType, 'Content-Length': String(prepared.bytes.length) },
+            body: prepared.bytes as unknown as BodyInit,
+            redirect: 'error',
+            signal: ctx.signal,
+          });
+          // Storage, not the API key, rejected this presigned PUT; do not report it as a credential failure.
+          if (!put.ok) {
+            throw withErrorMeta(
+              new Error(`OpenDesign Cloud reference upload storage HTTP ${put.status}; the job was not submitted`),
+              { status: put.status, errorSource: 'storage' },
+            );
+          }
         },
-      },
-    });
-    ids.push(assetId);
+        ctx.signal,
+        3,
+        () => ctx.progress('reconnecting'),
+        undefined,
+        retryOptions?.baseDelayMs !== undefined ? { baseDelayMs: retryOptions.baseDelayMs } : undefined,
+      );
+      const committed = await retryIdempotentSubmit(
+        async attempt => {
+          if (attempt > 1) {
+            // Re-verify bound credentials and provider availability immediately after backoff before sending the retry.
+            await ctx.progress('uploading');
+            await retryOptions?.verifyBeforeRetry?.();
+          }
+          return apiJson(fetcher, api + `/uploads/${createdAssetId}/commit`, {
+            method: 'POST',
+            headers: { ...headers, 'Idempotency-Key': `${jobId}-commit-${index}${keySuffix}` },
+            body: '{}',
+            signal: ctx.signal,
+          });
+        },
+        ctx.signal,
+        {
+          enabled: isOfficialOrigin,
+          ...(retryOptions?.baseDelayMs !== undefined ? { baseDelayMs: retryOptions.baseDelayMs } : {}),
+          onRetry: () => ctx.progress('reconnecting'),
+        },
+      );
+      if (committed.status !== 'ready') {
+        throw new Error(input.mimeType.startsWith('image/')
+          ? 'OpenDesign Cloud did not accept the reference image'
+          : 'OpenDesign Cloud did not accept the reference media');
+      }
+      return createdAssetId;
+    };
+    if (input.mimeType.startsWith('image/')) {
+      const { assetId } = await uploadOpenDesignReference({
+        origin,
+        bytes,
+        filename: path.basename(input.file),
+        budgetBytes,
+        knownMaxBytes: constraints.maxInputImageBytes,
+        preserveAlpha: constraints.preserveAlpha,
+        transport: { uploadAttempt: uploadPrepared },
+      });
+      ids.push(assetId);
+      continue;
+    }
+    if (!input.mimeType.startsWith('audio/') && !input.mimeType.startsWith('video/')) {
+      throw new Error(`Unsupported OpenDesign reference media type: ${input.mimeType}`);
+    }
+    if (bytes.length > OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES) {
+      throw new Error('OpenDesign audio/video reference exceeds the 100 MiB upload limit');
+    }
+    ids.push(await uploadPrepared({ bytes, mimeType: input.mimeType }, ''));
   }
   return ids;
+}
+
+export const MAX_AUDIO_SUBTITLE_BYTES = 128 * 1024;
+const MAX_AUDIO_METADATA_CHARS = 2_000_000;
+
+/** Content endpoint for a generated media asset id when the task result omits a download URL. */
+export function openDesignAssetContentPath(assetId: string): string {
+  return `/api/v1/media/assets/${encodeURIComponent(assetId)}/content`;
+}
+
+export type AudioGenerationSubtitleResult = { file: string; text: string; bytes: number; sha256: string };
+
+function metadataFits(value: Record<string, unknown>): boolean {
+  return JSON.stringify(value).length <= MAX_AUDIO_METADATA_CHARS;
+}
+
+function trimStrings(value: unknown, budget: { remaining: number }): void {
+  if (Array.isArray(value)) {
+    for (const item of value) trimStrings(item, budget);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    const item = (value as Record<string, unknown>)[key];
+    if (typeof item === 'string') {
+      if (budget.remaining > 0 && item.length > 0) {
+        const cut = Math.min(item.length, budget.remaining);
+        (value as Record<string, unknown>)[key] = item.slice(0, item.length - cut);
+        budget.remaining -= cut;
+      }
+    } else {
+      trimStrings(item, budget);
+    }
+  }
+}
+
+/** Merge provider task metadata with fetched subtitle files without overwriting inline `result.subtitles`. */
+export function mergeAudioGenerationMetadata(
+  raw: Record<string, unknown> | undefined,
+  fetched: { subtitleFiles: AudioGenerationSubtitleResult[]; missingSubtitles: string[] },
+): Record<string, unknown> | undefined {
+  if (!raw && !fetched.subtitleFiles.length && !fetched.missingSubtitles.length) return undefined;
+  const truncatedFiles = fetched.subtitleFiles.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256, truncated: true }));
+  const merged: Record<string, unknown> = {
+    ...raw,
+    ...(fetched.subtitleFiles.length ? { subtitleFiles: fetched.subtitleFiles } : {}),
+    ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+  };
+  if (metadataFits(merged)) return merged;
+  const compact: Record<string, unknown> = {
+    ...raw,
+    ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+    ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
+  };
+  if (metadataFits(compact)) return compact;
+  const withoutFiles: Record<string, unknown> = {
+    ...raw,
+    ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+  };
+  if (metadataFits(withoutFiles)) return withoutFiles;
+  if (raw && raw.subtitles !== undefined) {
+    const inline = JSON.parse(JSON.stringify(raw.subtitles)) as unknown;
+    const candidate: Record<string, unknown> = {
+      ...raw,
+      subtitles: inline,
+      ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+      ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
+    };
+    let overflow = JSON.stringify(candidate).length - MAX_AUDIO_METADATA_CHARS;
+    if (overflow > 0) {
+      trimStrings(inline, { remaining: overflow + 64 });
+      overflow = JSON.stringify(candidate).length - MAX_AUDIO_METADATA_CHARS;
+    }
+    if (overflow <= 0) return candidate;
+    const onlyInline: Record<string, unknown> = {
+      subtitles: inline,
+      ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+    };
+    if (metadataFits(onlyInline)) return onlyInline;
+  }
+  return {
+    ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+    ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
+  };
+}
+
+/** Fetch requested `audio_generations` subtitle files; only HTTP 404 means "not delivered". */
+export async function fetchOpenDesignAudioSubtitles(options: {
+  fetcher: Fetcher;
+  api: string;
+  headers: Record<string, string>;
+  taskId: string;
+  files: readonly string[];
+  signal: AbortSignal;
+  onRetry?: () => Promise<void>;
+  baseDelayMs?: number;
+}): Promise<{ subtitleFiles: AudioGenerationSubtitleResult[]; missingSubtitles: string[] }> {
+  const subtitleFiles: AudioGenerationSubtitleResult[] = [];
+  const missingSubtitles: string[] = [];
+  for (const file of options.files) {
+    const url = `${options.api}/audio/tasks/${encodeURIComponent(options.taskId)}/subtitles/${encodeURIComponent(file)}`;
+    const response = await retryRead(async () => {
+      const res = await options.fetcher(url, { method: 'GET', headers: options.headers, redirect: 'error', signal: options.signal });
+      if (res.status === 404) return res;
+      if (!res.ok) {
+        const upstreamCode = await readUpstreamErrorCode(res);
+        throw new ProviderError(
+          `OpenDesign Cloud subtitle HTTP ${res.status}`,
+          res.status,
+          upstreamCode,
+          res.status === 401 || res.status === 403 ? 'api' : 'download',
+        );
+      }
+      return res;
+    }, options.signal, 3, options.onRetry, undefined, options.baseDelayMs !== undefined ? { baseDelayMs: options.baseDelayMs } : undefined);
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => {});
+      missingSubtitles.push(file);
+      continue;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await readCappedBytes(response, MAX_AUDIO_SUBTITLE_BYTES);
+    } catch (error) {
+      throw withErrorMeta(new Error(`OpenDesign Cloud subtitle ${file} could not be read within ${MAX_AUDIO_SUBTITLE_BYTES} bytes`, { cause: error }), { errorSource: 'download' });
+    }
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+      throw withErrorMeta(new Error(`OpenDesign Cloud subtitle ${file} is not valid UTF-8`, { cause: error }), { errorSource: 'download' });
+    }
+    subtitleFiles.push({ file, text, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+  }
+  return { subtitleFiles, missingSubtitles };
 }
 
 export const opendesign: ProviderAdapter = {
@@ -521,19 +693,20 @@ export const opendesign: ProviderAdapter = {
     const headers = { Authorization: `Bearer ${ctx.key}`, 'Content-Type': 'application/json' };
     const api = ctx.baseUrl + '/api/v1/media';
     const audio = job.modality === 'audio';
+    const audioGeneration = audio && isAudioGenerationModel(job.model);
     let remoteId = job.remoteId;
     if (!remoteId) {
       let parameters: Record<string, unknown>;
       try {
         parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
-        assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt);
+        assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt, job.references ?? ctx.references);
         // Validate image parameter geometry before uploading reference bytes.
         if (job.modality === 'image') cloudImageParameters(parameters);
       } catch (error) {
         throw withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
       }
       const submitKey = job.submitIdempotencyKey ?? job.id;
-      const inputs = audio ? [] : await uploadInputs(
+      const inputs = audio && !audioGeneration ? [] : await uploadInputs(
         fetcher,
         api,
         headers,
@@ -542,7 +715,10 @@ export const opendesign: ProviderAdapter = {
         resolveOpenDesignUploadConstraints(job, parameters),
       );
       await ctx.progress('submitting');
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs, ctx.references?.map(item => item.role));
+      const requestJob = job.references?.length
+        ? job
+        : { ...job, references: ctx.references?.map(item => ({ mimeType: item.mimeType, role: item.role })) };
+      const { endpoint, payload } = buildOpenDesignMediaRequest(requestJob, parameters, inputs, ctx.references?.map(item => item.role));
       // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key`,
       // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
       // the original task ID without double-charging. Custom third-party origins are never auto-retried.
@@ -617,7 +793,23 @@ export const opendesign: ProviderAdapter = {
       ctx.signal.throwIfAborted();
       if (result.status === 'succeeded') {
         // Speech timestamps (character alignment or word timings) arrive beside the file.
-        if (result.result && typeof result.result === 'object' && !Array.isArray(result.result) && JSON.stringify(result.result).length <= 2_000_000) await ctx.result?.(result.result);
+        const rawResult = result.result && typeof result.result === 'object' && !Array.isArray(result.result) && JSON.stringify(result.result).length <= 2_000_000
+          ? result.result as Record<string, unknown>
+          : undefined;
+        if (audioGeneration) {
+          const files = audioGenerationSubtitleFiles(job.parameters ?? {});
+          const fetched = files.length
+            ? await fetchOpenDesignAudioSubtitles({
+              fetcher, api, headers, taskId: remoteId!, files, signal: ctx.signal,
+              onRetry: () => ctx.progress('reconnecting'),
+              baseDelayMs: ctx.pollMs !== undefined ? Math.min(ctx.pollMs, 2000) : undefined,
+            })
+            : { subtitleFiles: [], missingSubtitles: [] };
+          const merged = mergeAudioGenerationMetadata(rawResult, fetched);
+          if (merged) await ctx.result?.(merged);
+        } else if (rawResult) {
+          await ctx.result?.(rawResult);
+        }
         if (job.modality === 'video') {
           await ctx.progress('downloading');
           try {
@@ -643,6 +835,16 @@ export const opendesign: ProviderAdapter = {
             }
             throw error;
           }
+        }
+        if (audioGeneration) {
+          const assets = Array.isArray(result.assets)
+            ? result.assets.filter((asset: any) => asset && typeof asset.url === 'string')
+            : [];
+          const primaryAudioFirst = (asset: any) => typeof asset.mime_type === 'string' && asset.mime_type.startsWith('audio/') ? 0 : 1;
+          assets.sort((a: any, b: any) => primaryAudioFirst(a) - primaryAudioFirst(b));
+          const urls = assets.map((asset: any) => asset.url);
+          if (!urls.length) throw new Error('OpenDesign Cloud completed without media output');
+          return urls;
         }
         const urls = result.assets?.map((asset: any) => asset.url).filter((url: unknown) => typeof url === 'string');
         if (!urls?.length) throw new Error('OpenDesign Cloud completed without media output');

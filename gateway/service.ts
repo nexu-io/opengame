@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { OmTracking } from '../shared/tracking.ts';
+import type { AssetReference } from '../shared/asset-library.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { accountResumableMedia, isModelRunnableOnProvider, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
 import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, validModelId } from './catalog.ts';
@@ -29,14 +30,17 @@ import {
   checkPreQueueMediaRuntime,
   DEFAULT_MEDIA_RUNTIME_WAIT_MS,
   modalityRequiresMediaRuntime,
+  probeLibraryMedia,
   requireLibraryMediaRuntime,
 } from './asset-probe.ts';
 import { assertOpenDesignMediaRequestParameters, generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
 import { loadRegistry, toOpenMotionGenerationOptions } from '../packages/multimodal-models/src/query.ts';
-import { audioAssetTitle, classifyAudioKind } from '../shared/audio-kind.ts';
+import { audioAssetTitle, classifyAudioKind, isAudioGenerationModel } from '../shared/audio-kind.ts';
+import { audioGenerationReferenceLimit, validateAudioGenerationRequest } from '../shared/audio-generation.ts';
 import {
   LOCAL_ADAPTER_MAX_REFERENCE_BYTES,
   MAX_ASSET_BYTES,
+  OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES,
   OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES,
 } from '../shared/asset-limits.ts';
 import { OPEN_DESIGN_SOURCE_LIMIT_MESSAGE } from './reference-upload.ts';
@@ -193,7 +197,7 @@ const CODEX_PRECHECK_NEGATIVE_COOLDOWN_MS = 2_000;
 const DEFAULT_AGENT_PROBE_GRACE_MS = 120_000;
 const DEFAULT_CLOUD_CATALOG_TTL_MS = 5 * 60_000;
 /** Bump whenever parsed Cloud media model fields change so upgraded installs refresh stale caches once automatically. */
-const CLOUD_CATALOG_SCHEMA_VERSION = 4;
+const CLOUD_CATALOG_SCHEMA_VERSION = 5;
 const CLOUD_MISS_RECHECK_COOLDOWN_MS = 30_000;
 const DEFAULT_CODEX_CIRCUIT_COOLDOWN_MS = 10 * 60_000;
 const CODEX_CIRCUIT_IMMEDIATE_TRIP_CODES = new Set<string>([
@@ -1434,6 +1438,7 @@ export class ModelGateway {
   async submit(input: GenerateInput, host?: HostContext, meta?: SubmitTrackingOptions): Promise<GenerationJob> {
     if (!input || typeof input !== 'object') throw new Error('Generation input required');
     modality(input.modality);
+    if (typeof input.prompt !== 'string') input = { ...input, prompt: '' };
     const validHost = normalizeTrackingHost(host);
     const requestedCap = safeCapabilityId(input.capabilityId ?? input.library?.capabilityId);
     const requestId = randomUUID();
@@ -1471,7 +1476,7 @@ export class ModelGateway {
       throw err;
     };
     try {
-      if (typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 20_000) failSubmit('INVALID_PROMPT', 'client_validation', 'Prompt must contain 1–20000 characters');
+      if (input.prompt.length > 20_000) failSubmit('INVALID_PROMPT', 'client_validation', 'Prompt must contain 1–20000 characters');
       let params: Record<string, unknown>;
       try { params = parameters(input.parameters); } catch (error) { rejection = { reason: 'INVALID_PARAMETERS', category: 'client_validation' }; throw error; }
       if (input.library && input.projectId) failSubmit('INVALID_DESTINATION', 'client_validation', 'Choose either an asset library or a project destination');
@@ -1546,6 +1551,8 @@ export class ModelGateway {
         if (!nextAudioKind) delete model.audioKind;
         resolvedModel = model;
       }
+      const audioGenerationModel = Boolean(model && model.modality === 'audio' && isAudioGenerationModel(model));
+      if (!input.prompt.trim() && !audioGenerationModel) failSubmit('INVALID_PROMPT', 'client_validation', 'Prompt must contain 1–20000 characters');
       const projectId = input.library ? undefined : input.projectId ?? this.store.projectCatalog().activeId;
       const requestHash = this.requestHashFor(input, projectId, params);
       const compatibleModel = model && model.provider !== 'account' && !isGatewayProvider(model.provider) ? model : undefined;
@@ -1704,7 +1711,7 @@ export class ModelGateway {
         try {
           resolvedParameters = resolveGenerationParameters(model, params, referenceCount > 0);
           validateGenerationOptions(model, resolvedParameters, referenceCount > 0, model.generationOptions);
-          assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt);
+          assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt, input.library?.references);
         } catch (error) {
           rejection = { reason: 'OPTIONS_INVALID', category: 'client_validation' };
           if (error instanceof Error && !('code' in error && (error as { code?: unknown }).code)) {
@@ -1713,7 +1720,10 @@ export class ModelGateway {
           throw error;
         }
         // Video sends only a first frame; the project-direct referenceAsset route stays image-only as before.
-        const referenceLimit = input.referenceAsset && input.modality !== 'image' ? 0 : modelReferenceLimit(model);
+        if (audioGenerationModel && input.referenceAsset) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'Audio generation references must use pinned library assets with roles');
+        const referenceLimit = audioGenerationModel
+          ? audioGenerationReferenceLimit(model)
+          : input.referenceAsset && input.modality !== 'image' ? 0 : modelReferenceLimit(model);
         if (referenceCount && model.provider === 'opendesign' && model.modality === 'image' && model.supportsImageReference === undefined) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'Image editing capability is unknown. Sync Cloud models before using references.');
         if (referenceCount && !referenceLimit) {
           const builtinByok = ['atlascloud', 'fal', 'wavespeed'].includes(model.provider);
@@ -1728,7 +1738,7 @@ export class ModelGateway {
                   : 'This model does not support asset references. Choose an image model that supports editing, or remove the reference.');
           failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', message);
         }
-        if (referenceCount > referenceLimit) failSubmit('REFERENCE_LIMIT_EXCEEDED', 'reference_invalid', `This model accepts at most ${referenceLimit} input image${referenceLimit === 1 ? '' : 's'}`);
+        if (referenceCount > referenceLimit) failSubmit('REFERENCE_LIMIT_EXCEEDED', 'reference_invalid', audioGenerationModel ? `Audio generation accepts at most ${referenceLimit} references` : `This model accepts at most ${referenceLimit} input image${referenceLimit === 1 ? '' : 's'}`);
         if (input.modality === 'video' && input.library?.references?.length) {
           const videoRefs = input.library.references;
           const firstFrames = videoRefs.filter(item => item.role === 'first_frame').length;
@@ -1774,7 +1784,7 @@ export class ModelGateway {
           ...(validHost ? { trackingHost: validHost } : {}) };
         const work = path.join(this.root, 'work', job.id);
         try {
-          const sources: { asset?: { assetId: string; versionId: string; role?: 'first_frame' | 'last_frame' | 'reference' }; projectPath?: string }[] = input.referenceAsset ? [{ projectPath: input.referenceAsset }]
+          const sources: { asset?: AssetReference; projectPath?: string }[] = input.referenceAsset ? [{ projectPath: input.referenceAsset }]
             : (input.library?.references ?? []).map(asset => ({ asset }));
           const openDesignUpload = ['account', 'opendesign'].includes(model.provider);
           const maxReferenceBytes = openDesignUpload ? OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES : LOCAL_ADAPTER_MAX_REFERENCE_BYTES;
@@ -1790,13 +1800,23 @@ export class ModelGateway {
               rejection = { reason: 'REFERENCE_UNREADABLE', category: 'reference_invalid' };
               throw error;
             }
-            if (!info.isFile() || info.isSymbolicLink()) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', openDesignUpload ? 'Reference image must be a local file under 30 MiB' : 'Reference image must be a local file under 20 MB');
-            if (info.size > maxReferenceBytes) failSubmit('REFERENCE_TOO_LARGE', 'reference_invalid', openDesignUpload ? OPEN_DESIGN_SOURCE_LIMIT_MESSAGE : 'Reference image must be a local file under 20 MB');
+            if (audioGenerationModel && reference?.asset.modality === '3d') failSubmit('REFERENCE_INVALID_FORMAT', 'reference_invalid', 'Audio generation accepts image, audio or video references only');
+            const referenceModality: Modality = audioGenerationModel && reference && (reference.asset.modality === 'audio' || reference.asset.modality === 'video')
+              ? reference.asset.modality
+              : 'image';
+            const referenceMaxBytes = referenceModality === 'image' ? maxReferenceBytes : openDesignUpload ? OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES : maxReferenceBytes;
+            const tooLargeMessage = referenceModality === 'image'
+              ? (openDesignUpload ? OPEN_DESIGN_SOURCE_LIMIT_MESSAGE : 'Reference image must be a local file under 20 MB')
+              : 'The reference media is larger than the 100 MiB OpenDesign limit.';
+            if (!info.isFile() || info.isSymbolicLink()) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', referenceModality === 'image'
+              ? (openDesignUpload ? 'Reference image must be a local file under 30 MiB' : 'Reference image must be a local file under 20 MB')
+              : 'Reference media must be a local file under 100 MiB');
+            if (info.size > referenceMaxBytes) failSubmit('REFERENCE_TOO_LARGE', 'reference_invalid', tooLargeMessage);
             const bytes = await readFile(source);
             let media: ReturnType<typeof mediaType>;
-            try { media = mediaType(bytes, 'image'); } catch (error) { rejection = { reason: 'REFERENCE_INVALID_FORMAT', category: 'reference_invalid' }; throw error; }
-            if (bytes.length > maxReferenceBytes) failSubmit('REFERENCE_TOO_LARGE', 'reference_invalid', openDesignUpload ? OPEN_DESIGN_SOURCE_LIMIT_MESSAGE : 'Reference image exceeds 20 MB');
-            if (!['png', 'jpg', 'webp'].includes(media.extension)) failSubmit('REFERENCE_INVALID_FORMAT', 'reference_invalid', 'Use a PNG, JPEG or WebP reference image');
+            try { media = mediaType(bytes, referenceModality); } catch (error) { rejection = { reason: 'REFERENCE_INVALID_FORMAT', category: 'reference_invalid' }; throw error; }
+            if (bytes.length > referenceMaxBytes) failSubmit('REFERENCE_TOO_LARGE', 'reference_invalid', referenceModality === 'image' && !openDesignUpload ? 'Reference image exceeds 20 MB' : tooLargeMessage);
+            if (referenceModality === 'image' && !['png', 'jpg', 'webp'].includes(media.extension)) failSubmit('REFERENCE_INVALID_FORMAT', 'reference_invalid', 'Use a PNG, JPEG or WebP reference image');
             if (reference && hash(bytes) !== reference.version.sha256) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Reference asset bytes have changed');
             const snapshot = {
               path: item.projectPath ?? `asset:${item.asset!.assetId}/${item.asset!.versionId}`,
@@ -1808,6 +1828,10 @@ export class ModelGateway {
             (job.references ??= []).push(snapshot); job.reference ??= snapshot;
             await mkdir(work, { recursive: true, mode: 0o700 });
             await writeFile(path.join(work, referenceFile(index, media.mimeType)), bytes, { flag: 'wx', mode: 0o600 });
+          }
+          if (audioGenerationModel) {
+            try { validateAudioGenerationRequest(model, resolvedParameters, input.prompt, job.references ?? []); }
+            catch (error) { rejection = { reason: 'REFERENCE_CONFLICT', category: 'reference_invalid' }; throw error; }
           }
           await this.saveJob(job);
           const subFields = generationTrackingFields(job);
@@ -2008,7 +2032,8 @@ export class ModelGateway {
       if (!Array.isArray(files) || !files.length || files.some((file, index) => !file
         || !new RegExp(`^assets/generated/${job.id}-${index + 1}\\.[a-z0-9]+$`).test(file.path)
         || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes > MAX_ASSET_BYTES
-        || typeof file.mimeType !== 'string' || !file.mimeType.startsWith(job.modality + '/'))) throw new Error(saveUnavailable);
+        || typeof file.mimeType !== 'string' || !(file.mimeType.startsWith(job.modality + '/')
+          || (job.modality === 'audio' && isAudioGenerationModel(job.model) && file.mimeType.startsWith('video/'))))) throw new Error(saveUnavailable);
       return files;
     } catch (error) {
       if (error instanceof SyntaxError || ['ENOENT', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code!)) throw new Error(saveUnavailable);
@@ -2434,7 +2459,7 @@ export class ModelGateway {
           ...(item.role ? { role: item.role } : {}),
         }));
         const reference = inputs[0]?.file;
-        const willUploadReferences = !job.remoteId && inputs.length > 0 && job.modality !== 'audio'
+        const willUploadReferences = !job.remoteId && inputs.length > 0 && (job.modality !== 'audio' || isAudioGenerationModel(job.model))
           && (job.model.provider === 'opendesign' || job.model.provider === 'account');
         stages.setActiveStage(job.model.provider === 'codex'
           ? 'generating'
@@ -2467,15 +2492,37 @@ export class ModelGateway {
         stages.markStage('decoding');
         files = [];
         if (!buffers.length) throw new Error('Provider returned no media');
-        for (const [i, rawBytes] of buffers.entries()) {
-          // TODO(OPEND-5839): remove once AMR /api/v1/media/images/edits forwards `background: "transparent"`.
-          const bytes = await ensureTransparentBackgroundFallback(job, rawBytes);
-          const media = mediaType(bytes, job.modality), filename = `${job.id}-${i + 1}.${media.extension}`;
-          // This path has no committed output manifest. Replace a prior worker's unfinished result,
-          // while keeping the separately verified image download and checkpoint available for recovery.
-          await rm(path.join(dir, filename), { force: true });
-          await writeFile(path.join(dir, filename), bytes, { flag: 'wx', mode: 0o600 });
-          files.push({ path: `assets/generated/${filename}`, mimeType: media.mimeType, bytes: bytes.length, sha256: hash(bytes) });
+        if (job.modality === 'audio' && isAudioGenerationModel(job.model)) {
+          // Seed Audio returns multiple assets (primary audio plus optional dubbed video); probe each
+          // buffer for its real modality/MIME and keep the primary audio first.
+          const probed: { bytes: Buffer; media: Awaited<ReturnType<typeof probeLibraryMedia>> }[] = [];
+          for (const [i, rawBytes] of buffers.entries()) {
+            const probePath = path.join(dir, `${job.id}-probe-${i + 1}.bin`);
+            await rm(probePath, { force: true });
+            await writeFile(probePath, rawBytes, { flag: 'wx', mode: 0o600 });
+            try {
+              probed.push({ bytes: rawBytes, media: await probeLibraryMedia(probePath) });
+            } finally { await rm(probePath, { force: true }); }
+          }
+          probed.sort((a, b) => Number(a.media.modality !== 'audio') - Number(b.media.modality !== 'audio'));
+          if (!probed.some(item => item.media.modality === 'audio')) throw new Error('Provider returned no audio output');
+          for (const [i, item] of probed.entries()) {
+            const filename = `${job.id}-${i + 1}.${item.media.extension}`;
+            await rm(path.join(dir, filename), { force: true });
+            await writeFile(path.join(dir, filename), item.bytes, { flag: 'wx', mode: 0o600 });
+            files.push({ path: `assets/generated/${filename}`, mimeType: item.media.mimeType, bytes: item.bytes.length, sha256: hash(item.bytes) });
+          }
+        } else {
+          for (const [i, rawBytes] of buffers.entries()) {
+            // TODO(OPEND-5839): remove once AMR /api/v1/media/images/edits forwards `background: "transparent"`.
+            const bytes = await ensureTransparentBackgroundFallback(job, rawBytes);
+            const media = mediaType(bytes, job.modality), filename = `${job.id}-${i + 1}.${media.extension}`;
+            // This path has no committed output manifest. Replace a prior worker's unfinished result,
+            // while keeping the separately verified image download and checkpoint available for recovery.
+            await rm(path.join(dir, filename), { force: true });
+            await writeFile(path.join(dir, filename), bytes, { flag: 'wx', mode: 0o600 });
+            files.push({ path: `assets/generated/${filename}`, mimeType: media.mimeType, bytes: bytes.length, sha256: hash(bytes) });
+          }
         }
         await atomic(path.join(dir, 'outputs.json'), files);
         retained = true;
@@ -2494,19 +2541,24 @@ export class ModelGateway {
         await this.store.lock(async () => {
           const current = await this.getJob(job.id); if (current.state !== 'running') return;
           current.libraryAssets = [];
+          const audioGenerationJob = job.modality === 'audio' && isAudioGenerationModel(job.model);
+          const outputModality = (file: SavedOutput): Modality => file.mimeType.startsWith('video/') ? 'video' : file.mimeType.startsWith('image/') ? 'image' : 'audio';
           for (const [index, file] of files.entries()) {
             controller.signal.throwIfAborted();
             const digest = hash(`${job.id}:${index}`);
-            const targetId = job.library && (!index || !job.library.createNew) ? job.library.assetId : `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+            const targetId = job.library && (audioGenerationJob ? index === 0 : (!index || !job.library.createNew))
+              ? job.library.assetId
+              : `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
             const existing = await library.get(targetId).catch(error => { if (error.message !== 'ASSET_NOT_FOUND') throw error; return undefined; });
+            const modalityForFile = outputModality(file);
             const asset = await library.addLocked(prepared[index], { assetId: existing?.id, createId: targetId,
-              name: job.library?.title || (job.modality === 'audio' ? audioAssetTitle(job.prompt) : job.prompt.replace(/\s+/g, ' ').trim().slice(0, 80)), expectedModality: job.modality,
+              name: job.library?.title || (job.modality === 'audio' ? audioAssetTitle(job.prompt) : job.prompt.replace(/\s+/g, ' ').trim().slice(0, 80)), expectedModality: modalityForFile,
               version: { source: 'generated', prompt: job.prompt, model: job.model.id, parameters: job.parameters,
                 ...(job.capabilityId ?? job.library?.capabilityId ? { capabilityId: job.capabilityId ?? job.library?.capabilityId } : {}),
                 ...(job.capabilityOptions ?? job.library?.capabilityOptions ? { capabilityOptions: job.capabilityOptions ?? job.library?.capabilityOptions } : {}),
                 references: job.library?.references ?? [],
-                ...(job.modality === 'audio' ? { audioKind: classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind) } : {}),
-                parentVersionId: job.library?.parentVersionId, jobId: job.id, requestId: `${job.id}-${index}`, requestHash: file.sha256, conversationId: job.library?.conversationId, result: current.result } });
+                ...(job.modality === 'audio' && modalityForFile === 'audio' ? { audioKind: classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind) } : {}),
+                parentVersionId: existing ? job.library?.parentVersionId : undefined, jobId: job.id, requestId: `${job.id}-${index}`, requestHash: file.sha256, conversationId: job.library?.conversationId, result: current.result } });
             const version = asset.versions.find(v => v.requestId === `${job.id}-${index}`)!;
             current.libraryAssets.push({ assetId: asset.id, versionId: version.id });
             current.updatedAt = Date.now(); await this.saveJob(current);

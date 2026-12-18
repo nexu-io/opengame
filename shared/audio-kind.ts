@@ -1,8 +1,15 @@
-export type AudioKind = 'music' | 'sfx' | 'speech' | 'upload';
+export type AudioKind = 'music' | 'sfx' | 'speech' | 'generation' | 'upload';
 export type ModelAudioKind = Exclude<AudioKind, 'upload'>;
 
-export const AUDIO_KINDS: readonly AudioKind[] = ['music', 'sfx', 'speech', 'upload'];
-export const MODEL_AUDIO_KINDS: readonly ModelAudioKind[] = ['music', 'sfx', 'speech'];
+export const AUDIO_KINDS: readonly AudioKind[] = ['music', 'sfx', 'speech', 'generation', 'upload'];
+export const MODEL_AUDIO_KINDS: readonly ModelAudioKind[] = ['music', 'sfx', 'speech', 'generation'];
+
+/** Exact live `audio_generations` model family (Seed Audio), used only when a persisted row lacks catalog metadata. */
+export function isAudioGenerationModelId(modelId: unknown): boolean {
+  if (typeof modelId !== 'string') return false;
+  const bare = modelId.includes(':') ? modelId.slice(modelId.indexOf(':') + 1) : modelId;
+  return /^seed-audio-\d+(?:\.\d+)?$/i.test(bare);
+}
 
 export function isAudioKind(value: unknown): value is AudioKind {
   return typeof value === 'string' && (AUDIO_KINDS as readonly string[]).includes(value);
@@ -24,6 +31,16 @@ export function isSpeechModel(model: { mode?: string; audioKind?: ModelAudioKind
   return model.audioKind === 'speech';
 }
 
+/** OpenDesign `audio_generations` models (Seed Audio 1.5): a flat multimodal audio body, not speech/music/SFX. */
+export function isAudioGenerationModel(model: { mode?: string; audioKind?: ModelAudioKind }): boolean {
+  return model.audioKind === 'generation';
+}
+
+/** Music is the remaining OpenDesign/account audio domain after speech, SFX and audio generation are excluded. */
+export function isMusicModel(model: { mode?: string; audioKind?: ModelAudioKind; modelId?: string; label?: string }): boolean {
+  return !isSpeechModel(model) && !isSfxModel(model) && !isAudioGenerationModel(model);
+}
+
 /** Shared sound-effects model classifier used across capability matching, option schemas, routing and resume checks. */
 export function isSfxModel(model: { modelId?: string; label?: string; audioKind?: ModelAudioKind }): boolean {
   if (isModelAudioKind(model.audioKind)) return model.audioKind === 'sfx';
@@ -36,6 +53,7 @@ export function classifyAudioKind(modelId?: string, mode?: string, source?: stri
   if (source === 'upload' || !modelId) return 'upload';
   if (isAudioKind(audioKind)) return audioKind;
   if (mode === 'text-to-speech') return 'speech';
+  if (isAudioGenerationModelId(modelId)) return 'generation';
   const combined = label ? `${modelId} ${label}` : modelId;
   if (isSfxModelText(combined)) return 'sfx';
   if (/tts|speech|kokoro|voice|elevenlabs-v3/i.test(modelId)) return 'speech';

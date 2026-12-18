@@ -1042,7 +1042,7 @@ test('Cloud catalogue cache auto-refreshes once when pre-upgrade cloud-catalog.j
   assert.equal(savedRaw.includes('schemaVoices'), false, 'cloud-catalog.json must not persist retired schemaVoices');
   assert.equal(savedRaw.includes('mars_bigtts'), false, 'cloud-catalog.json must not persist broken OPEND-6182 TTS 1.0 voices');
   const saved = JSON.parse(savedRaw);
-  assert.equal(saved.schemaVersion, 4);
+  assert.equal(saved.schemaVersion, 5);
   delete saved.schemaVersion;
   saved.fetchedAt = Date.now();
   await writeFile(catalogPath, JSON.stringify(saved), 'utf8');

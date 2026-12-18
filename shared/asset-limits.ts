@@ -3,6 +3,8 @@ export const MAX_GENERATION_PROMPT_LENGTH = 20_000;
 
 /** Source-image acceptance cap for OpenDesign reference inputs (covers AMR's 25 MiB output ceiling and OPEND-5519's 30 MiB upload cap). */
 export const OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES = 30 * 1024 * 1024;
+/** Local sanity cap for OpenDesign audio/video reference uploads (the media catalog publishes no per-kind limit). */
+export const OPEN_DESIGN_MAX_MEDIA_REFERENCE_BYTES = 100 * 1024 * 1024;
 /** Target byte ceiling when browser-converting unsupported-but-decodable or >30 MiB files into a library reference. */
 export const OPEN_DESIGN_TARGET_SOURCE_REFERENCE_BYTES = Math.floor(OPEN_DESIGN_MAX_SOURCE_REFERENCE_BYTES * 0.95);
 /** Per-image rollout soft budget for sending originals to OpenDesign AMR before upstream provider URL fetches. */

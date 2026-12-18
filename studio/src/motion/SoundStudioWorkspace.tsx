@@ -64,6 +64,7 @@ const AUDIO_KIND_ICON: Record<AudioKind, string> = {
   music: 'music-2-line',
   sfx: 'flashlight-line',
   speech: 'voiceprint-line',
+  generation: 'voiceprint-line',
   upload: 'upload-2-line',
 };
 
@@ -156,7 +157,7 @@ function SoundGeneratingRow({
   const voiceName = resolveSavedVoiceName(job.parameters?.voice, job.model.id, models, true);
   const tabKind = classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind);
   const primaryTitle = voiceName
-    ?? (tabKind === 'sfx' ? t('Sound effects') : tabKind === 'speech' ? t('Speech') : t('Music'));
+    ?? (tabKind === 'sfx' ? t('Sound effects') : tabKind === 'speech' ? t('Speech') : tabKind === 'generation' ? t('Audio') : t('Music'));
 
   return (
     <div
@@ -864,7 +865,7 @@ export function SoundStudioWorkspace({
     const matchedModel = modelId ? models?.find(m => m.id === modelId) : undefined;
     const classified = classifyAudioTrackTab(modelId, models, undefined, savedAudioKind);
     const targetTab: SoundLiveTabId =
-      classified === 'upload'
+      classified === 'upload' || classified === 'generation'
         ? liveTab
         : !soundEffectsEnabled && classified === 'sfx'
           ? 'music'

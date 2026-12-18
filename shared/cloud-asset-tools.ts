@@ -1,4 +1,4 @@
-import { videoReferenceRoles } from './asset-library.ts';
+import { audioGenerationReferenceRoles, videoReferenceRoles } from './asset-library.ts';
 import { externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import { gamePropPalettes } from './game-prop-palettes.ts';
 import { brandKitToolArguments } from './brand-kit-tool.ts';
@@ -9,7 +9,7 @@ import { scenarioToolArguments, scenarioToolDescription } from './scenario-runs.
 const id = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
 const object = <T extends Record<string, unknown>>(properties: T, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const reference = object({ assetId: id, versionId: id }, ['assetId', 'versionId']);
-const generationReference = object({ ...reference.properties, role: { enum: videoReferenceRoles } }, reference.required);
+const generationReference = object({ ...reference.properties, role: { enum: [...videoReferenceRoles, ...audioGenerationReferenceRoles] } }, reference.required);
 export const assetLibraryTool = {
   name: 'openmotion_assets', title: 'OpenMotion · Asset Library',
   description: 'Manage reusable workspace assets independently of film projects. list/get read images, video and audio, immutable versions and generation provenance. import copies a real local file (max 500 MB); generate uses configured OpenDesign Cloud models and returns a job, not finished media. First inspect providers/models through openmotion_media_use. Use stable requestId for import/generate/import_to_project, poll the original job with status, and never automatically resubmit a paid request. Project media generation also saves to this library. jobs/status include those new tasks. When savePending is true, retry_save with jobId and a stable requestId retries saving the existing outputs without submitting another generation. assetId + parentVersionId creates another version; references pin exact versions: image models with supportsImageReference edit with up to maxInputImages references (default one; local Codex and OpenDesign account editing take one), and video models accept pinned images up to maxInputImages, including a first frame and optional end frame when supported. update can rename, move to trash, restore from trash or select a current version; older bytes remain. import_to_project copies a pinned version into an explicit project using its normal import/history protections; it never places it on the timeline. Use resume with the original jobId and a stable requestId to check a failed/interrupted Cloud task or account image task with a known remoteId, without uploading inputs or submitting another paid generation. Cancelled jobs and confirmed remote failures cannot resume. In Cloud, retry_save retrieves the original result while it is still available from the provider. Regeneration is a separate paid request requiring authorization. Studio offers Check original task for Cloud jobs and Continue download for account images. Account image recovery reuses the original prompt/model and remote task; draft edits apply only to a new generation. Partial files resume only with verified asset identity, local checksum and strong ETag; otherwise the same image downloads from zero. Account video/audio recovery is not supported. Reference counts follow the selected model before any reference file is read; there is no fixed library count ceiling. Local Codex/account editing remains one image, and project referenceAsset remains image-only. Generated assets, imported project media and composition edits remain separate.',
@@ -18,9 +18,9 @@ export const assetLibraryTool = {
     requestId: { type: 'string', pattern: '^[\\w-]{1,100}$' }, assetId: id, versionId: id, parentVersionId: id, jobId: id,
     projectId: { type: 'string', pattern: '^(project|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$' },
     name: { type: 'string', minLength: 1, maxLength: 200, description: 'Readable display name: preserve meaningful user/source names; for generated, derived or unnamed media use content plus optional purpose, in the project namingLanguage. Supply with generate/import; import_to_project defaults to the saved library name and accepts a name only for explicit renames or missing-name repairs. Keep UUIDs in IDs and the full prompt in prompt.' }, sourcePath: { type: 'string', minLength: 1, maxLength: 4096 },
-    modality: { enum: ['image', 'video', 'audio'] }, audioKind: { enum: ['music', 'sfx', 'speech', 'upload'] }, source: { enum: ['upload', 'generated', 'render'] }, query: { type: 'string', maxLength: 200 },
+    modality: { enum: ['image', 'video', 'audio'] }, audioKind: { enum: ['music', 'sfx', 'speech', 'generation', 'upload'] }, source: { enum: ['upload', 'generated', 'render'] }, query: { type: 'string', maxLength: 200 },
     trash: { type: 'boolean' }, sort: { enum: ['newest', 'oldest', 'name'] }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
-    model: { type: 'string', minLength: 1, maxLength: 300 }, prompt: { type: 'string', minLength: 1, maxLength: MAX_GENERATION_PROMPT_LENGTH },
+    model: { type: 'string', minLength: 1, maxLength: 300 }, prompt: { type: 'string', maxLength: MAX_GENERATION_PROMPT_LENGTH },
     mode: { enum: ['text-to-image', 'text-to-video', 'text-to-audio', 'text-to-speech'] }, parameters: { type: 'object', additionalProperties: true },
     capabilityId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,80}$', description: 'generate only: optional capability from openmotion_capability_discover; the cloud applies the same input rules as the local app.' }, capabilityOptions: { type: 'object', additionalProperties: true },
     references: { type: 'array', items: generationReference, description: 'Pinned image versions in prompt order, up to maxInputImages. For video generation, use first_frame alone, first_frame followed by last_frame when supported, or reference for each ordinary reference image.' }, conversationId: id,
@@ -28,7 +28,7 @@ export const assetLibraryTool = {
   }, ['action']),
     anyOf: [
       { properties: { action: { enum: ['generate'] }, modality: { enum: ['video'] } }, required: ['modality'] },
-      { properties: { references: { type: 'array', items: reference } } },
+      { properties: { references: { type: 'array', items: generationReference } } },
     ],
   },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
@@ -43,7 +43,7 @@ export const assetUseTool = {
     start: { type: 'number', minimum: 0, description: 'read audio only: clip start in seconds, default 0.' },
     duration: { type: 'number', minimum: 0.1, maximum: 15, description: 'read audio only: clip length in seconds, default 10 (clipped to available audio), maximum 15.' },
   }, oneOf: Object.entries({ list: [], get: ['assetId'], import: ['requestId', 'sourcePath'], update: ['assetId', 'changes'],
-    generate: ['requestId', 'model', 'modality', 'prompt'], jobs: [], status: ['jobId'], cancel: ['jobId'], retry_save: ['jobId', 'requestId'], resume: ['jobId', 'requestId'],
+    generate: ['requestId', 'model', 'modality'], jobs: [], status: ['jobId'], cancel: ['jobId'], retry_save: ['jobId', 'requestId'], resume: ['jobId', 'requestId'],
     import_to_project: ['projectId', 'requestId', 'assetId', 'versionId'], read: ['assetId', 'versionId'] })
     .map(([action, required]) => ({ type: 'object', properties: { action: { enum: [action] } }, required, additionalProperties: true })),
   },

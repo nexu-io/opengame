@@ -25,15 +25,20 @@ import { readSettings, writeSettings } from './settings-storage.ts';
 import { planMediaEntitlement } from './account-media.ts';
 import { registeredProvider } from '../shared/provider-registry.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
+import { isAudioGenerationModel } from '../shared/audio-kind.ts';
+import { audioGenerationSubtitleFiles } from '../shared/audio-generation.ts';
 import { apiJson, boundedInvalidParam, classifyInvalidIssueReason, MAX_JSON_BYTES, MAX_MEDIA_BYTES, mediaUploadFetch, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
   buildOpenDesignMediaRequest,
   cloudImageParameters,
+  fetchOpenDesignAudioSubtitles,
   fetchOpenDesignMediaModels,
   mediaSubmitHeaders,
+  mergeAudioGenerationMetadata,
   parseOpenDesignMediaCatalog,
   productionApi,
   uploadInputs,
+  type AudioGenerationSubtitleResult,
 } from './opendesign.ts';
 import type { ProviderContext } from './providers.ts';
 import {
@@ -51,7 +56,7 @@ import { runtimeEnv } from '../shared/runtime-env.ts';
 const execute = promisify(execFile);
 const DEFAULT_PROFILE_READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
 /** Bump whenever parsed media model fields change so upgraded installs refresh stale snapshots once automatically. */
-const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 6;
+const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 7;
 const DEFAULT_ACCOUNT_MEDIA_CATALOG_TTL_MS = 15 * 60_000;
 const ACCOUNT_MEDIA_CATALOG_FAILURE_COOLDOWN_MS = 60_000;
 
@@ -2015,9 +2020,10 @@ export class OpenDesignAccount {
       throw invalidLocalParam(error);
     }
     if (job.providerOrigin !== await this.identity() || (await this.summary()).state !== 'signed-in') throw new Error(jobMessages.accountChangedBeforeSubmit);
-    if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam(new Error('Account reference images are supported for image editing and video first frames only'));
+    const audioGeneration = kind === 'audio' && isAudioGenerationModel(job.model);
+    if ((reference || references.length) && kind !== 'image' && kind !== 'video' && !audioGeneration) throw invalidLocalParam(new Error('Account reference images are supported for image editing and video first frames only'));
     try {
-      assertOpenDesignMediaRequestParameters(job.model, params, job.prompt);
+      assertOpenDesignMediaRequestParameters(job.model, params, job.prompt, job.references ?? references);
     } catch (error) {
       throw invalidLocalParam(error);
     }
@@ -2032,11 +2038,14 @@ export class OpenDesignAccount {
       if (kind === 'image') {
         try { cloudImageParameters(params); } catch (error) { throw invalidLocalParam(error); }
       }
-      const inputReferences = kind === 'audio'
+      const inputReferences = kind === 'audio' && !audioGeneration
         ? []
         : await this.normalizeReferences(reference, references);
       const uploadedIds = await this.uploadMediaInputs(access, job, params, inputReferences, signal, progress);
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, params, uploadedIds, inputReferences.map(item => item.role));
+      const requestJob = job.references?.length
+        ? job
+        : { ...job, references: inputReferences.map(item => ({ mimeType: item.mimeType, role: item.role })) };
+      const { endpoint, payload } = buildOpenDesignMediaRequest(requestJob, params, uploadedIds, inputReferences.map(item => item.role));
       submitted = await this.postMedia(access, endpoint, payload, job, signal, progress);
     }
     if (typeof submitted.task_id !== 'string' || !/^[\w-]{1,180}$/.test(submitted.task_id)) throw new Error('Account provider did not return a task ID');
@@ -2044,7 +2053,7 @@ export class OpenDesignAccount {
     await progress('submitted', taskId);
     if (kind === 'image') return [await this.imageResult(job, taskId, directory, signal, progress, onResult)];
     if (kind === 'video') return [await this.videoTaskResult(job, taskId, signal, progress, onResult)];
-    return [await this.audioTaskResult(job, taskId, directory, signal, progress, onResult)];
+    return await this.audioTaskResult(job, taskId, directory, signal, progress, onResult);
   }
   private retryBackoffOption(): { baseDelayMs: number } | undefined {
     return this.options.pollMs !== undefined ? { baseDelayMs: Math.min(this.options.pollMs, 2000) } : undefined;
@@ -2166,12 +2175,28 @@ export class OpenDesignAccount {
         throw withErrorMeta(new Error(jobMessages.resultUnreadable, { cause: error }), { status, upstreamCode, errorSource: status !== undefined ? 'api' : undefined });
       }
     };
-    const assetFrom = (task: any) => {
+    const audioGeneration = isAudioGenerationModel(job.model);
+    const assetsFrom = (task: any) => {
       if (!Array.isArray(task.assets) || !task.assets.length) throw new Error(jobMessages.resultUnreadable);
-      const asset = task.assets[0];
-      if (typeof asset.url !== 'string') throw new Error(jobMessages.resultUnreadable);
-      const assetId = typeof asset.asset_id === 'string' && /^[\w-]{1,180}$/.test(asset.asset_id) ? asset.asset_id : taskId;
-      return { assetId, size: typeof asset.size_bytes === 'number' ? asset.size_bytes : undefined, mime: typeof asset.mime_type === 'string' ? asset.mime_type : 'audio/mpeg', url: asset.url };
+      const assets = task.assets.map((asset: any, index: number) => {
+        if (!asset || typeof asset.url !== 'string') throw new Error(jobMessages.resultUnreadable);
+        const assetId = typeof asset.asset_id === 'string' && /^[\w-]{1,180}$/.test(asset.asset_id) ? asset.asset_id : undefined;
+        return {
+          sourceIndex: index,
+          assetId,
+          size: typeof asset.size_bytes === 'number' && Number.isSafeInteger(asset.size_bytes) ? asset.size_bytes : undefined,
+          mime: typeof asset.mime_type === 'string' ? asset.mime_type : audioGeneration ? undefined : 'audio/mpeg',
+          url: asset.url,
+        };
+      });
+      if (audioGeneration) {
+        const primary = (asset: { mime?: string }) => asset.mime?.startsWith('audio/') ? 0 : 1;
+        assets.sort((a: { mime?: string }, b: { mime?: string }) => primary(a) - primary(b));
+        if (assets.every((asset: { mime?: string }) => asset.mime && !asset.mime.startsWith('audio/'))) {
+          throw new Error(jobMessages.resultUnreadable);
+        }
+      }
+      return assets.map((asset: { sourceIndex: number; assetId?: string; size?: number; mime?: string; url: string }, slot: number) => ({ ...asset, slot }));
     };
     let completedTask: any;
     for (;;) {
@@ -2187,39 +2212,70 @@ export class OpenDesignAccount {
       if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(task.status)) throw new Error(jobMessages.unknownTaskStatus);
       await progress('generating'); await delay(this.options.pollMs ?? 2000, undefined, { signal });
     }
-    const initialAsset = assetFrom(completedTask);
+    const assets = assetsFrom(completedTask);
     await progress('downloading');
-    if (completedTask.result && typeof completedTask.result === 'object' && !Array.isArray(completedTask.result) && JSON.stringify(completedTask.result).length <= 2_000_000) {
-      await onResult?.(this.redactSecret(completedTask.result, lastSecret) as Record<string, unknown>);
-    }
-    if (typeof initialAsset.size === 'number' && Number.isSafeInteger(initialAsset.size) && initialAsset.size >= 24) {
-      return resumableDownload(directory, async () => {
-        const task = await read();
-        if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
-          const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
-          const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
-          await progress('remote_failed');
-          await onResult?.({ error: { ...(code ? { code } : {}), ...(retryable !== undefined ? { retryable } : {}) } }, true);
-          throw withErrorMeta(new Error(accountTerminalTaskMessage(code)), {
-            upstreamCode: code,
-            ...(retryable !== undefined ? { retryable } : {}),
-          });
-        }
-        if (task.status !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
-        const resolved = assetFrom(task);
-        if (typeof resolved.size !== 'number') throw new Error(jobMessages.resultUnreadable);
-        return { ...resolved, size: resolved.size };
-      }, signal, download => progress('downloading', undefined, download), this.options.download, 3, 'audio/');
+    const rawResult = completedTask.result && typeof completedTask.result === 'object' && !Array.isArray(completedTask.result) && JSON.stringify(completedTask.result).length <= 2_000_000
+      ? this.redactSecret(completedTask.result, lastSecret) as Record<string, unknown>
+      : undefined;
+    if (rawResult) await onResult?.(rawResult);
+    if (audioGeneration) {
+      const files = audioGenerationSubtitleFiles(job.parameters ?? {});
+      if (files.length) {
+        if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
+        const access = await this.mediaAccess();
+        if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { errorSource: 'local' });
+        lastSecret = access.key;
+        const fetched: { subtitleFiles: AudioGenerationSubtitleResult[]; missingSubtitles: string[] } = await fetchOpenDesignAudioSubtitles({
+          fetcher: this.options.fetcher ?? fetch,
+          api: `${access.baseUrl}/api/v1/media`,
+          headers: { Authorization: `Bearer ${access.key}` },
+          taskId,
+          files,
+          signal,
+          onRetry: () => progress('reconnecting'),
+          baseDelayMs: this.options.pollMs !== undefined ? Math.min(this.options.pollMs, 2000) : undefined,
+        });
+        const merged = mergeAudioGenerationMetadata(rawResult, fetched);
+        if (merged) await onResult?.(this.redactSecret(merged, lastSecret) as Record<string, unknown>);
+      }
     }
     const transport = this.options.download ?? streamMedia;
-    const response = await retryRead(async () => {
-      const res = await transport(initialAsset.url, { signal });
-      if (!res.ok) throw new ProviderError('Audio download failed', res.status, undefined, 'download');
-      return res;
-    }, signal, 3, undefined, undefined, this.retryBackoffOption());
-    const bytes = await readCappedBytes(response, MAX_MEDIA_BYTES);
-    if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
-    return bytes;
+    const buffers: Buffer[] = [];
+    for (const asset of assets) {
+      if (asset.assetId && asset.size !== undefined && asset.size >= 24 && asset.mime && (asset.mime.startsWith('audio/') || asset.mime.startsWith('video/'))) {
+        const checkpointKey = `audio-${asset.slot}`;
+        const allowedPrefix = asset.mime.startsWith('video/') ? 'video/' : 'audio/';
+        const bytes = await resumableDownload(directory, async () => {
+          const task = await read();
+          if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
+            const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
+            const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
+            await progress('remote_failed');
+            await onResult?.({ error: { ...(code ? { code } : {}), ...(retryable !== undefined ? { retryable } : {}) } }, true);
+            throw withErrorMeta(new Error(accountTerminalTaskMessage(code)), {
+              upstreamCode: code,
+              ...(retryable !== undefined ? { retryable } : {}),
+            });
+          }
+          if (task.status !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
+          const resolved = assetsFrom(task)[asset.slot];
+          if (!resolved || typeof resolved.size !== 'number') throw new Error(jobMessages.resultUnreadable);
+          return { assetId: resolved.assetId ?? asset.assetId!, size: resolved.size, mime: resolved.mime ?? asset.mime!, url: resolved.url };
+        }, signal, download => progress('downloading', undefined, download), this.options.download, 3, allowedPrefix, checkpointKey);
+        if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
+        buffers.push(bytes);
+        continue;
+      }
+      const response = await retryRead(async () => {
+        const res = await transport(asset.url, { signal });
+        if (!res.ok) throw new ProviderError('Audio download failed', res.status, undefined, 'download');
+        return res;
+      }, signal, 3, undefined, undefined, this.retryBackoffOption());
+      const bytes = await readCappedBytes(response, MAX_MEDIA_BYTES);
+      if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
+      buffers.push(bytes);
+    }
+    return buffers;
   }
   private async imageResult(
     job: GenerationJob,

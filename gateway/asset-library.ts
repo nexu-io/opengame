@@ -8,6 +8,7 @@ import { Transform } from 'node:stream';
 import type { WorkspaceStore } from '../workspace.ts';
 import { MAX_ASSET_BYTES } from '../shared/asset-limits.ts';
 import { AUDIO_KINDS, classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
+import { isAssetReferenceRole } from '../shared/asset-library.ts';
 import { knownSpeechVoiceName } from '../shared/generation-options.ts';
 import { rankSearchResults } from '../shared/fuzzy-search.ts';
 import { assetVersion, type AssetListInput, type AssetReference, type AssetVersion, type LibraryAsset, type LibraryGeneration } from '../shared/asset-library.ts';
@@ -139,8 +140,8 @@ export class AssetLibrary {
     for (const reference of input.references ?? []) {
       if (!reference || typeof reference !== 'object' || Array.isArray(reference) || Object.keys(reference).some(key => !['assetId', 'versionId', 'role'].includes(key))
         || !libraryId(reference.assetId) || !libraryId(reference.versionId)) throw new Error('Invalid asset reference (expected { assetId, versionId })');
-      if (reference.role !== undefined && !['first_frame', 'last_frame', 'reference'].includes(reference.role)) {
-        throw new Error('Invalid asset reference role (expected first_frame, last_frame, or reference)');
+      if (reference.role !== undefined && !isAssetReferenceRole(reference.role)) {
+        throw new Error('Invalid asset reference role (expected first_frame, last_frame, reference, reference_image, reference_audio, reference_video, dubbing_video, or separate_audio)');
       }
       await this.resolve(reference);
     }

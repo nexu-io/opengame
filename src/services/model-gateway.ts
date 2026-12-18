@@ -1,3 +1,4 @@
+import type { AssetReferenceRole } from '../../shared/asset-library.ts';
 import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
@@ -46,7 +47,8 @@ export function gatewayCallContextFromAuth(
 
 export interface GatewayUploadedInput {
   readonly remoteAssetId: string;
-  readonly role?: 'first_frame' | 'last_frame' | 'reference';
+  readonly role?: AssetReferenceRole;
+  readonly mimeType?: string;
 }
 
 export interface GatewaySubmitInput {
@@ -123,7 +125,7 @@ export interface PlatformModelGateway {
   submitTask(ctx: GatewayCallContext, input: GatewaySubmitInput): Promise<{ remoteTaskId: string }>;
   pollTask(
     ctx: GatewayCallContext,
-    input: { modality: Modality; remoteTaskId: string },
+    input: { modality: Modality; remoteTaskId: string; parameters?: Record<string, unknown>; modelId?: string },
   ): Promise<GatewayTaskPollResult>;
   downloadOutput(
     ctx: GatewayCallContext,

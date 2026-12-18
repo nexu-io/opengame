@@ -29,7 +29,7 @@ export type MediaModelLimits = {
 export type Model = {
   id: string; provider: ProviderId; modelId: string; label: string; modality: Modality;
   source: 'builtin' | 'live' | 'custom'; mode: string;
-  /** Provider-published audio domain (`speech` | `music` | `sfx`) when known from catalog metadata. */
+  /** Provider-published audio domain (`speech` | `music` | `sfx` | `generation`) when known from catalog metadata. */
   audioKind?: ModelAudioKind;
   defaults?: Record<string, unknown>; description?: string;
   /** Provider-published routing tags (e.g. `fast`, `budget`, `high_quality`, `multi_reference`, `1080p`, `long_duration`). */

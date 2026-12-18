@@ -1,5 +1,5 @@
 import type { Modality, Model } from './gateway.ts';
-import { isSfxModel } from './audio-kind.ts';
+import { isAudioGenerationModel, isSfxModel } from './audio-kind.ts';
 import { modelCapabilities } from './model-capabilities.ts';
 import { ToolInputError } from './tool-input-error.ts';
 
@@ -943,7 +943,7 @@ export function capabilitySupportsModel(capability: CapabilityDefinition, model:
   }
   if (capability.executor.kind === 'model') {
     if (capability.executor.mode && model.mode !== capability.executor.mode) return false;
-    if (capability.id === 'music' && isSfxModel(model)) return false;
+    if (capability.id === 'music' && (isSfxModel(model) || isAudioGenerationModel(model))) return false;
     if (capability.input.minReferences > 0) {
       return Boolean(model.supportsImageReference || (model.maxInputImages ?? 0) > 0);
     }

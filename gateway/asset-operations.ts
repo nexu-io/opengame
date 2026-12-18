@@ -324,7 +324,7 @@ export async function assetOperation(
         }
       }
       enteredGatewaySubmit = true;
-      const job = await gateway.submit({ modality: args.modality, prompt: args.prompt, model: args.model, mode: args.mode,
+      const job = await gateway.submit({ modality: args.modality, prompt: typeof args.prompt === 'string' ? args.prompt : '', model: args.model, mode: args.mode,
         idempotencyKey: args.requestId, parameters: effectiveParameters,
         ...(args.capabilityId ? { capabilityId: args.capabilityId } : {}),
         ...(effectiveOptions ? { capabilityOptions: effectiveOptions } : {}),

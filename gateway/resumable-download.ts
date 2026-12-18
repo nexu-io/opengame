@@ -13,8 +13,8 @@ export const downloadInterrupted = 'The original image could not be downloaded. 
 
 /** URLs stay in memory. A strong ETag and a hashed checkpoint are required before appending bytes. */
 export async function resumableDownload(directory: string, resolve: () => Promise<DownloadAsset>, signal: AbortSignal,
-  progress: (value: DownloadProgress) => Promise<void>, transport: typeof streamMedia = streamMedia, attempts = 3, allowedMimePrefix: 'image/' | 'audio/' = 'image/') {
-  const partial = path.join(directory, 'image.partial'), metadata = path.join(directory, 'image-download.json');
+  progress: (value: DownloadProgress) => Promise<void>, transport: typeof streamMedia = streamMedia, attempts = 3, allowedMimePrefix: 'image/' | 'audio/' | 'video/' = 'image/', checkpointKey = 'image') {
+  const partial = path.join(directory, `${checkpointKey}.partial`), metadata = path.join(directory, `${checkpointKey}-download.json`);
   const file = await open(partial, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   let checkpoint: Checkpoint | undefined;
   try {

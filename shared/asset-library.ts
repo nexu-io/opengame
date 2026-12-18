@@ -20,7 +20,23 @@ export function assetUploadAccept(modality?: Modality): string {
 }
 
 export const videoReferenceRoles = ['first_frame', 'last_frame', 'reference'] as const;
-export type AssetReferenceRole = typeof videoReferenceRoles[number];
+export type VideoReferenceRole = typeof videoReferenceRoles[number];
+/** OpenDesign `audio_generations` input slots; each maps to one flat `/audio/generations` asset field. */
+export const audioGenerationReferenceRoles = ['reference_image', 'reference_audio', 'reference_video', 'dubbing_video', 'separate_audio'] as const;
+export type AudioGenerationReferenceRole = typeof audioGenerationReferenceRoles[number];
+export type AssetReferenceRole = VideoReferenceRole | AudioGenerationReferenceRole;
+
+export function isVideoReferenceRole(value: unknown): value is VideoReferenceRole {
+  return typeof value === 'string' && (videoReferenceRoles as readonly string[]).includes(value);
+}
+
+export function isAudioGenerationReferenceRole(value: unknown): value is AudioGenerationReferenceRole {
+  return typeof value === 'string' && (audioGenerationReferenceRoles as readonly string[]).includes(value);
+}
+
+export function isAssetReferenceRole(value: unknown): value is AssetReferenceRole {
+  return isVideoReferenceRole(value) || isAudioGenerationReferenceRole(value);
+}
 
 /** A reference always pins immutable bytes, never the asset's changing current version. */
 export type AssetReference = { assetId: string; versionId: string; role?: AssetReferenceRole };

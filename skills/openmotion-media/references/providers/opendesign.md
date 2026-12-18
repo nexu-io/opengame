@@ -1,6 +1,6 @@
 # OpenDesign Cloud media
 
-Based on the Cloud media API contract; reviewed 2026-11-17. This is a test-stage contract. Sections: discovery, video model choice, request templates, polling, errors, boundaries.
+Based on the Cloud media API contract; reviewed 2026-11-17 (Seed Audio 1.5 / `audio_generations` updated 2026-12-18). This is a test-stage contract. Sections: discovery, video model choice, request templates, polling, errors, boundaries.
 
 ## Setup and discovery
 
@@ -16,7 +16,7 @@ Discovery calls the authenticated `GET /api/v1/media/models?include_audio=true` 
 
 The catalogue is bound to the configured key and API origin. Use `action: "models"` with `refresh: true` or Settings → Sync models to refresh it. Explicit `capabilities.edits: false` disables image references; absent or malformed values mean unknown and remain disabled. Refreshing never submits a generation request. Model names and generic image-input metadata do not establish editing access.
 
-Cloud catalogue kinds `audio_speech`, `audio_music`, and `audio_sound_effects` all appear as `modality: "audio"`, with `mode: "text-to-speech"` for speech and `mode: "text-to-audio"` for music (`audioKind: "music"`) and sound effects (`audioKind: "sfx"`, e.g. `elevenlabs-sound-v3`). Spatial kinds `3d_generations` (e.g. `tripo-3.0`) and `world_generations` (e.g. `worldlabs-atlas`) surface through `openmotion_capability_discover` (`modality: "3d"`) as capabilities `3d-asset` and `3d-world` only when returned active by discovery. Legacy `audio` entries retain speech behavior. Use the discovered model's mode and capability; a vendor name alone does not establish what it generates.
+Cloud catalogue kinds `audio_speech`, `audio_music`, `audio_sound_effects`, and `audio_generations` all appear as `modality: "audio"`, with `mode: "text-to-speech"` for speech and `mode: "text-to-audio"` for music (`audioKind: "music"`), sound effects (`audioKind: "sfx"`, e.g. `elevenlabs-sound-v3`) and audio generation (`audioKind: "generation"`, e.g. `seed-audio-1.5`). Spatial kinds `3d_generations` (e.g. `tripo-3.0`) and `world_generations` (e.g. `worldlabs-atlas`) surface through `openmotion_capability_discover` (`modality: "3d"`) as capabilities `3d-asset` and `3d-world` only when returned active by discovery. Legacy `audio` entries retain speech behavior. Use the discovered model's mode and capability; a vendor name alone does not establish what it generates.
 
 ## Parameter priority and unknown-model escape hatch
 
@@ -84,6 +84,22 @@ Sound effects (when `audio_sound_effects` such as `elevenlabs-sound-v3` is activ
 {"tool":"openmotion_capability_run","arguments":{"capabilityId":"sound-effects","requestId":"<new-uuid>","prompt":"Crisp retro arcade coin pickup chime, bright metallic ping","parameters":{"duration_seconds":1.5,"loop":false,"prompt_influence":0.5}}}
 ```
 
+Audio generation (`audio_generations`, e.g. `seed-audio-1.5`) uses `openmotion_assets_use` with `modality: "audio"`, `mode: "text-to-audio"` and `audioKind: "generation"`. Its body is **flat** — no `parameters` wrapper — with `prompt`, `reference_image_asset_id`, `reference_audio_asset_ids`, `reference_speakers`, `reference_video_asset_id`, `dubbing_video_asset_id`, `separate_audio_asset_id`, `output_format` (`wav`, `mp3`, `ogg_opus`; `pcm` is refused locally because the media library cannot probe headerless PCM), `audio_config` (`speech_rate`, `loudness_rate`, `pitch_rate`, `sample_rate`), `dubbing_config` (`target_language`, `dialogue_enhancement`, `glossaries`, `custom_subtitle`, `speaker_num`, `trim_silence`), `include` and a passthrough `parameters` object. Pinned references carry roles `reference_image`, `reference_audio`, `reference_video`, `dubbing_video`, `separate_audio`: unroled image/audio references infer their role from media type, while video references require an explicit role. Documented mode rules are preflighted before upload or POST: video dubbing requires `dubbing_config.target_language`, omits `prompt` (a non-empty prompt is rejected), and excludes every other media input and the three audio rate fields; audio separation excludes other media inputs and rate fields; a reference image excludes audio/speakers/reference video; audio references plus `reference_speakers` are capped at the model's `max_voice_references`; `ogg_opus` requires `audio_config.sample_rate` 48000; `glossaries` and `custom_subtitle` are mutually exclusive. Audio and video references upload raw with their own media type (100 MiB local cap; images keep the 30 MiB adapted path), and `reference_speakers` are passed verbatim without uploading.
+
+Text-to-audio example:
+
+```json
+{"action":"generate","requestId":"<new-uuid>","model":"opendesign:seed-audio-1.5","modality":"audio","mode":"text-to-audio","prompt":"Welcome to OpenDesign.","parameters":{"output_format":"wav","include":["subtitles.srt"]}}
+```
+
+Video dubbing example (prompt omitted; the reference carries the `dubbing_video` role):
+
+```json
+{"action":"generate","requestId":"<new-uuid>","model":"opendesign:seed-audio-1.5","modality":"audio","mode":"text-to-audio","prompt":"","references":[{"assetId":"A","versionId":"A1","role":"dubbing_video"}],"parameters":{"dubbing_config":{"target_language":"fr"},"include":["video_url","subtitles.srt"]}}
+```
+
+Generation downloads every returned asset: the primary audio is saved first and an optional dubbed video is saved as a separate video library asset. Requested subtitle files (`subtitles.srt`, `subtitles.jsonl`, `subtitles_source.srt`, `subtitles_source.jsonl`) are fetched from the task subtitle route; HTTP 404 means not delivered and is listed in `result.missingSubtitles`, while delivered files appear in `result.subtitleFiles` without overwriting inline provider `result.subtitles` (hosted jobs keep provider metadata under `result.providerResult`, and asset versions expose `result.subtitleFiles`; inline subtitles are trimmed only if merged metadata would exceed the 2 MB cap). Sound Studio has no dedicated composer for these models yet; use `openmotion_assets_use` or direct generation. These models are excluded from the Music, Sound effects and Text to speech capabilities.
+
 3D assets and 3D worlds (only when `openmotion_capability_discover(modality="3d", refresh=true)` reports `3d-asset` or `3d-world` available):
 
 ```json
@@ -101,6 +117,7 @@ Wire mapping (all paths are relative to the dashboard API origin):
 | Speech | `/api/v1/media/audio/speech` | `{model,voice,parameters:{text,...options}}` | `/api/v1/media/audio/tasks/{task_id}` |
 | Music | `/api/v1/media/audio/music` | `{model,parameters:{prompt,...options}}` | `/api/v1/media/audio/tasks/{task_id}` |
 | Sound effects | `/api/v1/media/audio/sound-effects` | `{model,parameters:{text,duration_seconds?,loop?,prompt_influence?}}` | `/api/v1/media/audio/tasks/{task_id}` |
+| Audio generation | `/api/v1/media/audio/generations` | `{model,prompt?,reference_image_asset_id?,reference_audio_asset_ids?,reference_speakers?,reference_video_asset_id?,dubbing_video_asset_id?,separate_audio_asset_id?,output_format?,audio_config?,dubbing_config?,include?,parameters?}` (flat body) | `/api/v1/media/audio/tasks/{task_id}`; subtitles: `/api/v1/media/audio/tasks/{task_id}/subtitles/{file}` |
 | 3D asset | `/api/v1/media/3d/tasks` | `{model,operation,prompt?,image_asset_ids?,parameters}` | `/api/v1/media/3d/tasks/{task_id}` |
 | 3D world | `/api/v1/media/worlds/tasks` | `{model,operation,prompt?,image_asset_ids?,parameters?}` | `/api/v1/media/worlds/tasks/{task_id}` |
 
@@ -119,6 +136,7 @@ Submission returns HTTP 202 and `task_id`; this is acceptance, not an output fil
 ```
 
 - Image/audio: download `assets[].url` without Cloud Authorization. If a signed URL expires, query the same task for renewed links rather than generating again.
+- Audio generation: download every `assets[].url` (primary audio first, then any dubbed video). Requested subtitle files are fetched with Cloud Authorization from `/api/v1/media/audio/tasks/{task_id}/subtitles/{file}`; HTTP 404 is recorded in `result.missingSubtitles`, not treated as a job failure.
 - Video: after success, authenticated GET `/api/v1/media/videos/tasks/{task_id}/content`. The adapter handles direct bytes or a redirect, downloading the redirected media without forwarding Cloud credentials.
 - Only local `completed` with imported assets establishes project media availability. Generation alone does not insert timeline clips.
 
