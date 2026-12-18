@@ -52,6 +52,7 @@ import {
   isAllowedFilmstripRequest,
   launchFilmstripBrowser,
   type CapturedFilmstripSprite,
+  type LaunchFilmstripBrowserOptions,
 } from '../../src/workers/filmstrip-renderer.ts';
 
 const WID = '11111111-1111-4111-8111-111111111111';
@@ -1282,7 +1283,7 @@ describe('Prism catalog filmstrip auto-bake', () => {
               assert.equal(passedArgs.includes('--no-sandbox'), false);
               assert.ok(passedArgs.includes('--proxy-server=http://127.0.0.1:43123'));
               return { close: async () => {} };
-            }) as unknown as Parameters<typeof launchFilmstripBrowser>[0]['launchFn'],
+            }) as unknown as LaunchFilmstripBrowserOptions['launchFn'],
             verifySandbox: async () => {
               throw new Error('Could not verify active Chromium PID and network namespaces and Seccomp-BPF sandboxing.');
             },

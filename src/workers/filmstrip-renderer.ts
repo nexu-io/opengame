@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import sharp from 'sharp';
-import { requireLinuxChromiumSandbox } from '../../browser.ts';
 import {
   COMPOSITION_FILMSTRIP_VERSION,
   embedFilmstripComment,
@@ -50,6 +49,31 @@ const FILMSTRIP_HEADLESS_BASE_ARGS = [
 const FILMSTRIP_DATA_RESOURCE_TYPES = new Set(['image', 'media', 'font']);
 const FILMSTRIP_BLOB_RESOURCE_TYPES = new Set(['image', 'media']);
 const pageIsolationState = new WeakMap<Page, { allowedOrigin: string }>();
+
+async function verifyLinuxFilmstripSandbox(browser: Browser): Promise<void> {
+  try {
+    const page = await browser.newPage();
+    await page.goto('chrome://sandbox/', { waitUntil: 'domcontentloaded', timeout: 5000 });
+    const status = await page.waitForFunction(() => {
+      const rows = new Map(
+        Array.from(document.querySelectorAll('tr'), (row) => [
+          row.cells[0]?.textContent?.trim(),
+          row.cells[1]?.textContent?.trim(),
+        ] as const),
+      );
+      const required = ['PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'];
+      if (!required.every((name) => rows.has(name))) return null;
+      return { active: required.every((name) => rows.get(name) === 'Yes') };
+    }, { timeout: 5000 });
+    const value = await status.jsonValue();
+    if (!value?.active) throw new Error('Chromium reported an inactive sandbox layer.');
+    await page.close();
+  } catch (cause) {
+    // fail-open: best-effort browser close before surfacing sandbox verification failure.
+    await browser.close().catch(() => {});
+    throw new Error('Could not verify active Chromium PID and network namespaces and Seccomp-BPF sandboxing.', { cause });
+  }
+}
 
 export function buildFilmstripBrowserLaunchArgs(allowedOrigin?: string): string[] {
   const args: string[] = [...FILMSTRIP_HEADLESS_BASE_ARGS];
@@ -526,7 +550,7 @@ export async function launchFilmstripBrowser(
     });
     const shouldVerifySandbox = Boolean(options?.verifySandbox) || (platform === 'linux' && !options?.launchFn);
     if (shouldVerifySandbox) {
-      const verify = options?.verifySandbox ?? requireLinuxChromiumSandbox;
+      const verify = options?.verifySandbox ?? verifyLinuxFilmstripSandbox;
       await verify(browser);
     }
 
