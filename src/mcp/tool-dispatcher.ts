@@ -346,6 +346,7 @@ export function formatErrorResult(error: unknown): McpToolCallResponse {
         status: error.status,
         message: error.message,
         applied: error.applied ?? false,
+        ...(error.retryable !== undefined ? { retryable: error.retryable } : {}),
         ...(error.details ? { details: error.details } : {}),
       },
     };
@@ -392,20 +393,99 @@ export function formatErrorResult(error: unknown): McpToolCallResponse {
   };
 }
 
+export const DEFAULT_MCP_TOOL_TIMEOUT_MS = 180_000;
+export const LONG_MCP_TOOL_TIMEOUT_MS = 600_000;
+
+const LONG_RUNNING_MCP_TOOLS = new Set<string>([
+  'opendesign_publish',
+  'opendesign_verify',
+  'opendesign_present',
+  'opendesign_studio_action',
+  'openmotion_export_request',
+  'openmotion_game_wechat',
+  'openmotion_game_customize',
+  'openmotion_assets_use',
+  'openmotion_assets',
+]);
+
+const READ_ONLY_MCP_TOOLS = new Set<string>([
+  'opendesign_catalog',
+  'opendesign_project_read',
+  'opendesign_file_read',
+  'opendesign_asset_read',
+  'opendesign_health',
+  'openmotion_health',
+  'openmotion_list_templates',
+  'openmotion_get_template',
+  'openmotion_list_skills',
+  'openmotion_get_skill',
+  'openmotion_list_projects',
+  'openmotion_get_project',
+  'openmotion_list_versions',
+  'openmotion_design_catalog',
+  'openmotion_game_get',
+  'openmotion_game_list',
+  'openmotion_template_recommendations',
+  'openmotion_show_final_video',
+]);
+
+const READ_ONLY_MEDIA_USE_ACTIONS = new Set<string>([
+  'inspect',
+  'reference',
+  'models',
+  'status',
+]);
+
+const READ_ONLY_ASSETS_ACTIONS = new Set<string>([
+  'list',
+  'get',
+  'jobs',
+  'status',
+  'read',
+  'search_game_props',
+  'list_components',
+]);
+
+export function isReadOnlyMcpToolCall(name: string, args: Record<string, unknown>): boolean {
+  if (READ_ONLY_MCP_TOOLS.has(name)) return true;
+  if (name === 'openmotion_media_use') {
+    return READ_ONLY_MEDIA_USE_ACTIONS.has(String(args.action ?? ''));
+  }
+  if (name === 'openmotion_assets_use' || name === 'openmotion_assets') {
+    return READ_ONLY_ASSETS_ACTIONS.has(String(args.action ?? ''));
+  }
+  if (name === 'openmotion_game_customize') {
+    return args.subAction === 'get';
+  }
+  if (name === 'openmotion_game_wechat' || name === 'opendesign_present') {
+    return args.action === 'status';
+  }
+  return false;
+}
+
+export function resolveMcpToolTimeoutMs(name: string, overrideMs?: number): number {
+  if (typeof overrideMs === 'number' && Number.isFinite(overrideMs) && overrideMs > 0) {
+    return overrideMs;
+  }
+  return LONG_RUNNING_MCP_TOOLS.has(name) ? LONG_MCP_TOOL_TIMEOUT_MS : DEFAULT_MCP_TOOL_TIMEOUT_MS;
+}
+
 export class McpToolDispatcher {
   private readonly config: AppConfig;
   private readonly ports: McpDomainPorts;
   private readonly cloudTracking?: CloudTrackingHandle;
+  private readonly toolTimeoutMs?: number;
   private readonly phase1ByName: Map<string, ReturnType<typeof cloudPhase1Tools>[number]>;
 
   constructor(
     config: AppConfig,
     ports: McpDomainPorts,
-    options?: { readonly cloudTracking?: CloudTrackingHandle },
+    options?: { readonly cloudTracking?: CloudTrackingHandle; readonly toolTimeoutMs?: number },
   ) {
     this.config = config;
     this.ports = ports;
     this.cloudTracking = options?.cloudTracking;
+    this.toolTimeoutMs = options?.toolTimeoutMs;
     this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
   }
 
@@ -450,6 +530,8 @@ export class McpToolDispatcher {
           case 'SERVICE_UNAVAILABLE':
           case 'STORAGE_ERROR':
             return { code: 'upstream_error', category: 'upstream' };
+          case 'TIMEOUT':
+            return { code: 'timeout', category: 'infra' };
           default:
             return { code: 'execution_error', category: error.status >= 500 ? 'infra' : 'product' };
         }
@@ -484,6 +566,7 @@ export class McpToolDispatcher {
       (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined) ??
       callId;
 
+    let finishedEmitted = false;
     const emitToolFinished = (
       outcome: 'success' | 'failure',
       extra?: {
@@ -495,6 +578,8 @@ export class McpToolDispatcher {
         metricOutcome?: 'ok' | 'error';
       },
     ): void => {
+      if (finishedEmitted) return;
+      finishedEmitted = true;
       if (!ctx.skipMcpToolTracking) {
         recordMcpToolCall({
           tool: name,
@@ -604,7 +689,8 @@ export class McpToolDispatcher {
         },
       );
     };
-    try {
+    const timeoutMs = resolveMcpToolTimeoutMs(name, this.toolTimeoutMs);
+    const execute = async (): Promise<McpToolCallResponse> => {
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
       // Game operations run against the Shelf revision Pilot committed (OPEND-6188/OPEND-6489), Motion operations
       // run against workspace project/export services, and Catalog queries serve read-only Motion/Design/Game catalogs.
@@ -1057,6 +1143,36 @@ export class McpToolDispatcher {
         content: [{ type: 'text', text: JSON.stringify(normalized) }],
         structuredContent: normalized,
       };
+    };
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const work = execute();
+      // fail-open: prevent unhandled rejection if the underlying tool settles after timeout wins the race.
+      work.catch(() => {
+        // fail-open: timeout error has already been returned to the caller.
+      });
+      const readOnlyTimeout = isReadOnlyMcpToolCall(name, argsObj);
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new CloudError(
+              'TIMEOUT',
+              readOnlyTimeout
+                ? `Tool "${name}" timed out after ${Math.round(timeoutMs / 1000)}s.`
+                : `Tool "${name}" timed out after ${Math.round(timeoutMs / 1000)}s with an unknown outcome. Check current state or reuse the same requestId before retrying.`,
+              {
+                status: 504,
+                applied: readOnlyTimeout ? false : 'unknown',
+                ...(readOnlyTimeout ? { retryable: true } : {}),
+                details: { tool: name, timeoutMs },
+              },
+            ),
+          );
+        }, timeoutMs);
+        timer.unref?.();
+      });
+      return await Promise.race([work, timeoutPromise]);
     } catch (error) {
       emitToolFinished('failure', { error });
       if (
@@ -1082,6 +1198,8 @@ export class McpToolDispatcher {
         );
       }
       return formatErrorResult(error);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

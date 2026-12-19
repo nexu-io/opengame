@@ -128,6 +128,11 @@ class FakePilot {
     this.notify();
   }
 
+  emitDraft(text: string, tools: unknown[] = [], reset = false) {
+    this.drafts.push({ kind: 'draft', text, tools: tools as any, reset });
+    this.notify();
+  }
+
   finish(requestId: string, state: Held['state'], reason: string | null = null, revisions?: Record<string, string>) {
     this.inputs.set(requestId, {
       state, reason, finalCursor: state === 'completed' ? this.events_.at(-1)?.cursor ?? '0' : null, ...(revisions ? { revisions } : {}),
@@ -316,6 +321,165 @@ test('pilot turn: a stuck queued input fails with recovery guidance, not a fabri
   const retry = await runPilotTurn({ chat }, { ...input, requestId: 'retry' }, deps);
   assert.deepEqual(retry, { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning });
   assert.deepEqual(pilot.sent, [sendId]);
+});
+
+test('pilot turn: a silently stalled processing input is cancelled and fails with TIMEOUT (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  pilot.obeysCancel = false;
+  deps.processingIdleTimeoutMs = 50;
+  const outcome = await runPilotTurn({ chat }, input, deps);
+  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+  assert.equal(pilot.cancels, 1);
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+});
+
+test('pilot turn: active SSE progress resets the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 90;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  await delay(45);
+  pilot.emit(reply('1', 'Working...'));
+  await delay(45);
+  pilot.emit(reply('2', 'Almost done...'));
+  await delay(45);
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+  assert.equal(pilot.cancels, 0);
+});
+
+test('pilot turn: active pending user approval pauses the processing idle watchdog, while expired approvals still time out (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  let pendingApproval = true;
+  (pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string; expiresAt?: string }> }> }).getTurnApprovals = async () => ({
+    approvals: pendingApproval
+      ? [{ status: 'pending', expiresAt: new Date(Date.now() + 60_000).toISOString() }]
+      : [{ status: 'approved' }],
+  });
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Wait longer than 2x idle timeout while an unexpired approval is pending — must NOT cancel.
+  await delay(100);
+  assert.equal(pilot.cancels, 0);
+  pendingApproval = false;
+  pilot.emit(reply('1', 'Approved and done.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+
+  // Expired pending approval must NOT reset the watchdog forever.
+  const expiredSetup = turnSetup();
+  expiredSetup.pilot.initialInputState = 'processing';
+  expiredSetup.pilot.obeysCancel = false;
+  expiredSetup.deps.processingIdleTimeoutMs = 40;
+  (expiredSetup.pilot as unknown as { getTurnApprovals?: () => Promise<{ approvals: Array<{ status: string; expiresAt?: string }> }> }).getTurnApprovals = async () => ({
+    approvals: [{ status: 'pending', expiresAt: new Date(Date.now() - 1_000).toISOString() }],
+  });
+  const expiredOutcome = await runPilotTurn({ chat: expiredSetup.chat }, input, expiredSetup.deps);
+  assert.deepEqual(expiredOutcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+  assert.equal(expiredSetup.pilot.cancels, 1);
+});
+
+test('pilot turn: transient getTurnApprovals failure does not prematurely cancel a processing turn (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  let probeCalls = 0;
+  (pilot as unknown as { getTurnApprovals?: () => Promise<unknown> }).getTurnApprovals = async () => {
+    probeCalls += 1;
+    throw new Error('transient approval endpoint error');
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => probeCalls >= 2, 'approval probe failed at least twice without cancelling');
+  assert.equal(pilot.cancels, 0);
+  pilot.emit(reply('1', 'Recovered.'));
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot turn: SSE progress arriving during the idle probe prevents false cancellation (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 45;
+  const origGetInput = pilot.getInput.bind(pilot);
+  let injectedDuringProbe = false;
+  pilot.getInput = async (sessionId, requestId, signal) => {
+    const res = await origGetInput(sessionId, requestId, signal);
+    if (!injectedDuringProbe && res.state === 'processing') {
+      injectedDuringProbe = true;
+      // Emit SSE progress while the idle probe is in flight, before returning.
+      pilot.emit(reply('1', 'Progress during probe'));
+      await delay(20);
+    }
+    return res;
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => injectedDuringProbe, 'SSE progress injected during getInput probe');
+  await delay(15);
+  assert.equal(pilot.cancels, 0, 'progress during probe must prevent cancellation');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot turn: disables processing idle watchdog when no SSE stream is attached (after=undefined) (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup(chatRecord());
+  deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: false, projects: [] });
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 40;
+  pilot.readHistory = async () => {
+    throw new Error('history unreadable');
+  };
+  let sseSubscribes = 0;
+  const origEvents = pilot.events.bind(pilot);
+  pilot.events = (sessionId, options) => {
+    sseSubscribes += 1;
+    return origEvents(sessionId, options);
+  };
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Outlive multiple idle timeout windows without any SSE activity.
+  await delay(120);
+  assert.equal(sseSubscribes, 0, 'no SSE consumer should be attached when startCursor is undefined');
+  assert.equal(pilot.cancels, 0, 'healthy processing turn without SSE tracking must not be cancelled');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
+});
+
+test('pilot turn: synthetic SDK reconnect-reset drafts do not defeat the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 60;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  // Repeatedly emit the exact empty reset draft yielded by @powerformer-internal/pilot-sdk on 15s SSE reconnects.
+  const resetTimer = setInterval(() => {
+    pilot.emitDraft('', [], true);
+  }, 15);
+  try {
+    const outcome = await running;
+    assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' });
+    assert.equal(pilot.cancels, 1, 'stalled turn must still be cancelled despite empty reconnect reset drafts');
+  } finally {
+    clearInterval(resetTimer);
+  }
+});
+
+test('pilot turn: substantive changing draft progress resets the processing idle watchdog (OPEND-7590)', async () => {
+  const { chat, pilot, deps } = turnSetup();
+  pilot.initialInputState = 'processing';
+  deps.processingIdleTimeoutMs = 80;
+  const running = runPilotTurn({ chat }, input, deps);
+  await until(() => pilot.sent.length === 1, 'input sent');
+  for (let i = 1; i <= 4; i += 1) {
+    await delay(30);
+    pilot.emitDraft(`Generating chunk ${i}`, [], false);
+  }
+  assert.equal(pilot.cancels, 0, 'changing draft tokens must keep resetting the idle watchdog');
+  pilot.finish(sendId, 'completed');
+  assert.deepEqual(await running, { state: 'idle' });
 });
 
 for (const mode of ['auto', 'ask'] as const) {

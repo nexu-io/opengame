@@ -29,6 +29,7 @@ export const CLOUD_ERROR_CODES = [
   'RATE_LIMITED',
   'STORAGE_ERROR',
   'SERVICE_UNAVAILABLE',
+  'TIMEOUT',
   'BLOB_GC_IN_PROGRESS',
   'TEMPLATE_NOT_COPYABLE',
   'TEMPLATE_MEDIA_UNAVAILABLE',
@@ -129,6 +130,8 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
     case 'AUTH_UNAVAILABLE':
     case 'AGENT_TURN_CHECK_UNAVAILABLE':
       return 503;
+    case 'TIMEOUT':
+      return 504;
     case 'STORAGE_ERROR':
       return 502;
     case 'INVALID_ARGUMENT':
