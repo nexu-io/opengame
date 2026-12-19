@@ -1,6 +1,6 @@
 # Twenty seconds · Motion MD
 
-[简体中文](MOTION.zh-CN.md) · [Open the composition](index.html) · [Play the five-second film](film.mp4)
+[简体中文](MOTION.zh-CN.md) · [Open the composition](index.html) · [Play the five-second film](https://releases.open-design.ai/open-game/media/sha256/75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b.mp4)
 
 ## Reference and intent
 
@@ -10,7 +10,7 @@ Borrow that sequence for OpenMotion’s Product Promo demo. Use the demo’s 20-
 
 ## Brand and timing
 
-Canvas: 1280 × 720 at 30 fps. Use the [OpenDesign symbol](assets/mark.svg), a green accent on an off-white grid, clear sans-serif numerals and [original pitched cues](assets/cues.wav). The labels around the symbol name project inputs and outputs. All the imagery and sound in this adaptation come from this project.
+Canvas: 1280 × 720 at 30 fps. Use the [OpenDesign symbol](assets/mark.svg), a green accent on an off-white grid, clear sans-serif numerals and [original pitched cues](https://releases.open-design.ai/open-game/media/sha256/23d8a7a3ead85d519ff799b69474be78d28090bb20b6bf6a76f4db48db64e173.wav). The labels around the symbol name project inputs and outputs. All the imagery and sound in this adaptation come from this project.
 
 | Time | Keep this decision | Content in this cut |
 | --- | --- | --- |
@@ -22,4 +22,4 @@ Canvas: 1280 × 720 at 30 fps. Use the [OpenDesign symbol](assets/mark.svg), a g
 
 Give this file and the HTML to Codex. Ask it to keep the five-second timeline, orbit, sound and logo, change the number to `00:00:15`, and change the caption to “NYT Graph”. Those two fields are in the opening panel and legend in `index.html`. The 15-second duration is from the [NYT Graph template](../../template-library/nyt-graph/index.html).
 
-Compare the same moments in the [Product Promo cut](film.mp4) and the [NYT Graph cut](graph-cut.mp4). At 0.8s you should see the new number and caption. At 2.65s the tiles should occupy the same positions. At 4.62s the handoff should follow the same path. Both cuts were exported from the plugin. [Local render instructions](../../docs/usage.md)
+Compare the same moments in the [Product Promo cut](https://releases.open-design.ai/open-game/media/sha256/75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b.mp4) and the [NYT Graph cut](https://releases.open-design.ai/open-game/media/sha256/d26f1f49ee2fbd9e2a985bf13c5f232dff9183b85a35def74391a216f9872d8f.mp4). At 0.8s you should see the new number and caption. At 2.65s the tiles should occupy the same positions. At 4.62s the handoff should follow the same path. Both cuts were exported from the plugin. [Local render instructions](../../docs/usage.md)

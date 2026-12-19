@@ -50,10 +50,22 @@
       "url": "https://releases.open-design.ai/open-motion/media/sha256/0d02c85931e92aae6753716c4a59f1b5023922e346661f194271e8d5b1959fa6.gif"
     },
     {
+      "path": "docs/readme/brand-showcase/rea-dual-role.mp4",
+      "bytes": 968133,
+      "sha256": "4ca7b6cf2eca6c240a85a3404e958d4410d0e183cde233dcbe8b768bb25d688a",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/4ca7b6cf2eca6c240a85a3404e958d4410d0e183cde233dcbe8b768bb25d688a.mp4"
+    },
+    {
       "path": "docs/readme/brand-showcase/rea-unboxing.gif",
       "bytes": 3238852,
       "sha256": "f4c8addcc5c60f7c0f6aa2ef6f3e652d88b9b0d3b78d96f612c63ed506c65047",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/f4c8addcc5c60f7c0f6aa2ef6f3e652d88b9b0d3b78d96f612c63ed506c65047.gif"
+    },
+    {
+      "path": "docs/readme/brand-showcase/rea-unboxing.mp4",
+      "bytes": 6593523,
+      "sha256": "83c826f7efbccaad268bff5e63ad66097f06634f1c915634fce29d2af5f1f7ad",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/83c826f7efbccaad268bff5e63ad66097f06634f1c915634fce29d2af5f1f7ad.mp4"
     },
     {
       "path": "docs/readme/collaboration-coming.png",
@@ -416,6 +428,162 @@
       "url": "https://releases.open-design.ai/open-motion/media/sha256/eb700b816ed952525efe786e10b0a18f1349bfd7dddd60061d2e306110425466.webm"
     },
     {
+      "path": "docs/readme/media/aiwithsachi-reference.mp4",
+      "bytes": 11976958,
+      "sha256": "9b44370e49d9621a4e430804464ba201a625fb2c5840e5f448429fda4bd440ec",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/9b44370e49d9621a4e430804464ba201a625fb2c5840e5f448429fda4bd440ec.mp4"
+    },
+    {
+      "path": "docs/readme/media/app-showcase.mp4",
+      "bytes": 1110468,
+      "sha256": "27d6d0ab395d21bde1556ad9afaecc3f16471d7491664863e85f02582e46f4a4",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/27d6d0ab395d21bde1556ad9afaecc3f16471d7491664863e85f02582e46f4a4.mp4"
+    },
+    {
+      "path": "docs/readme/media/aurora.mp4",
+      "bytes": 42242,
+      "sha256": "c6b97d82e7be4ee8739905b961f1ee51724d33def002e1fb4bcb0ee94ee267fb",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c6b97d82e7be4ee8739905b961f1ee51724d33def002e1fb4bcb0ee94ee267fb.mp4"
+    },
+    {
+      "path": "docs/readme/media/dan-martell-tools-reference.mp4",
+      "bytes": 3673325,
+      "sha256": "fb5b2eea34bbf2e6fc92330b77c2743611dc4904a69eb5e9a3a5ac4b985c17e9",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/fb5b2eea34bbf2e6fc92330b77c2743611dc4904a69eb5e9a3a5ac4b985c17e9.mp4"
+    },
+    {
+      "path": "docs/readme/media/glass-shard-title.mp4",
+      "bytes": 371545,
+      "sha256": "54b7fae3442d3e222c1c76ef4e151568ed5c0925e74f0a22ef5e6301d5f47f60",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/54b7fae3442d3e222c1c76ef4e151568ed5c0925e74f0a22ef5e6301d5f47f60.mp4"
+    },
+    {
+      "path": "docs/readme/media/harpercarrollai-reference.mp4",
+      "bytes": 18730206,
+      "sha256": "11a126b44792403bc69e854d6d451d7b9098e0e83dcaeb2e5905882c488411fc",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/11a126b44792403bc69e854d6d451d7b9098e0e83dcaeb2e5905882c488411fc.mp4"
+    },
+    {
+      "path": "docs/readme/media/hundred-days-story-reference.mp4",
+      "bytes": 11780257,
+      "sha256": "a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a1ff0527348c3c263a1cdafe58016354fc1e1d243057fe8f64505ca2fc24d8d4.mp4"
+    },
+    {
+      "path": "docs/readme/media/jake-figma-draw-reference.mp4",
+      "bytes": 792120,
+      "sha256": "0001640d9ca7903b3cd4eae9b9d938e5e927e032f8f329b84f0a5b6063e8e2f8",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/0001640d9ca7903b3cd4eae9b9d938e5e927e032f8f329b84f0a5b6063e8e2f8.mp4"
+    },
+    {
+      "path": "docs/readme/media/jake-lovable-reference.mp4",
+      "bytes": 2770983,
+      "sha256": "25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/25826e91aacf3dca8a614d0705c18f7b88cb878782c642e256b7e0d9bf73c031.mp4"
+    },
+    {
+      "path": "docs/readme/media/jake-pond-reference.mp4",
+      "bytes": 752463,
+      "sha256": "8d0a7f3f3fe6d11211c9719d5d0a471be70708ac571ca2c5370a4a0e2436a632",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/8d0a7f3f3fe6d11211c9719d5d0a471be70708ac571ca2c5370a4a0e2436a632.mp4"
+    },
+    {
+      "path": "docs/readme/media/kevinstratvert-reference.mp4",
+      "bytes": 7621898,
+      "sha256": "00439541e4da62dbb60263f0b9c3172d4c61ad242df2ab8f68ec652642886056",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/00439541e4da62dbb60263f0b9c3172d4c61ad242df2ab8f68ec652642886056.mp4"
+    },
+    {
+      "path": "docs/readme/media/khris-sheer-founder-reference.mp4",
+      "bytes": 4951654,
+      "sha256": "a4469c76e3863e7940b101656456134d88870807cbfc96d5b7bf5f93af123d2f",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a4469c76e3863e7940b101656456134d88870807cbfc96d5b7bf5f93af123d2f.mp4"
+    },
+    {
+      "path": "docs/readme/media/M1128-clip.mp4",
+      "bytes": 267122,
+      "sha256": "8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/8292acef41dc801d2910fe39d0d0bd3aab120d8d19afc0b6bf72d4b3e53512d5.mp4"
+    },
+    {
+      "path": "docs/readme/media/M1139-clip.mp4",
+      "bytes": 415894,
+      "sha256": "5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/5f59af9d5b5552f10a74f9ea163932007637c4f0aa4c258f9df1203a526e09e0.mp4"
+    },
+    {
+      "path": "docs/readme/media/M945-clip.mp4",
+      "bytes": 650765,
+      "sha256": "a93f4399faed8577107da8bc7d2e6f5f1a8806da54e42d5388afd87be3049f92",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a93f4399faed8577107da8bc7d2e6f5f1a8806da54e42d5388afd87be3049f92.mp4"
+    },
+    {
+      "path": "docs/readme/media/nyc-paris-flight.mp4",
+      "bytes": 1914654,
+      "sha256": "99da404b830fc934cf810f602711293a979e403e5e62939677e331c4c4fc6226",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/99da404b830fc934cf810f602711293a979e403e5e62939677e331c4c4fc6226.mp4"
+    },
+    {
+      "path": "docs/readme/media/presenter-caption-remake.mp4",
+      "bytes": 1261735,
+      "sha256": "a529d4b2c2bb7685393e7ff092f8805facb73d393c37f1918694f24420e3184e",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a529d4b2c2bb7685393e7ff092f8805facb73d393c37f1918694f24420e3184e.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-authorize-once-reference.mp4",
+      "bytes": 1138437,
+      "sha256": "cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/cb51a15c72609873799d9aa234c364c963878b2d4f579778962e0e4d2da8f484.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-cyera-reference.mp4",
+      "bytes": 2475002,
+      "sha256": "697ba81ec9e546cd6ee5c7b00ef1f7ef8c2e84cbf012a807e5cc2aacb8c01dd4",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/697ba81ec9e546cd6ee5c7b00ef1f7ef8c2e84cbf012a807e5cc2aacb8c01dd4.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-elevenlabs-reception-reference.mp4",
+      "bytes": 3192474,
+      "sha256": "a53011008da9015050cad5e3896d2f222850053aebdc1ccd90f48052f4f7de85",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a53011008da9015050cad5e3896d2f222850053aebdc1ccd90f48052f4f7de85.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-firecrawl-reference.mp4",
+      "bytes": 3009136,
+      "sha256": "7acb37b57d885e3266e04b5c72bfd8f176285fe3ca6a234e508f2cdd5db7a027",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/7acb37b57d885e3266e04b5c72bfd8f176285fe3ca6a234e508f2cdd5db7a027.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-glyph-reference.mp4",
+      "bytes": 6762950,
+      "sha256": "12dcc01f69dc48cd4f873327749607eee8d12ff06a58cbbeedb24c8349f574bb",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/12dcc01f69dc48cd4f873327749607eee8d12ff06a58cbbeedb24c8349f574bb.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-iskra-light-reference.mp4",
+      "bytes": 1544601,
+      "sha256": "cc6db2024953621a0e9522bd9b21b25a1f8a908728b64080efe7728dbfcf15c7",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/cc6db2024953621a0e9522bd9b21b25a1f8a908728b64080efe7728dbfcf15c7.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-kimi-k3-reference.mp4",
+      "bytes": 2471697,
+      "sha256": "fc0601ded91cb03f46c013f812d62520233811767ca124e84c1ad9d50bcd0408",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/fc0601ded91cb03f46c013f812d62520233811767ca124e84c1ad9d50bcd0408.mp4"
+    },
+    {
+      "path": "docs/readme/media/remix-linear-loops-reference.mp4",
+      "bytes": 2998822,
+      "sha256": "c419f12c6e2e339f8490ebf885db92282b2c7cdbd9e427fba4e00c0e51de0223",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c419f12c6e2e339f8490ebf885db92282b2c7cdbd9e427fba4e00c0e51de0223.mp4"
+    },
+    {
+      "path": "docs/readme/media/ugc-rachelll-reference.mp4",
+      "bytes": 12873153,
+      "sha256": "d2a1bc75da0e6669e48319eff48b25ee467ba22c0b093604ec17c535e8ea6c38",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d2a1bc75da0e6669e48319eff48b25ee467ba22c0b093604ec17c535e8ea6c38.mp4"
+    },
+    {
       "path": "docs/readme/motion-design/wireframe-portal-title.github.gif",
       "bytes": 836877,
       "sha256": "d6cd62a5cf75aa06e6091ec56a94ebf6cb3dfe6faade022aded21092d00b9fd4",
@@ -560,10 +728,178 @@
       "url": "https://releases.open-design.ai/open-motion/media/sha256/76daac231f094b5d02997e885e9c0d25c516a54472d252f9c430e2ff4afaf478.png"
     },
     {
+      "path": "docs/readme/studio-tour.mp4",
+      "bytes": 3566406,
+      "sha256": "c6d239e50f71d3ea81d1e50de2814c0a12e341d9fb8780cc507f8a3a85859e0e",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c6d239e50f71d3ea81d1e50de2814c0a12e341d9fb8780cc507f8a3a85859e0e.mp4"
+    },
+    {
+      "path": "docs/readme/studio-tour.zh-CN.mp4",
+      "bytes": 3544664,
+      "sha256": "9cc50dbf1157d9699e423378b452b82321dd3a7332071831a4aceae3745a259b",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/9cc50dbf1157d9699e423378b452b82321dd3a7332071831a4aceae3745a259b.mp4"
+    },
+    {
       "path": "docs/readme/workspace.jpg",
       "bytes": 101490,
       "sha256": "98f02a127ec68acb7cde4d5278acc66ef53c0e91625aebccd1274fe1d74da0d7",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/98f02a127ec68acb7cde4d5278acc66ef53c0e91625aebccd1274fe1d74da0d7.jpg"
+    },
+    {
+      "path": "examples/brand-studies/anthropic/comparison.mobile.mp4",
+      "bytes": 252332,
+      "sha256": "e2f66625ca94d491d54a0715f08f2cc9de24965d3de4cdb43d90dba7527ccac1",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e2f66625ca94d491d54a0715f08f2cc9de24965d3de4cdb43d90dba7527ccac1.mp4"
+    },
+    {
+      "path": "examples/brand-studies/anthropic/comparison.mp4",
+      "bytes": 390721,
+      "sha256": "0fb4a3781b411c0afe19b727b02aeb72d08fbd9322946454aa3f54007aa022fe",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/0fb4a3781b411c0afe19b727b02aeb72d08fbd9322946454aa3f54007aa022fe.mp4"
+    },
+    {
+      "path": "examples/brand-studies/anthropic/film.mp4",
+      "bytes": 177336,
+      "sha256": "b8b9c907d8e67d6ef381ab494452bdc86aed671f389b38aaed5095482d60ce37",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/b8b9c907d8e67d6ef381ab494452bdc86aed671f389b38aaed5095482d60ce37.mp4"
+    },
+    {
+      "path": "examples/brand-studies/deepseek/comparison.mobile.mp4",
+      "bytes": 91740,
+      "sha256": "2abd08fa638013bec5bd3dcb9969454cab859fe0db26b7ec630364619cfe7fff",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/2abd08fa638013bec5bd3dcb9969454cab859fe0db26b7ec630364619cfe7fff.mp4"
+    },
+    {
+      "path": "examples/brand-studies/deepseek/comparison.mp4",
+      "bytes": 128237,
+      "sha256": "b995329d3cc3ff9b58e6e3e567ff92c8a39e6cbaffde998428d5b65928205af1",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/b995329d3cc3ff9b58e6e3e567ff92c8a39e6cbaffde998428d5b65928205af1.mp4"
+    },
+    {
+      "path": "examples/brand-studies/deepseek/film.mp4",
+      "bytes": 87102,
+      "sha256": "45ac458d1c4ca2f30a5ab57f39089d7341160f6f1adc5003326e60dd5b5fbb41",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/45ac458d1c4ca2f30a5ab57f39089d7341160f6f1adc5003326e60dd5b5fbb41.mp4"
+    },
+    {
+      "path": "examples/brand-studies/kimi/comparison.mobile.mp4",
+      "bytes": 276850,
+      "sha256": "4da64d3dc163f3edaa949b45764623d407c34eedf284826ed17cacdcf9f36638",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/4da64d3dc163f3edaa949b45764623d407c34eedf284826ed17cacdcf9f36638.mp4"
+    },
+    {
+      "path": "examples/brand-studies/kimi/comparison.mp4",
+      "bytes": 538034,
+      "sha256": "d0a98cc9ae5a5bd3a6026d76eaaaa33385a940afbc991b1ecfe4ea1b612e00e3",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d0a98cc9ae5a5bd3a6026d76eaaaa33385a940afbc991b1ecfe4ea1b612e00e3.mp4"
+    },
+    {
+      "path": "examples/brand-studies/kimi/film.mp4",
+      "bytes": 644236,
+      "sha256": "e81c810ff34414f5ef88c46ddc516ecee52d5700643a1f37e677b2a328795dba",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e81c810ff34414f5ef88c46ddc516ecee52d5700643a1f37e677b2a328795dba.mp4"
+    },
+    {
+      "path": "examples/brand-studies/stripe/comparison.mobile.mp4",
+      "bytes": 363933,
+      "sha256": "0d486ceaa82cfdddcd6887170c1f1e42a211e9ab0493be566f25ceae0410f2d2",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/0d486ceaa82cfdddcd6887170c1f1e42a211e9ab0493be566f25ceae0410f2d2.mp4"
+    },
+    {
+      "path": "examples/brand-studies/stripe/comparison.mp4",
+      "bytes": 622281,
+      "sha256": "77110127fa2ccb98e5836db09711be7d37e26e51c0693298efcac424e4f3ff2a",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/77110127fa2ccb98e5836db09711be7d37e26e51c0693298efcac424e4f3ff2a.mp4"
+    },
+    {
+      "path": "examples/brand-studies/stripe/film.mp4",
+      "bytes": 460954,
+      "sha256": "db7d555f7e96fd75a0aa3f967dc98b153416bae3a6bffd8ef19072c05b2ef2c5",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/db7d555f7e96fd75a0aa3f967dc98b153416bae3a6bffd8ef19072c05b2ef2c5.mp4"
+    },
+    {
+      "path": "examples/motion-studies/assets/score.m4a",
+      "bytes": 291817,
+      "sha256": "97fd8697d26a8dc9e14d0b9fb541feea502177d8a432138d6aeab70372f7fa89",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/97fd8697d26a8dc9e14d0b9fb541feea502177d8a432138d6aeab70372f7fa89.m4a"
+    },
+    {
+      "path": "examples/motion-studies/comparison.mobile.mp4",
+      "bytes": 145251,
+      "sha256": "d325d174d0d6bb395ffa6c436e27924b3dcd72092510ef7fbdd66bf7133fd59d",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d325d174d0d6bb395ffa6c436e27924b3dcd72092510ef7fbdd66bf7133fd59d.mp4"
+    },
+    {
+      "path": "examples/motion-studies/comparison.mp4",
+      "bytes": 275188,
+      "sha256": "2e3d733d4929b01a7b4df4dea8a2997572345b97632d760fc7e875d113e2b9cc",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/2e3d733d4929b01a7b4df4dea8a2997572345b97632d760fc7e875d113e2b9cc.mp4"
+    },
+    {
+      "path": "examples/motion-studies/film.mp4",
+      "bytes": 3198506,
+      "sha256": "4055dc0994679d21f13c31d831088ecfd6ff7bd77bb00bf94d86f3ea8c2d032a",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/4055dc0994679d21f13c31d831088ecfd6ff7bd77bb00bf94d86f3ea8c2d032a.mp4"
+    },
+    {
+      "path": "examples/motion-studies/signoff.mp4",
+      "bytes": 103519,
+      "sha256": "1513ed8bd3f23f50e1adf815e7eb9aee24c352cad7bafed20aea5a0100ab980e",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/1513ed8bd3f23f50e1adf815e7eb9aee24c352cad7bafed20aea5a0100ab980e.mp4"
+    },
+    {
+      "path": "examples/reference-reveal/assets/cues.wav",
+      "bytes": 240044,
+      "sha256": "23d8a7a3ead85d519ff799b69474be78d28090bb20b6bf6a76f4db48db64e173",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/23d8a7a3ead85d519ff799b69474be78d28090bb20b6bf6a76f4db48db64e173.wav"
+    },
+    {
+      "path": "examples/reference-reveal/comparison.mp4",
+      "bytes": 1020649,
+      "sha256": "5a4971fe0ebcf2fdeac164a431cfb19788650c04866ebe74e3c5c9db9c4bca17",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/5a4971fe0ebcf2fdeac164a431cfb19788650c04866ebe74e3c5c9db9c4bca17.mp4"
+    },
+    {
+      "path": "examples/reference-reveal/film.mp4",
+      "bytes": 1041601,
+      "sha256": "75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b.mp4"
+    },
+    {
+      "path": "examples/reference-reveal/graph-cut.mp4",
+      "bytes": 1053825,
+      "sha256": "d26f1f49ee2fbd9e2a985bf13c5f232dff9183b85a35def74391a216f9872d8f",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d26f1f49ee2fbd9e2a985bf13c5f232dff9183b85a35def74391a216f9872d8f.mp4"
+    },
+    {
+      "path": "examples/typography-eva/synchronized-comparison.mp4",
+      "bytes": 4733431,
+      "sha256": "d5005998f085ae9c6657aac4a31667294d59652b5e898717173fb533501641f9",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d5005998f085ae9c6657aac4a31667294d59652b5e898717173fb533501641f9.mp4"
+    },
+    {
+      "path": "examples/wing-construction/assets/score.m4a",
+      "bytes": 119103,
+      "sha256": "afb79f740c9c46eb0450ed2e81e4b339218d541c358d15b456e72835a59178b7",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/afb79f740c9c46eb0450ed2e81e4b339218d541c358d15b456e72835a59178b7.m4a"
+    },
+    {
+      "path": "examples/wing-construction/comparison.mp4",
+      "bytes": 1338270,
+      "sha256": "babeb568a0c12bb47bf5f17ac5426b8c17beccd764a00fcdc779c23d693f4f88",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/babeb568a0c12bb47bf5f17ac5426b8c17beccd764a00fcdc779c23d693f4f88.mp4"
+    },
+    {
+      "path": "examples/wing-construction/film.mp4",
+      "bytes": 3935102,
+      "sha256": "c4dac8f591be6a5d9ccb144e57d5cdae3116066edf0be2933ac547b14938bd54",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c4dac8f591be6a5d9ccb144e57d5cdae3116066edf0be2933ac547b14938bd54.mp4"
+    },
+    {
+      "path": "library/components/showcase/nyc-paris-flight/assets/sfx-mix.wav",
+      "bytes": 1152044,
+      "sha256": "e3da3426014c629093ef5a50883f24de6445d5ea9f636ad029b25cb68f854493",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e3da3426014c629093ef5a50883f24de6445d5ea9f636ad029b25cb68f854493.wav"
     },
     {
       "path": "library/game-previews/3d-mahjong.mp4",
@@ -1370,16 +1706,106 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/b7c73c071066a09fdd48d55c4fbfa4f9a2d347b2caf36c8790bbc516130b55b7.mp4"
     },
     {
+      "path": "library/game-previews/hero-ball-match.mp4",
+      "bytes": 467921,
+      "sha256": "e9e53ec1b1d95c76e5a37806a22c18460ae32b0540a348deef72b5a581810e01",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e9e53ec1b1d95c76e5a37806a22c18460ae32b0540a348deef72b5a581810e01.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-black-myth-wukong.mp4",
+      "bytes": 1026417,
+      "sha256": "15aea1f4011fe830b007056dda483439a4a7a33cef4b8851fc77c0fb4b16d8df",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/15aea1f4011fe830b007056dda483439a4a7a33cef4b8851fc77c0fb4b16d8df.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-block-blast.mp4",
+      "bytes": 301552,
+      "sha256": "07493e3c193c190d4aca431b5f2d2b64c25c92faf157f9918c754c6b46ffb283",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/07493e3c193c190d4aca431b5f2d2b64c25c92faf157f9918c754c6b46ffb283.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-catch-fish.mp4",
+      "bytes": 1008349,
+      "sha256": "a07a358720d0ee344ea7365b42a86436c2d5174a6848702593e6bc0b05de675e",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a07a358720d0ee344ea7365b42a86436c2d5174a6848702593e6bc0b05de675e.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-catch-goose-3d.mp4",
+      "bytes": 856615,
+      "sha256": "f237f811660bd46fca383416b6db4a726902d2eac19e2c24937ca8551eb22055",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/f237f811660bd46fca383416b6db4a726902d2eac19e2c24937ca8551eb22055.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-catch-piggy.mp4",
+      "bytes": 794996,
+      "sha256": "7db4733b26783cb0acc7beb0cf150f48466a8966eec724e32f9135be0886896f",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/7db4733b26783cb0acc7beb0cf150f48466a8966eec724e32f9135be0886896f.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-forza-horizon-5.mp4",
+      "bytes": 915549,
+      "sha256": "03d7409ee5d8e37421f65cd651a2713354f9b07a6a5cfe077a379cc1f4b62dbe",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/03d7409ee5d8e37421f65cd651a2713354f9b07a6a5cfe077a379cc1f4b62dbe.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-gta-vi.mp4",
+      "bytes": 974468,
+      "sha256": "79e0fdb9f977ea07d4f39971ec4e67900e79def98f71da855191c6f0188e65fa",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/79e0fdb9f977ea07d4f39971ec4e67900e79def98f71da855191c6f0188e65fa.mp4"
+    },
+    {
       "path": "library/game-previews/hero-guard-td.mp4",
       "bytes": 192691,
       "sha256": "e351147e4a65d11a0cef8ac0c7704638d36a7726daf6ab4fec5f7c1de89ff46b",
       "url": "https://releases.open-design.ai/open-game/media/sha256/e351147e4a65d11a0cef8ac0c7704638d36a7726daf6ab4fec5f7c1de89ff46b.mp4"
     },
     {
+      "path": "library/game-previews/hero-ori.mp4",
+      "bytes": 945767,
+      "sha256": "e5cd2a6b0a85aa871f63cf38b437e42058d40c3619f314985ecc4965e48c9e3f",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/e5cd2a6b0a85aa871f63cf38b437e42058d40c3619f314985ecc4965e48c9e3f.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-screw-puzzle.mp4",
+      "bytes": 977029,
+      "sha256": "786f0671f1bc1066253fd3c1fd46e510b4d684f7d36087302321979cafe2b195",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/786f0671f1bc1066253fd3c1fd46e510b4d684f7d36087302321979cafe2b195.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-sea-of-stars.mp4",
+      "bytes": 968803,
+      "sha256": "32c7306c5173de9f06276c269eb4ba66fa90dd8ac9992932c2e92af1606f0102",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/32c7306c5173de9f06276c269eb4ba66fa90dd8ac9992932c2e92af1606f0102.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-silksong.mp4",
+      "bytes": 1015721,
+      "sha256": "0e9eb6fb5becd59a0c62acdaa78bf468ca05586902caed06e66c5f3ca9851d38",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/0e9eb6fb5becd59a0c62acdaa78bf468ca05586902caed06e66c5f3ca9851d38.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-snow-dash-runner.mp4",
+      "bytes": 833773,
+      "sha256": "ef711a764947f5a3e0572d732243d74f6a22e2e94ca18907d533fb09682797e9",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/ef711a764947f5a3e0572d732243d74f6a22e2e94ca18907d533fb09682797e9.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-tile-stack.mp4",
+      "bytes": 732603,
+      "sha256": "8bc29d3deb9b2ce6b361eb8d7917e8a82d5eab5c3747630d3e27748926b01d05",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/8bc29d3deb9b2ce6b361eb8d7917e8a82d5eab5c3747630d3e27748926b01d05.mp4"
+    },
+    {
       "path": "library/game-previews/hero-tower-climb.mp4",
       "bytes": 394662,
       "sha256": "accd73639d9a1252c3d5647cadc29b71cfb728f5152930825a6b76b5d2799dff",
       "url": "https://releases.open-design.ai/open-game/media/sha256/accd73639d9a1252c3d5647cadc29b71cfb728f5152930825a6b76b5d2799dff.mp4"
+    },
+    {
+      "path": "library/game-previews/hero-zelda.mp4",
+      "bytes": 932985,
+      "sha256": "fac3b5e6fe7c7ae346439765e0e7f6969bcdc94d252e7fbf3d55f56559825d25",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/fac3b5e6fe7c7ae346439765e0e7f6969bcdc94d252e7fbf3d55f56559825d25.mp4"
     },
     {
       "path": "library/game-previews/heroes-tactics-war.mp4",
@@ -2330,10 +2756,52 @@
       "url": "https://releases.open-design.ai/open-game/media/sha256/015de73b38b4c72fd2fa93b8c8851cd1abae4eacd265292358eead01a7086ce9.mp4"
     },
     {
+      "path": "library/skills/openmotion-design-remix/assets/canopy-part-title/reference.mp4",
+      "bytes": 1117642,
+      "sha256": "10183cd740675a0d276516457fa3f5b8544a5c77eecec51359af2298a61bd179",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/10183cd740675a0d276516457fa3f5b8544a5c77eecec51359af2298a61bd179.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/assets/code-3d-extrude/reference.mp4",
+      "bytes": 4980218,
+      "sha256": "1f5441e6fb83c3c51a0bce1362b8dd3dd18c53b630775c63f029fae5d4c8e337",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/1f5441e6fb83c3c51a0bce1362b8dd3dd18c53b630775c63f029fae5d4c8e337.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/assets/code-particle-assemble/reference.mp4",
+      "bytes": 5812993,
+      "sha256": "048f507018c870e3f556b697cef75eb7a084528f3675b5588dcc179026d117a1",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/048f507018c870e3f556b697cef75eb7a084528f3675b5588dcc179026d117a1.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/assets/liquid-glass-widgets/reference.mp4",
+      "bytes": 6718816,
+      "sha256": "c283641ad4e60fc9e3bff8cdd30d03996932f8826ebd3414642545ace3ebe95c",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c283641ad4e60fc9e3bff8cdd30d03996932f8826ebd3414642545ace3ebe95c.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/assets/ui-3d-reveal/reference.mp4",
+      "bytes": 2113289,
+      "sha256": "8e89ce026bd2ecfc6632c8ca646be33201e898dc2177ac564fc5d99864fe9a20",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/8e89ce026bd2ecfc6632c8ca646be33201e898dc2177ac564fc5d99864fe9a20.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/assets/wireframe-portal-title/reference.mp4",
+      "bytes": 1330116,
+      "sha256": "01471804ea0c71d67b400181910031890e9a4bbf3cfd3119b3f125aeb62fa477",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/01471804ea0c71d67b400181910031890e9a4bbf3cfd3119b3f125aeb62fa477.mp4"
+    },
+    {
       "path": "library/skills/openmotion-design-remix/previews/canopy-part-title.gif",
       "bytes": 3298524,
       "sha256": "600a3791258b1b9873bc5626254f6a024a6dfc5df88dded9b468400853c0ccb0",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/600a3791258b1b9873bc5626254f6a024a6dfc5df88dded9b468400853c0ccb0.gif"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/previews/canopy-part-title.mp4",
+      "bytes": 1068254,
+      "sha256": "080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/080816d50bc07f681f916c07dc065710906f0397ccf072f348f66bace5de6587.mp4"
     },
     {
       "path": "library/skills/openmotion-design-remix/previews/code-3d-extrude.gif",
@@ -2342,10 +2810,22 @@
       "url": "https://releases.open-design.ai/open-motion/media/sha256/ad7adbd831a97e3af69ce46d332396cec0b633f04de9f8c5c2cf070d9df7b076.gif"
     },
     {
+      "path": "library/skills/openmotion-design-remix/previews/code-3d-extrude.mp4",
+      "bytes": 297695,
+      "sha256": "a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/a046da7099b1fd52692252c6af433767c71504b2f2d23b704b7d3fadc3c07d64.mp4"
+    },
+    {
       "path": "library/skills/openmotion-design-remix/previews/code-particle-assemble.gif",
       "bytes": 3266848,
       "sha256": "6866faabec5d5cf7d1a7b609166915e22c2e0ec44202999344491abe5e6df516",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/6866faabec5d5cf7d1a7b609166915e22c2e0ec44202999344491abe5e6df516.gif"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/previews/code-particle-assemble.mp4",
+      "bytes": 1674994,
+      "sha256": "c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/c6b9badfa3e7316faaf65695ca7581c1b7ae7bf357bf32e5f45a158596fde703.mp4"
     },
     {
       "path": "library/skills/openmotion-design-remix/previews/liquid-glass-widgets.gif",
@@ -2354,16 +2834,82 @@
       "url": "https://releases.open-design.ai/open-motion/media/sha256/39d97875c565d4673f5aa74df2a0f0a46244c12d3466b059b5b8de7d09b2ed9f.gif"
     },
     {
+      "path": "library/skills/openmotion-design-remix/previews/liquid-glass-widgets.mp4",
+      "bytes": 615295,
+      "sha256": "2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/2598a2785d379020bc55ca0921f3855ff2b75117d69f75fd60eecbfe6c5caae9.mp4"
+    },
+    {
       "path": "library/skills/openmotion-design-remix/previews/ui-3d-reveal.gif",
       "bytes": 1869557,
       "sha256": "bb31f3558e38bde6ee01b3dbf23c8bed8b7d458ae7af851b3a3c198aee382d40",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/bb31f3558e38bde6ee01b3dbf23c8bed8b7d458ae7af851b3a3c198aee382d40.gif"
     },
     {
+      "path": "library/skills/openmotion-design-remix/previews/ui-3d-reveal.mp4",
+      "bytes": 444119,
+      "sha256": "d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d9f294a454173e0cb859174849ee7be442667c761c3794b4ae970501e340f5ee.mp4"
+    },
+    {
       "path": "library/skills/openmotion-design-remix/previews/wireframe-portal-title.gif",
       "bytes": 7014953,
       "sha256": "0796256eb0309ea3127e3603bd85cd1c9a378a647ac61ab951ce296a522ed34a",
       "url": "https://releases.open-design.ai/open-motion/media/sha256/0796256eb0309ea3127e3603bd85cd1c9a378a647ac61ab951ce296a522ed34a.gif"
+    },
+    {
+      "path": "library/skills/openmotion-design-remix/previews/wireframe-portal-title.mp4",
+      "bytes": 1943815,
+      "sha256": "fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/fdbf1bda1eb1efbee135d2bd9cbedacc1f59fe7ce9fcdda37648c0f81eb8e4e6.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-reference.mp4",
+      "bytes": 13880817,
+      "sha256": "3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/ali-abdaal-workflow-result.mp4",
+      "bytes": 21178490,
+      "sha256": "773ab14af75d92790c9c38cdb860c8bb3fd88a7ed4f597a24e7f10856fbd2019",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/773ab14af75d92790c9c38cdb860c8bb3fd88a7ed4f597a24e7f10856fbd2019.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/careerwithriya-reference.mp4",
+      "bytes": 9070818,
+      "sha256": "1ea2daf0de95b8146c1e6dce52eb88559571c5bfe37ff99d1ceefd5ed5880f95",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/1ea2daf0de95b8146c1e6dce52eb88559571c5bfe37ff99d1ceefd5ed5880f95.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/careerwithriya-result.mp4",
+      "bytes": 16418328,
+      "sha256": "d682e864af5ee41b4fd70f711b2a938c46975bf932a6e360ec7185c8a80c073b",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/d682e864af5ee41b4fd70f711b2a938c46975bf932a6e360ec7185c8a80c073b.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/john-tagudin-capso-reference.mp4",
+      "bytes": 17709474,
+      "sha256": "8ec55cb822578e896d986a98df51fd450cd9c586b1988724e93d25e7ce5a3d9a",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/8ec55cb822578e896d986a98df51fd450cd9c586b1988724e93d25e7ce5a3d9a.mp4"
+    },
+    {
+      "path": "library/skills/openmotion-presenter-story/assets/john-tagudin-capso-result.mp4",
+      "bytes": 26677780,
+      "sha256": "334703c3a0407b4f6a17c798ec7d1f85d70d13fdd552b715ac7d9a03267f266b",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/334703c3a0407b4f6a17c798ec7d1f85d70d13fdd552b715ac7d9a03267f266b.mp4"
+    },
+    {
+      "path": "library/templates/presenter-tech/presenter-tech.motion",
+      "bytes": 17594444,
+      "sha256": "533320d081c578cb824dfbc6ce9d4ae3eb1ca190d67ae7185b4a32b02e236255",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/533320d081c578cb824dfbc6ce9d4ae3eb1ca190d67ae7185b4a32b02e236255.motion"
+    },
+    {
+      "path": "library/templates/presenter-tech/preview.mp4",
+      "bytes": 4112668,
+      "sha256": "f0c6292cdd60a5ecef003adbc353f3a4c54f96cf93d117ce71ade552b38a3197",
+      "url": "https://releases.open-design.ai/open-game/media/sha256/f0c6292cdd60a5ecef003adbc353f3a4c54f96cf93d117ce71ade552b38a3197.mp4"
     },
     {
       "path": "studio/src/motion/skill-covers/ad-script.mp4",
