@@ -1,3 +1,5 @@
+import type { AmrOneTapAttribution } from './one-tap-attribution.ts';
+export type { AmrOneTapAttribution } from './one-tap-attribution.ts';
 import { randomUUID } from 'node:crypto';
 import {
   normalizeDesktopHandoffPlanTier,
@@ -38,25 +40,6 @@ export interface AmrOneTapChallengeResponse {
   readonly nonce: string;
   readonly clientId: string;
   readonly expiresAt: string;
-}
-
-export interface AmrOneTapAttribution {
-  readonly utmSource?: string;
-  readonly utmMedium?: string;
-  readonly utmCampaign?: string;
-  readonly utmContent?: string;
-  readonly utmTerm?: string;
-  readonly landingPath?: string;
-  readonly odEntry?: Record<string, unknown>;
-  readonly surface?: string;
-  readonly deviceId?: string;
-  readonly odDeviceIdConsent?: boolean;
-  readonly hookId?: string;
-  readonly entryId?: string;
-  readonly refShareId?: string;
-  readonly refWorkId?: string;
-  readonly firstTouch?: Record<string, unknown>;
-  readonly lastTouch?: Record<string, unknown>;
 }
 
 export interface AmrOneTapExchangeRequest {
@@ -126,6 +109,8 @@ export function isAmrOneTapError(error: unknown): error is AmrOneTapError {
 type LookupFailureReason = 'timeout' | 'transport' | 'upstream_http' | 'invalid_response' | 'missing_workspace';
 
 export interface AmrWorkspaceSnapshot {
+  readonly memberStatus?: string;
+  readonly permissions?: { readonly canManageBilling?: boolean };
   readonly workspaceId: string;
   readonly workspaceName: string;
   readonly workspaceType: 'personal' | 'team';
@@ -565,7 +550,7 @@ export class AmrIdentityClient {
   }
 
   private async postOneTapJson(
-    path: string,
+    path: 'billing-context' | 'one-tap/challenge' | 'one-tap/exchange' | 'one-tap/handoff-ticket',
     payload: unknown,
     actionLabel: string,
     extraHeaders?: Record<string, string>,
@@ -577,12 +562,13 @@ export class AmrIdentityClient {
         'Dedicated internal One Tap service URL and token are required.',
       );
     }
-    const url = `${this.oneTapApiUrl}${path}`;
+    const url = `${this.oneTapApiUrl}/api/internal/auth/${path}`;
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
       response = await this.fetcher(url, {
         method: 'POST',
+        ...(path === 'billing-context' && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.oneTapInternalToken,
           'content-type': 'application/json',
@@ -651,9 +637,18 @@ export class AmrIdentityClient {
     return rawBody;
   }
 
+  async issueBillingContext(input: {
+    authUserId: string;
+    appUserId: string;
+    workspaceId: string;
+    billingReturnTo: string;
+  }) {
+    return this.postOneTapJson('billing-context', input, 'billing context');
+  }
+
   async requestOneTapChallenge(input: AmrOneTapChallengeRequest): Promise<AmrOneTapChallengeResponse> {
     const raw = await this.postOneTapJson(
-      '/api/internal/auth/one-tap/challenge',
+      'one-tap/challenge',
       {
         expectedOrigin: input.expectedOrigin,
         surface: input.surface,
@@ -679,7 +674,7 @@ export class AmrIdentityClient {
 
   async exchangeOneTapCredential(input: AmrOneTapExchangeRequest): Promise<AmrOneTapExchangeResponse> {
     const raw = await this.postOneTapJson(
-      '/api/internal/auth/one-tap/exchange',
+      'one-tap/exchange',
       {
         challengeId: input.challengeId,
         idToken: input.idToken,
@@ -727,7 +722,7 @@ export class AmrIdentityClient {
     input: AmrOneTapHandoffTicketRequest,
   ): Promise<AmrOneTapHandoffTicketResponse> {
     const raw = await this.postOneTapJson(
-      '/api/internal/auth/one-tap/handoff-ticket',
+      'one-tap/handoff-ticket',
       {
         authUserId: input.authUserId,
         appUserId: input.appUserId,

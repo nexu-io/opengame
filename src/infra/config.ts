@@ -75,6 +75,7 @@ const rawConfigSchema = z.object({
   // Core service
   APP_PRODUCT: z.enum(['openmotion', 'opengame']),
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
+  WEB_URL: optionalUrl,
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
   GAME_MODEL_PREVIEW_ORIGIN: optionalUrl,

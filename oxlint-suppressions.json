@@ -4179,9 +4179,6 @@
     }
   },
   "src/auth/amr-identity.ts": {
-    "od/no-api-path-literal": {
-      "count": 3
-    },
     "od/no-swallowed-catch": {
       "count": 4
     },

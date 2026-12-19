@@ -396,6 +396,7 @@ import {
   type McpSessionStore,
   type McpToolCallMeta,
 } from '../mcp/index.ts';
+import { billingContextHandler } from '../routes/billing-context.ts';
 import { createAccountRoutes } from '../routes/account.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
@@ -5666,6 +5667,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     return authWithWelcome(c, next);
   });
+  // Resolve the session directly before account middleware can apply workspace overrides or project a fallback.
+  app.post('/motion-api/account/billing-context', billingContextHandler(config, authStore, amrIdentity));
   app.use('/motion-api/account/*', authWithWelcome);
 
   const resolveActiveAgentTurn = (auth: AuthContext, projectId: string) =>
@@ -5702,10 +5705,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route(
     '/motion-api/account',
     createAccountRoutes({
-      config,
-      authStore,
-      gateway,
-      cache: authCache,
+      config, authStore, gateway, cache: authCache,
       upgradeHandoffEnabled: oneTapEnabled,
     }),
   );
