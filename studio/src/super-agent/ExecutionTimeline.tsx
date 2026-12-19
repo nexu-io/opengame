@@ -1,3 +1,4 @@
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -1944,25 +1945,6 @@ function WorkLogSection({
       )}
     </div>
   );
-}
-
-export function resolveLiveMediaStudioId(
-  chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
-  if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
-  if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
-  if (
-    chat.projectKind === 'design'
-    || chat.intent === 'design'
-    || chat.intent === 'website'
-    || chat.intent === 'slides'
-    || chat.intent === 'poster'
-    || chat.intent === 'brand'
-    || chat.intent === 'image'
-  ) {
-    return 'design';
-  }
-  return 'super_agent';
 }
 
 function LivePlanCard({ plan }: { plan: NonNullable<SuperAgentChat['turnActivity']>['plan'] }) {

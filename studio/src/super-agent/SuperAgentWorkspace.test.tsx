@@ -31,6 +31,7 @@ import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from
 import { clearSuperAgentCache, peekCachedSuperAgentChat } from './superAgentClient';
 import { designClient } from '../design/designClient';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
+import { notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setFollowUpBehavior } from '../utils/superAgentPreferences';
@@ -3108,31 +3109,27 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   onTurn?: (body: unknown) => void;
   gameMode?: boolean;
   runtimesAfterChat?: boolean;
+  preview?: () => boolean;
   extraModel?: { id: string; label: string };
 } = {}) {
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
+  const shell = Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' });
   document.head.append(shell);
   onTestFinished(() => shell.remove());
   clearSuperAgentCache();
-  const models = [
-    { id: 'provider/a', label: 'Model A', default: true },
-    { id: 'provider/b', label: 'Model B' },
-    { id: 'provider/c', label: 'Model C' },
-    ...(options.extraModel ? [options.extraModel] : []),
-  ];
-  const agent = { id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in', models };
+  const agent = (preview = options.preview?.()) => ({
+    id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in',
+    models: [{ id: 'provider/a', label: 'Model A', default: true }, { id: 'provider/b', label: 'Model B' },
+      ...(preview ? [] : [{ id: 'provider/c', label: 'Model C' }]), ...(options.extraModel ? [options.extraModel] : [])],
+    previewModels: preview ? [{ provider: 'provider', id: 'c', label: 'Model C', minPlan: 'pro' }] : [],
+  });
   const saved = vi.fn();
   let preferenceReads = 0;
-  let chatServed = () => {};
-  const chatLoaded = new Promise<void>(resolve => { chatServed = resolve; });
+  const { promise: chatLoaded, resolve: chatServed } = Promise.withResolvers<void>();
   const fallback = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
-    if (url === '/cloud-api/games') return Response.json({ games: [] });
-    if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent] });
+    if (url.split('?')[0] === '/cloud-api/games') return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
+    if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent()] });
     // Optionally answer the runtime directory only after the routed chat has been applied.
     if (url.startsWith('/cloud-api/agent-runtimes') && options.runtimesAfterChat) {
       await chatLoaded;
@@ -3140,7 +3137,8 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     }
     if (url.startsWith('/cloud-api/agent-runtimes')) return Response.json({
       deploymentMode: 'cloud', localDirectAvailable: false, defaultRuntimeId: 'service:pilot',
-      runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [agent], runnableAgentIds: ['pilot'] }],
+      runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', runnableAgentIds: ['pilot'],
+        agents: [agent()] }],
     });
     if (url === `${SUPER_AGENT_API}/preferences`) {
       if (init?.method === 'PATCH') {
@@ -3172,18 +3170,20 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
 
-it('preselects the cloud model the user picked last time and saves a new pick', async () => {
-  const { saved, triggerName } = await renderCloudModelPicker('provider/b');
+it('keeps the last cloud pick through an upgrade and saves the newly unlocked pick', async () => {
+  let preview = true;
+  const { saved, triggerName } = await renderCloudModelPicker('provider/b', { preview: () => preview });
   await vi.waitFor(() => expect(triggerName()).toBe('Model B'));
+  const open = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  await open();
+  await vi.waitFor(() => expect(document.querySelector('[data-locked] strong')?.textContent).toBe('Model C'));
+  preview = false;
+  await act(async () => notifyRuntimesChanged());
+  if (!document.querySelector('.om-sa-model-list')) await open();
+  const matches = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')].filter(el => el.textContent?.includes('Model C'));
+  await vi.waitFor(() => expect(matches().map(el => el.closest('[data-locked]'))).toEqual([null]));
   expect(saved).not.toHaveBeenCalled();
-
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
-  const option = await vi.waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(item => item.textContent?.includes('Model C'));
-    expect(found).toBeTruthy();
-    return found!;
-  });
-  await act(async () => option.click());
+  await act(async () => matches()[0].click());
   await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({ cloudModel: 'provider/c' }));
   expect(triggerName()).toBe('Model C');
 });

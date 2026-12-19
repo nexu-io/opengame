@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import * as campaign from '../motion/campaignAttribution';
+import * as tracking from '../motion/trackingV2';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -21,6 +24,9 @@ const choices = [
 
 async function mount(props: {
   compact?: boolean;
+  studioId?: 'super_agent' | 'game' | 'motion' | 'design';
+  onGuestPick?: (entryId: string) => void;
+  locked?: 'go' | 'plus' | 'pro';
   noRunnableAgent?: boolean;
   open?: boolean;
   offline?: boolean;
@@ -32,6 +38,8 @@ async function mount(props: {
   models?: LocalAgent['models'];
 }, reuse = false) {
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
+  const pilot = { ...available[0].agent, previewModels: props.locked
+    ? [{ provider: 'p', id: 'b', label: 'Beta', minPlan: props.locked }] : [] };
   if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
@@ -39,8 +47,12 @@ async function mount(props: {
         open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
-        activeAgent={props.selection ? undefined : available[0].agent}
-        activeRuntime={undefined}
+        activeAgent={props.selection ? undefined : pilot}
+        studioId={props.studioId}
+        onGuestPick={props.onGuestPick}
+        activeRuntime={props.locked ? {
+          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [pilot], runnableAgentIds: [],
+        } : undefined}
         compact={props.compact}
         noRunnableAgent={props.noRunnableAgent}
         runtimeOnline={!props.offline}
@@ -216,4 +228,39 @@ it('shows the Year-End upgrade bar during the campaign and hides it for Ultra su
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+});
+
+it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked rows in %s without changing selection', async studioId => {
+  const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
+  const promo = vi.spyOn(campaign, 'useBlackFridayActive');
+  const onChangeSelection = vi.fn();
+  const alpha = { id: 'p/a', label: 'Alpha' };
+  const beta = { id: 'p/b', label: 'Beta' };
+  for (const active of [false, true]) {
+    promo.mockReturnValue(active);
+    for (const tier of ['guest', 'free', 'go', 'plus'] as const) {
+      closeMonetizationGate();
+      const onGuestPick = tier === 'guest' ? vi.fn() : undefined;
+      const locked = tier === 'plus' ? 'pro' : tier === 'go' ? 'plus' : 'go';
+      await mount({ studioId, onChangeSelection, onGuestPick, locked, models: onGuestPick ? [beta, alpha] : [alpha] }, Boolean(document.querySelector('.om-sa-model-trigger')));
+      const rows = document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Alpha');
+      expect(rows[1].textContent?.toLowerCase()).toContain(locked);
+      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('Year-End')).toBe(active);
+      await act(async () => rows[1].click());
+      expect(track).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'entitlement_gate', hook_id: 'model_switcher_gate', element: onGuestPick ? 'sign_in' : 'upgrade',
+      }), { studio: studioId });
+      if (onGuestPick) {
+        await act(async () => rows[0].click());
+        expect(onGuestPick).toHaveBeenCalledTimes(2);
+        expect(getMonetizationGateSnapshot()).toBeNull();
+      } else {
+        expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: locked, studioId, hookId: 'model_picker_upgrade' });
+      }
+      expect(onChangeSelection).not.toHaveBeenCalled();
+    }
+  }
+  closeMonetizationGate();
 });

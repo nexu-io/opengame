@@ -17,7 +17,7 @@ import {
   directAttributedBillingUrl,
   type MonetizationModality,
 } from '../shared/product-identity.ts';
-import { slug, validField, type EventFields } from '../tracking/core.ts';
+import { validField, type EventFields } from '../tracking/core.ts';
 import { accountErrorKinds, accountStages, entitlementHookIds, providerSetupEntries, type EntitlementHookId, type ProviderSetupEntry, type omEvents } from '../tracking/events.ts';
 import { validHostContext, type HostContext } from '../tracking/host.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
@@ -182,8 +182,8 @@ const validHookId = (value: unknown): EntitlementHookId | undefined =>
 const validEntryId = (value: unknown): string | undefined =>
   typeof value === 'string' && uuidPattern.test(value) ? value : undefined;
 const validStudioId = (value: unknown): string | undefined =>
-  typeof value === 'string' && slug.test(value) ? value : undefined;
-/** A placement segment: `buildPlacementId` sanitizes it, so `_` is allowed (e.g. `model_hub`), unlike the `slug` sign-in studio id. */
+  typeof value === 'string' && validField('studio_slug', value) ? value : undefined;
+/** Placement IDs also allow non-studio segments such as `model_hub`. */
 const placementStudioId = /^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/;
 const validPlacementStudioId = (value: unknown): string | undefined =>
   typeof value === 'string' && placementStudioId.test(value) ? value : undefined;

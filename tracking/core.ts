@@ -1,6 +1,6 @@
 import { validHostContext } from './host.ts';
 import type { HostContext } from './host.ts';
-export type Rule = 'project_id' | 'uuid' | 'code' | 'model_id' | 'slug' | 'text' | 'timestamp' | 'boolean' | 'integer' | readonly string[] | { readonly min: number; readonly max: number; readonly integer?: boolean };
+export type Rule = 'project_id' | 'uuid' | 'code' | 'model_id' | 'studio_slug' | 'slug' | 'text' | 'timestamp' | 'boolean' | 'integer' | readonly string[] | { readonly min: number; readonly max: number; readonly integer?: boolean };
 export type Registry = Record<string, { fields: Record<string, Rule>; required: readonly string[] }>;
 export type Fields = Record<string, string | number | boolean>;
 type RuleValue<R> = R extends readonly string[] ? R[number] : R extends 'boolean' ? boolean : R extends 'integer' | { readonly min: number; readonly max: number } ? number : string;
@@ -34,6 +34,7 @@ export function validField(rule: Rule, value: unknown): value is string | number
   if (rule === 'integer') return Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 86_400_000;
   if (rule === 'text') return typeof value === 'string' && text(value);
   if (rule === 'timestamp') return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
+  if (rule === 'studio_slug') return typeof value === 'string' && (value === 'super_agent' || slug.test(value));
   if (rule === 'project_id') return typeof value === 'string' && (value === 'project' || uuid.test(value));
   return typeof value === 'string' && (rule === 'uuid' ? uuid : rule === 'slug' ? slug : rule === 'model_id' ? modelId : code).test(value);
 }

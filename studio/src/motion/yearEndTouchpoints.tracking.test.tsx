@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
+import { configureTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { V2_AREAS, V2_ELEMENTS, V2_HOOK_IDS, V2_NAV_TARGETS, V2_PAGES } from '../../../tracking/v2/enums.ts';
@@ -54,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetTrackingV2ForTests();
   setCachedCloudDisklessMode(null);
   act(() => root.unmount());
   container.remove();
@@ -181,20 +184,35 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(v2Views().map(props => props.entry_id)).toContain(second!.entry_id);
   });
 
-  it('05 Agent model picker Year-End bar', async () => {
+  it.each(['super_agent', 'game', 'motion', 'design'] as const)('05 Agent model picker attributes the Year-End bar to %s', async studioId => {
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+      posthogEnabled: true, allowlistEnabled: true,
+    }));
     const agent: LocalAgent = { id: 'pi', label: 'Pi', bin: 'pi', icon: 'pi', website: 'https://example.invalid', installed: true, auth: 'signed-in', checkedAt: 'now', models: [] };
     // The picker closes on the click, as in the composer, so the rotated entry is not shown again.
     function Host() {
       const [open, setOpen] = useState(true);
-      return <AgentModelPicker open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
+      return <AgentModelPicker studioId={studioId} open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
         activeAgent={agent} activeRuntime={undefined} runtimeOnline engineChoices={[{ id: 'pi', label: 'Pi', agent, ready: true }]}
         browsingEngine="pi" inspectingEngine={null} onBrowseEngine={() => {}} onChangeSelection={() => {}} onOpenAgentSettings={() => {}} />;
     }
     await render(<Host />);
-    await clickLink(document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!);
-    const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
-    expect(view).toMatchObject({ studio_id: 'game', hook_id: 'header_pricing' });
-    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId: 'game' });
+    const link = document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!;
+    const renderedHref = link.href;
+    await clickLink(link);
+    for (const href of [renderedHref, link.href]) {
+      const params = new URL(href).searchParams;
+      expect(params.get('studio')).toBe(studioId);
+      expect(params.get('studio_id')).toBe(studioId);
+      expect(params.get('od_placement_id')).toBe(`gui__studio__${studioId}__all`);
+    }
+    const { view, click } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    for (const event of [view, click]) expect(event).toMatchObject({ studio_id: studioId, hook_id: 'header_pricing' });
+    for (const transport of [v2.viewed, v2.clicked]) {
+      expect(transport).toHaveBeenCalledWith(expect.objectContaining({ entry_id: view.entry_id }), expect.objectContaining({ studio: studioId }));
+    }
+    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId });
   });
 
   it('05 Agent model picker gives each opening its own Year-End entry', async () => {

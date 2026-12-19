@@ -113,6 +113,7 @@ import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRun
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
+import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
@@ -153,12 +154,7 @@ import {
   resourceKey,
   type ResourceCategoryTab,
 } from './ResourcePickerDialog';
-import {
-  findSuperAgentMode,
-  ModeResourceShowcase,
-  type PickPromptMeta,
-  type SuperAgentCreationModeId,
-} from './ModeResourceShowcase';
+import { findSuperAgentMode, ModeResourceShowcase, type PickPromptMeta, type SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   applyModeOptionPatch,
   canChoosePlayableAd,
@@ -1478,35 +1474,28 @@ export function ConversationStream({
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
-  async function startSignInToSend() {
-    const hookId = 'studio_generate';
-    const entryId = newTrackingId();
-    const studioId = activeMode?.id === 'game' ? 'game' : undefined;
+  const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
+  async function startSignInToSend(pickerEntryId?: string) {
+    const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
+    const entryId = pickerEntryId ?? newTrackingId();
+    const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
     const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
       || activeMode?.id === 'motion' || activeMode?.id === 'media'
       || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
-    sendMotionReport('ui_click', {
-      page_name: 'creative_studio',
-      area: studioId ? 'game_composer' : 'asset_create',
-      element: 'sign_in',
-      hook_id: hookId,
-      entry_id: entryId,
-      ...(studioId ? { studio_id: studioId } : {}),
-    });
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer',
+    if (!pickerEntryId) {
+      sendMotionReport('ui_click', {
+        page_name: 'creative_studio',
+        area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in',
-        hook_id: 'onboarding_signin',
+        hook_id: hookId,
         entry_id: entryId,
-      },
-      {
-        studio: studioId ?? 'super_agent',
-        workType: studioId === 'game' ? 'game' : 'none',
-      },
-    );
+        ...(studioId ? { studio_id: studioId } : {}),
+      });
+      trackV2ElementClicked({
+        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+      }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
+    }
     const draft: GuestSendDraft = {
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
@@ -1525,7 +1514,7 @@ export function ConversationStream({
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
-    if (mediaDraft || hasEntitlementModalListeners()) {
+    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
@@ -1533,7 +1522,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
-        ...(mediaDraft ? { preferPopup: true } : {}),
+        ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
@@ -3188,6 +3177,8 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
+      studioId={pickerStudioId}
+      onGuestPick={cloudGuest ? startSignInToSend : undefined}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
