@@ -453,6 +453,16 @@ describe("parseDockLayout", () => {
     expect(saved.grid.root.data.views).toContain("text");
   });
 
+  it("restores a saved Transcript tab as Captions only when transcription is unavailable", () => {
+    const saved = placed(["assets", "captions", "transcript"], ["assets", "captions", "transcript"]);
+    Object.assign(saved.grid.root, { size: 420 });
+    Object.assign(saved.grid.root.data, { id: "left", activeView: "transcript" });
+    const cloud = parseDockLayout(saved, MVP_PANEL_IDS.filter(id => id !== "transcript"));
+    expect(cloud?.grid.root).toMatchObject({ size: 420, data: { views: ["assets", "captions"], activeView: "captions" } });
+    expect(cloud?.panels).not.toHaveProperty("transcript");
+    expect(parseDockLayout(saved, MVP_PANEL_IDS)?.grid.root).toMatchObject({ data: { activeView: "transcript" } });
+  });
+
   it("replaces a lone Text tab and removes an obsolete floating duplicate", () => {
     const saved = placed(["text"], ["text"]);
     expect(parseDockLayout(saved)?.grid.root).toMatchObject({ data: { views: ["captions"] } });

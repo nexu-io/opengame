@@ -78,6 +78,40 @@ test('chatReferencesMotionProject and extractActiveAgentTurnState identify live 
   );
 });
 
+test('only an authorized cloud web user can resolve their conversation for an accessible Motion project', async () => {
+  let currentAuth = makeAuth();
+  let lookups = 0;
+  const app = createProjectsRouter({
+    workspace: {
+      async getProject(_auth: AuthContext, id: string, options: { allowTrashed: boolean }) {
+        assert.equal(options.allowTrashed, false);
+        if (id !== PROJECT_ID) throw new CloudError('PROJECT_NOT_FOUND', 'Missing', { status: 404, applied: false });
+        return { id };
+      },
+    } as never,
+    files: {} as never, history: {} as never, assetNames: {} as never, workRounds: {} as never,
+    resolveAuth: () => currentAuth,
+    findMotionProjectChat: async (auth, projectId) => {
+      ++lookups;
+      assert.equal(auth.workspaceId, 'ws-1');
+      assert.equal(projectId, PROJECT_ID);
+      return auth.userId === 'user-1' ? 'film' : null;
+    },
+  });
+  const path = `/motion-api/projects/${PROJECT_ID}/agent-chat`;
+  const match = await app.request(path);
+  assert.equal(match.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await match.json(), { projectId: PROJECT_ID, chatId: 'film' });
+  currentAuth = { ...makeAuth(), userId: 'user-2' };
+  assert.deepEqual(await (await app.request(path)).json(), { projectId: PROJECT_ID, chatId: null });
+  assert.equal((await app.request('/motion-api/projects/gone/agent-chat')).status, 404);
+  for (const method of ['pat', 'oauth_bearer', 'pilot_turn'] as const) {
+    currentAuth = makeAuth(method);
+    assert.equal((await app.request(path)).status, 403);
+  }
+  assert.equal(lookups, 2);
+});
+
 test('OPEND-6424: /motion-api/project/status exposes activeAgentTurn and PATCH rename enforces soft lock across active -> terminal states', async () => {
   let activeTurn: ActiveProjectAgentTurn | null = { chatId: 'chat-motion-1', state: 'running' };
   let title = 'V7 Motion';

@@ -413,6 +413,7 @@ export function ConversationStream({
   homeVisit = 0,
   conversations = [],
   activeArtifacts = [],
+  editorProject,
   requestedMode = null,
   requestedModeExplicit = false,
   requestedDesignModule = null,
@@ -510,6 +511,7 @@ export function ConversationStream({
   draftOwner?: string;
   conversations?: SuperAgentChatSummary[];
   activeArtifacts?: SuperAgentArtifact[];
+  editorProject?: SuperAgentArtifact;
   requestedMode?: SuperAgentCreationModeId | null;
   requestedModeExplicit?: boolean;
   homeVisit?: number;
@@ -784,7 +786,7 @@ export function ConversationStream({
   };
   const headerIntentMeta = superAgentIntentMeta(headerPresentation.intent, headerPresentation);
   const isGameHeader = headerPresentation.intent === 'game';
-  const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
+  const isMotionHeader = Boolean(editorProject) || activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
   const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
   const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
     <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
@@ -1194,7 +1196,7 @@ export function ConversationStream({
     () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale, t) : []),
     [starterStudio, locale, t],
   );
-  const isHomeComposer = !chat && starterStudio === 'default';
+  const isHomeComposer = !editorProject && !chat && starterStudio === 'default';
   const placeholderPrompts = useMemo(
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
@@ -1203,7 +1205,7 @@ export function ConversationStream({
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
+  const showPromptStarters = !editorProject && !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
     && (isHomeComposer || starterStudio === 'motion' || !modeOptions.gameTemplate) && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(initialStarterIndex);
@@ -2815,7 +2817,7 @@ export function ConversationStream({
       }
 
       const isFirstTurnBlankChat =
-        !chat?.messages.length
+        !editorProject && !chat?.messages.length
         && !chat?.externalHandoff
         && !(chat?.artifacts?.length);
       const isBlankDesignMode =
@@ -3022,12 +3024,12 @@ export function ConversationStream({
   const handleRetryFailedUploads = (targetKey?: string) => runUploads({ retry: uploadBatchItemsRef.current, targetKey });
 
   const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
-  const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+  const activeMotionArtifact = editorProject ?? (chat?.artifacts ?? activeArtifacts ?? []).find(
     item => item.kind === 'motion-project' && Boolean(item.projectId),
   ) ?? null;
   const isMotionProjectReady = Boolean(
-    chat
-    && !chat.messages.length
+    (chat || editorProject)
+    && !chat?.messages.length
     && !pendingSubmission
     && activeMotionArtifact
     && !loading
@@ -3280,6 +3282,10 @@ export function ConversationStream({
               />
             </Tooltip>
           )}
+          {!chat && editorProject && <div className="om-sa-stream-title">
+            <RemixIcon name="movie-line" size={16} />
+            <span>{editorProject.title}</span>
+          </div>}
           {chat && renaming ? (
             <form
               className="om-sa-head-rename"
@@ -4229,10 +4235,12 @@ export function ConversationStream({
                     ? t('Queue a follow-up message…')
                     : t('Send a follow-up to steer the current run…');
                 }
-                if (!activeMode && chat && chat.messages.length > 0) {
-                  const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
+                if ((!activeMode && chat?.messages.length) || editorProject) {
+                  const selected = activeArtifacts.find(item => item.id === activeViewerArtifactId);
+                  const primaryDeliverable = (selected?.kind === 'motion-project' && editorProject ? selected : undefined)
+                    ?? editorProject ?? selectPrimaryDeliverableArtifact(chat?.artifacts ?? []);
                   if (primaryDeliverable) {
-                    const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
+                    const rawLabel = (primaryDeliverable.title || chat?.title || '').split('·')[0].trim();
                     const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
                     if (shortTitle) {
                       return primaryDeliverable.kind === 'game-project'

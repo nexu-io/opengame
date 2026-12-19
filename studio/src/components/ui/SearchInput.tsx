@@ -2,6 +2,7 @@ import { RemixIcon } from "../../icons/RemixIcons";
 // fallow-ignore-file unused-file
 // (consumers land in the sidebar/panels PR later in this stack)
 import { forwardRef, type InputHTMLAttributes } from "react";
+import { cn } from "./cn";
 
 interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   /** Accessible name — placeholder alone is not one. */
@@ -15,7 +16,7 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput({ className = "", ...props }, ref) {
   return (
     <div
-      className={`flex items-center gap-1.5 rounded-md bg-panel-bg-soft px-2.5 py-[5px] ${className}`}
+      className={cn("flex items-center gap-1.5 rounded-md bg-panel-bg-soft px-2.5 py-[5px]", className)}
     >
       <RemixIcon name="search-line" size={14} className="shrink-0 text-panel-text-5" />
       <input

@@ -125,6 +125,7 @@ function RouteSurface({ children }: { children: ReactNode }) {
 }
 
 export type RouteViewportProps = {
+  motionEntry?: import('../motion/cloudMotionEntry').CloudMotionEntry;
   page: WorkspacePage;
   projectId?: string;
   source: WorkspaceSource | null;
@@ -175,6 +176,7 @@ export type RouteViewportProps = {
 export function RouteViewport({
   page,
   projectId,
+  motionEntry,
   source,
   fromExplore,
   fromSuperAgent,
@@ -694,10 +696,11 @@ export function RouteViewport({
         <RouteSurface>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
+            motionEntry={motionEntry}
             chatId={gameStudioActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
             requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
+            requestedMode={motionEntry ? null : gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
@@ -711,6 +714,7 @@ export function RouteViewport({
             browseGameNews={page.gameNews}
             isGameStudioRoute={gameStudioActive}
             onChangeRequestedMode={(mode, designModule) => {
+              if (motionEntry) return;
               navigatePage(
                 {
                   superAgent: true,
