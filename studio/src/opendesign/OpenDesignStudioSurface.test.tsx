@@ -1,5 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { applyVisualPatchToHtml, canDeleteVisualElement } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
+import { CloudTrashDialog } from '../../../packages/opendesign-studio/src/components/cloud/CloudTrashDialog';
+import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import * as designRouter from '../../../packages/opendesign-studio/src/router';
+import { registerWorkspaceHistoryBridge } from '../utils/workspaceHistory';
+import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
+import { allowViewerChange } from './designNavigation';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
@@ -8,7 +16,7 @@ import { Dialog } from '../../../packages/opendesign-studio/src/shims/components
 import { SketchEditor } from '../../../packages/opendesign-studio/src/components/SketchEditor';
 import { I18nProvider } from '../i18n/I18n';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { isLegacyWorkspaceHref, readWorkspacePage } from '../motion/workspacePageRouting';
+import { isLegacyWorkspaceHref, readWorkspacePage, workspacePageHref } from '../motion/workspacePageRouting';
 import Surface, { type OpenDesignStudioSurfaceProps } from './OpenDesignStudioSurface';
 
 vi.mock('../motion/superAgentHandoff', () => ({ queueSuperAgentHandoff: vi.fn() }));
@@ -27,6 +35,7 @@ afterEach(() => {
   document.body.replaceChildren();
   delete document.documentElement.dataset.theme;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -102,4 +111,148 @@ it('preserves delivery outcomes and queues fallback annotations as a draft', asy
 it('explains the Cloud sketch preview limitation', () => {
   act(() => root.render(<SketchEditor />));
   expect(document.body.textContent).toContain('Interactive Excalidraw preview is unavailable in Cloud. Open Code to inspect the JSON or export the project.');
+});
+
+it('edits and deletes the second duplicate id without touching the first', () => {
+  const html = '<div id="card">First</div><div id="card">Second</div>';
+  const edit = applyVisualPatchToHtml(html, 'div:nth-child(2)', { text: 'Edited' }, 'card');
+  expect(edit.html).toContain('First');
+  expect(edit.html).toContain('Edited');
+  const result = applyVisualPatchToHtml(edit.html, 'div:nth-child(2)', { delete: true }, 'card');
+  expect(result.html).toContain('First');
+  expect(result.html).not.toContain('Edited');
+});
+
+it.each(['', '<svg></svg>', '<audio src="sound"></audio>', '<div style="display:none">Hidden</div>',
+  '<img width="0">', '<svg width="0" height="0"><path /></svg>', '<div hidden><button>Hidden</button></div>',
+])('keeps the last visible child alongside %s', sibling => {
+  for (const target of ['<p>Last</p>', '<section><p>Last</p></section>']) {
+    const html = target + sibling;
+    expect(applyVisualPatchToHtml(html, 'p', { delete: true })).toEqual({ html, applied: false });
+  }
+});
+
+it('allows deletion when background artwork remains', () => {
+  expect(applyVisualPatchToHtml('<p>Last</p><div style="background-image:url(bg.png)"></div>', 'p', { delete: true }).applied).toBe(true);
+});
+
+it('checks live styles on ancestors before counting visible siblings', () => {
+  document.body.insertAdjacentHTML('beforeend', '<style>.gone{display:none}</style><p>Last</p><div class="gone"><button>Hidden</button></div>');
+  expect(canDeleteVisualElement(document.querySelector('p')!)).toBe(false);
+});
+
+const projectPath = '/design/projects/demo?file=style.css';
+
+it('passes the selected file to the project and scopes it to that project', async () => {
+  const route = vi.spyOn(designRouter, 'useRoute');
+  const router = createMemoryRouter([{ path: '*', element: (
+    <I18nProvider initialLocale="en">
+      <Surface projectId="demo" scene="projects" onNavigateDesign={navigate} />
+    </I18nProvider>
+  ) }], { initialEntries: [projectPath] });
+  await act(async () => root.render(<RouterProvider router={router} />));
+  expect(route).toHaveReturnedWith({ kind: 'project', projectId: 'demo', fileName: 'style.css' });
+  const bridge = vi.fn(async (to: string | number, options?: { replace?: boolean }) => {
+    if (typeof to === 'string') await router.navigate(to, options);
+  });
+  const disconnect = registerWorkspaceHistoryBridge({ navigate: bridge, getLocationState: () => null, getIndex: () => 0 });
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', projectPath);
+    await act(async () => designRouter.navigate({ kind: 'project', projectId: 'demo', fileName: 'index.html' }, { replace: true }));
+    expect(bridge).toHaveBeenCalledWith('/design/projects/demo?file=index.html', expect.objectContaining({ replace: true }));
+    expect(route).toHaveLastReturnedWith({ kind: 'project', projectId: 'demo', fileName: 'index.html' });
+  } finally {
+    disconnect();
+    window.history.replaceState(null, '', original);
+  }
+  const href = 'https://example.org' + projectPath;
+  expect(workspacePageHref(href, {})).toContain('file=style.css');
+  expect(workspacePageHref(href, { designScene: 'projects', designProject: null })).not.toContain('file=');
+  router.dispose();
+});
+
+it.each(['/design/projects', '/design/projects/demo?file=index.html'])('keeps a dirty document on cancelled Back to %s', async target => {
+  function Guard() {
+    useWorkspaceBlocker({
+      enabled: false, actingRef: useRef(false), waitForSaves: async () => {}, onBlockedError: vi.fn(),
+      hasDesignDraft: designRouter.hasActiveNavigationGuards,
+    });
+    return null;
+  }
+  const guard = vi.fn(() => false);
+  const unregister = designRouter.registerNavigationGuard(guard);
+  const router = createMemoryRouter([{ path: '*', element: <I18nProvider initialLocale="en"><Guard /></I18nProvider> }],
+    { initialEntries: [target, projectPath] });
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />));
+    await act(async () => { await router.navigate(-1); });
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname + router.state.location.search).toBe(projectPath);
+    guard.mockReturnValue(true);
+    await act(async () => { await router.navigate(-1); });
+    expect(router.state.location.pathname + router.state.location.search).toBe(target);
+  } finally {
+    unregister();
+    router.dispose();
+  }
+});
+
+it('guards switching, new tabs, closing design tabs and closing the pane', () => {
+  const unregister = designRouter.registerNavigationGuard(() => false);
+  try {
+    expect(allowViewerChange('design:a', 'design:a')).toBe(true);
+    expect(allowViewerChange('design:a', 'web')).toBe(false);
+    expect(allowViewerChange('design:a', 'new')).toBe(false);
+    expect(allowViewerChange('design:a', undefined, 'design:b')).toBe(false);
+    expect(allowViewerChange('design:a', undefined, 'design:a')).toBe(false);
+    expect(allowViewerChange('design:a')).toBe(false);
+  } finally {
+    unregister();
+  }
+});
+
+const row = { projectId: 'p', title: 'Demo', workspaceId: 'w', deletedAt: 'stamp', canManageProject: true };
+const click = (label: string) => act(async () => {
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+});
+async function trash() {
+  const changed = vi.fn();
+  const client = createDesignCloudClient('w');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ projects: [row] }));
+  await act(async () => root.render(<CloudTrashDialog client={client} onChanged={changed} onClose={vi.fn()} />));
+  return changed;
+}
+
+it.each([['Restore Demo', 'restore'], ['Delete Demo permanently', 'delete']])('runs %s with the exact trash timestamp', async (label, action) => {
+  const changed = await trash();
+  await click(label);
+  expect(fetch).toHaveBeenLastCalledWith(expect.stringContaining('/projects/p/' + action), expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ workspaceId: 'w', deletedAt: 'stamp' }), signal: expect.any(AbortSignal),
+  }));
+  expect(changed).toHaveBeenCalledOnce();
+  expect(document.body.textContent).not.toContain('Demo');
+});
+
+it('refreshes stale trash timestamps and keeps the conflict visible', async () => {
+  const changed = await trash();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: { code: 'CONFLICT', message: 'Entry changed' } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ projects: [{ ...row, deletedAt: 'fresh' }] }));
+  await click('Restore Demo');
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Entry changed');
+  expect(changed).not.toHaveBeenCalled();
+  await click('Restore Demo');
+  expect(vi.mocked(fetch).mock.lastCall?.[1]?.body).toContain('fresh');
+});
+
+it.each(['close', 'unmount'])('ignores a late restore after %s', async method => {
+  const changed = await trash();
+  let resolve!: (response: Response) => void;
+  vi.mocked(fetch).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await click('Restore Demo');
+  if (method === 'close') act(() => { Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Close')!.click(); });
+  else act(() => root.render(null));
+  expect(vi.mocked(fetch).mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+  await act(async () => resolve(Response.json({})));
+  expect(changed).not.toHaveBeenCalled();
 });

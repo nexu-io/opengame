@@ -97,6 +97,7 @@ import { EntitlementModalHost } from './EntitlementModalHost';
 import { SourceUpdateNotice } from './SourceUpdateNotice';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { StudioRouterProvider } from '../router/createAppRouter';
+import { hasActiveNavigationGuards } from '../../../packages/opendesign-studio/src/router';
 import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
@@ -322,6 +323,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     setBlockerError(errorMessage ? { message: errorMessage } : null);
   }, []);
   useWorkspaceBlocker({
+    hasDesignDraft: hasActiveNavigationGuards,
     enabled: Boolean(onNavigate),
     actingRef: workspace.actingRef ?? fallbackActingRef,
     waitForSaves: beforeViewChange,

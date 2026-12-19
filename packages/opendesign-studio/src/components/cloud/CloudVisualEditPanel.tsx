@@ -271,7 +271,7 @@ export function CloudVisualEditPanel({
             </div>
             {writable && (
               <Button variant="ghost" size="xs" icon={<RiDeleteBinLine />}
-                aria-label={copy.deleteEl} title={copy.deleteEl} disabled={disabled}
+                aria-label={copy.deleteEl} title={selected.canDelete ? copy.deleteEl : copy.deleteNotice} disabled={disabled}
                 onClick={() => onApplyPatch({ delete: true })} />
             )}
           </div>

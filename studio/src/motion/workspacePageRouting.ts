@@ -518,5 +518,8 @@ export function workspacePageHref(
   // Closing a collection or switching destinations also dismisses its current detail.
   const template = patch.templates === false ? patch.template : page.template;
   if (template) url.searchParams.set('template', template);
+  if (current.designProject && (url.pathname !== originalPathname || page.designProject !== current.designProject)) {
+    url.searchParams.delete('file');
+  }
   return url.pathname + url.search + url.hash;
 }

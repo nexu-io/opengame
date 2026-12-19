@@ -10,14 +10,14 @@ export interface NavigateOptions {
   onCommit?: () => void;
 }
 
-type NavigationGuard = () => boolean | Promise<boolean>;
+type NavigationGuard = (leaving: boolean) => boolean;
 
 interface RouterBridge {
   route: OpenDesignRoute;
   navigate: (next: OpenDesignRoute, options?: NavigateOptions) => void;
 }
 
-const guards = new Set<NavigationGuard>();
+const guards = new Map<NavigationGuard, () => boolean>();
 
 let activeNavigate: ((next: OpenDesignRoute, options?: NavigateOptions) => void) | null = null;
 
@@ -43,20 +43,25 @@ export function useRoute(): OpenDesignRoute {
   return useContext(RouteContext).route;
 }
 
-export function registerNavigationGuard(guard: NavigationGuard): () => void {
-  guards.add(guard);
+export function registerNavigationGuard(guard: NavigationGuard, active = () => true): () => void {
+  guards.set(guard, active);
   return () => {
     guards.delete(guard);
   };
 }
 
-export function navigate(next: OpenDesignRoute, options?: NavigateOptions): void {
-  for (const guard of guards) {
-    const allowed = guard();
-    if (allowed === false) {
-      options?.onCancel?.();
-      return;
-    }
+export function hasActiveNavigationGuards(): boolean {
+  return Array.from(guards.values()).some(active => active());
+}
+
+export function confirmNavigation(leaving = true): boolean {
+  for (const [guard, active] of guards) {
+    if (active() && !guard(leaving)) return false;
   }
+  return true;
+}
+
+export function navigate(next: OpenDesignRoute, options?: NavigateOptions): void {
+  if (!confirmNavigation()) return options?.onCancel?.();
   activeNavigate?.(next, options);
 }

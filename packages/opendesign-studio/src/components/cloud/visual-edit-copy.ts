@@ -1,3 +1,4 @@
+import deleteNotice from '../../i18n/visual-delete.json';
 import type { Locale } from '../../i18n/types';
 
 export interface CloudVisualEditStrings {
@@ -7,6 +8,7 @@ export interface CloudVisualEditStrings {
   redo: string;
   empty: string;
   deleteEl: string;
+  deleteNotice: string;
   selectParent: string;
   hierarchy: string;
   text: string;
@@ -50,6 +52,7 @@ const en: CloudVisualEditStrings = {
   redo: 'Redo',
   empty: 'Select an element',
   deleteEl: 'Delete',
+  deleteNotice: deleteNotice['en'],
   selectParent: 'Parent',
   hierarchy: 'Element hierarchy',
   text: 'Text',
@@ -93,6 +96,7 @@ const zhCN: CloudVisualEditStrings = {
   redo: '重做',
   empty: '选择画布元素',
   deleteEl: '删除元素',
+  deleteNotice: deleteNotice['zh-CN'],
   selectParent: '选父级',
   hierarchy: '元素层级',
   text: '文本内容',
@@ -136,6 +140,7 @@ const zhTW: CloudVisualEditStrings = {
   redo: '重做',
   empty: '選取畫布元素',
   deleteEl: '刪除元素',
+  deleteNotice: deleteNotice['zh-TW'],
   selectParent: '選父層',
   hierarchy: '元素層級',
   text: '文字內容',

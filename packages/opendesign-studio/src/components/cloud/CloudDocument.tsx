@@ -56,6 +56,7 @@ import {
   rootRelativeProjectAssetPath,
 } from '../file-viewer-preview-assets';
 import { SketchEditor } from '../SketchEditor';
+import { getCloudVisualEditCopy } from './visual-edit-copy';
 import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisualEditPanel';
 import { projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
@@ -337,7 +338,16 @@ export function CloudDocument(props: Props) {
       patch,
       targetElementId,
     );
+    if (patch.delete && (!selected?.canDelete || !applied)) {
+      setError(getCloudVisualEditCopy(locale).deleteNotice);
+      return;
+    }
     if (!applied) return;
+    const liveResult = previewRef.current?.applyLivePatch(targetSelector, targetElementId, patch);
+    if (patch.delete && !liveResult?.applied) {
+      setError(getCloudVisualEditCopy(locale).deleteNotice);
+      return;
+    }
     const nextHistory = pushVisualSnapshot(history, nextHtml, { coalesceKey: options?.coalesceKey });
     setHistory(nextHistory);
     setText(nextHtml);
@@ -345,10 +355,7 @@ export function CloudDocument(props: Props) {
     setError('');
     controller.setDirty(isVisualHistoryDirty(nextHistory));
 
-    // Apply directly to the live iframe DOM at 60fps without reloading srcDoc.
-    const liveResult = previewRef.current?.applyLivePatch(targetSelector, targetElementId, patch)
-      ?? { applied: false, element: null };
-    if (!liveResult.applied) {
+    if (!liveResult?.applied) {
       setRestoreScrollY(previewRef.current?.getScrollY());
       setPreviewMarkup(nextHtml);
       setPreviewReloadSeq(n => n + 1);
@@ -363,12 +370,12 @@ export function CloudDocument(props: Props) {
       setPanelSyncVersion(n => n + 1);
       return;
     }
-    if (liveResult.element) {
+    if (liveResult?.element) {
       setSelected(withCleanImageSrc(liveResult.element, nextHtml));
       return;
     }
     setSelected(prev => (prev ? inspectElementInHtml(nextHtml, prev) ?? prev : null));
-  }, [writable, saving, agentBusy, selected, history, controller, withCleanImageSrc]);
+  }, [writable, saving, agentBusy, selected, history, controller, withCleanImageSrc, locale]);
 
   const handleUndo = useCallback(() => {
     if (!writable || saving || agentBusy || !history || !canUndoVisualHistory(history)) return;

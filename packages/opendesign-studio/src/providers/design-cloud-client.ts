@@ -398,6 +398,14 @@ function segment(value: string) {
   return encodeURIComponent(value);
 }
 
+export interface TrashedDesignProject {
+  projectId: string;
+  workspaceId: string;
+  title: string;
+  deletedAt: string;
+  canManageProject: boolean;
+}
+
 type PublicationResponse = { publication: DesignPublicationRecord | null };
 type PublicationAction = 'publish' | 'update' | 'stop' | 'resume' | 'new_link';
 
@@ -561,6 +569,12 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
       archive<{ revoked: true }>('/tokens/revoke', {}, { ...options, uploadToken }),
     deleteImportedCloudProject: (id: string, options?: { signal?: AbortSignal }) =>
       archive<{ deleted: true; projectId: string }>('/projects/' + segment(id), undefined, options, 'DELETE'),
+    listTrashedProjects: async (signal?: AbortSignal) =>
+      (await json<{ projects: TrashedDesignProject[] }>(scoped('/api/design/trash'), 'GET', undefined, signal)).projects,
+    restoreTrashedProject: (id: string, deletedAt: string, signal?: AbortSignal) =>
+      json(project(id) + '/restore', 'POST', { workspaceId, deletedAt }, signal),
+    permanentlyDeleteProject: (id: string, deletedAt: string, signal?: AbortSignal) =>
+      json(project(id) + '/delete', 'POST', { workspaceId, deletedAt }, signal),
     listTemplates: () => json<DesignTemplate[]>('/api/design/templates'),
     buildTemplatePreviewUrl: (templateId: string) =>
       (workbenchHost()?.apiPrefix ?? '') + '/api/design/templates/' + segment(templateId) + '/preview',

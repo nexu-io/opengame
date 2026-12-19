@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { UNSAFE_LocationContext } from 'react-router';
+import { writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
@@ -244,16 +246,22 @@ export default function OpenDesignStudioSurface({
     installWorkbenchHost(hostBridge);
   }, [hostBridge]);
 
+  const search = useContext(UNSAFE_LocationContext)?.location.search ?? window.location.search;
   const route = useMemo<OpenDesignRoute>(() => {
     if (projectId) {
-      return { kind: 'project', projectId, fileName: null };
+      return { kind: 'project', projectId, fileName: new URLSearchParams(search).get('file') };
     }
     return { kind: 'home', view: scene === 'projects' || scene === 'systems' ? scene : 'studio' };
-  }, [projectId, scene]);
+  }, [projectId, scene, search]);
 
   const handleRouteNavigate = useCallback(
     (next: OpenDesignRoute, options?: { replace?: boolean }) => {
-      if (next.kind === 'project') {
+      if (next.kind === 'project' && next.projectId === projectId) {
+        const url = new URL(window.location.href);
+        if (next.fileName) url.searchParams.set('file', next.fileName);
+        else url.searchParams.delete('file');
+        writeWorkspaceHistory(url, true);
+      } else if (next.kind === 'project') {
         onNavigateDesign({ scene: scene ?? 'projects', projectId: next.projectId }, options?.replace);
       } else {
         onNavigateDesign(
@@ -262,7 +270,7 @@ export default function OpenDesignStudioSurface({
         );
       }
     },
-    [scene, onNavigateDesign],
+    [projectId, scene, onNavigateDesign],
   );
 
   const handleAttachTemplate = useCallback(
