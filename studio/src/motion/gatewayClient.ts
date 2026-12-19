@@ -7,6 +7,7 @@ import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model, GenerationJob, GenerateInput } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
+import { notifyUsageChanged } from './usageSignal';
 import {
   clearGatewayCacheState,
   getFreshCachedGateway,
@@ -217,7 +218,10 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
     if (inflightGateway === run) inflightGateway = null;
   });
 }
+
 /** Shared entry point for future property panels and other editor consumers. */
-export function generateAsset(input: GenerateInput) {
-  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
+export async function generateAsset(input: GenerateInput) {
+  const result = await gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
+  notifyUsageChanged();
+  return result;
 }

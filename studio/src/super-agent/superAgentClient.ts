@@ -28,6 +28,7 @@ import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
+import { notifyUsageChanged } from '../motion/usageSignal';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../motion/swrCache';
@@ -474,6 +475,7 @@ export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  notifyUsageChanged();
   return res;
 }
 
@@ -528,6 +530,7 @@ export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string
     {},
   );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  notifyUsageChanged();
   return res;
 }
 
@@ -551,6 +554,8 @@ export async function approveSuperAgentAction(
     ...(alwaysAllow ? { alwaysAllow: true } : {}),
   });
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  // An accepted approval may start a billed generation.
+  if (accepted) notifyUsageChanged();
   return res;
 }
 
@@ -590,7 +595,13 @@ export function subscribeSuperAgentChat(
     close();
     return false;
   };
+  // Kept across reconnects so a run that ends while this view resubscribes is still noticed.
+  let wasRunning: boolean | null = null;
   const show = (next: SuperAgentChat) => {
+    // Agent usage is settled when a run ends (done, failed, stopped or paused for input): read the quota once then.
+    const running = next.state === 'running';
+    if (wasRunning === true && !running) notifyUsageChanged();
+    wasRunning = running;
     current = next;
     seedCachedSuperAgentChat(next);
     onChat(next);
