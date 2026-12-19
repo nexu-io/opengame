@@ -1,6 +1,6 @@
 # 二十秒 · Motion MD
 
-[English](MOTION.md) · [打开可编辑工程源码](index.html) · [播放 5 秒成片](film.mp4)
+[English](MOTION.md) · [打开可编辑工程源码](index.html) · [播放 5 秒成片](https://releases.open-design.ai/open-game/media/sha256/75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b.mp4)
 
 ## 参考片与拍法
 
@@ -10,7 +10,7 @@ Firecrawl 的 5 秒片段先用「1,000,000 Developers」占住画面，随后�
 
 ## 品牌与镜头节奏
 
-画幅 1280 × 720，每秒 30 帧。使用 [OpenDesign 原标志](assets/mark.svg)、绿色数字、浅色网格和[为这支片做的提示音](assets/cues.wav)。环绕标志的文字来自工程里的输入和输出。改编版画面和声音均来自本项目。
+画幅 1280 × 720，每秒 30 帧。使用 [OpenDesign 原标志](assets/mark.svg)、绿色数字、浅色网格和[为这支片做的提示音](https://releases.open-design.ai/open-game/media/sha256/23d8a7a3ead85d519ff799b69474be78d28090bb20b6bf6a76f4db48db64e173.wav)。环绕标志的文字来自工程里的输入和输出。改编版画面和声音均来自本项目。
 
 | 时段 | 保留的拍法 | 本片使用的内容 |
 | --- | --- | --- |
@@ -22,4 +22,4 @@ Firecrawl 的 5 秒片段先用「1,000,000 Developers」占住画面，随后�
 
 将本文件和 HTML 明确交给 Codex，保留五秒时间线、旋转轨迹、声音和标志，只把开场数字换成 `00:00:15`、小标题换成「NYT Graph」。两个字段分别在 `index.html` 的开场数字和下方标签中。15 秒来自 [NYT Graph 模板](../../template-library/nyt-graph/index.html)。
 
-对照 [Product Promo 版](film.mp4)和 [NYT Graph 版](graph-cut.mp4)。在 0.8 秒能读到改过的数字和标题。在 2.65 秒，两版的卡片应处在相同位置。在 4.62 秒，中央标志应沿相同轨迹走向片尾。两版均由插件实际导出。[本地渲染方法](../../docs/usage.md)
+对照 [Product Promo 版](https://releases.open-design.ai/open-game/media/sha256/75b3be4cff5e016dfccbb1c274b7c32ffe6e0fa27c455ab709e24fa55b30fd4b.mp4)和 [NYT Graph 版](https://releases.open-design.ai/open-game/media/sha256/d26f1f49ee2fbd9e2a985bf13c5f232dff9183b85a35def74391a216f9872d8f.mp4)。在 0.8 秒能读到改过的数字和标题。在 2.65 秒，两版的卡片应处在相同位置。在 4.62 秒，中央标志应沿相同轨迹走向片尾。两版均由插件实际导出。[本地渲染方法](../../docs/usage.md)
