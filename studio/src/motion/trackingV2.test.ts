@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
+import { v2RuntimeConfig } from './fixtures/v2RuntimeConfig';
 import { act, createElement, memo, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TRACKING_RUNTIME_CONFIG_ELEMENT_ID,
-  buildBrowserTrackingRuntimeConfig,
 } from '../../../shared/tracking-runtime-config.ts';
 import {
   appendV2AuthHandoffParams,
@@ -126,18 +126,14 @@ function clearAllCookies() {
   }
 }
 
-function v2RuntimeConfig(overrides: Partial<Parameters<typeof buildBrowserTrackingRuntimeConfig>[0]> = {}) {
-  return buildBrowserTrackingRuntimeConfig({
-    posthogEnabled: true,
-    allowlistEnabled: true,
-    protocol: 'v2',
-    env: 'test',
-    surface: 'cloud_web',
-    appVersion: '2.0.0',
-    appCommit: '1234567',
-    testRunId: '55555555-5555-4555-8555-555555555555',
-    ...overrides,
-  });
+function captureEvents() {
+  const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    sent.push(...JSON.parse(String(init?.body)).events);
+    return Response.json({ ok: true });
+  }));
+  configureTrackingV2(v2RuntimeConfig());
+  return sent;
 }
 
 describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement & Anti-Duplication', () => {
@@ -471,12 +467,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
   });
 
   it('stamps the Pricing entry with the same click ID and expires template attribution after 30 minutes', async () => {
-    const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      sent.push(...JSON.parse(String(init?.body)).events);
-      return Response.json({ ok: true });
-    }));
-    configureTrackingV2(v2RuntimeConfig());
+    const sent = captureEvents();
     setCachedCloudDisklessMode(true);
     const clicked = vi.fn();
     const host = document.createElement('div');
@@ -514,13 +505,21 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     }
   });
 
+  it('deduplicates design module impressions and preserves the accepted chat link', async () => {
+    const sent = captureEvents();
+    const view = { page: 'home', scene: 'design', area: 'design_module_deck', element: 'mobile_app' } as const;
+    expect(trackV2ElementViewed(view)).toBe('queued');
+    expect(trackV2ElementViewed(view)).toBe('duplicate');
+    expect(trackV2ElementViewed({ ...view, element: 'image' })).toBe('queued');
+    const submit = { ...view, element: 'generate', option_value: 'mobile_app', entry_id: 'entry_1', chat_id: 'chat_1' };
+    expect(trackV2ElementClicked(submit)).toBe('queued');
+    await flushTrackingV2();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].properties).toMatchObject(submit);
+  });
+
   it('keeps exposure instance keys local and validates dynamic click option slugs', async () => {
-    const sent: Array<{ properties: Record<string, unknown> }> = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      sent.push(...JSON.parse(String(init?.body)).events);
-      return Response.json({ ok: true });
-    }));
-    configureTrackingV2(v2RuntimeConfig());
+    const sent = captureEvents();
     const view = { page: 'library', area: 'template_detail', element: 'detail' } as const;
     expect(trackV2ElementViewed(view, { viewKey: 'Skill-One' })).toBe('queued');
     expect(trackV2ElementViewed(view, { viewKey: 'skill_one' })).toBe('duplicate');

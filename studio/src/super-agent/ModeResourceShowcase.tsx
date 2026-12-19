@@ -7,7 +7,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
-import type { GalleryTemplate } from '../../../shared/catalog';
+import { motionSkillToAttachment, motionTemplatePromptCard, type ShowcaseResource } from './motionShowcaseResources';
 import { designScenarios, isDesignScenario } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
@@ -33,7 +33,9 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
-import { DesignModuleDeck } from './DesignModuleDeck';
+import { DesignModuleDeck, type DesignDeckEntry } from './DesignModuleDeck';
+import { useMotionTemplateViews } from './useMotionTemplateViews';
+import type { MotionPick } from './useMotionComposerTracking';
 import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
 import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -119,7 +121,7 @@ import campaignArt from '../scenario/stage-art/bf-social.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
-import { motionSkills, skillCategories, type MotionSkill, type SkillCategory } from '../motion/skillCatalog';
+import { motionSkills, skillCategories, type SkillCategory } from '../motion/skillCatalog';
 import { templateCollectionFacets, templatesInCollection, type TemplateCollection } from '../motion/templateCollections';
 import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
@@ -150,6 +152,7 @@ export type CuratedReferenceImage = {
 };
 
 export type PickPromptMeta = {
+  motionPick?: MotionPick;
   optionsPatch?: Partial<ModeComposerOptions>;
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
@@ -820,31 +823,6 @@ export function buildCinemaCardsByCategory(
   return dedupe([...cinema, ...seedance, ...videoScenes]);
 }
 
-type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string };
-
-function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
-  return {
-    id: tpl.id,
-    kind: 'motion-template',
-    title: tpl.title,
-    subtitle: tpl.brand || tpl.subtitle || tpl.collection || 'Motion',
-    previewUrl: tpl.posterUrl,
-    tags: tpl.tags,
-    prompt: [tpl.description?.trim(), tpl.styleDescription?.trim()].filter(Boolean).join('\n\n') || tpl.title,
-  };
-}
-
-function motionSkillToAttachment(skill: MotionSkill): SuperAgentResourceAttachment {
-  return {
-    id: skill.id,
-    kind: 'skill',
-    title: skill.title,
-    subtitle: `${skill.category} · ${skill.useWhen}`,
-    previewUrl: skill.cover?.poster || skill.cover?.gif,
-    tags: [skill.category],
-  };
-}
-
 function ShowcaseActionCue({ label, selected = false }: { label: string; selected?: boolean }) {
   return (
     <span className="om-sa-showcase-action-cue" data-selected={selected || undefined} aria-hidden="true">
@@ -1190,6 +1168,7 @@ export function ModeResourceShowcase({
   composerText = '',
   modeOptions,
   playingGameId = null,
+  onDesignDeckEntry,
   onChangeModeOptions,
   onToggleAttachment,
   onPlayGame,
@@ -1216,6 +1195,7 @@ export function ModeResourceShowcase({
   composerText?: string;
   modeOptions?: ModeComposerOptions;
   playingGameId?: string | null;
+  onDesignDeckEntry?: (entry: DesignDeckEntry | null) => void;
   onChangeModeOptions?: (patch: Partial<ModeComposerOptions>, explicitKeys?: readonly string[]) => void;
   onToggleAttachment: (item: SuperAgentResourceAttachment) => boolean | void;
   onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
@@ -2187,6 +2167,9 @@ export function ModeResourceShowcase({
 
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 
+  useMotionTemplateViews(showcaseSectionRef, routeCtx,
+    active && mode.id === 'motion' && isMotionGraphicsView && !isLoading, resourceItems, visibleCount);
+
   useEffect(() => {
     if (!active || mode.id === 'game' || mode.id === 'coding' || routeCtx.suppressed) return;
     trackV2ElementViewed(
@@ -2461,6 +2444,8 @@ export function ModeResourceShowcase({
       <div className="om-sa-mode-composer-group">
         {mode.id === 'design' && (
           <DesignModuleDeck
+            tracking={active && !routeCtx.suppressed ? routeCtx : undefined}
+            onEntry={onDesignDeckEntry}
             isHtml={modeOptions?.designFormat !== 'image'}
             activeScenario={modeOptions?.designScenario ?? 'prototype'}
             onSelectImage={() => {
@@ -2478,7 +2463,7 @@ export function ModeResourceShowcase({
             selectedSceneId={activeMotionSceneId}
             onSelectScene={scene => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
+              onPickPrompt(t(scene.prompt), { motionPick: { source: 'scene', id: scene.id }, optionsPatch: scene.motionOptions, referenceImage: null });
             }}
           />
         )}
@@ -2555,6 +2540,7 @@ export function ModeResourceShowcase({
                     const categoryKey = id.startsWith('genre:') ? id.slice(6) : id;
                     reportGameClick('game_market', 'category_select', null, optionFilter(categoryKey));
                   } else if (mode.id !== 'game' && activeFilter !== id) {
+                    if (mode.id === 'design') onDesignDeckEntry?.(null);
                     trackV2ElementClicked({
                       page: routeCtx.page,
                       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
@@ -2902,7 +2888,7 @@ export function ModeResourceShowcase({
               </Button>
             </div>
           ) : (
-            visibleResources.map(item => {
+            visibleResources.map((item, index) => {
               const isSelected = !item.prompt && selectedKeys.has(resourceKey(item));
               const mediaTemplate = showPromptCue && (item.kind === 'motion-template' || item.kind === 'design-template');
               const actionLabel = item.prompt ? t('Use this prompt') : isSelected ? t('Selected') : t('Attach');
@@ -2913,13 +2899,20 @@ export function ModeResourceShowcase({
                   variant="plain"
                   type="button"
                   className="om-sa-showcase-card"
+                  data-motion-template={item.kind === 'motion-template' ? item.id : undefined}
+                  data-motion-position={item.kind === 'motion-template' ? index + 1 : undefined}
                   data-composer-source
                   aria-pressed={item.prompt ? undefined : isSelected}
                   aria-label={mediaTemplate ? `${actionLabel}: ${resourceDisplayTitle(item, t)}` : undefined}
                   data-selected={isSelected || undefined}
                   onClick={() => {
                     if (item.prompt) {
-                      onPickPrompt(item.prompt, { referenceImage: null });
+                      onPickPrompt(item.prompt, {
+                        referenceImage: null,
+                        ...(item.kind === 'motion-template' ? {
+                          motionPick: { source: 'template', id: item.id, position: index + 1 },
+                        } : {}),
+                      });
                       onApplyTemplate();
                     } else if (onToggleAttachment(item)) {
                       onApplyTemplate();

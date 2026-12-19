@@ -13,6 +13,15 @@ type Context = { viewKey?: string; traceId?: string; studio?: string; workType?:
 
 export const isTrackingV2Protocol = () => Boolean(activeTracking());
 
+export const isTrackingV2Active = isTrackingV2Protocol;
+
+// Keep composer attribution local to the same visit as impression deduplication.
+export function getV2VisitId(): string {
+  const state = activeTracking();
+  if (!state) return "";
+  return state.visitId ??= generateRandomUuid();
+}
+
 export function getV2ActivePageContext() {
   if (!isTrackingV2Protocol()) return null;
   const { route, basePath } = getGameHost();

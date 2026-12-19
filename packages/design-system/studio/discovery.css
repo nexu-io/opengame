@@ -3,23 +3,10 @@
   .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]),
   .om-sa-stream:has(.om-sa-home) {
     --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
-    --guide-corner-strength: 50%;
-    --studio-corner-light:
-      radial-gradient(ellipse 10% 24% at 101% 0%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
-        color-mix(in srgb, var(--guide-reflection) 26%, transparent) 44%, transparent 91%),
-      radial-gradient(ellipse 12% 50% at 102% 8%,
-        color-mix(in srgb, var(--guide-reflection) 21%, transparent) 6%,
-        color-mix(in srgb, var(--guide-reflection) 11%, transparent) 52%, transparent 96%);
     --studio-overhead-light:
       linear-gradient(108deg, transparent 14%,
-        color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
-        color-mix(in srgb, var(--motion-creation-home-video-glow) 28%, transparent) 32%, transparent 43%);
-  }
-
-  [data-theme="paper"] .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]),
-  [data-theme="paper"] .om-sa-stream:has(.om-sa-home) {
-    --guide-corner-strength: 24%;
+        color-mix(in srgb, var(--motion-creative-video) calc(15% * var(--studio-light-intensity, 1)), transparent) 26%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) calc(28% * var(--studio-light-intensity, 1)), transparent) 32%, transparent 43%);
   }
 }
 

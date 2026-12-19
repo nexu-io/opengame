@@ -44,6 +44,17 @@ const render = (account: AccountSummary, openAccount = vi.fn()) => {
 };
 const button = () => container.querySelector('button')!;
 const hint = () => document.body.querySelector('[data-testid="start-entry-waiting-hint"]');
+it('shortens the English sidebar label while keeping the header label', () => {
+  for (const [locale, compact, expected] of [['en', true, 'Start'], ['en', false, 'Get started'], ['zh-CN', true, '开始使用']] as const) {
+    act(() => root.render(
+      <I18nProvider key={locale} initialLocale={locale}>
+        <StartEntry compact={compact} account={{ state: 'signed-out' }} trackingPage="explore" openAccount={vi.fn()} />
+      </I18nProvider>,
+    ));
+    expect(button().textContent).toBe(expected);
+  }
+});
+
 // The visitor clicks Get started here; the account then reports the sign-in that click started.
 async function startHere(waiting: Omit<AccountSummary, 'state' | 'signInEntryId'>) {
   vi.mocked(gatewayRequest).mockResolvedValueOnce({ state: 'authorizing' });

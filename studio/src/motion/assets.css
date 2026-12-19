@@ -1551,22 +1551,17 @@
 
 @media (forced-colors: none) {
   .om-assets-page[data-create-video-layout] {
-    --video-floor-intensity: 1;
     --video-floor-reflection: radial-gradient(ellipse 41% 48% at 49% 48%,
-      color-mix(in srgb, var(--guide-reflection) calc(var(--guide-reflection-strength) * var(--video-floor-intensity)), transparent),
-      color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity)), transparent) 65%, transparent);
+      color-mix(in srgb, var(--guide-reflection) calc(var(--guide-reflection-strength) * var(--video-floor-intensity, var(--studio-light-intensity))), transparent),
+      color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity, var(--studio-light-intensity))), transparent) 65%, transparent);
   }
   .om-assets-page[data-create-video-layout] .om-assets-main {
     background-image:
-      var(--studio-corner-light),
       radial-gradient(ellipse 42% 41% at 35% 84%,
         var(--domain-media-studio-video-floor-blue),
         var(--domain-media-studio-video-floor-blue-fade) 54%, transparent),
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       var(--studio-overhead-light);
-  }
-  .om-assets-page[data-create-video-layout]:is([data-studio-tab="library"], [data-studio-tab="community"]) {
-    --video-floor-intensity: .7;
   }
 }
 
@@ -3067,6 +3062,12 @@ video.om-step-output-art {
     --guide-canvas: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
     --guide-blue: light-dark(var(--motion-creation-home-video-glow), color-mix(in srgb, var(--motion-attribution-link) 60%, var(--motion-game-hero-blue)));
     --guide-reflection-strength: 40%;
+    --studio-light-intensity: .75;
+  }
+
+  .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]):is([data-studio-tab="library"], [data-studio-tab="community"]) {
+    --studio-light-intensity: .5;
+    --video-floor-intensity: 0;
   }
 
   [data-theme="paper"] .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]) {
@@ -3076,12 +3077,11 @@ video.om-step-output-art {
   .om-assets-page[data-image-dock="true"] .om-assets-library {
     background-color: var(--guide-canvas);
     background-image:
-      var(--studio-corner-light),
       linear-gradient(to bottom, transparent, var(--guide-canvas) 61%),
       var(--studio-overhead-light);
   }
 
-  .om-assets-page[data-image-dock="true"] .om-image-dock-shell::before {
+  .om-assets-page[data-image-dock="true"][data-studio-tab="guide"] .om-image-dock-shell::before {
     content: "";
     position: absolute;
     inset: -80px 0 -40px;
@@ -3089,7 +3089,7 @@ video.om-step-output-art {
     margin-inline: auto;
     z-index: -1;
     pointer-events: none;
-    opacity: 0.5;
+    opacity: calc(.5 * var(--studio-light-intensity));
     background:
       radial-gradient(ellipse 38% 45% at 53% 45%,
         color-mix(in srgb, var(--guide-reflection) var(--guide-reflection-strength), transparent),

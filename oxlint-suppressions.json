@@ -11331,7 +11331,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 139
+      "count": 134
     },
     "od/no-locale-branch": {
       "count": 5

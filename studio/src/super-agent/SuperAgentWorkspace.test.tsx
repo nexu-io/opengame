@@ -4,10 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { CHAT_ID, sampleChat, sampleResources } from './fixtures/workspaceSamples';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
+import * as trackingV2 from '../motion/trackingV2';
 import { AppSidebar } from '../motion/AppSidebar';
 import { communityGames } from '../motion/game/gameCatalog';
 import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
@@ -131,128 +133,6 @@ class MockEventSource {
     this.closed = true;
   }
 }
-
-const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-
-const sampleResources: SuperAgentResourceCatalog = {
-  counts: {
-    assets: 2,
-    brandKits: 1,
-    officialBrandKits: 152,
-    motionTemplates: 10,
-    designTemplates: 20,
-    skills: 5,
-    designSkills: 4,
-    designProjects: 1,
-    motionProjects: 1,
-    mediaProvidersAvailable: 1,
-  },
-  generatedAt: Date.now(),
-  items: [
-    {
-      id: 'dproj-1',
-      kind: 'design-project',
-      title: 'Neon Arcade',
-      subtitle: 'prototype',
-      scenario: 'prototype',
-      previewUrl: '/motion-api/design/raw/dproj-1/index.html',
-    },
-    {
-      id: 'asset-img-1',
-      kind: 'asset',
-      title: 'Hero Backdrop',
-      subtitle: 'image',
-      modality: 'image',
-      versionId: 'v1',
-      previewUrl: '/motion-api/assets/asset-img-1/versions/v1/media',
-    },
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ],
-};
-
-const sampleChat: SuperAgentChat = {
-  id: CHAT_ID,
-  title: 'Neon Arcade Build',
-  engine: 'codex',
-  model: 'gpt-5',
-  permissionMode: 'on-request',
-  createdAt: 1000,
-  updatedAt: 2000,
-  state: 'waiting',
-  messages: [
-    {
-      id: 'm1',
-      role: 'user',
-      text: 'Build me a playable neon game',
-      createdAt: 1001,
-      attachments: [sampleResources.items[2]],
-    },
-    {
-      id: 'm2',
-      role: 'tool',
-      text: 'openmotion_design_project: Neon Arcade',
-      createdAt: 1002,
-      toolEvent: {
-        callId: 'c1',
-        tool: 'openmotion_design_project',
-        label: 'Created HTML design project',
-        status: 'completed',
-        summary: 'Neon Arcade',
-        artifactId: 'design:dproj-1',
-        startedAt: 1002,
-        finishedAt: 1003,
-      },
-    },
-    {
-      id: 'm3',
-      role: 'assistant',
-      text: 'Created **Neon Arcade** for you.',
-      createdAt: 1004,
-    },
-  ],
-  artifacts: [
-    {
-      id: 'design:dproj-1',
-      kind: 'design-project',
-      title: 'Neon Arcade',
-      subtitle: 'prototype',
-      projectId: 'dproj-1',
-      scenario: 'prototype',
-      entry: 'index.html',
-      revision: 'rev-1',
-      url: '/motion-api/design/raw/dproj-1/index.html?rev=rev-1',
-      createdAt: 1003,
-      updatedAt: 1003,
-    },
-    {
-      id: 'asset:asset-img-1:v1',
-      kind: 'asset-image',
-      title: 'Hero Backdrop',
-      subtitle: 'image',
-      assetId: 'asset-img-1',
-      versionId: 'v1',
-      url: '/motion-api/assets/asset-img-1/versions/v1/media',
-      downloadUrl: '/motion-api/assets/asset-img-1/versions/v1/media?download=1',
-      createdAt: 1005,
-      updatedAt: 1005,
-    },
-  ],
-  activeArtifactId: 'design:dproj-1',
-  approvals: [
-    {
-      id: 'appr-1',
-      kind: 'generation',
-      title: 'Generate media asset',
-      detail: '{"prompt":"neon spaceship"}',
-    },
-  ],
-};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -1518,7 +1398,7 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   expect(getComposerEditor(container).textContent).toBe(draft);
 });
 
-it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
+function mockMotionTemplateCatalog() {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith('/motion-api/template-catalog?')) {
@@ -1529,6 +1409,83 @@ it('replaces only the previous Motion template prompt below the user draft witho
     }
     return originalFetch(input, init);
   };
+}
+
+it.each(['scene', 'inspiration', 'template', 'manual', 'rewrite', 'edited', 'failed'])(
+  'attributes Motion first sends to the active draft source (%s)', async kind => {
+    clearSuperAgentCache();
+    const tracking = vi.spyOn(trackingV2, 'isTrackingV2Active').mockReturnValue(true);
+    const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+    const views = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+    onTestFinished(() => {
+      tracking.mockRestore();
+      clicks.mockRestore();
+      views.mockRestore();
+    });
+    mockMotionTemplateCatalog();
+    const fallback = globalThis.fetch;
+    let sent = 0;
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+        sent++;
+        if (kind === 'failed') return Response.json({ error: 'Unavailable' }, { status: 503 });
+        return Response.json({ conversation: sampleChat, turnStarted: true });
+      }
+      return fallback(input, init);
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace active chatId={null} requestedMode="motion" onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+    const events = () => clicks.mock.calls.map(([p]) => p).filter(p => p.area === 'motion_composer');
+    expect(events()).toEqual([]);
+    const click = async (selector: string) => {
+      await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+      await flush();
+    };
+    if (kind !== 'manual') await click('.om-sa-design-deck-card');
+    if (kind === 'inspiration') await click('.om-sa-prompt-starter-card');
+    if (kind === 'template') await click('.om-sa-showcase-card');
+    if (kind === 'manual' || kind === 'rewrite' || kind === 'edited') {
+      await typeInComposer(getComposerEditor(), 'private creative direction', { clear: kind === 'rewrite' });
+    }
+    if (kind === 'manual') {
+      await act(async () => {
+        getComposerEditor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+      await flush();
+    } else await click('.om-sa-send-btn');
+    expect(sent).toBe(1);
+    const source = kind === 'rewrite' ? 'manual' : kind === 'edited' || kind === 'failed' ? 'scene' : kind;
+    const pick = events().find(p => p.element === source);
+    expect(pick).toBeDefined();
+    if (kind === 'template') {
+      expect(pick).toMatchObject({ template_id: 'product', position: 1 });
+      expect(views).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'motion_composer', element: 'template', template_id: 'product',
+      }), expect.anything());
+    }
+    if (kind === 'edited') expect(events().some(p => p.element === 'edit_prompt')).toBe(true);
+    expect(events()).toContainEqual(expect.objectContaining({
+      element: kind === 'manual' ? 'send_enter' : 'send_button', option_value: source, entry_id: pick!.entry_id,
+    }));
+    const accepted = events().filter(p => p.element === 'send_accepted');
+    expect(accepted).toHaveLength(kind === 'failed' ? 0 : 1);
+    if (kind !== 'failed') expect(accepted[0]).toMatchObject({
+      chat_id: sampleChat.id, option_value: source, entry_id: pick!.entry_id,
+    });
+    expect(JSON.stringify(events())).not.toContain('private creative direction');
+  },
+);
+
+it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
+  mockMotionTemplateCatalog();
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
@@ -7984,7 +7941,13 @@ function expectDesignLandingModule(label: string) {
   expect(container.querySelector('.om-sa-showcase-bar .om-sa-showcase-more')).toBeNull();
 }
 
-it('enters Design Studio from starter card with all 8 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
+it('enters Design Studio from starter card with all 9 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
+  const views = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+  onTestFinished(() => {
+    views.mockRestore();
+    clicks.mockRestore();
+  });
   setupDesignStudioMocks({ assetLoadFailures: 1 });
   const flushMore = async () => {
     await flush();
@@ -8030,6 +7993,11 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     // Prototype leads the module row without changing the default selection.
     expect(container.textContent).toContain('Design anything, from visuals to live HTML');
     const moduleLabels = [...container.querySelectorAll('.om-sa-design-module-card')].map(el => el.textContent?.trim());
+    const exposures = views.mock.calls.map(([props]) => props).filter(props => props.area === 'design_module_deck');
+    expect(exposures.map(props => props.element)).toEqual([
+      'prototype', 'image', 'mobile_app', 'deck', 'web_clone', 'live_artifact', 'document', 'poster', 'webgl',
+    ]);
+    expect(clicks.mock.calls.some(([props]) => props.area === 'design_module_deck')).toBe(false);
     expect(moduleLabels).toEqual([
       'Prototype',
       'Image design',
@@ -8149,6 +8117,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     await act(async () => allTab.click());
     await flushMore();
 
+    expect(clicks.mock.calls.at(-1)?.[0]).toMatchObject({ area: 'template_library', element: 'filter' });
     const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Filter templates…"]')!;
     expect(searchInput).toBeTruthy();
     await act(async () => {
@@ -8554,6 +8523,12 @@ async function renderWebsiteClone() {
 }
 
 it('enables sending as the Website clone URL changes without requiring Apply or a prompt', async () => {
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+  const views = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+  onTestFinished(() => {
+    clicks.mockRestore();
+    views.mockRestore();
+  });
   const { turnBodies, flushMore, cloneButton, panel, urlInput, setUrl, urlButton, send } = await renderWebsiteClone();
   expect(urlButton()).toBeNull();
   expect(send().disabled).toBe(true);
@@ -8591,6 +8566,12 @@ it('enables sending as the Website clone URL changes without requiring Apply or 
   await act(async () => send().click());
   await flushMore();
   expect(turnBodies).toHaveLength(1);
+  const deck = clicks.mock.calls.map(([props]) => props).filter(props => props.area === 'design_module_deck');
+  expect(deck.map(props => props.element)).toEqual(['prototype', 'web_clone', 'generate']);
+  expect(deck[1]).toMatchObject({ position: 5, entry_id: expect.any(String) });
+  expect(deck[2]).toMatchObject({ entry_id: deck[1].entry_id, option_value: 'web_clone', chat_id: expect.any(String) });
+  expect(views).toHaveBeenCalledWith(expect.objectContaining({ area: 'design_module_deck', element: 'web_clone' }), expect.anything());
+  expect(clicks.mock.calls.some(([props]) => props.area === 'template_library' && props.element === 'filter')).toBe(false);
   expect(turnBodies[0]?.text).toBe(reference);
   expect(turnBodies[0]?.hiddenInstructions).toContain('scenario="web-clone"');
   expect(turnBodies[0]?.hiddenInstructions).not.toContain('example.com/store');

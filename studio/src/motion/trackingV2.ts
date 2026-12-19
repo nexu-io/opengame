@@ -1031,6 +1031,19 @@ export function trackV2PageViewed(
   return status;
 }
 
+function elementFields(props: V2ElementViewedProps, resolvedScene: V2ElementViewedProps['scene']) {
+  const clean: Record<string, unknown> = {
+    page: props.page,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
+    area: props.area,
+    element: props.element,
+  };
+  if (typeof props.position === 'number' && Number.isInteger(props.position) && props.position >= 1) {
+    clean.position = props.position;
+  }
+  return clean;
+}
+
 function recordV2ElementViewed(
   props: V2ElementViewedProps,
   ctx?: V2ClientEventContext & { viewKey?: string },
@@ -1071,15 +1084,7 @@ function recordV2ElementViewed(
     ? (sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid())
     : sanitizeV2EntityId(props.entry_id);
 
-  const clean: Record<string, unknown> = {
-    page: props.page,
-    ...(resolvedScene ? { scene: resolvedScene } : {}),
-    area: props.area,
-    element: props.element,
-  };
-  if (typeof props.position === 'number' && Number.isInteger(props.position) && props.position >= 1) {
-    clean.position = props.position;
-  }
+  const clean = elementFields(props, resolvedScene);
   if (validWorkId) clean.work_id = validWorkId;
   if (validTemplateId) clean.template_id = validTemplateId;
   if (validShareId) clean.share_id = validShareId;
@@ -1118,15 +1123,9 @@ export function trackV2ElementClicked(
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
   const resolvedScene = props.scene ?? (props.page === activePage ? activePageScene : undefined);
-  const clean: Record<string, unknown> = {
-    page: props.page,
-    ...(resolvedScene ? { scene: resolvedScene } : {}),
-    area: props.area,
-    element: props.element,
-  };
-  if (typeof props.position === 'number' && Number.isInteger(props.position) && props.position >= 1) {
-    clean.position = props.position;
-  }
+  const clean = elementFields(props, resolvedScene);
+  const chatId = sanitizeV2EntityId(props.chat_id);
+  if (chatId) clean.chat_id = chatId;
   if (props.nav_target) clean.nav_target = props.nav_target;
   const option = sanitizeSnakeEnum(props.option_value);
   if (option) clean.option_value = option;

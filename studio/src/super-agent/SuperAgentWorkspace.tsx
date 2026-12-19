@@ -1,3 +1,4 @@
+import type { ComposerSendOptions } from './composerSend';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
@@ -31,13 +32,10 @@ import {
   type SuperAgentActionCard,
   type SuperAgentArtifact,
   type SuperAgentChat,
-  type SuperAgentChoiceCardResponse,
   type SuperAgentDesignModuleId,
-  type SuperAgentEngine,
   type SuperAgentChatSummary,
   type SuperAgentContextTag,
   type SuperAgentFileOperation,
-  type SuperAgentFollowUpMode,
   type SuperAgentIntent,
   type SuperAgentInteractionTrack,
   type SuperAgentPermissionMode,
@@ -2116,27 +2114,7 @@ export function SuperAgentWorkspace({
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend = async (
     text: string,
-    meta?: {
-      segments?: SuperAgentPromptSegment[];
-      hiddenInstructions?: string;
-      contextTags?: SuperAgentContextTag[];
-      mode?: SuperAgentCreationModeId;
-      workingDir?: string;
-      overrideAttachments?: SuperAgentResourceAttachment[];
-      initialArtifact?: Partial<SuperAgentArtifact>;
-      followUpBehavior?: SuperAgentFollowUpMode;
-      /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
-      requestId?: string;
-      /** Told which conversation the message went to (the running one, or the one created for it). */
-      onTargetChat?: (chatId: string) => void;
-      /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
-      keepDraftAttachments?: boolean;
-      /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
-      engine?: SuperAgentEngine;
-      interactionTrack?: SuperAgentInteractionTrack;
-      supportsChoiceCard?: boolean;
-      choiceCardResponse?: SuperAgentChoiceCardResponse;
-    },
+    meta?: ComposerSendOptions,
   ): Promise<boolean> => {
     // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
     // Once the user has opened another conversation or reset the blank task, a finished or failed send leaves that

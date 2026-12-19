@@ -208,7 +208,7 @@ export function ApplicationAccountMenu({
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">
-            <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />
+            <StartEntry compact account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />
           </div>
           <Menu
             tooltip={t('Account menu')}

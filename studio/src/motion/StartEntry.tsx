@@ -37,7 +37,7 @@ let ownedEntryId: string | undefined;
 /** Test-only: forget which sign-in this page started and counted. */
 export function resetStartEntrySession() { countedEntryId = undefined; ownedEntryId = undefined; }
 
-export function StartEntry({ account, trackingPage, openAccount }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
+export function StartEntry({ account, trackingPage, openAccount, compact = false }: { compact?: boolean; account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const [entryId, setEntryId] = useState(newTrackingId);
@@ -187,7 +187,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
             <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
               variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
-              <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
+              <span>{syncing ? t('Finishing sign-in') : activationUrl ? t('Continue in browser') : authorizing ? t('Signing in…')
+                : compact ? t('Start', undefined, 'sidebar sign-in') : t('Get started')}</span>
             </Button>
           }
         />

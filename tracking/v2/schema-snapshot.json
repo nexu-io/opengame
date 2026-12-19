@@ -487,6 +487,13 @@
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
           "open_enum": true
         },
+        "chat_id": {
+          "type": "string",
+          "required": false,
+          "nullable": false,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._:@/-]+$"
+        },
         "element": {
           "type": "enum",
           "required": true,
@@ -495,6 +502,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -737,6 +745,7 @@
             "favorite_remove",
             "close_button",
             "backdrop",
+            "esc",
             "escape_key",
             "manual",
             "other",
@@ -964,6 +973,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",

@@ -205,19 +205,10 @@ export interface V2ElementViewedProps {
   entry_id?: string;
 }
 
-export interface V2ElementClickedProps {
-  page: V2Page;
-  scene?: V2PageScene;
-  area: V2Area;
-  element: V2Element;
-  position?: number;
+export interface V2ElementClickedProps extends V2ElementViewedProps {
   nav_target?: V2NavTarget;
+  chat_id?: string;
   option_value?: V2OptionValue;
-  work_id?: string;
-  template_id?: string;
-  share_id?: string;
-  hook_id?: V2HookId;
-  entry_id?: string;
 }
 
 export interface V2SigninFinishedProps {
@@ -640,6 +631,7 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       element: { type: 'enum', required: true, enumValues: V2_ELEMENTS, enumGroup: 'element', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       position: { type: 'integer', min: 1 },
       nav_target: { type: 'enum', enumValues: V2_NAV_TARGETS, enumGroup: 'nav_target', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
+      chat_id: ID_FIELD,
       option_value: { type: 'enum', enumValues: V2_OPTION_VALUES, enumGroup: 'option_value', open_enum: true, pattern: V2_SNAKE_ENUM_RE, maxLength: 128 },
       work_id: ID_FIELD,
       template_id: ID_FIELD,

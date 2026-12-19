@@ -919,7 +919,7 @@ it('reports Explore once per arrival and its home blocks, index links and top na
   const inside = (selector: string, label: string) => [...container.querySelectorAll<HTMLButtonElement>(selector + ' button')]
     .find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label)!;
   await mount(); await click('Explore');
-  expect(clicks().at(-1)).toMatchObject({ page_name: 'studio', area: 'creative_nav', element: 'nav_explore', nav_target: 'explore', nav_layout: 'sidebar' });
+  expect(clicks().at(-1)).toMatchObject({ page_name: 'studio', area: 'creative_nav', element: 'brand_logo', nav_target: 'explore', nav_layout: 'sidebar' });
   expect(exploreViews()).toHaveLength(1);
   expect(exploreViews()[0].properties).toMatchObject({ medium: 'all', has_project: true, nav_layout: 'top' });
   // The game shelf reports its genre filter and its library action as Explore catalogue ids.
@@ -1753,6 +1753,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
 it('keeps Explore in the workspace from the inspiration shortcut and full-width from the logo', async () => {
   history.replaceState(null, '', '/studios/game');
   await mount();
+  const clicks = vi.spyOn(await import('./trackingV2'), 'trackV2ElementClicked').mockReturnValue('queued');
   const rail = container.querySelector('.om-app-sidebar')!;
   const expectInspiration = () => {
     expect(location.pathname).toBe('/explore');
@@ -1760,19 +1761,17 @@ it('keeps Explore in the workspace from the inspiration shortcut and full-width 
     expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect([...container.querySelectorAll('.om-app-sidebar button[aria-current="page"]')]).toEqual([button('Explore inspiration')]);
   };
-
   await click('Explore inspiration');
   expectInspiration();
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   await waitForMount(() => container.querySelector('.om-explore-host:not([hidden]) .om-home-landing'), 'embedded Explore');
   await click('Library');
   expect(new URLSearchParams(location.search).has('entry')).toBe(false);
-  await traverse(-1);
-  expectInspiration();
-  await mount(1);
-  expectInspiration();
-
+  await traverse(-1); expectInspiration();
+  await mount(1); expectInspiration();
   await click('Explore');
+  const entries = clicks.mock.calls.map(([p]) => p).filter(p => p.area === 'creative_nav' && p.nav_target === 'explore');
+  expect(entries.map(p => p.element)).toEqual(['nav_explore', 'brand_logo']);
   expect(location.pathname).toBe('/explore');
   expect(new URLSearchParams(location.search).has('entry')).toBe(false);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();

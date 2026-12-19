@@ -1264,13 +1264,8 @@ export function AppSidebar({
               className="om-nav-item om-app-brand"
               aria-label={`${brand.editorName} (Beta)`}
               onClick={() => {
-                trackV2ElementClicked({
-                  page: routeCtx.page,
-                  ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                  area: 'workspace_rail',
-                  element: 'brand_logo',
-                  nav_target: 'explore',
-                });
+                trackV2ElementClicked({ page: routeCtx.page, scene: routeCtx.scene ?? undefined,
+                  area: 'workspace_rail', element: 'brand_logo', nav_target: 'explore' });
                 navigateAndClose(() => onOpenPage('explore'));
               }}
             >
@@ -1337,7 +1332,7 @@ export function AppSidebar({
               className="om-nav-item om-app-brand om-app-sidebar-back-explore"
               aria-label={t('Explore')}
               onClick={() => {
-                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                reportCreativeClick(trackingPage, 'creative_nav', 'brand_logo', { navTarget: 'explore', inOverflow: false });
                 navigateAndClose(() => onOpenPage('explore'));
               }}
             >
@@ -2081,7 +2076,11 @@ export function AppCollapsedTopBar({
             type="button"
             className="om-nav-item om-app-brand"
             aria-label={`${brand.editorName} (Beta)`}
-            onClick={() => onOpenPage('explore')}
+            onClick={() => {
+              trackV2ElementClicked({ page: routeCtx.page, scene: routeCtx.scene ?? undefined,
+                area: 'workspace_rail', element: 'brand_logo', nav_target: 'explore' });
+              onOpenPage('explore');
+            }}
           >
             <BrandLogo variant="editor" compact />
             <BetaBadge />

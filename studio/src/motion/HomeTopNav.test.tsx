@@ -101,6 +101,17 @@ describe('HomeTopNav external product links', () => {
     vi.restoreAllMocks();
   });
 
+  it('distinguishes the logo from the Explore tab without double counting', () => {
+    const el = renderTopNav();
+    const spy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+    act(() => el.querySelector<HTMLButtonElement>('.om-home-topnav-brand')!.click());
+    act(() => el.querySelector<HTMLButtonElement>('.om-home-topnav-link[aria-current="page"]')!.click());
+    expect(spy.mock.calls.map(([props]) => props)).toMatchObject([
+      { area: 'header', element: 'brand_logo', nav_target: 'explore' },
+      { area: 'header', element: 'nav_item', nav_target: 'explore' },
+    ]);
+  });
+
   it('places Nano Banana 3 and HappyWan right after Plugins with accessible hints and English URLs', () => {
     const el = renderTopNav('en');
     const navItems = Array.from(el.querySelectorAll('.om-home-topnav-links > button, .om-home-topnav-links > a'));

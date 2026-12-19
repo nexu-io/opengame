@@ -22,6 +22,7 @@ type State = {
   seen: Set<string>;
   owner: string | null;
   lastActive: number;
+  visitId?: string;
 };
 const connections = new WeakMap<Pick<GameHost["tracking"], "flush">, State>();
 
@@ -51,6 +52,7 @@ export function activeTracking() {
         new Date(now).toDateString() !== new Date(state.lastActive).toDateString()) {
       state.owner = owner;
       state.seen = new Set();
+      delete state.visitId;
     }
     state.lastActive = now;
     return state;

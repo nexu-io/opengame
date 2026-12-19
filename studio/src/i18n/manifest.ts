@@ -421,6 +421,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Speaker notes',
   'Speakers and timed segments',
   'Speech',
+  'Start (sidebar sign-in)',
   'Start a new conversation to create sites, games, films, or media.',
   'Start with a HyperFrames project',
   'Stopped',

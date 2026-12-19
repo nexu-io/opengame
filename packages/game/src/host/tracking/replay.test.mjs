@@ -33,6 +33,19 @@ function mount(t, { basePath = "/fixture/game", ...options } = {}, api = { bindG
   return { bridge, calls, close, tracking, account, route };
 }
 
+test("composer visit follows the active account and ends on unmount", t => {
+  const { account, close } = mount(t);
+  assert.equal(v2.isTrackingV2Active(), true);
+  const visit = v2.getV2VisitId();
+  assert.ok(visit);
+  assert.equal(v2.getV2VisitId(), visit);
+  account.owner = () => "another";
+  assert.notEqual(v2.getV2VisitId(), visit);
+  close();
+  assert.equal(v2.isTrackingV2Active(), false);
+  assert.equal(v2.getV2VisitId(), "");
+});
+
 for (const basePath of ["/", "/fixture/game"]) {
   test(`tracking follows the Game router under ${basePath}`, t => {
     const { route, calls } = mount(t, { basePath });

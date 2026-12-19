@@ -1,7 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { designScenarios, type DesignScenarioId } from '../../../shared/design-project';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
+import { getV2VisitId, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { newTrackingId } from '../motion/reporting';
+import type { ResolvedV2RouteContext } from '../router/V2RouteContext';
 
 export type DesignDeckModuleId = 'image' | DesignScenarioId;
 
@@ -155,18 +158,74 @@ export function DesignDeckArtwork({ id }: { id: DesignDeckModuleId }) {
   }
 }
 
+type DeckRoute = Pick<ResolvedV2RouteContext, 'page' | 'scene' | 'studio'>;
+
+function moduleProps({ page, scene }: DeckRoute, id: DesignDeckModuleId, index: number) {
+  return { page, scene, area: 'design_module_deck', element: id.replaceAll('-', '_'), position: index + 1 };
+}
+
+export interface DesignDeckEntry {
+  id: DesignDeckModuleId;
+  visit: string;
+  studio: DeckRoute['studio'];
+  props: ReturnType<typeof moduleProps> & { entry_id: string };
+}
+
+export function trackDeckSubmit(entry: DesignDeckEntry, chatId: string) {
+  if (entry.visit !== getV2VisitId()) return;
+  trackV2ElementClicked({
+    ...entry.props,
+    element: 'generate',
+    option_value: entry.props.element,
+    chat_id: chatId,
+  }, { studio: entry.studio });
+}
+
 export function DesignModuleDeck({
+  tracking,
+  onEntry,
   isHtml,
   activeScenario,
   onSelectImage,
   onSelectScenario,
 }: {
+  tracking?: DeckRoute;
+  onEntry?: (entry: DesignDeckEntry | null) => void;
   isHtml: boolean;
   activeScenario: DesignScenarioId;
   onSelectImage: () => void;
   onSelectScenario: (scenario: DesignScenarioId) => void;
 }) {
   const { t, locale } = useI18n();
+  const strip = useRef<HTMLDivElement>(null);
+  const { page, scene, studio } = tracking ?? {};
+  useEffect(() => {
+    const root = strip.current;
+    if (!root || !page || !studio || typeof IntersectionObserver === 'undefined') return;
+    let observer: IntersectionObserver | undefined;
+    const refresh = () => {
+      observer?.disconnect();
+      observer = undefined;
+      if (document.hidden) return;
+      observer = new IntersectionObserver((entries, source) => {
+        if (source !== observer || document.hidden) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue;
+          const index = Number(entry.target.getAttribute('data-slot'));
+          const item = DESIGN_DECK_ITEMS[index];
+          if (item) trackV2ElementViewed(moduleProps({ page, scene, studio }, item.id, index), { studio });
+        }
+      }, { threshold: 0.5 });
+      for (const card of root.querySelectorAll('[data-slot]')) observer.observe(card);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      observer?.disconnect();
+      observer = undefined;
+    };
+  }, [page, scene, studio]);
 
   useEffect(() => {
     void ensureActiveLocaleNamespaces(['design', 'assets']).catch(() => {});
@@ -175,6 +234,7 @@ export function DesignModuleDeck({
   return (
     <div
       className="om-sa-design-module-strip om-sa-design-deck"
+      ref={strip}
       role="group"
       aria-label={t('Design module')}
     >
@@ -190,6 +250,15 @@ export function DesignModuleDeck({
             aria-pressed={selected}
             data-active={selected || undefined}
             onClick={() => {
+              if (tracking) {
+                const props = moduleProps(tracking, item.id, index);
+                const { studio } = tracking;
+                // A fast click can precede the first observer callback. Views deduplicate per visit.
+                trackV2ElementViewed(props, { studio });
+                const click = { ...props, entry_id: newTrackingId() };
+                const status = trackV2ElementClicked(click, { studio });
+                onEntry?.(status === 'queued' ? { id: item.id, visit: getV2VisitId(), studio, props: click } : null);
+              }
               if (item.id === 'image') onSelectImage();
               else onSelectScenario(item.id);
             }}

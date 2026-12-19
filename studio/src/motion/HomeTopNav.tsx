@@ -215,13 +215,13 @@ export function HomeTopNav({
     page: currentPage === 'explore' ? 'explore' : currentPage === 'agent' ? 'chat' : currentPage === 'mcp' ? 'settings' : 'studio',
   });
   // Same events as the sidebar, tagged nav_layout=top so the two layouts can be compared.
-  const click = (element: 'nav_explore' | 'nav_studio' | 'nav_media' | 'nav_mcp' | 'nav_more', navTarget: string, inOverflow = false, studioId?: string) => {
+  const click = (element: 'brand_logo' | 'nav_explore' | 'nav_studio' | 'nav_media' | 'nav_mcp' | 'nav_more', navTarget: string, inOverflow = false, studioId?: string) => {
     send('ui_click', { page_name: trackingPage, area: 'creative_nav', element, nav_layout: 'top', in_overflow: inOverflow, ...slugField('nav_target', navTarget), ...slugField('studio_id', studioId) });
     trackV2ElementClicked({
       page: routeCtx.page,
       ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'header',
-      element: 'nav_item',
+      element: element === 'brand_logo' ? 'brand_logo' : 'nav_item',
       option_value: sanitizeSnakeEnum(navTarget) ?? 'other',
       nav_target: sanitizeSnakeEnum(navTarget) ?? 'other',
     }, { studio: normalizeStudio(studioId ?? activeStudioContext ?? routeCtx.studio) });
@@ -232,7 +232,7 @@ export function HomeTopNav({
   };
   return (
     <header className="om-home-topnav" aria-label={t('Home navigation')}>
-      <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={`${brand.editorName} (Beta)`} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
+      <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={`${brand.editorName} (Beta)`} onClick={() => { click('brand_logo', 'explore'); onOpenPage('explore'); }}>
         <BrandLogo variant="editor" compact />
         <BetaBadge />
       </Button>
