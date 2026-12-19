@@ -5,6 +5,9 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EntitlementPromoModal, type EntitlementPromoModalProps } from './EntitlementPromoModal';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setHostedSubscriptionAccount } from './accountOffer';
+import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
 
 const openAuthPopup = vi.hoisted(() => vi.fn<typeof import('./popupAuth').openAuthPopup>());
 const probeHostedAccountAfterSignIn = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
@@ -325,4 +328,71 @@ it('preserves active side-rail slot ownership and staggers secondary waves via t
   expect(host.querySelector('[data-promo-slot="top1-figma.mp4"] video')).toBeNull();
   act(() => vi.advanceTimersByTime(310));
   expect(host.querySelector('[data-promo-slot="top1-figma.mp4"] video')).not.toBeNull();
+});
+
+it('routes cloud mode="upgrade" CTA through /auth/upgrade-handoff with attribution, same-tab fallback, and iframe guard', async () => {
+  const originalUrl = window.location.href;
+  const originalParent = Object.getOwnPropertyDescriptor(window, 'parent');
+  const entryId = '11111111-2222-4333-8444-555555555555';
+  const attribution = { studioId: 'game', modality: 'image' as const, gameId: 'gold-miner', templateId: 'tpl-1' };
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const openSpy = vi.spyOn(window, 'open');
+  try {
+    window.history.replaceState(null, '', '/explore');
+    setCachedCloudDisklessMode(true);
+    setHostedSubscriptionAccount(null);
+
+    // 1) Normal cloud upgrade opens /auth/upgrade-handoff in a new tab with full attribution & requireAuth=1.
+    const openedTab = { opener: window as Window | null };
+    openSpy.mockReturnValueOnce(openedTab as unknown as Window);
+    const onClose = vi.fn();
+    render(true, { mode: 'upgrade', hookId: 'studio_free_gate', entryId, attribution, onClose });
+    await clickSignIn();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(openSpy.mock.calls[0]?.[1]).toBe('_blank');
+    expect(openedTab.opener).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const handoff = new URL(String(openSpy.mock.calls[0]?.[0]));
+    expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+    expect(handoff.searchParams.get('requireAuth')).toBe('1');
+    expect(handoff.searchParams.get('targetPath')).toBe('/dashboard');
+    expect(handoff.searchParams.get('billing')).toBe('plan');
+    expect(handoff.searchParams.get('od_origin')).toBe(currentProductId());
+    expect(handoff.searchParams.get('od_entry_source')).toBe('studio_free_gate');
+    expect(handoff.searchParams.get('od_entry_id')).toBe(attributedEntryId(entryId));
+    expect(handoff.searchParams.get('od_placement_id')).toBe('gui__studio__game__image');
+    expect(handoff.searchParams.get('game_id')).toBe('gold-miner');
+    expect(handoff.searchParams.get('template_id')).toBe('tpl-1');
+    expect(handoff.searchParams.get('studioReturnPage')).toBe('/explore');
+
+    // 2) Popup blocked in top-level browser tab falls back to same-tab location.assign with the handoff URL.
+    openSpy.mockClear().mockReturnValueOnce(null);
+    assign.mockClear();
+    onClose.mockClear();
+    await clickSignIn();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledTimes(1);
+    const fallbackUrl = new URL(String(assign.mock.calls[0]?.[0]));
+    expect(fallbackUrl.pathname).toBe('/auth/upgrade-handoff');
+    expect(fallbackUrl.searchParams.get('requireAuth')).toBe('1');
+    expect(fallbackUrl.searchParams.get('od_entry_id')).toBe(attributedEntryId(entryId));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 3) Popup blocked inside an embedded iframe never navigates the iframe via location.assign.
+    Object.defineProperty(window, 'parent', { value: {} as Window, configurable: true });
+    openSpy.mockClear().mockReturnValueOnce(null);
+    assign.mockClear();
+    onClose.mockClear();
+    await clickSignIn();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    if (originalParent) Object.defineProperty(window, 'parent', originalParent);
+    else Reflect.deleteProperty(window, 'parent');
+    setHostedSubscriptionAccount(null);
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState(null, '', originalUrl);
+  }
 });

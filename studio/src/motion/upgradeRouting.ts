@@ -35,24 +35,41 @@ export function upgradeDestination(): UpgradeDestination {
 /**
  * Cloud builds have no local account service, so `/auth/upgrade-handoff` owns both halves of an upgrade: a signed-in
  * browser session gets a plans landing bound to that account, and a guest is sent through sign-in and comes back to the
- * same landing (`requireAuth` is what makes the handoff sign a guest in). A browser tab opens synchronously, before this
- * function's first await, so a click that calls it keeps its activation; a blocked popup rejects so the click can fall
- * back to Pricing. Never reads `settings/account` or starts `settings/account/login`.
+ * same landing (`requireAuth` is what makes the handoff sign a guest in).
+ *
+ * For guests in a top-level browser tab (`navigateSameTab: true`), we navigate the current tab directly so popup
+ * blockers can never degrade the flow to unbound public Pricing and the tab does not stay stuck in a stale guest state
+ * after sign-in + checkout returns via `studioReturnPage`. For signed-in editors we keep opening a new tab first to
+ * preserve in-flight workspace state, falling back to same-tab handoff only if the popup is blocked.
  */
-async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<UpgradeDestination> {
+async function openCloudPlansHandoff(
+  attribution: PlansAttribution,
+  options: { navigateSameTab?: boolean } = {},
+): Promise<UpgradeDestination> {
   const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
   if (isDesktopApp()) {
     await openExternalUrl(url);
     return 'amr_plans';
   }
+  const canNavigateSameTab = !pricingLinkTargetProps().target;
+  if (options.navigateSameTab && canNavigateSameTab) {
+    window.location.assign(url);
+    return 'sign_in';
+  }
   const page = window.open(url, '_blank');
-  if (!page) throw new Error('Popup blocked');
+  if (!page) {
+    if (canNavigateSameTab) {
+      window.location.assign(url);
+      return options.navigateSameTab ? 'sign_in' : 'amr_plans';
+    }
+    throw new Error('Popup blocked');
+  }
   try {
     page.opener = null;
   } catch {
     // Cross-origin / COOP windows can disallow mutating opener even though the tab opened.
   }
-  return 'sign_in';
+  return options.navigateSameTab ? 'sign_in' : 'amr_plans';
 }
 
 /**
@@ -132,9 +149,13 @@ async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, 
  */
 async function signInThenOpenPlans(run: number, attribution: PlansAttribution, pricingHref: string): Promise<UpgradeDestination> {
   // Cloud before the first await, so a known cloud shell opens the handoff inside the click gesture.
-  if (getCachedCloudDisklessMode()) return openCloudPlansHandoff(attribution);
+  if (getCachedCloudDisklessMode()) return openCloudPlansHandoff(attribution, { navigateSameTab: true });
   // Only a probe still in flight can change the answer, so a local click still starts its account read in this tick.
-  if (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode()) return openCloudPlansHandoff(attribution);
+  if (isCloudDisklessModeProbePending()) {
+    const cloud = await resolvePendingCloudDisklessMode();
+    if (run !== pendingSignIn) return 'sign_in';
+    if (cloud) return openCloudPlansHandoff(attribution, { navigateSameTab: true });
+  }
   let summary = await gatewayRequest<AccountSummary>('settings/account');
   if (summary.state !== 'signed-in') {
     if (run !== pendingSignIn) return 'sign_in';

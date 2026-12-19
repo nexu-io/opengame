@@ -741,7 +741,7 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     expect(document.body.textContent).not.toContain('无法打开浏览器，请重试。');
 
     // openPlansDialogWith also avoids local settings/account/subscription in cloud mode,
-    // and rejects on popup block so callers can fall back cleanly.
+    // and falls back to a same-tab handoff when the popup is blocked.
     openSpy.mockClear();
     openSpy.mockReturnValueOnce(openedTab as unknown as Window);
     await openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' });
@@ -750,9 +750,10 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     expect(new URL(String(openSpy.mock.calls[0][0])).pathname).toBe('/auth/upgrade-handoff');
 
     openSpy.mockReturnValueOnce(null);
-    await expect(
-      openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' }),
-    ).rejects.toThrow('Popup blocked');
+    const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    await openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' });
+    expect(new URL(String(assignSpy.mock.calls[0][0])).pathname).toBe('/auth/upgrade-handoff');
+    assignSpy.mockRestore();
   } finally {
     sessionStorage.clear();
     window.history.replaceState(null, '', originalUrl);

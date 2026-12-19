@@ -5,8 +5,7 @@ rules:
     severity: ERROR
     message: "Do not use node:vm (not a security sandbox). Use QuickJS WASM or an isolated subprocess."
     pattern-either:
-      - pattern: "import ... from 'node:vm'"
-      - pattern: "import ... from 'vm'"
+      - pattern-regex: "\\bimport\\b[\\s\\S]*?\\bfrom\\b\\s*['\"](?:node:)?vm['\"]"
       - pattern: "import 'node:vm'"
       - pattern: "import 'vm'"
       - pattern: "import('node:vm')"

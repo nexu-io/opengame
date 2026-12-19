@@ -271,6 +271,57 @@ describe('Signed-in billing recovery without a session proof (OPEND-7768)', () =
     assert.ok(retryReturn.searchParams.get('reproofGrant'));
   });
 
+  it('stops on a 401 notice when a guest requireAuth=1 upgrade sign-in is cancelled without prompt=login', async () => {
+    const h = await harness();
+    const guestHandoff = '/auth/upgrade-handoff?' + new URLSearchParams({
+      targetPath: '/dashboard', billing: 'plan', requireAuth: '1', studioReturnPage: '/explore',
+      hook_id: 'header_pricing', entry_id: '11111111-2222-4333-8444-555555555555',
+    }).toString();
+
+    const first = await h.html(guestHandoff, '');
+    assert.equal(first.status, 302);
+    const loginUrl = new URL(first.headers.get('location')!, ORIGIN);
+    assert.equal(loginUrl.pathname, '/auth/login');
+    assert.equal(loginUrl.searchParams.has('prompt'), false);
+
+    const attempt = await h.authorize(relative(loginUrl.href), '');
+    assert.equal(attempt.prompt, null);
+    const cancelled = await h.callback(`error=access_denied&state=${encodeURIComponent(attempt.state)}`, attempt.attemptCookies);
+    assert.equal(cancelled.status, 302);
+    const cancelledReturn = new URL(cancelled.headers.get('location')!, ORIGIN);
+    assert.equal(cancelledReturn.pathname, '/auth/upgrade-handoff');
+    assert.equal(cancelledReturn.searchParams.get('requireAuth'), '1');
+    assert.equal(cancelledReturn.searchParams.get('auth_cancelled'), '1');
+    assert.equal(cancelledReturn.searchParams.has('prompt'), false);
+
+    // Must stop at 401 instead of 302 looping back to /auth/login.
+    const notice = await h.html(relative(cancelledReturn.href), '');
+    assert.equal(notice.status, 401);
+    assert.equal(notice.headers.get('location'), null);
+    const html = await notice.text();
+    assert.match(html, /Sign-in was cancelled/);
+    assert.match(html, /<a class="ui-button" href="\/">Back to Studio<\/a>/);
+    const retry = new URL(html.match(/href="(\/auth\/login\?[^"]+)"/)![1]!.replaceAll('&amp;', '&'), ORIGIN);
+    assert.equal(retry.searchParams.has('prompt'), false);
+    assert.equal(retry.searchParams.get('hook_id'), 'pricing_cta');
+    assert.equal(retry.searchParams.get('entry_id'), '11111111-2222-4333-8444-555555555555');
+    const retryReturn = new URL(retry.searchParams.get('returnTo')!, ORIGIN);
+    assert.equal(retryReturn.pathname, '/auth/upgrade-handoff');
+    assert.equal(retryReturn.searchParams.get('requireAuth'), '1');
+    assert.equal(retryReturn.searchParams.get('targetPath'), '/dashboard');
+    assert.equal(retryReturn.searchParams.get('studioReturnPage'), '/explore');
+    assert.equal(retryReturn.searchParams.has('auth_cancelled'), false);
+
+    // Retrying from the 401 notice completes sign-in and resumes billing cleanly.
+    const retryAttempt = await h.authorize(relative(retry.href), '');
+    const signedIn = await h.callback(`code=ok&state=${encodeURIComponent(retryAttempt.state)}`, retryAttempt.attemptCookies);
+    assert.equal(signedIn.status, 302);
+    const newCookie = `${SESSION_COOKIE_NAME}=${cookieValue(signedIn, SESSION_COOKIE_NAME)}`;
+    const billing = await h.html(signedIn.headers.get('location')!, newCookie);
+    assert.equal(billing.status, 302);
+    assert.equal(new URL(billing.headers.get('location')!).origin, CONSOLE);
+  });
+
   it('starts the same recovery when AMR rejects an expired One Tap proof', async () => {
     const h = await harness();
     await h.cache.set(oneTapSessionProofCacheKey(h.original.tokenHash), 'expired-proof', 3600);
