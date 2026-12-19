@@ -25,6 +25,7 @@ export const EXPECTED_SKILLS_V2 = [
   'ppt',
   'prototype',
   'publish',
+  'tv',
   'video',
 ] as const;
 
@@ -35,8 +36,11 @@ const MAX_L3_DESCRIPTION_CHARS = 450;
 export const FORBIDDEN_SKILL_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: 'legacy openmotion_* tool', regex: /\bopenmotion_(?:[a-z0-9_]+\b|\*)/gi },
   { label: 'hardcoded opendesign_* tool', regex: /\bopendesign_(?:[a-z0-9_]+\b|\*)/gi },
+  { label: 'legacy tv_* tool', regex: /\btv_(?:[a-z0-9_]+\b|\*)/gi },
+  { label: 'legacy opentv_* tool', regex: /\bopentv_(?:[a-z0-9_]+\b|\*)/gi },
   { label: 'legacy openmotion:// URI', regex: /openmotion:\/\//gi },
   { label: 'legacy opendesign:// URI', regex: /opendesign:\/\//gi },
+  { label: 'legacy opentv:// URI', regex: /opentv:\/\//gi },
   { label: 'Pilot internal tool name', regex: /\b(?:generate_media|list_media_models|read_skill|list_skills)\b/g },
   { label: 'host browser tool name', regex: /\b(?:ego-browser|agent-browser)\b/gi },
   { label: 'host API route leak', regex: /\bmotion-api\b/gi },
@@ -88,8 +92,11 @@ export const FORBIDDEN_SKILL_PATTERNS: ReadonlyArray<{ label: string; regex: Reg
 
 const L1_L2_FORBIDDEN_LABELS = new Set<string>([
   'legacy openmotion_* tool',
+  'legacy tv_* tool',
+  'legacy opentv_* tool',
   'legacy openmotion:// URI',
   'legacy opendesign:// URI',
+  'legacy opentv:// URI',
   'host browser tool name',
   'host API route leak',
   'local loopback URL',
@@ -516,7 +523,7 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
   assert.deepEqual(
     dirs,
     [...EXPECTED_SKILLS_V2].sort(),
-    `Expected exact 8 core skills (${EXPECTED_SKILLS_V2.join(', ')}), got: ${dirs.join(', ')}`,
+    `Expected exact ${EXPECTED_SKILLS_V2.length} core skills (${EXPECTED_SKILLS_V2.join(', ')}), got: ${dirs.join(', ')}`,
   );
 
   const errors: string[] = [];
@@ -696,7 +703,7 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
     throw new Error(`skills-v2 check failed with ${errors.length} error(s):\n${errors.join('\n')}`);
   }
   if (!options.quiet) {
-    console.log('\nPASS: L1+L2 instructions, all 8 skills-v2 entries, Tier-3 references, and Prism SKILL_PACKAGE_SCHEMA passed.');
+    console.log(`\nPASS: L1+L2 instructions, all ${EXPECTED_SKILLS_V2.length} skills-v2 entries, Tier-3 references, and Prism SKILL_PACKAGE_SCHEMA passed.`);
   }
 }
 

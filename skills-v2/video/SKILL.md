@@ -1,9 +1,10 @@
 ---
 name: video
 description: >-
-  Plan, create, edit, template-adapt, recreate, preview, and export editable motion videos and MG films (MP4),
-  including game/product promo trailers, educational MG, and subtitle-synced vertical videos. Do NOT trigger for
-  standalone raw AI video clips (media), slide decks (ppt), or playable games (game).
+  Plan, create, edit, template-adapt, recreate, preview, and export code-rendered editable motion graphics and MG
+  videos (MP4), including kinetic typography, data explainers, UI demos, and subtitle-synced motion templates. Do
+  NOT trigger for multi-shot narrative AI video canvases (tv), standalone raw video clips (media), decks (ppt), or
+  games (game).
 ---
 
 # Editable Motion Video & Motion-Graphics Production

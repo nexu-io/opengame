@@ -787,7 +787,7 @@ describe('Pilot session management', () => {
     assert.match(text, /opendesign_job_read/);
     assert.match(text, /opendesign_job_write/);
     assert.match(text, /filename="assets\/\.\.\."/);
-    assert.match(text, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
+    assert.match(text, /explicit `studio` \(`"game"`, `"design"`, `"motion"`, or `"tv"`\) and `projectId`/);
     assert.match(text, /mounted directory/);
     assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write|generate_media|list_media_models/i);
     assert.match(text, /Web Audio/);

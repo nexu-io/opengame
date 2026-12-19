@@ -35,6 +35,21 @@ import {
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
+import {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+} from './tv-canvas-summary.ts';
+
+export {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+};
 
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
@@ -503,15 +518,19 @@ export type PilotInputParts = {
   publishInstructions?: string;
   /** The turn's `<opendesign_turn_context>` block. */
   turnContext?: string;
+  /** Optional compact TV canvas summary (<= 250 UTF-8 bytes); fail-open when no TV canvas is attached. */
+  tvCanvas?: TvCanvasSummaryInput | string | null;
   /** Summary of the earlier conversation; only for a new Pilot session. */
   summary?: string;
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, publishInstructions, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, tvCanvas, publishInstructions, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
+  const tvBlock = formatTvCanvasTurnContext(tvCanvas);
+  if (tvBlock) blocks.push(tvBlock);
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));
