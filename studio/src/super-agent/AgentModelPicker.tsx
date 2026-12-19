@@ -11,10 +11,10 @@ import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
+import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { isDesktopApp } from '../utils/platformHost';
+import { pickerPricingHref } from './pickerPricingHref';
 import { routeUpgradeClick } from '../motion/upgradeRouting';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
@@ -146,6 +146,7 @@ function favoriteKey(engine: string, model: string): string {
 }
 
 export function AgentModelPicker({
+  studioId = 'super_agent',
   open,
   onOpenChange,
   disabled,
@@ -169,6 +170,7 @@ export function AgentModelPicker({
   compact = false,
   side = 'top',
 }: {
+  studioId?: 'super_agent' | 'game' | 'motion' | 'design';
   open: boolean;
   onOpenChange: (next: boolean) => void;
   disabled?: boolean;
@@ -203,7 +205,7 @@ export function AgentModelPicker({
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   // Touchpoint 05 (Agent model picker): the Year-End upgrade bar.
   const yearEndAgent = yearEndFields('ye_05', { account, campaign });
-  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: campaign && !isUltra && !cloudWeb });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: campaign && !isUltra && !cloudWeb });
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
@@ -905,34 +907,30 @@ export function AgentModelPicker({
 
         {campaign && !isUltra && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
-          const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
-          const yearEndHref = yearEndHandoff
-            ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
+          const pricingHref = (persistAuthContext = false) => pickerPricingHref({
+            locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
+          });
           const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
             const clickedId = campaignEntryId;
             const method = interactionMethod(event);
-            event.currentTarget.href = yearEndHandoff
-              ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
+            event.currentTarget.href = pricingHref(cloudWeb);
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
-            if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
+            if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId });
             else markYearEndCheckoutReturn(clickedId);
-            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: 'game' });
+            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
             const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
-              ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: 'game',
+              ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: studioId,
             });
             // Cloud Web opens Pricing in a new tab from the link itself.
             if (cloudWeb) report('landing_pricing');
-            else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: 'game', modality: 'all' }, report });
+            else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId, modality: 'all' }, report });
             onOpenChange(false);
             window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
           };
           return (
             <a
               className="om-sa-model-yearend-bar"
-              href={yearEndHref}
+              href={pricingHref()}
               {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
               onClick={openYearEndBar}
               onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
@@ -942,8 +940,8 @@ export function AgentModelPicker({
             >
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
-                reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: 'game' });
-                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: 'game' });
+                reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
+                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
               }} />}
               <RemixIcon name="flashlight-fill" size={11} />
               <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>

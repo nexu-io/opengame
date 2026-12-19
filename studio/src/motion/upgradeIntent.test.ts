@@ -53,6 +53,17 @@ it('opens the plans dialog once, with the saved attribution, when the account co
   window.removeEventListener(UPGRADE_PLANS_OPENED_EVENT, opened);
 });
 
+it('preserves Super Agent attribution when the picker upgrade resumes after sign-in', async () => {
+  const picker = { hookId: 'header_pricing', entryId, studioId: 'super_agent', modality: 'all' } as const;
+  saveUpgradeIntent(picker, 'upgrade_sign_in_retry');
+  serve({ 'settings/account': [account('free')], 'settings/account/subscription': [plans] });
+  expect(await resumeUpgradeIntent()).toBe(true);
+  expect(request).toHaveBeenCalledWith('settings/account/subscription', 'POST', picker);
+  const [name, props] = vi.mocked(send).mock.calls.find(([event]) => event === 'upgrade_resume_open')!;
+  expect(props).toMatchObject({ hook_id: picker.hookId, entry_id: entryId, studio_id: 'super_agent' });
+  expect(validProperties(studioEvents, name, props)).toBe(true);
+});
+
 it('reads the plan with a billing refresh when the first read has none yet', async () => {
   saveUpgradeIntent(attribution, 'upgrade_sign_in_retry');
   serve({ 'settings/account': [account()], 'settings/account?refresh=true': [account('go')], 'settings/account/subscription': [plans] });

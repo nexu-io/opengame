@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { designProjectsFor } from '../design-projects.ts';
 import { GameProjects } from '../game-projects.ts';
-import { OpenDesignAccount } from '../gateway/account.ts';
+import { OpenDesignAccount, type SignInRecord } from '../gateway/account.ts';
 import { resetBalanceLowRecords } from '../gateway/media-use.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -345,6 +345,29 @@ test('HTTP MCP BALANCE_LOW status deduplicates per job.id while direct WebMCP ca
     tracking.close();
   }
 })));
+
+test('upgrade links accept the canonical Super Agent studio only among underscored IDs', () => {
+  const fields = { entry_from: 'agent_media_upgrade_free', outcome: 'success' };
+  assert.equal(validProperties(omEvents, 'upgrade_link_result', { ...fields, studio_id: 'super_agent' }), true);
+  assert.equal(validProperties(omEvents, 'upgrade_link_result', { ...fields, studio_id: 'unknown_studio' }), false);
+});
+
+test('picker sign-in preserves the canonical Super Agent studio in account telemetry', t => fixture(async store => {
+  await chmod(accountFixtureBinary, 0o755);
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary: accountFixtureBinary, track: record => records.push(record) });
+  t.after(() => account.close());
+  const entryId = randomUUID();
+  await account.login({ hookId: 'header_pricing', entryId, studioId: 'super_agent', modality: 'all' });
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await pollUntil(() => account.summary(), summary => summary.state === 'signed-in');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].entry_id, entryId);
+  assert.equal(records[0].studio_id, 'super_agent');
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', records[0]), true);
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', { ...records[0], studio_id: 'other_studio' }), false);
+}));
 
 test('previewTrackingContext preserves /settings/providers tracking_context and Settings login emits full account_sign_in_result with host_agent', t => fixture(async store => {
   await chmod(accountFixtureBinary, 0o755);

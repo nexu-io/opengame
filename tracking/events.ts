@@ -402,7 +402,7 @@ export const omEvents = {
   account_sign_in_result: { producers: ['mcp', 'api'], fields: { attempt_id: 'uuid', outcome: ['success', 'failure', 'cancelled', 'replaced'],
     is_new_user: 'boolean',
     source_product: ['openmotion', 'opengame'], source_detail: ['openmotion_editor_login', 'opengame_editor_login', ...entitlementHookIds], hook_id: entitlementHookIds, entry_id: 'uuid', entry_occurred_at: 'timestamp',
-    entry_from: providerSetupEntries, studio_id: 'slug', modality: attributionModality, amr_user_id: 'code',
+    entry_from: providerSetupEntries, studio_id: 'studio_slug', modality: attributionModality, amr_user_id: 'code',
     error_code: ['connector_unavailable', 'setup_failed', 'interrupted', 'authorization_expired', 'credentials_rejected'],
     diagnostics_version: 'integer', create_retry_count: 'integer', poll_retry_count: 'integer', interruption: ['process_signal', 'connector_exit_130', 'client_deadline'], cancel_source: ['app', 'browser', 'shutdown', 'silent_sync'], failed_stage: accountStages, web_failed_stage: webLoginStages, network_reason: ['dns', 'connection_refused', 'connection_reset', 'timeout'], connector_cause: connectorCauseCodes, http_status: { min: 100, max: 599, integer: true }, connector_problem: ['npm_missing', 'install_timeout', 'install_failed', 'start_failed'], connector_version: 'code', resumed: 'boolean',
     last_stage: accountStages, last_result: ['started', 'success', 'failed'], error_kind: accountErrorKinds, browser_opened: 'boolean',
@@ -485,7 +485,7 @@ export const omEvents = {
   page_view: { producers: ['studio'], fields: pageViewFields, required: ['page_name', 'view_id', 'embedded', 'has_project'] },
   provider_setup_opened: { producers: ['mcp', 'worker'], fields: { entry_from: providerSetupEntries, presentation: ['foreground', 'background', 'now'], embedded: 'boolean', studio_id: 'slug', modality: attributionModality },
     required: ['entry_from', 'presentation', 'embedded'] },
-  upgrade_link_result: { producers: ['mcp'], fields: { entry_from: ['agent_media_upgrade_free', 'agent_media_upgrade_go', 'agent_media_balance_low'], entry_id: 'uuid', outcome: ['success', 'failure'], channel: ['mcp_stdio', 'mcp_http'], studio_id: 'slug', modality: attributionModality },
+  upgrade_link_result: { producers: ['mcp'], fields: { entry_from: ['agent_media_upgrade_free', 'agent_media_upgrade_go', 'agent_media_balance_low'], entry_id: 'uuid', outcome: ['success', 'failure'], channel: ['mcp_stdio', 'mcp_http'], studio_id: 'studio_slug', modality: attributionModality },
     required: ['entry_from', 'outcome'] },
   studio_load_result: { producers: ['studio'], fields: { load_id: 'uuid', outcome, duration_ms: 'integer', embedded: 'boolean', ...project, ...projectScale, ...template }, required: ['load_id', 'outcome', 'duration_ms', 'embedded'] },
   ui_click: { producers: ['studio'], fields: { page_name: pages,
@@ -559,7 +559,7 @@ export const omEvents = {
     ...skill, ...brand, brand_collection: brandCollection, ...mcp, entry_from: entryFrom, ...referenceEntry, ...referenceSource,
     doc_id: ['mcp_tools', 'skills', 'agent_adapters', 'docs_home', 'repository'], section_id: 'slug', faq_index: 'integer',
     search_scope: paletteScope, palette_item_kind: paletteItemKind, palette_action: paletteAction, resource_id: 'slug',
-    ...workspacePages, modality: attributionModality, ...creative, ...modelHub, remix_source: remixSource, ...campaign, ...yearEnd, ...generationOffer,
+    ...workspacePages, modality: attributionModality, ...creative, studio_id: 'studio_slug', ...modelHub, remix_source: remixSource, ...campaign, ...yearEnd, ...generationOffer,
     ...entitlementAttribution, ...game, ...gameLeaderboard, game_option_kind: ['genre', 'style', 'setting', 'orientation', 'playable_ad', 'multiplayer'], game_view: ['preview', 'code', 'trailer'], ...gameNews, publish_target: webPublishTargets, publish_platform: gamePublishPlatforms, ...landingAttribution },
     required: ['page_name', 'area', 'element'] },
   // Studio UI exports run in the editor's own render pipeline, not the worker that owns export_result.
@@ -592,7 +592,7 @@ export const omEvents = {
       'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait'],
     element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'pricing_entry', 'upgrade', 'tier_badge'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
-    studio_id: creative.studio_id, modality: attributionModality, model_id: creative.model_id, model_provider: creative.model_provider, ...entitlementAttribution,
+    studio_id: 'studio_slug', modality: attributionModality, model_id: creative.model_id, model_provider: creative.model_provider, ...entitlementAttribution,
     ...game, ...gameLeaderboard, ...gameNews, publish_target: webPublishTargets, ...modelHub, ...landingAttribution },
     required: ['page_name', 'area', 'element'] },
   // Global Cmd+K command palette settled search; one per settled query, never per keystroke.
@@ -683,11 +683,11 @@ export const omEvents = {
   // Get started / Settings (`upgrade_sign_in_retry`), and came back on Free or Go. hook_id / entry_id are the original
   // upgrade's, so sign-in -> plans dialog -> checkout joins one entry. Same event name as OpenMotion.
   upgrade_resume_open: { producers: ['studio'], fields: { page_name: pages, hook_id: entitlementHookIds, entry_id: 'uuid',
-    destination: ['plans_dialog'], resume_reason: ['agent_card_sign_in', 'agent_media_sign_in', 'upgrade_sign_in_retry'], studio_id: 'slug', modality: attributionModality },
+    destination: ['plans_dialog'], resume_reason: ['agent_card_sign_in', 'agent_media_sign_in', 'upgrade_sign_in_retry'], studio_id: 'studio_slug', modality: attributionModality },
     required: ['hook_id', 'destination', 'resume_reason'] },
   // Reported when the user returns from an external Pricing / subscription checkout and Studio refreshes their billing entitlement.
   entitlement_refresh_result: { producers: ['studio'], fields: { page_name: pages, hook_id: entitlementHookIds, entry_id: 'uuid',
-    entry_from: providerSetupEntries, studio_id: 'slug', modality: attributionModality,
+    entry_from: providerSetupEntries, studio_id: 'studio_slug', modality: attributionModality,
     outcome: ['success', 'failure'], plan_changed: 'boolean', ...landingAttribution },
     required: ['page_name', 'outcome', 'plan_changed'] },
   brand_kit_create_result: { producers: ['studio'], fields: { page_name: ['brand_kit'], outcome: ['success', 'failure'], create_attempt_id: 'uuid' },
