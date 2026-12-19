@@ -5,7 +5,6 @@
     "sortOrder": 28,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": null,
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/c9eedb6b83b863b2e7c9efd7dd4139831271a32fe98e15cd1ac5e186ec90f614",
@@ -13,7 +12,76 @@
     "motionDocumentUrl": "https://r.open-design.ai/files/6d8d976346128375b319b321beb9ef03e92c7433d4ac1a95c0198a77174a7f97",
     "motionGuideUrl": "https://r.open-design.ai/files/8b5d78685a1afb74f0f4b659501c7941ab36e467cc7f12ca00095787cdd43e53",
     "projectFileUrl": null,
-    "files": [],
+    "files": [
+      {
+        "path": "assets/lfs/Anton-Regular.ttf",
+        "mimeType": "font/ttf",
+        "bytes": 170812,
+        "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+        "url": "https://r.open-design.ai/files/a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"
+      },
+      {
+        "path": "assets/fonts/Inter-400.woff2",
+        "mimeType": "font/woff2",
+        "bytes": 23664,
+        "sha256": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+        "url": "https://r.open-design.ai/files/8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc"
+      },
+      {
+        "path": "assets/fonts/Inter-700.woff2",
+        "mimeType": "font/woff2",
+        "bytes": 24356,
+        "sha256": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491",
+        "url": "https://r.open-design.ai/files/6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491"
+      },
+      {
+        "path": "assets/fonts/OFL-inter.txt",
+        "mimeType": "text/plain",
+        "bytes": 4477,
+        "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+        "url": "https://r.open-design.ai/files/3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+      },
+      {
+        "path": "assets/fonts/OFL.txt",
+        "mimeType": "text/plain",
+        "bytes": 4484,
+        "sha256": "ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4",
+        "url": "https://r.open-design.ai/files/ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4"
+      },
+      {
+        "path": "assets/gsap.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 72927,
+        "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+        "url": "https://r.open-design.ai/files/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+      },
+      {
+        "path": "assets/motion.js",
+        "mimeType": "text/javascript",
+        "bytes": 11404,
+        "sha256": "c66e4ea5be758ae34d79047985967e9cad8e7c08fa737fa0ea055cda7fa31641",
+        "url": "https://r.open-design.ai/files/c66e4ea5be758ae34d79047985967e9cad8e7c08fa737fa0ea055cda7fa31641"
+      },
+      {
+        "path": "assets/lfs/original-audio.m4a",
+        "mimeType": "audio/mp4",
+        "bytes": 245710,
+        "sha256": "3ffa9357a5045811229e630bdddfc70694e134a783ece7ca9bc88d1fe8c62172",
+        "url": "https://r.open-design.ai/files/3ffa9357a5045811229e630bdddfc70694e134a783ece7ca9bc88d1fe8c62172"
+      },
+      {
+        "path": "assets/style.css",
+        "mimeType": "text/css",
+        "bytes": 1542,
+        "sha256": "ee17aa4aba67978b999906f4197c4c349eadd6bd630de126390d668ad34f9d85"
+      },
+      {
+        "path": "index.html",
+        "mimeType": "text/html",
+        "bytes": 20574,
+        "sha256": "451718a39b353d9263fa3fc4fdb070a3992ff0f7809bf9e67c2c186265c2f828"
+      }
+    ],
     "verification": {
       "render": "not_run",
       "portableFiles": "not_run",

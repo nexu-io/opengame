@@ -190,6 +190,71 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/Inter-variable-latin.woff2",
+      "bytes": 31388,
+      "sha256": "a7578810fc5ca3ccdb1c56ce077b47f7db921c1860dfb054408d95eb5f9016f9"
+    },
+    {
+      "path": "assets/OFL-inter.txt",
+      "bytes": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/b-rebuild.css",
+      "bytes": 10577,
+      "sha256": "e410b1c6f9f933a0b15f846e0d083c52e6151b43a267948e5fec1ab107bb5829"
+    },
+    {
+      "path": "assets/b-rebuild.js",
+      "bytes": 17275,
+      "sha256": "bb04a58d2c63097fb64a2ec0aed79f2a23af3addf8ba7504485b55035545c98d"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/lfs/about-figures.png",
+      "bytes": 145113,
+      "sha256": "3083e828e92fe2cd89eca34253a6c1a84fd8d21060cf4ce85a11900d2927552b"
+    },
+    {
+      "path": "assets/media/about-landscape.png",
+      "bytes": 71133,
+      "sha256": "7b51822f0f1783c0795146ddb908c8bb5d25f5d15eb71630b95dc1b7a3e27076"
+    },
+    {
+      "path": "assets/media/wall-figures.png",
+      "bytes": 54271,
+      "sha256": "76e75b9adb394c5f1d682ecac2353ef46c4efe434f8628267857f811dde6426c"
+    },
+    {
+      "path": "assets/media/wall-neon.png",
+      "bytes": 51165,
+      "sha256": "084c2033f397b098217b25b86deb410930bb868bcd12125568819241db70a6b7"
+    },
+    {
+      "path": "assets/motion.js",
+      "bytes": 2800,
+      "sha256": "c9f9788a5065537d2f910c6591976ffdea260b9025e128cbe5d0b6336c324670"
+    },
+    {
+      "path": "assets/lfs/original-audio.m4a",
+      "bytes": 487742,
+      "sha256": "d24867e2612f3aca7605f8034c26c817fa49cb99b4a49dbfe333373acbe872b9"
+    },
+    {
+      "path": "assets/style.css",
+      "bytes": 4015,
+      "sha256": "3bc00f5fea018582adba27c31f716b92e206b4650ef6419d1df7aeb6bec7567d"
+    },
+    {
+      "path": "index.html",
+      "bytes": 4604,
+      "sha256": "cdf2fc175936e0f1edabcd6690488911f78baafc145027fa2a9f20e608b3ba2c"
     }
   ],
   "contentSlots": [

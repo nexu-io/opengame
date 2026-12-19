@@ -1,3 +1,4 @@
+import { checkStarterSettings, checkSweepDismissal } from './motionNavigation.test-utils';
 import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
@@ -637,7 +638,7 @@ it('switches studios and restores a scene through history while retaining the ed
   expect(page().designScene).toBe('deck');
   await click('Motion Studio');
   expect(page()).toMatchObject({ superAgent: true, superAgentMode: 'motion' });
-  expect(container.querySelector('.om-sa-motion-deck')).toBeTruthy();
+  expect(container.querySelector('.om-sa-motion-tabs')).toBeTruthy();
   expect(container.querySelector('.motion-sidebar')).toBeNull();
   expect(container.querySelector('.motion-session-list [aria-current="page"]')).toBeNull();
   expect(container.querySelector<HTMLElement>('.motion-workspace-content')?.hidden).toBe(true);
@@ -679,7 +680,11 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(container.querySelector('#om-project-navigation')).toBeNull();
   expect(button('Open project list')).toBeUndefined();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Direct an editable Motion film');
-  expect(container.querySelectorAll('.om-sa-motion-deck button')).toHaveLength(6);
+  expect(container.querySelector('.om-sa-motion-tabs + .om-sa-dock-slot')).not.toBeNull();
+  expect(container.querySelectorAll('.om-sa-motion-tab')).toHaveLength(5);
+  expect(container.querySelector('.om-sa-motion-tab[aria-pressed="true"]')).toBeNull();
+  expect(container.querySelector('.om-sa-composer .om-sa-motion-tabs')).toBeNull();
+  expect(container.querySelector('.om-sa-mode-composer-group .om-sa-design-module-strip')).toBeNull();
   expect(container.querySelector('.om-app-shell')?.getAttribute('data-agent-landing')).toBe('motion');
   expect(container.querySelector('.om-sa-motion-landing-actions')?.textContent).toBe('Continue editing “First project”');
   // Entering Motion Studio switches to Studio Mode: hides top nav and docks the workspace sidebar.
@@ -695,33 +700,10 @@ it('opens Motion Studio directly in Super Agent motion mode and returns to the r
   expect(location.hash).toContain('t=12');
 });
 
-it('applies Motion scene and starter settings to the composer alongside their prompts', async () => {
+it('applies Motion starter settings to the composer alongside their prompts', async () => {
   await mount();
   await click('Motion Studio');
-  const composerText = () => container.querySelector('[contenteditable="true"]')?.textContent;
-  const summary = () => container.querySelector('.om-sa-mode-param-label')?.textContent;
-
-  expect(summary()).toBe('16:9 · 15s · 30fps');
-  await click('Vertical short');
-  expect(composerText()).toContain('9:16 vertical short');
-  expect(summary()).toBe('9:16 · 15s · 30fps');
-
-  await click('Launch film');
-  await click('3D intro');
-  expect(summary()).toBe('9:16 · 8s · 30fps');
-  await click('9:16 · 8s · 30fps');
-  await click('16:9');
-  await click('16:9 · 8s · 30fps');
-
-  await click('Social promo');
-  expect(composerText()).toContain('12-second high-energy vertical promo reel');
-  expect(summary()).toBe('9:16 · 12s · 30fps');
-  await click('9:16 · 12s · 30fps');
-  expect(button('9:16').getAttribute('aria-pressed')).toBe('true');
-  expect(button('12s').getAttribute('aria-pressed')).toBe('true');
-  await click('20s');
-  expect(summary()).toBe('9:16 · 20s · 30fps');
-  expect(composerText()).toContain('12-second high-energy vertical promo reel');
+  await checkStarterSettings(container, click, button);
 });
 
 it('tracks active and expanded state on the sidebar All projects action while the dialog is open', async () => {
@@ -1351,7 +1333,7 @@ it('omits the Motion editor action without an available project', async () => {
       ? Promise.resolve(Response.json({ projects: [], activeId: null }))
       : fallback(input, init));
   await mount();
-  expect(container.querySelector('.om-sa-motion-deck')).not.toBeNull();
+  expect(container.querySelector('.om-sa-motion-tabs')).not.toBeNull();
   expect(container.querySelector('.om-sa-motion-landing-actions')).toBeNull();
 });
 
@@ -3134,17 +3116,32 @@ it.each([
   else expect(draft.textContent).toBe('');
 });
 
-it('switches to AI Video inside Motion Studio without adding a history entry for the switch', async () => {
+it('stops the Motion tab sweep for the rest of the visit after the first prompt focus', async () => {
+  history.replaceState(null, '', '/agent?mode=motion');
+  await mount();
+  await checkSweepDismissal(container);
+});
+
+it('keeps the Motion composer and navigation history stable when switching scenes', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="motion"]')!.click());
   const index = workspaceHistoryIndex()!;
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-bar .om-sa-composer-top-pill')!.click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')]
-    .find(button => button.textContent?.includes('AI Video'))!.click());
+  expect(container.querySelector('.om-sa-composer-top-bar .om-sa-composer-top-pill')).toBeNull();
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
   expect(creationBreadcrumb()).toBeNull();
-  expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('AI Video');
+  expect(container.querySelector('.om-sa-motion-covers, .om-sa-motion-wall')).toBeNull();
+  expect(container.querySelector('.om-sa-layout-toggle')).toBeNull();
+  const editor = container.querySelector('.om-sa-composer-editor');
+  expect(editor).not.toBeNull();
+  const tabs = container.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab');
+  expect(tabs).toHaveLength(5);
+  expect(container.querySelector('.om-sa-motion-tab[aria-pressed="true"]')).toBeNull();
+  for (const tab of tabs) {
+    await act(async () => tab.click());
+    expect(container.querySelector('.om-sa-motion-tab[aria-pressed="true"]')).toBe(tab);
+    expect(container.querySelector('.om-sa-composer-editor')).toBe(editor);
+  }
   expect(location.pathname + location.search).toBe('/agent?mode=motion');
   expect(workspaceHistoryIndex()).toBe(index);
   await openNewTaskFromSidebar();
@@ -3207,6 +3204,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   await click('Game Studio');
   const game = await fill(0);
   await click('Motion Studio');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
   const motion = await fill(0);
   await click('Design Studio');
   expect(editor().textContent).toBe('');

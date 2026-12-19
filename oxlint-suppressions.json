@@ -12788,7 +12788,7 @@
   },
   "template-library.ts": {
     "od/no-api-path-literal": {
-      "count": 2
+      "count": 1
     },
     "od/no-cjk-literal": {
       "count": 7

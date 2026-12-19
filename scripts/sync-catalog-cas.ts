@@ -20,7 +20,7 @@ import {
 import { createLogger, type Logger } from '../src/infra/logger.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { StorageService, catalogBlobKey } from '../src/infra/storage.ts';
-import { assembleBuiltinTemplate, BUILTIN_TEMPLATES } from '../src/services/builtin-template-source.ts';
+import { assembleBuiltinTemplate, projectDefinitions } from '../src/services/builtin-template-source.ts';
 import {
   extractCatalogFileMetadata, mimeTypeForPath, normalizeCatalogAssetPath, sha256Hex,
   type MediaMetadataHints, type PreparedCatalogFile, type PreparedCatalogTemplate,
@@ -486,7 +486,7 @@ export async function syncCatalogCas(
 
   // Phase 1: Built-in templates (`template-library/*`)
   if (includeBuiltin) {
-    for (const def of BUILTIN_TEMPLATES) {
+    for (const def of projectDefinitions) {
       if (prepared.length >= maxTemplates) break;
       if (filterIds && !filterIds.has(def.id)) continue;
       const item = await assembleBuiltinTemplate(def, repoRoot, runtimeRoot);

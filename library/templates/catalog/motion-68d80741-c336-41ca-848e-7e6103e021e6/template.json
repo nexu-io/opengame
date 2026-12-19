@@ -5,7 +5,6 @@
     "sortOrder": 235,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": null,
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/c760b04fcf65655c3c81dd85470708619e1873dfbc2353db84495b77a8a019e4",
@@ -13,7 +12,42 @@
     "motionDocumentUrl": "https://r.open-design.ai/files/8d0137cb85720cceba7b4ff0070f7e7480b011ba1868f87510975abc7a196ad5",
     "motionGuideUrl": "https://r.open-design.ai/files/e43ec2c49b1a5ef38681196101040e2079dae4478c433ed2df5676075b4ba46c",
     "projectFileUrl": null,
-    "files": [],
+    "files": [
+      {
+        "path": "assets/gsap.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 72927,
+        "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+        "url": "https://r.open-design.ai/files/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+      },
+      {
+        "path": "assets/motion.js",
+        "mimeType": "text/javascript",
+        "bytes": 13722,
+        "sha256": "e47d9140f1e67a608681e70034c09100e26763a042406cb9dd7a53100ab750e5",
+        "url": "https://r.open-design.ai/files/e47d9140f1e67a608681e70034c09100e26763a042406cb9dd7a53100ab750e5"
+      },
+      {
+        "path": "assets/lfs/original-audio.m4a",
+        "mimeType": "audio/mp4",
+        "bytes": 410008,
+        "sha256": "1ffcb5dca93f6cda68b77fddd2e16e380c2ecb36c03b1dec970ae95eff6a7008",
+        "url": "https://r.open-design.ai/files/1ffcb5dca93f6cda68b77fddd2e16e380c2ecb36c03b1dec970ae95eff6a7008"
+      },
+      {
+        "path": "assets/style.css",
+        "mimeType": "text/css",
+        "bytes": 741,
+        "sha256": "bf20fbab7a397f95faf21f845b0569bba24e070be536a2202811fd33fb12915e",
+        "url": "https://r.open-design.ai/files/bf20fbab7a397f95faf21f845b0569bba24e070be536a2202811fd33fb12915e"
+      },
+      {
+        "path": "index.html",
+        "mimeType": "text/html",
+        "bytes": 5400,
+        "sha256": "44d98ed347d65c49c0b73a95b891a20e654bbcdf294d893d3a3c0feab5a8348b"
+      }
+    ],
     "verification": {
       "render": "not_run",
       "portableFiles": "not_run",

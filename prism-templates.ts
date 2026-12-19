@@ -12,7 +12,7 @@ import { matchesPrismPublication, prismCatalogUrl } from './shared/prism-publica
 import { catalogLocale } from './shared/template-locale.ts';
 import { templateConfig } from './shared/template-config.ts';
 import { libraryTemplates, templateRecipe } from './template-catalog.ts';
-import { copyTemplate } from './template-library.ts';
+import { copyTemplate, starterTemplates } from './template-library.ts';
 import { loadRepositoryCatalog, lfsPointer, maxLfsAssetBytes, maxTemplateAssetBytes, readRepositoryFile, repositoryCatalogRoot } from './shared/repository-template-catalog.ts';
 import { hostedCatalogUrl, loadHostedCatalog, restoreHostedCatalog, serializeHostedCatalog, type HostedRepositoryCatalog, type HostedSourceManifest } from './shared/hosted-template-catalog.ts';
 import { boundedMediaBody, downloadMedia, validateMediaLock } from './shared/repository-media.ts';
@@ -34,6 +34,12 @@ type Snapshot = { etag: string | null; publication: Publication; repository?: Aw
 export type EditableTemplate = GalleryTemplate & { files?: TemplateFile[]; catalogVersion?: string; conversionStatus?: string; conversionNotes?: string };
 const splitTags = (value = '') => value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
 const builtinTemplates = libraryTemplates.filter(template => template.kind === 'builtin');
+const starterCards: GalleryTemplate[] = starterTemplates.map(project => ({
+  id: project.id, title: project.title, subtitle: project.label, description: project.description,
+  collection: 'builtin', kind: 'builtin', tags: [project.label], duration: project.duration,
+  width: project.width, height: project.height, ratio: project.width < project.height ? '9:16' : '16:9',
+  posterUrl: project.poster, sourceUrl: project.source, author: project.author,
+}));
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 async function atomicWrite(filename: string, content: string | Buffer): Promise<void> {
@@ -384,7 +390,7 @@ export class TemplateCatalog {
 
   async get(id: string): Promise<EditableTemplate> {
     if (this.source === 'repository' && (await loadLibrarySkills()).some(item => item.id === id)) throw new Error(skillUsage);
-    const builtin = builtinTemplates.find(item => item.id === id);
+    const builtin = builtinTemplates.find(item => item.id === id) ?? starterCards.find(item => item.id === id);
     if (builtin) return builtin;
     const snapshot = await this.refresh();
     if ((await this.skills(snapshot)).some(item => item.id === id)) throw new Error(skillUsage);
@@ -394,7 +400,7 @@ export class TemplateCatalog {
   }
 
   async detail(id: string) {
-    const builtin = builtinTemplates.find(item => item.id === id);
+    const builtin = builtinTemplates.find(item => item.id === id) ?? starterCards.find(item => item.id === id);
     if (builtin) return { ...builtin, instructions: templateRecipe(builtin), source: this.source,
       workflowGuide: { workflow: 'template', section: 'start', status: 'ready' }, warning: this.warning };
     const snapshot = await this.refresh();

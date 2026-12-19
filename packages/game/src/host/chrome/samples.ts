@@ -3,6 +3,17 @@
 export { deterministicWaveform, resampleWaveform } from "../../../../../studio/src/motion/waveform";
 
 const empty = Object.freeze([]);
+// Game has no Motion scene, media tray or template playback controller.
+export const motionCards = empty;
+export const motionBrief = () => null;
+export const aestheticsTemplate = null;
+export const MotionMediaPicker = () => null;
+export const isMotionMedia = () => false;
+export const TemplateIdentity = () => null;
+export const prepareTemplateSearchIndex = () => empty;
+export const rankTemplateSearch = () => empty;
+export const useTemplatePlaybackStore = () => null;
+export const useTemplatePlaybackActive = () => false;
 export const cinemaTemplates = empty;
 export const motionSkills = empty;
 export const skillCategories = empty;

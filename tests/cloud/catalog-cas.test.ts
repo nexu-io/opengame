@@ -8,6 +8,7 @@ import { describe, it, type TestContext } from 'node:test';
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { motionStarterProjects } from '../../shared/motion-starter-projects.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type {
   HeadObjectResult,
@@ -802,9 +803,11 @@ describe('Idempotent Catalog CAS Sync (syncCatalogCas)', () => {
     assert.equal(pg.tables.catalog_templates.length, 0);
     assert.equal(pg.tables.catalog_template_files.length, 0);
 
-    // Syncing all 4 built-in templates via builtinOnly succeeds cleanly and deduplicates shared blobs
+    // Sync includes the editable Motion starters as well as the visible built-ins.
+    const expectedIds = [...BUILTIN_TEMPLATES, ...motionStarterProjects].map(template => template.id);
     const allBuiltins = await syncCatalogCas({ db: pg.db, storage }, { builtinOnly: true });
-    assert.equal(allBuiltins.builtinTemplatesProcessed, BUILTIN_TEMPLATES.length);
+    assert.deepEqual(allBuiltins.templateIds, expectedIds);
+    assert.equal(allBuiltins.builtinTemplatesProcessed, expectedIds.length);
     assert.equal(allBuiltins.repositoryTemplatesProcessed, 0);
     assert.equal(allBuiltins.unavailableFiles, 0);
     assert.ok(allBuiltins.blobsDeduplicated > 0, 'Shared built-in files (gsap, LICENSE, fonts) should deduplicate');
@@ -814,10 +817,7 @@ describe('Idempotent Catalog CAS Sync (syncCatalogCas)', () => {
     const pg = new MockPgHarness();
     const storage = new MockStorage();
 
-    // Sync openmotion-welcome + product-promo + 3 diverse real repository templates:
-    // - motion-1e48dea5-903d-48f6-b10e-99a70f1c183d (editable HTML template with LFS audio pointer)
-    // - motion-orbit-launch (localMedia poster + remoteAssets preview.webm)
-    // - motion-c74e1725-6fd2-4885-be7f-f1f705e9af66 (non-HTML motion guide template)
+    // Cover LFS audio, a local poster with a remote preview, and a non-HTML guide alongside two built-ins.
     const additionalIds = ['motion-orbit-launch', 'motion-c74e1725-6fd2-4885-be7f-f1f705e9af66'];
     const catalogRoot = await createPointerCatalog(t, additionalIds);
     const options = { catalogRoot, templateIds: [WELCOME_TEMPLATE_ID, 'product-promo', audioTemplateId, ...additionalIds] };

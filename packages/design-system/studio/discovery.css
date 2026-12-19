@@ -1,7 +1,7 @@
 /* The creation home and media studios share the top lighting, independent of the studio floor. */
 @media (forced-colors: none) {
   .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]),
-  .om-sa-stream:has(.om-sa-home) {
+  .om-sa-stream:has(.om-sa-home, [data-motion-layout="tabs"]) {
     --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
     --guide-corner-strength: 50%;
     --studio-corner-light:

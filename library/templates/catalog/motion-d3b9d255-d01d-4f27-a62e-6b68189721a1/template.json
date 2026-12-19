@@ -5,15 +5,72 @@
     "sortOrder": 256,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": null,
+    "indexUrl": "https://r.open-design.ai/files/b22ce453c22d5cfe5ef137a625692f452b8d2c0ff67678f44865561daf3c47df",
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/8a3c76257e369383ab48a6c4a4b309c04f62dbcdcdb819539051ee7e7109a1d1",
     "coverUrl": "https://r.open-design.ai/files/1f8e3c353f213a4e23496f4037d76bb39da21d7c0f8974a1a52920171f380fc4",
     "motionDocumentUrl": "https://r.open-design.ai/files/8afabfd4e21d5eb28e422e86aaedb38779305bdfb3c086af8e5219c7f3727d65",
     "motionGuideUrl": "https://r.open-design.ai/files/16f0825f2d99fab50d911e1c344e8ceeb36651f5eee6e5fe42f8114f0e9a880e",
-    "projectFileUrl": null,
-    "files": [],
+    "projectFileUrl": "https://r.open-design.ai/files/92bec0688306966291dc9454ff8bb75eef387317f58f76475fd5b5b2eb74f517",
+    "files": [
+      {
+        "path": "assets/PROVENANCE.txt",
+        "mimeType": "text/plain",
+        "bytes": 461,
+        "sha256": "d615bcca8f77db974eb460e24b778042ff279c3c8bafbee6c5bcdeaa39dc955d",
+        "url": "https://r.open-design.ai/files/d615bcca8f77db974eb460e24b778042ff279c3c8bafbee6c5bcdeaa39dc955d"
+      },
+      {
+        "path": "assets/fonts/Inter-variable.woff2",
+        "mimeType": "font/woff2",
+        "bytes": 33788,
+        "sha256": "227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582",
+        "url": "https://r.open-design.ai/files/227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582"
+      },
+      {
+        "path": "assets/fonts/OFL-inter.txt",
+        "mimeType": "text/plain",
+        "bytes": 4477,
+        "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+        "url": "https://r.open-design.ai/files/3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+      },
+      {
+        "path": "assets/gsap.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 72927,
+        "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+        "url": "https://r.open-design.ai/files/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+      },
+      {
+        "path": "assets/slack-wordmark.js",
+        "mimeType": "text/javascript",
+        "bytes": 4698,
+        "sha256": "678e50aac852e78001b069b15ba79685246546ff8f92abc36c29cd436a9b67a3",
+        "url": "https://r.open-design.ai/files/678e50aac852e78001b069b15ba79685246546ff8f92abc36c29cd436a9b67a3"
+      },
+      {
+        "path": "assets/slack.js",
+        "mimeType": "text/javascript",
+        "bytes": 8631,
+        "sha256": "ef1bff8d52973071ff49419a078fd03d9f8a40ea94b6d01253bb6090b7874e5d",
+        "url": "https://r.open-design.ai/files/ef1bff8d52973071ff49419a078fd03d9f8a40ea94b6d01253bb6090b7874e5d"
+      },
+      {
+        "path": "compositions/slack-scene.html",
+        "mimeType": "text/html",
+        "bytes": 1293,
+        "sha256": "ead5236440f610a7519ac647381dbc1ca0c4b61409d74d218128be30534aa49b",
+        "url": "https://r.open-design.ai/files/ead5236440f610a7519ac647381dbc1ca0c4b61409d74d218128be30534aa49b"
+      },
+      {
+        "path": "index.html",
+        "mimeType": "text/html",
+        "bytes": 2793,
+        "sha256": "b22ce453c22d5cfe5ef137a625692f452b8d2c0ff67678f44865561daf3c47df",
+        "url": "https://r.open-design.ai/files/b22ce453c22d5cfe5ef137a625692f452b8d2c0ff67678f44865561daf3c47df"
+      }
+    ],
     "verification": {
       "render": "not_run",
       "portableFiles": "not_run",

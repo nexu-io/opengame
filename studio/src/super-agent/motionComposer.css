@@ -1,0 +1,622 @@
+.om-sa-stream[data-mode='motion'] .om-sa-mode-showcase[data-motion-layout='tabs'] {
+  --sa-composer-max-width: clamp(840px, 70cqi, 960px);
+  min-block-size: 0;
+  padding-block-start: clamp(40px, 5vh, 60px);
+}
+
+.om-sa-stream[data-mode='motion']:has([data-motion-layout='tabs']) {
+  background-image: none;
+}
+
+.om-sa-stream[data-mode='design'] .om-sa-mode-hero,
+.om-sa-stream[data-mode='motion'] .om-sa-mode-hero {
+  gap: var(--motion-space-6);
+  padding: var(--motion-space-16) var(--motion-space-24) var(--motion-space-16);
+}
+
+.om-sa-stream .om-sa-mode-showcase:has(.om-sa-motion-covers) {
+  padding-block-start: var(--motion-space-8);
+}
+
+.om-sa-motion-covers {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 1000px);
+  aspect-ratio: 5;
+  margin-block-end: var(--motion-space-18);
+}
+
+.om-sa-motion-covers > img {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20.4%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: min(var(--motion-radius-step-16), 2cqw);
+}
+
+.om-sa-motion-covers > img:first-child { left: 0; }
+.om-sa-motion-covers > img:last-child { right: 0; object-position: right; }
+
+.om-sa-motion-covers > img:nth-child(even) {
+  z-index: 1;
+  width: 25.2%;
+}
+
+.om-sa-motion-covers > img:nth-child(2) { left: 13%; }
+.om-sa-motion-covers > img:nth-child(4) { right: 13%; }
+
+.om-sa-motion-covers > img:nth-child(3) {
+  z-index: 2;
+  left: 35%;
+  width: 30%;
+}
+
+.om-sa-stream[data-mode='design'] .om-sa-mode-hero-copy h2,
+.om-sa-stream[data-mode='motion'] .om-sa-mode-hero-copy h2 {
+  font-weight: var(--motion-weight-bold);
+  letter-spacing: -0.025em;
+  line-height: 1.16;
+  color: var(--motion-strong);
+}
+
+@media (forced-colors: none) {
+  @supports (background-clip: text) {
+    :root:not([data-theme='paper'], [data-theme='light']) .om-sa-stream[data-mode='motion'] [data-motion-layout] .om-sa-mode-hero-copy h2 {
+      background-image: linear-gradient(to bottom, var(--motion-neutral-n0) 32%, var(--motion-neutral-n3) 53%, var(--motion-neutral-n6) 90%);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+}
+
+.om-sa-stream[data-mode='design'] .om-sa-mode-hero-copy p,
+.om-sa-stream[data-mode='motion'] .om-sa-mode-hero-copy p {
+  font-size: var(--motion-text-sm);
+  color: var(--motion-muted);
+  max-width: 580px;
+}
+
+.om-sa-stream[data-mode='design'] .om-sa-mode-composer-group,
+.om-sa-stream[data-mode='motion'] .om-sa-mode-composer-group {
+  gap: 0;
+}
+
+/* Extend the tab surface around the inline input, leaving starters outside the frame. */
+.om-sa-mode-composer-group:has(> .om-sa-motion-tabs) {
+  --sa-frame-surface: light-dark(var(--motion-inset), color-mix(in srgb, white 7%, transparent));
+  --sa-frame-edge: var(--motion-space-4);
+}
+
+.om-sa-motion-tabs {
+  position: relative;
+  z-index: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  margin-inline: calc(-1 * var(--sa-frame-edge));
+  margin-bottom: calc(-1 * var(--r6));
+  padding-inline: 10px;
+  padding-block: var(--motion-space-6) calc(var(--motion-space-6) + var(--r6));
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--motion-radius-step-28) var(--motion-radius-step-28) 0 0;
+  background: var(--sa-frame-surface);
+}
+
+.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt {
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  /* The tabs already paint behind the input's top corners. Continue the
+     translucent rim only below that overlap so the two layers never add up. */
+  &::before {
+    inset: calc(-1px - var(--sa-frame-edge));
+    top: calc(var(--r6) - 1px);
+    border: var(--sa-frame-edge) solid var(--sa-frame-surface);
+    border-top: 0;
+    border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
+  }
+
+  &::after {
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 -3px 10px light-dark(color-mix(in srgb, black 6%, transparent), color-mix(in srgb, black 28%, transparent));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-sa-motion-tabs[data-sweep]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    mask-image: linear-gradient(black calc(100% - var(--r6)), transparent);
+    --sa-sheen: light-dark(color-mix(in srgb, white 80%, transparent), color-mix(in srgb, white 11%, transparent));
+    background-image: linear-gradient(108deg,
+      transparent 8%, color-mix(in srgb, var(--sa-sheen) 25%, transparent) 32%,
+      var(--sa-sheen) 52%, color-mix(in srgb, var(--sa-sheen) 25%, transparent) 70%, transparent 92%);
+    background-repeat: no-repeat;
+    background-size: 44% 100%;
+    animation: om-sa-motion-tab-sweep 5s linear infinite;
+  }
+
+  @keyframes om-sa-motion-tab-sweep {
+    from { background-position: -80% 0; }
+    38%, 100% { background-position: 180% 0; }
+  }
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  gap: var(--motion-space-6);
+  height: 34px;
+  padding-inline: 12px;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--motion-radius-sm);
+  color: color-mix(in srgb, var(--motion-text) 82%, transparent);
+  font-size: 13px;
+  font-weight: var(--motion-weight-regular);
+  white-space: nowrap;
+  transition: color var(--motion-duration-fast);
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab:focus-visible {
+  outline: 2px solid var(--motion-strong);
+  outline-offset: 1px;
+}
+
+.om-sa-motion-tabs .om-sa-motion-tab:is(:enabled:hover, :active, [aria-pressed='true']) {
+  --scene-icon-accent: var(--motion-brand);
+  color: var(--motion-strong);
+  background: transparent;
+  box-shadow: none;
+  font-weight: var(--motion-weight-semibold);
+
+  & .om-sa-motion-tab-icon {
+    transform: scale(1.38);
+  }
+
+  & .om-sa-motion-tab-icon::before {
+    content: '';
+    position: absolute;
+    inset: -30%;
+    z-index: -1;
+    background: radial-gradient(circle, color-mix(in srgb, var(--motion-brand) 24%, transparent), transparent 70%);
+    pointer-events: none;
+  }
+}
+
+/* Enlarge the selected artwork without scaling the glow or shifting its label. */
+.om-sa-motion-tab[aria-pressed='true'] .om-sa-motion-tab-icon > svg {
+  transform: scale(1.12);
+}
+
+/* Carry the icon glow under the full label only for the selected category. */
+.om-sa-motion-tabs .om-sa-motion-tab[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  inset: -8px -12px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 50% 50%,
+    color-mix(in srgb, var(--motion-brand) 13%, transparent),
+    color-mix(in srgb, var(--motion-brand) 8%, transparent) 48%,
+    transparent 100%);
+}
+
+.om-sa-motion-tab-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  transform-origin: right center;
+}
+
+.om-sa-motion-tab-icon:dir(rtl) {
+  transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-sa-motion-tab-icon {
+    transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+  }
+}
+
+@container sa-stream (max-width: 860px) {
+  .om-sa-motion-tabs {
+    padding-inline: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .om-sa-motion-tabs .om-sa-motion-tab {
+    padding-inline: 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+
+/* Match PromptInput's action in both the rich editor and the compact dock. */
+:root[data-motion-ui][data-motion-studio] .om-sa-dock-slot .om-sa-send-btn.hf-od-primary {
+  width: calc(var(--motion-space-4) * 9);
+  height: calc(var(--motion-space-4) * 9);
+  color: var(--od-bg);
+  background: var(--od-strong);
+  border: 0;
+  box-shadow: none;
+  transform: none;
+
+  &:disabled {
+    opacity: .5;
+    background: var(--od-strong);
+    color: var(--od-bg);
+  }
+
+  &:enabled:is(:hover, :focus-visible) {
+    background: var(--od-action-hover);
+    color: var(--od-bg);
+    box-shadow: none;
+    transform: none;
+  }
+
+  &:enabled:active {
+    transform: translateY(1px);
+  }
+}
+
+.om-sa-stream[data-mode='motion'] .om-sa-dock-slot:has(.om-sa-motion-prompt) {
+  & .om-sa-composer-editor,
+  & .om-sa-dock-summary {
+    color: var(--od-dim);
+    font-size: var(--motion-text-body);
+    font-weight: var(--motion-weight-regular);
+  }
+
+  & .om-sa-composer-editor:focus,
+  & .om-sa-dock-summary:focus-visible {
+    color: var(--od-strong);
+    font-weight: var(--motion-weight-medium);
+  }
+
+  &[data-position='compact'] .om-sa-dock-frame {
+    width: min(480px, calc(100% - var(--motion-space-32)));
+    height: calc(var(--motion-space-4) * 11 + 2px);
+    border-radius: var(--motion-radius-full);
+    border-color: var(--od-outline-border);
+    background: var(--od-bg);
+
+    &::before { content: none; }
+
+    & > .om-sa-send-btn {
+      inset-inline-end: var(--motion-space-4);
+      bottom: var(--motion-space-4);
+    }
+  }
+
+  &[data-position='expanded'] .om-sa-dock-frame {
+    width: min(600px, calc(100% - var(--motion-space-32)));
+    border: 0;
+    border-radius: var(--r6);
+    background: var(--od-outline-border);
+  }
+}
+
+/* Motion Studio editor & workflow links directly beneath the integrated composer */
+.om-sa-motion-landing-actions {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.om-sa-motion-landing-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: light-dark(var(--motion-muted), var(--motion-dim));
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  transition: color var(--motion-duration-fast) var(--motion-ease-out), background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-motion-landing-link:hover:not(:disabled) {
+  color: var(--motion-strong);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+}
+
+.om-sa-motion-landing-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.om-sa-motion-card-footer {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  width: 100%;
+  min-width: 0;
+}
+
+.om-sa-motion-card-footer .om-sa-showcase-meta {
+  flex: 1;
+}
+
+.om-sa-motion-card-footer small {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+}
+
+.om-sa-motion-card-footer .om-gallery-avatar {
+  flex-basis: 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.om-sa-motion-card-footer small > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-sa-motion-card-footer .om-sa-showcase-action-cue {
+  display: none;
+  position: static;
+  flex-shrink: 0;
+  max-width: 58%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 30px;
+  margin-inline-end: 2px;
+  background: var(--motion-neutral-n0);
+  color: var(--motion-neutral-n11);
+  box-shadow: none;
+}
+
+.om-sa-showcase-card:is(:hover, :focus-visible) .om-sa-motion-card-footer .om-sa-showcase-action-cue {
+  display: block;
+  transform: none;
+}
+
+@container (max-width: 190px) {
+  .om-sa-motion-card-footer .om-sa-showcase-action-cue {
+    padding-inline: var(--motion-space-8);
+  }
+}
+
+.om-sa-prompt-row {
+  display: contents;
+}
+
+/* Float the template beside the first line only. Keep it outside Lexical so
+   selecting or replacing the prompt never edits the template binding. */
+.om-sa-prompt-row:has(> .om-sa-template-chip) {
+  display: block;
+  max-height: min(200px, 30dvh);
+  overflow-y: auto;
+}
+.om-sa-prompt-row > .om-sa-template-chip {
+  position: relative;
+  z-index: 1;
+  float: inline-start;
+  margin-inline-end: var(--motion-space-8);
+  max-inline-size: 60%;
+}
+/* Clear the floated chip after the first line, including when the prompt is empty. */
+.om-sa-prompt-row > .om-sa-template-chip + .om-sa-composer-editor-shell :is(.om-sa-composer-paragraph:first-child, .om-sa-composer-placeholder)::first-line {
+  line-height: calc(var(--motion-text-xs) * var(--motion-leading-body) + 2 * var(--motion-space-4));
+}
+.om-sa-prompt-row > .om-sa-template-chip + .om-sa-composer-editor-shell .om-sa-composer-editor {
+  max-height: none;
+  overflow: visible;
+}
+/* The absolutely positioned placeholder needs the same offset as the caret. */
+.om-sa-prompt-row > .om-sa-template-chip + .om-sa-composer-editor-shell[data-empty] {
+  display: flow-root;
+  width: auto;
+}
+
+.om-sa-stream[data-mode] .om-sa-prompt-starters:has(.om-sa-starter-film) {
+  row-gap: var(--motion-space-16);
+  padding-block-start: var(--motion-space-12);
+
+  @container sa-stream (max-width: 768px) {
+    column-gap: var(--motion-space-4);
+
+    .om-sa-inspire-btn { padding-inline: var(--motion-space-6); }
+  }
+}
+
+.om-sa-prompt-starter-card:has(.om-sa-starter-film) {
+  height: 34px;
+  gap: var(--motion-space-8);
+  padding: 0 var(--motion-space-16) 0 var(--motion-space-8);
+  border: 1px solid light-dark(color-mix(in srgb, var(--motion-border) 45%, transparent), transparent);
+  border-radius: var(--motion-radius-pill);
+
+  .om-sa-prompt-starter-title {
+    font-size: var(--motion-text-sm);
+  }
+
+  @container sa-stream (max-width: 768px) {
+    padding-inline-end: var(--motion-space-12);
+  }
+
+  @container sa-stream (max-width: 480px) {
+    gap: var(--motion-space-6);
+  }
+}
+
+@property --sa-film-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes sa-film-orbit {
+  to { --sa-film-angle: 1turn; }
+}
+
+.om-sa-prompt-starters:not(:has(.om-sa-prompt-starter-card:hover)) > .om-sa-prompt-starter-card:first-child:has(.om-sa-starter-film),
+.om-sa-prompt-starter-card:has(.om-sa-starter-film):hover {
+  --film-edge: color-mix(in oklch, var(--motion-brand) 18%, transparent);
+  --film-glow: color-mix(in srgb, var(--motion-brand) 65%, transparent);
+  border-color: transparent;
+  transform: none;
+  background:
+    linear-gradient(var(--design-card), var(--design-card)) padding-box,
+    conic-gradient(from var(--sa-film-angle),
+      var(--film-edge), var(--film-glow) 40deg, color-mix(in srgb, var(--motion-neutral-n0) 70%, transparent) 60deg,
+      var(--film-glow) 80deg, var(--film-edge) 140deg 360deg) border-box;
+  background-color: var(--design-card) !important;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sa-film-orbit 3.2s linear infinite;
+  }
+}
+
+.om-sa-starter-film {
+  position: relative;
+  flex: 0 0 64px;
+  height: 50px;
+  align-self: flex-end;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.om-sa-starter-film > * {
+  position: absolute;
+  left: 4px;
+  bottom: -3px;
+  width: 56px;
+  height: 40px;
+  overflow: hidden;
+  object-fit: cover;
+  border-radius: var(--motion-radius-md);
+  border: 1px solid color-mix(in srgb, var(--motion-border) 45%, transparent);
+  transform: rotate(-5deg);
+}
+
+.om-sa-starter-film > span > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.om-sa-starter-film:has(> img) > * {
+  bottom: -4px;
+  width: 32px;
+  height: 44px;
+  left: 16px;
+  transform: none;
+
+  &:first-child { left: 8px; transform: rotate(-16deg); }
+  &:last-child { left: 24px; transform: rotate(16deg); }
+}
+
+:root[data-motion-ui][data-motion-studio]:not([data-theme='paper'], [data-theme='light']) .hf-od-floating-surface.om-sa-film-preview[role='dialog'] {
+  --film-preview-bg: color-mix(in srgb, var(--motion-bg) 75%, var(--motion-panel));
+  background-color: var(--film-preview-bg);
+
+  .motion-popover-arrow { fill: var(--film-preview-bg); }
+}
+
+.om-sa-film-preview {
+  display: grid;
+  grid-template-columns: min(54%, 280px) minmax(0, 1fr);
+  gap: var(--motion-space-14);
+  width: min(550px, calc(100vw - 24px));
+  min-height: 198px;
+  padding: var(--motion-space-12);
+  border-radius: var(--motion-radius-step-16);
+}
+
+.om-sa-film-preview-media {
+  position: relative;
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--motion-radius-xl);
+  overflow: hidden;
+  background: var(--motion-bg);
+}
+
+.om-sa-film-preview-media :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.om-sa-film-preview-media img { object-fit: cover; }
+.om-sa-film-preview-media video { background: var(--motion-bg); }
+
+.om-sa-film-preview-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-8);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-heading);
+}
+
+.om-sa-film-preview-copy p {
+  margin: 0;
+  color: var(--motion-dim);
+  font-size: var(--motion-text-md);
+  line-height: 1.5;
+}
+
+.om-sa-film-preview-copy button {
+  border-radius: var(--motion-radius-pill);
+  height: 38px;
+  padding-inline: var(--motion-space-18);
+  font-size: var(--motion-text-body);
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.om-sa-film-portrait {
+  width: min(402px, calc(100vw - 24px));
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+.om-sa-film-portrait .om-sa-film-preview-media { aspect-ratio: 9 / 16; }
+.om-sa-film-portrait:has([data-aspect="4:5"]) {
+  grid-template-columns: 136px minmax(0, 1fr);
+  width: min(442px, calc(100vw - 24px));
+}
+.om-sa-film-preview-media[data-aspect="4:5"] { aspect-ratio: 4 / 5; }
+
+@media (max-width: 460px) {
+  .om-sa-film-preview:not(.om-sa-film-portrait) {
+    grid-template-columns: 41% minmax(0, 1fr);
+  }
+
+  .om-sa-film-preview-copy p { font-size: var(--motion-text-sm); }
+
+  .om-sa-film-preview-copy button {
+    padding-inline: var(--motion-space-8);
+  }
+}

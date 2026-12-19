@@ -13,6 +13,9 @@ export function omitStudioSamples(): Plugin {
     enforce: "pre",
     resolveId(id, importer) {
       if (!importer || !consumers.has(normalizePath(importer))) return;
+      // The media view uses these five covers only for Motion previews.
+      if (normalizePath(importer) === agent + "/ModeResourceShowcase.tsx" &&
+          /^\.\.\/scenario\/ad-templates\/(?:trend-glacier-sneaker|curated-s-fragrance-duo|trend-honey-oil-drip|tpl-northline-editorial-bag|curated-s-eyewear-film)\.webp$/.test(id)) return omitted;
       // The Create homepage is standalone-only. The Game tab uses its locked starter thumbnail.
       if (normalizePath(importer) === agent + "/studioPromptStarters.ts" &&
           (id === "../../../templates/games/apex-drift-3d/cover.webp" || id === "./starter-thumbs/velar.webp" ||

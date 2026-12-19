@@ -191,6 +191,46 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/PROVENANCE.txt",
+      "bytes": 461,
+      "sha256": "d615bcca8f77db974eb460e24b778042ff279c3c8bafbee6c5bcdeaa39dc955d"
+    },
+    {
+      "path": "assets/fonts/Inter-variable.woff2",
+      "bytes": 33788,
+      "sha256": "227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582"
+    },
+    {
+      "path": "assets/fonts/OFL-inter.txt",
+      "bytes": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/slack-wordmark.js",
+      "bytes": 4698,
+      "sha256": "678e50aac852e78001b069b15ba79685246546ff8f92abc36c29cd436a9b67a3"
+    },
+    {
+      "path": "assets/slack.js",
+      "bytes": 8631,
+      "sha256": "ef1bff8d52973071ff49419a078fd03d9f8a40ea94b6d01253bb6090b7874e5d"
+    },
+    {
+      "path": "compositions/slack-scene.html",
+      "bytes": 1293,
+      "sha256": "ead5236440f610a7519ac647381dbc1ca0c4b61409d74d218128be30534aa49b"
+    },
+    {
+      "path": "index.html",
+      "bytes": 2793,
+      "sha256": "b22ce453c22d5cfe5ef137a625692f452b8d2c0ff67678f44865561daf3c47df"
     }
   ],
   "contentSlots": [

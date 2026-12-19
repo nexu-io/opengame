@@ -1,0 +1,262 @@
+{
+  "motion-664184d9-593e-4984-b473-701248b69cfe": {
+    "title": "Bolt Skills｜团队能力展示",
+    "en": {
+      "label": "Feature demo",
+      "hint": "Save team guidelines as a skill and apply it to change the page palette. Show the before and after.",
+      "prompt": "Create a 42.97-second video. Save team guidelines as a skill and apply it to change the page palette. Show the before and after."
+    },
+    "zh": {
+      "label": "功能演示",
+      "hint": "把团队的设计要求保存为技能，再调用它更改网页配色，用前后对比展示效果。",
+      "prompt": "制作一支 42.97 秒的功能演示短片。把团队的设计要求保存为技能，再调用它更改网页配色，用前后对比展示效果。"
+    }
+  },
+  "starter-audio": {
+    "title": "Arc One",
+    "en": {
+      "label": "Product features",
+      "hint": "Rotate the headphones and draw callouts for active noise cancellation, battery life and stereo sound. Finish on a full product shot.",
+      "prompt": "Create a 12-second video. Rotate the headphones and draw callouts for active noise cancellation, battery life and stereo sound. Finish on a full product shot."
+    },
+    "zh": {
+      "label": "商品卖点",
+      "hint": "让头戴式耳机缓缓旋转，用引导线依次标出主动降噪、长效续航和立体音质，最后定格在产品全貌。",
+      "prompt": "制作一支 12 秒的商品卖点短片。让头戴式耳机缓缓旋转，用引导线依次标出主动降噪、长效续航和立体音质，最后定格在产品全貌。"
+    }
+  },
+  "starter-serum": {
+    "title": "Dew Lab",
+    "en": {
+      "label": "Ingredients",
+      "hint": "Float the serum bottle in soft morning light. Lift the dropper and introduce hyaluronic acid, panthenol and glycerin in three droplets.",
+      "prompt": "Create a 12-second video. Float the serum bottle in soft morning light. Lift the dropper and introduce hyaluronic acid, panthenol and glycerin in three droplets."
+    },
+    "zh": {
+      "label": "成分解析",
+      "hint": "让精华瓶悬浮在柔和的晨光中，提起滴管，用三颗水珠依次介绍透明质酸、泛醇和甘油的保湿与舒缓作用。",
+      "prompt": "制作一支 12 秒的成分解析短片。让精华瓶悬浮在柔和的晨光中，提起滴管，用三颗水珠依次介绍透明质酸、泛醇和甘油的保湿与舒缓作用。"
+    }
+  },
+  "decision-tree": {
+    "title": "Decision Tree",
+    "en": {
+      "label": "Decision tree",
+      "hint": "Branch out from one question. Highlight a path through the decisions and circle the recommended result.",
+      "prompt": "Create a 10-second video. Branch out from one question. Highlight a path through the decisions and circle the recommended result."
+    },
+    "zh": {
+      "label": "流程讲解",
+      "hint": "从一个问题开始，逐层展开分支和选项，沿着连线高亮一条路径，最后圈出推荐结果。",
+      "prompt": "制作一支 10 秒的流程讲解短片。从一个问题开始，逐层展开分支和选项，沿着连线高亮一条路径，最后圈出推荐结果。"
+    }
+  },
+  "starter-cash-app": {
+    "title": "Cash App｜竖版产品应用",
+    "en": {
+      "label": "App promo",
+      "hint": "Frame a phone against black, gray and neon green. Zoom into savings progress and emphasize zero monthly fees line by line.",
+      "prompt": "Create a 12-second vertical 9:16 video. Frame a phone against black, gray and neon green. Zoom into savings progress and emphasize zero monthly fees line by line."
+    },
+    "zh": {
+      "label": "应用推广",
+      "hint": "以手机为中心，用黑、灰和荧光绿切换场景。放大余额和储蓄进度，再逐行强调免月费。",
+      "prompt": "制作一支 12 秒 9:16 竖屏的应用推广短片。以手机为中心，用黑、灰和荧光绿切换场景。放大余额和储蓄进度，再逐行强调免月费。"
+    }
+  },
+  "starter-dive": {
+    "title": "Wave Dive Club",
+    "en": {
+      "label": "Social promo",
+      "hint": "Show highlights in a 12-second vertical reel with pop-up cards and a booking prompt.",
+      "prompt": "Make a 12-second high-energy 9:16 vertical promo reel with kinetic captions, elastic event card pop-ins, and a punchy call-to-action end frame."
+    },
+    "zh": {
+      "label": "社媒推广",
+      "hint": "用 12 秒竖屏短片展示活动亮点。跟着节拍切换场景，让活动卡片逐张弹出，结尾引导观众预约。",
+      "prompt": "做一支 12 秒 9:16 高转化竖屏社媒推广短片，动态字幕卡点、弹性活动卡片弹出与强引导结尾 CTA。"
+    }
+  },
+  "starter-wallet": {
+    "title": "Pocket Pay",
+    "en": {
+      "label": "Wallet promo",
+      "hint": "Slide a phone into view with a floating payment card. Cycle through payment, savings and download calls to action.",
+      "prompt": "Create a 12-second vertical 9:16 video. Slide a phone into view with a floating payment card. Cycle through payment, savings and download calls to action."
+    },
+    "zh": {
+      "label": "产品推广",
+      "hint": "让手机从下方滑入，突出余额和支付卡片。用三次背景换色串联付款、储蓄和下载入口。",
+      "prompt": "制作一支 12 秒 9:16 竖屏的产品推广短片。让手机从下方滑入，突出余额和支付卡片。用三次背景换色串联付款、储蓄和下载入口。"
+    }
+  },
+  "starter-slides": {
+    "title": "AI Slides",
+    "en": {
+      "label": "AI slides",
+      "hint": "Turn an autumn collection brief into a three-part outline. Fan out the slides, flip through them and restack the deck.",
+      "prompt": "Create a 15-second vertical 9:16 video. Turn an autumn collection brief into a three-part outline. Fan out the slides, flip through them and restack the deck."
+    },
+    "zh": {
+      "label": "功能演示",
+      "hint": "输入秋季系列主题，生成三段大纲，让卡片依次展开为彩色幻灯片，翻页后重新叠放。",
+      "prompt": "制作一支 15 秒 9:16 竖屏的功能演示短片。输入秋季系列主题，生成三段大纲，让卡片依次展开为彩色幻灯片，翻页后重新叠放。"
+    }
+  },
+  "motion-d8eea6d9-b25b-4727-823d-d102070ea694": {
+    "title": "HyperOS 官网界面动效 1",
+    "en": {
+      "label": "Launch film",
+      "hint": "Explore Xiaomi HyperOS through close-ups of glass, then follow its icons and widgets across devices.",
+      "prompt": "Move from material close-ups into a phone interface, then extend the same rounded corners and transparent layers to icons, widgets and multiple devices.\n\nTall condensed sans-serif time numerals, consistent rounding on controls and icons, and bright transparent layers"
+    },
+    "zh": {
+      "label": "新品发布",
+      "hint": "从玻璃材质特写切入小米 HyperOS，依次展示锁屏、控制中心和跨设备流转的小组件。",
+      "prompt": "从材质特写进入手机界面，再把相同圆角和透明层扩展到图标、小组件与多设备。\n\n无衬线窄长时间数字；控件和图标圆角一致，透明层保持明亮"
+    }
+  },
+  "motion-f6f244d1-c549-4081-8a5d-f0e1e3660044": {
+    "title": "Glean Agents 发布",
+    "en": {
+      "label": "App launch",
+      "hint": "Expand a single input into a workflow, connecting teammates, tasks and sources before revealing the result.",
+      "prompt": "Create a 61-second video. Expand a single input into a workflow, connecting teammates, tasks and sources before revealing the result."
+    },
+    "zh": {
+      "label": "软件发布",
+      "hint": "从一个输入框展开跨部门工作流，连起任务卡、团队成员和数据源，最后回到结果页面。",
+      "prompt": "制作一支 61 秒的软件发布短片。从一个输入框展开跨部门工作流，连起任务卡、团队成员和数据源，最后回到结果页面。"
+    }
+  },
+  "motion-b31d078a-4e5e-461e-8b43-3101ee0a2f93": {
+    "title": "A New Era of No-Code",
+    "en": {
+      "label": "3D reveal",
+      "hint": "Follow a sphere through layers of pages, forms and workflows that converge into a no-code workspace.",
+      "prompt": "Create a 103.53-second video. Follow a sphere through layers of pages, forms and workflows that converge into a no-code workspace."
+    },
+    "zh": {
+      "label": "3D 发布",
+      "hint": "跟随一颗小球穿过层叠的网页、表单和流程图，让界面从不同景深汇聚成无代码工作台。",
+      "prompt": "制作一支 103.53 秒的3D 发布短片。跟随一颗小球穿过层叠的网页、表单和流程图，让界面从不同景深汇聚成无代码工作台。"
+    }
+  },
+  "motion-0ad92fd0-b2fb-4885-957c-b71152df15fd": {
+    "title": "Dia 开放给 Arc 会员",
+    "en": {
+      "label": "Brand debut",
+      "hint": "Lift a glowing shape into a send arrow. Open a search field horizontally to move from the brand reveal into a demo.",
+      "prompt": "Create a 24.02-second video. Lift a glowing shape into a send arrow. Open a search field horizontally to move from the brand reveal into a demo."
+    },
+    "zh": {
+      "label": "品牌上新",
+      "hint": "让发光图形从底部升起，缩小变成发送箭头，随后横向展开输入框，从品牌介绍过渡到操作演示。",
+      "prompt": "制作一支 24.02 秒的品牌上新短片。让发光图形从底部升起，缩小变成发送箭头，随后横向展开输入框，从品牌介绍过渡到操作演示。"
+    }
+  },
+  "motion-d3b9d255-d01d-4f27-a62e-6b68189721a1": {
+    "title": "标志聚合揭晓 · 8.0 秒",
+    "en": {
+      "label": "Assembly",
+      "hint": "Break the mark into colored units. Rotate and align them into a new symbol, then reveal the wordmark.",
+      "prompt": "Create a 8-second video. Break the mark into colored units. Rotate and align them into a new symbol, then reveal the wordmark."
+    },
+    "zh": {
+      "label": "几何拼合",
+      "hint": "把原标志拆成彩色几何单元，让它们转动、对齐，拼成新标志，再展开品牌名。",
+      "prompt": "制作一支 8 秒的几何拼合短片。把原标志拆成彩色几何单元，让它们转动、对齐，拼成新标志，再展开品牌名。"
+    }
+  },
+  "motion-dbb8ef9c-613d-4725-9328-a0c3700baa9e": {
+    "title": "玻璃棱镜上的 Framer",
+    "en": {
+      "label": "Halo reveal",
+      "hint": "Reveal the wordmark one word at a time. Extend a glass prism from left to right and sweep light across the letters.",
+      "prompt": "Create a 3.87-second video. Reveal the wordmark one word at a time. Extend a glass prism from left to right and sweep light across the letters."
+    },
+    "zh": {
+      "label": "光效揭晓",
+      "hint": "让品牌文字逐词浮现，玻璃棱镜从左向右展开，一束折射光掠过字面后定格。",
+      "prompt": "制作一支 3.87 秒的光效揭晓短片。让品牌文字逐词浮现，玻璃棱镜从左向右展开，一束折射光掠过字面后定格。"
+    }
+  },
+  "motion-0dbe4710-8f5a-4cd2-9f05-530371fa899d": {
+    "title": "石膏方块拆出 H",
+    "en": {
+      "label": "3D spin",
+      "hint": "Rotate a plaster cube as the camera pulls back. Split its faces along thin seams to reveal a sculpted H.",
+      "prompt": "Create a 4.625-second video. Rotate a plaster cube as the camera pulls back. Split its faces along thin seams to reveal a sculpted H."
+    },
+    "zh": {
+      "label": "立体旋转",
+      "hint": "让石膏立方体缓慢旋转，镜头拉远，沿白色细缝拆开各面，在中心留下立体字母 H。",
+      "prompt": "制作一支 4.625 秒的立体旋转短片。让石膏立方体缓慢旋转，镜头拉远，沿白色细缝拆开各面，在中心留下立体字母 H。"
+    }
+  },
+  "motion-68d80741-c336-41ca-848e-7e6103e021e6": {
+    "title": "图标动效 · 10.3 秒",
+    "en": {
+      "label": "Icon morph",
+      "hint": "Morph icons around a shared center. Animate notches, cutouts and segments to transform one symbol into the next.",
+      "prompt": "Create a 10.27-second video. Morph icons around a shared center. Animate notches, cutouts and segments to transform one symbol into the next."
+    },
+    "zh": {
+      "label": "图标变形",
+      "hint": "让图标围绕同一中心连续变形，用凹口、镂空和分块的变化，让一个符号自然过渡到下一个。",
+      "prompt": "制作一支 10.27 秒的图标变形短片。让图标围绕同一中心连续变形，用凹口、镂空和分块的变化，让一个符号自然过渡到下一个。"
+    }
+  },
+  "motion-d4b9bf2f-fae1-4311-b063-ca942de2254a": {
+    "title": "Framer Skills",
+    "en": {
+      "label": "Typewriter",
+      "hint": "Type font and quotation rules into a prompt, then reveal the finished web page with those rules applied.",
+      "prompt": "Create a 30-second video. Type font and quotation rules into a prompt, then reveal the finished web page with those rules applied."
+    },
+    "zh": {
+      "label": "打字效果",
+      "hint": "在输入框里逐字打出字体和引号的排版规则，随后切到完整网页，展示规则应用后的效果。",
+      "prompt": "制作一支 30 秒的打字效果短片。在输入框里逐字打出字体和引号的排版规则，随后切到完整网页，展示规则应用后的效果。"
+    }
+  },
+  "motion-cfd6f6b6-2f3f-4e53-957d-1e87cfebe777": {
+    "title": "TIDAL｜文字主视觉 15 秒版",
+    "en": {
+      "label": "Highlight",
+      "hint": "Bring in phrases on the beat. Enlarge one key word at a time and use diamonds and color shifts between phrases.",
+      "prompt": "Create a 15.18-second video. Bring in phrases on the beat. Enlarge one key word at a time and use diamonds and color shifts between phrases."
+    },
+    "zh": {
+      "label": "关键词强调",
+      "hint": "让文案跟着节拍逐组出现，每次放大一个关键词，用菱形和色块衔接下一句。",
+      "prompt": "制作一支 15.18 秒的关键词强调短片。让文案跟着节拍逐组出现，每次放大一个关键词，用菱形和色块衔接下一句。"
+    }
+  },
+  "motion-9b6da843-20d6-40cc-994e-8e1d38561b5c": {
+    "title": "排字动效 · 3.5 秒",
+    "en": {
+      "label": "Big type",
+      "hint": "Pull back from oversized letterforms to a full phrase, then split the verbs into a moving column and align them.",
+      "prompt": "Create a 3.52-second video. Pull back from oversized letterforms to a full phrase, then split the verbs into a moving column and align them."
+    },
+    "zh": {
+      "label": "大字排版",
+      "hint": "从超大字形的局部特写拉回完整短句，再把动作词拆成一列，沿同一条轴线滑动对齐。",
+      "prompt": "制作一支 3.52 秒的大字排版短片。从超大字形的局部特写拉回完整短句，再把动作词拆成一列，沿同一条轴线滑动对齐。"
+    }
+  },
+  "nyt-graph": {
+    "title": "NYT Graph",
+    "en": {
+      "label": "Data story",
+      "hint": "Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value.",
+      "prompt": "Create a 15-second video. Introduce monthly revenue and conversion in editorial type. Raise the bars, trace the trend and label each value."
+    },
+    "zh": {
+      "label": "数据动效",
+      "hint": "用报刊风格的标题引出月度营收和转化率，逐月升起柱形，绘制折线并标注关键数值。",
+      "prompt": "制作一支 15 秒的数据动效短片。用报刊风格的标题引出月度营收和转化率，逐月升起柱形，绘制折线并标注关键数值。"
+    }
+  }
+}

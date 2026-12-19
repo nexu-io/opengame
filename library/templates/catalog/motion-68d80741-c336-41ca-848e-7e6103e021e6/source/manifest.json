@@ -190,6 +190,31 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/motion.js",
+      "bytes": 13722,
+      "sha256": "e47d9140f1e67a608681e70034c09100e26763a042406cb9dd7a53100ab750e5"
+    },
+    {
+      "path": "assets/lfs/original-audio.m4a",
+      "bytes": 410008,
+      "sha256": "1ffcb5dca93f6cda68b77fddd2e16e380c2ecb36c03b1dec970ae95eff6a7008"
+    },
+    {
+      "path": "assets/style.css",
+      "bytes": 741,
+      "sha256": "bf20fbab7a397f95faf21f845b0569bba24e070be536a2202811fd33fb12915e"
+    },
+    {
+      "path": "index.html",
+      "bytes": 5400,
+      "sha256": "44d98ed347d65c49c0b73a95b891a20e654bbcdf294d893d3a3c0feab5a8348b"
     }
   ],
   "contentSlots": [

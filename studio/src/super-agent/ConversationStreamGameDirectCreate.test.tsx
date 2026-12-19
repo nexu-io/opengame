@@ -301,13 +301,14 @@ it('stages a leaderboard Remix pick as a reference template with an editable pro
 it.each(['leaderboard', 'featured card'])('replaces an untouched Motion example on a game %s and sends only the game request', async entry => {
   renderStream([], false, 'motion');
   await flush();
+  await act(async () => container!.querySelectorAll<HTMLButtonElement>('.om-sa-motion-tab')[1].click());
   const intro = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')]
-    .find(button => button.textContent?.includes('3D intro'));
+    .find(button => button.textContent?.includes('3D reveal'));
   await act(async () => { intro!.click(); });
   await flush();
   const body = () => container!.querySelector('.om-sa-composer-editor')?.textContent;
   const example = body();
-  expect(example).toContain('3D orbital brand intro');
+  expect(example).toContain('Follow a sphere');
 
   const harness = renderStream();
   await flush();
@@ -408,6 +409,8 @@ it('places random inspiration after Motion cards and replaces the selected sugge
   await flush();
   expect(container!.querySelector('.om-sa-composer-send .om-sa-model-trigger[data-compact]')).toBeTruthy();
   expect(container!.querySelector('.om-sa-composer-tools .om-sa-model-trigger')).toBeNull();
+  expect(container!.querySelector('.om-sa-prompt-starters, .om-sa-inspire-btn')).toBeNull();
+  await act(async () => container!.querySelector<HTMLButtonElement>('.om-sa-motion-tab')!.click());
   const row = container!.querySelector('.om-sa-prompt-starters')!;
   const cards = row.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card');
   expect(cards).toHaveLength(4);
@@ -416,7 +419,7 @@ it('places random inspiration after Motion cards and replaces the selected sugge
   await act(async () => cards[1]!.click());
   const editor = container!.querySelector('.om-sa-composer-editor')!;
   const prompt = editor.textContent;
-  expect(prompt).toContain('3D orbital brand intro');
+  expect(prompt).toContain('Rotate the headphones');
   await act(async () => row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
   expect(editor.textContent).not.toContain(prompt);
   expect(editor.textContent?.trim()).toBeTruthy();

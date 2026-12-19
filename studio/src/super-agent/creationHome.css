@@ -78,37 +78,12 @@
 .om-sa-home .om-sa-composer-editor {
   min-height: calc(44px + var(--motion-control) + var(--motion-space-10));
 }
-/* Float the template beside the first line only. Keep it outside Lexical so
-   selecting or replacing the prompt never edits the template binding. */
-.om-sa-home .om-sa-prompt-row:has(> .om-sa-template-chip) {
-  display: block;
-}
-.om-sa-home .om-sa-prompt-row > .om-sa-template-chip {
-  position: relative;
-  z-index: 1;
-  float: inline-start;
-  margin-inline-end: var(--motion-space-8);
-  max-inline-size: 60%;
-}
-/* Clear the floated chip after the first line, including when the prompt is empty. */
-.om-sa-home .om-sa-template-chip + .om-sa-composer-editor-shell :is(.om-sa-composer-paragraph:first-child, .om-sa-composer-placeholder)::first-line {
-  line-height: calc(var(--motion-text-xs) * var(--motion-leading-body) + 2 * var(--motion-space-4));
-}
-.om-sa-home .om-sa-template-chip + .om-sa-composer-editor-shell .om-sa-composer-editor {
-  max-height: none;
-  overflow: visible;
-}
-/* The absolutely positioned placeholder needs the same offset as the caret. */
-.om-sa-home .om-sa-template-chip + .om-sa-composer-editor-shell[data-empty] {
-  display: flow-root;
-  width: auto;
-}
 @media (forced-colors: none) {
   .om-sa-home .om-sa-composer {
     background-color: light-dark(var(--design-card), var(--motion-creation-home-secondary-surface));
   }
   /* The overhead light travels with the hero, leaving a flat canvas for the gallery. */
-  .om-sa-messages:has(.om-sa-home) {
+  .om-sa-messages:has(.om-sa-home, [data-motion-layout='tabs']) {
     background-image:
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       var(--studio-overhead-light);

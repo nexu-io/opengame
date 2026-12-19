@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { isTemplateCatalogRequest, checkSceneFilters, checkTemplateReplacement } from './motionComposer.test-utils';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -1518,12 +1519,41 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   expect(getComposerEditor(container).textContent).toBe(draft);
 });
 
-it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
+it('follows the selected Motion scene without overriding manual template browsing or the draft', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    if (String(input).startsWith('/motion-api/template-catalog?')) {
+    if (isTemplateCatalogRequest(input)) {
       return Response.json({ next: null, items: [
-        { id: 'product', title: 'Product reveal', description: 'Reveal the product.', styleDescription: 'Use soft light.', tags: [] },
+        { id: 'film', title: 'Launch film', uses: ['Product launch'], tags: ['Text animation'], ratio: '9:16' },
+        { id: 'mark', title: 'Logo reveal', uses: ['Brand promotion'], tags: [] },
+        { id: 'type', title: 'Type sequence', styles: ['Text animation'], tags: [] },
+        { id: 'demo', title: 'Demo', uses: ['Product demo'], tags: [] },
+        { id: 'other', title: 'Fundraising', uses: ['Fundraising'], tags: [] },
+      ] });
+    }
+    return originalFetch(input, init);
+  };
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace active chatId={null} requestedMode="motion" onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const draft = getComposerEditor();
+  await typeInComposer(draft, 'Keep the colors.');
+  await checkSceneFilters(container, draft);
+});
+
+it('replaces the Motion template chip and prompt together while preserving the user draft', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (isTemplateCatalogRequest(input)) {
+      return Response.json({ next: null, items: [
+        { id: 'product', kind: 'prism', title: 'Product reveal', uses: ['Product launch'], description: 'Reveal the product.', styleDescription: 'Use soft light.', tags: [] },
         { id: 'paper', title: 'Paper collage', description: 'Animate paper cutouts.', tags: [] },
       ] });
     }
@@ -1542,30 +1572,10 @@ it('replaces only the previous Motion template prompt below the user draft witho
   const draft = getComposerEditor();
   const [first, second] = container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card');
   await typeInComposer(draft, 'Keep my brand colors.');
-  await act(async () => first.click());
-  expect(draft.querySelector('p:first-child')?.textContent).toBe('Keep my brand colors.');
-  expect(draft.textContent).toMatch(/Reveal the product\.\s*Use soft light\./);
-  for (let click = 0; click < 2; click++) {
-    await act(async () => second.click());
-    expect([...draft.querySelectorAll('p')].map(p => p.textContent)).toEqual(['Keep my brand colors.', 'Animate paper cutouts.']);
-    expect(container.querySelector('.om-sa-attachment-chip')).toBeNull();
-    expect(container.querySelector('.om-sa-showcase-card[aria-pressed]')).toBeNull();
-  }
+  await checkTemplateReplacement(container, draft, first, second);
 });
 
-it('limits Motion attachments to uploads, workspace assets and projects, and brand kits', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input), location.origin);
-    if (url.pathname === `${SUPER_AGENT_API}/resources`) {
-      const kind = url.searchParams.get('kind');
-      const items = kind === 'motion-project'
-        ? [{ id: 'film', kind: 'motion-project', title: 'Product teaser' }]
-        : sampleResources.items.filter(item => item.kind === kind);
-      return Response.json({ ...sampleResources, items });
-    }
-    return originalFetch(input, init);
-  };
+it('keeps the Motion media picker and parameters without a second plus button', async () => {
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
@@ -1576,44 +1586,22 @@ it('limits Motion attachments to uploads, workspace assets and projects, and bra
     );
   });
   await flush();
-  const plus = container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!;
-  const rows = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mention-row')];
-  const labels = () => rows().map(row => row.querySelector('strong')?.textContent);
-  const hover = async (row: HTMLButtonElement) => {
-    await act(async () => {
-      row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-      row.dispatchEvent(new MouseEvent('mouseenter'));
-      row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
-    });
-  };
-  await act(async () => plus.click());
-  const actions = ['Upload files…', 'Attach folder…', 'Select from workspace', 'Brand Kits'];
-  expect(labels()).toEqual(actions);
-  expect(document.querySelector('.om-sa-mention-search')).toBeNull();
-  for (const [index, selector] of ['input[type="file"]:not([webkitdirectory])', 'input[webkitdirectory]'].entries()) {
-    const picker = container.querySelector<HTMLInputElement>(`.om-sa-composer ${selector}`)!;
-    const openPicker = vi.spyOn(picker, 'click').mockImplementation(() => {});
-    await act(async () => rows()[index].click());
-    expect(openPicker).toHaveBeenCalledOnce();
-    expect(rows()).toHaveLength(0);
-    await act(async () => plus.click());
-  }
-  await hover(rows()[2]);
-  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Hero Backdrop', 'Product teaser']));
-  await act(async () => rows()[3].click());
-  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
-  const search = document.querySelector<HTMLInputElement>('.om-sa-mention-menu[data-flyout] input')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Ver');
-    search.dispatchEvent(new Event('input', { bubbles: true }));
+  const panel = container.querySelector<HTMLElement>('[data-odui-component="prompt-input"]')!;
+  expect(panel.contains(getComposerEditor())).toBe(true);
+  expect(panel.querySelector('textarea')?.disabled).toBe(true);
+  expect(panel.querySelectorAll('[contenteditable="true"]')).toHaveLength(1);
+  expect(container.querySelector('[data-mention-trigger="plus"]')).toBeNull();
+  expect(container.querySelector('[data-motion-params]')).not.toBeNull();
+  const media = container.querySelector<HTMLButtonElement>('.om-sa-motion-media-add')!;
+  await act(async () => media.click());
+  await vi.waitFor(() => {
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu?.textContent).toContain('Upload files');
+    expect(menu?.textContent).toContain('Add from asset library');
   });
-  expect(rows()[3].getAttribute('aria-selected')).toBe('true');
-  await vi.waitFor(() => expect(labels()).toEqual([...actions, 'Vercel']));
-  await act(async () => rows()[4].click());
-  expect(getComposerEditor().querySelector('.om-sa-inline-mention')?.textContent).toContain('Vercel');
 });
 
-it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video models and supports editable templates', async requestedMode => {
+it.each(['motion', 'media'] as const)('shows the correct %s controls and supports editable templates', async requestedMode => {
   const fallbackFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
@@ -1663,38 +1651,26 @@ it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video mo
   const parameters = () => container.querySelector('.om-sa-mode-param-trigger')?.textContent;
 
   if (requestedMode === 'motion') {
-    expect(bar.querySelectorAll('.om-sa-composer-top-pill')).toHaveLength(1);
-    expect(engineTrigger().textContent).toContain('Motion graphics');
-    expect(parameters()).toContain('30fps');
-    await act(async () => engineTrigger().click());
-    await flush();
-    const aiVideoPill = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')].find(
-      b => b.textContent?.includes('AI Video'),
-    )!;
-    expect(aiVideoPill).toBeTruthy();
-    await act(async () => aiVideoPill.click());
-    await flush();
-  }
-
-  expect(engineTrigger().textContent).toContain('AI Video');
-  const modelTrigger = () => bar.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')[1];
-  const label = () => modelTrigger().querySelector('.om-sa-composer-top-pill-label')?.textContent;
-  expect(label()).toBe('Fixture Video');
-  expect(modelTrigger().hasAttribute('data-active')).toBe(true);
-  expect(modelTrigger().querySelector('.om-sa-mode-param-avatar .om-avatar')).toBeTruthy();
-
-  await act(async () => modelTrigger().click());
-  const options = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mode-model-row')];
-  expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Auto (Recommended)', 'Alternate Video', 'Fixture Video']);
-  expect(options[0].getAttribute('aria-selected')).toBe('true');
-
-  await act(async () => options[1].click());
-  expect(label()).toBe('Alternate Video');
-  expect(bar.textContent).toContain('5s');
-
-  if (requestedMode === 'motion') {
+    expect(bar).toBeNull();
+    expect(parameters()).toBe('Parameter settings');
     await typeInComposer(getComposerEditor(), 'Use @');
   } else {
+    expect(engineTrigger().textContent).toContain('AI Video');
+    const modelTrigger = () => bar.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')[1];
+    const label = () => modelTrigger().querySelector('.om-sa-composer-top-pill-label')?.textContent;
+    expect(label()).toBe('Fixture Video');
+    expect(modelTrigger().hasAttribute('data-active')).toBe(true);
+    expect(modelTrigger().querySelector('.om-sa-mode-param-avatar .om-avatar')).toBeTruthy();
+
+    await act(async () => modelTrigger().click());
+    const options = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mode-model-row')];
+    expect(options.map(option => option.querySelector('strong')?.textContent)).toEqual(['Auto (Recommended)', 'Alternate Video', 'Fixture Video']);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+
+    await act(async () => options[1].click());
+    expect(label()).toBe('Alternate Video');
+    expect(bar.textContent).toContain('5s');
+
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Attach workspace resources"]')!.click());
   }
   await vi.waitFor(async () => {
@@ -1704,8 +1680,8 @@ it.each(['motion', 'media'] as const)('keeps the %s dropdown limited to video mo
   await act(async () => {
     [...document.querySelectorAll<HTMLButtonElement>('.om-sa-mention-row')].find(r => r.textContent?.includes('Editable timeline'))!.click();
   });
-  expect(engineTrigger().textContent).toContain('Motion graphics');
-  expect(parameters()).toContain('30fps');
+  if (requestedMode === 'media') expect(engineTrigger().textContent).toContain('Motion graphics');
+  expect(parameters()).toBe(requestedMode === 'motion' ? 'Parameter settings' : '16:9 · 15s · 30fps');
 });
 
 it('displays active conversation, tool steps, approvals, and multi-tab Artifact Viewer with Preview/Code switching', async () => {
@@ -10824,6 +10800,15 @@ it('clamps out-of-range bounded numeric SSOT parameters on blur and emits clampe
 
 it('keeps Motion graphics inside video creation and separates its templates from AI Video', async () => {
   setupDesignStudioMocks({ extraVideoAssets: 24, assetPageFailures: 1 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (isTemplateCatalogRequest(input)) {
+      return Response.json({ next: null, items: [
+        { id: 'demo', title: 'Demo', kind: 'prism', brand: 'Framer', uses: ['Product demo'], tags: [] },
+      ] });
+    }
+    return originalFetch(input, init);
+  };
   const flushMore = async () => {
     await flush();
     await flush();
@@ -10851,13 +10836,8 @@ it('keeps Motion graphics inside video creation and separates its templates from
 
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('media');
   expect(container.querySelector('.om-sa-mode-breadcrumb')).toBeNull();
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Clear mode"]')!.click());
-  await flushMore();
 
-  // Motion graphics remains available through the engine picker in video mode.
-  expect(container.querySelector('.om-sa-starter-grid')?.textContent).not.toContain('Motion graphics');
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="happywan"]')!.click());
-  await flushMore();
+  // The video workspace keeps its own engine picker and discovery filters.
   await act(async () => ([...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-bar button')]
     .find(el => el.textContent?.includes('AI Video'))!).click());
   await flush();
@@ -10871,7 +10851,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   await flushMore();
 
   expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('Motion graphics');
-  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
+  expect(container.querySelector('.om-sa-active-mode-pill')?.getAttribute('data-mode')).toBe('media');
   expect(container.textContent).toContain('Direct an editable Motion film');
   expect(container.querySelector('.om-sa-mode-breadcrumb')).toBeNull();
   const motionTabsText = container.querySelector('.om-sa-showcase-tabs')?.textContent ?? '';
@@ -10879,7 +10859,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(motionTabsText).not.toContain('AI Video & Seedance');
   expect(motionTabsText).not.toContain('All video');
 
-  // 3) Switching Engine pill to AI Video swaps showcase to pure AI Video templates
+  expect(container.querySelector('.om-sa-motion-tab')).toBeNull();
   const engineTrigger = [...container.querySelectorAll('.om-sa-composer-top-bar button')].find(
     b => b.textContent?.includes('Motion graphics'),
   ) as HTMLButtonElement;
@@ -10902,7 +10882,7 @@ it('keeps Motion graphics inside video creation and separates its templates from
   expect(videoTabsText).not.toContain('Motion graphics');
 
   expect(container.querySelector('.om-sa-mode-breadcrumb')).toBeNull();
-  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
+  expect(container.querySelector('.om-sa-active-mode-pill')?.getAttribute('data-mode')).toBe('media');
 
   const assetTab = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')].find(
     tab => tab.textContent?.startsWith('Workspace Assets'),
@@ -10923,6 +10903,22 @@ it('keeps Motion graphics inside video creation and separates its templates from
   await flushMore();
   expect(container.querySelector('.om-sa-showcase-grid')?.textContent).toContain('Extra Video 24');
   expect(container.querySelector('.om-sa-showcase-load-more')).toBeNull();
+
+  // HappyWan opens Motion Studio in video mode. Switching to Motion exposes its scene filters.
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Clear mode"]')!.click());
+  await flushMore();
+  expect(container.querySelector('.om-sa-starter-grid')?.textContent).not.toContain('Motion graphics');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="happywan"]')!.click());
+  await flushMore();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-bar button')!.click());
+  await flush();
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')]
+    .find(el => el.textContent?.includes('Motion graphics'))!.click());
+  await flushMore();
+  expect(container.querySelector('.om-sa-composer-top-bar')).toBeNull();
+  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
+  expect(container.querySelectorAll('.om-sa-motion-tab')).toHaveLength(5);
+  expect(container.querySelectorAll('.om-sa-showcase-tab')).toHaveLength(8);
 });
 
 it('embeds Motion Studio Editor in Super Agent without remounting on revision updates and supports selection attach + open-file', async () => {

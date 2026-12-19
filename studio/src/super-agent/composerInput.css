@@ -61,3 +61,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Motion uses PromptInput's panel and tools slot. Suppress its plain-text field
+   and default actions so only the rich composer receives input or submits. */
+.om-sa-motion-prompt[data-slot='prompt-input'] {
+  --tw-ring-color: var(--od-outline-border);
+  position: relative;
+  isolation: isolate;
+  max-width: var(--sa-composer-max-width);
+  border-color: var(--od-outline-border);
+  background: var(--od-outline-border);
+}
+
+.om-sa-motion-tabs + .om-sa-dock-slot .om-sa-motion-prompt {
+  border-width: 1px;
+
+  & > div {
+    border-radius: calc(var(--r6) - 1px);
+  }
+}
+
+.om-sa-motion-prompt > div > textarea,
+.om-sa-motion-prompt > div > div > .om-sa-composer + div {
+  display: none;
+}
+
+.om-sa-motion-prompt .om-sa-composer[data-motion-integrated] {
+  max-width: none;
+}
+
+.om-sa-motion-prompt > div > div > .om-sa-composer[data-motion-integrated]:not([data-approval-pending], [data-editing-queued]) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}

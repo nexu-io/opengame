@@ -16,7 +16,7 @@ import {
 
 export type ModelParamMenuKey = 'param-geometry' | 'param-duration' | 'param-all';
 
-function ratioPreviewBox(label: string): { width: number; height: number } | null {
+export function ratioPreviewBox(label: string): { width: number; height: number } | null {
   const match = label.match(/(\d+):(\d+)/);
   if (!match) return null;
   const w = Number(match[1]);

@@ -54,6 +54,7 @@ const menuPopup = cn(popupSurface, "min-w-36 p-1 shadow-menu");
  * trigger, so the surface they show cannot drift.
  */
 function MenuPopupSurface({
+  anchor,
   side = "bottom",
   align = "start",
   sideOffset = SIDE_OFFSET,
@@ -63,7 +64,7 @@ function MenuPopupSurface({
   "data-preview-state": previewState,
   presentation = "standard",
   children,
-}: Pick<PositionedProps, "side" | "align" | "sideOffset" | "container" | "className" | "aria-label" | "data-preview-state"> & {
+}: Pick<MenuProps, "anchor" | "side" | "align" | "sideOffset" | "container" | "className" | "aria-label" | "data-preview-state"> & {
   presentation?: "standard" | "panel";
   children: ReactNode;
 }) {
@@ -73,6 +74,8 @@ function MenuPopupSurface({
       {inline.host}
       <BaseMenu.Portal {...inline.portal}>
         <BaseMenu.Positioner
+          anchor={anchor}
+          arrowPadding={anchor ? 0 : undefined}
           side={side}
           align={align}
           sideOffset={sideOffset}
@@ -123,6 +126,8 @@ interface PositionedProps {
 
 interface MenuProps
   extends PositionedProps, Omit<ComponentPropsWithoutRef<typeof BaseMenu.Root>, "children"> {
+  /** Optional positioning target, e.g. a virtual point inside a large trigger. */
+  anchor?: BaseMenu.Positioner.Props["anchor"];
   /** A single element. It becomes the trigger; no wrapper is added around it. */
   trigger: ReactElement;
   /** Standard hover/focus hint for the menu trigger. */
@@ -138,6 +143,7 @@ interface MenuProps
  */
 export function Menu({
   trigger,
+  anchor,
   tooltip,
   presentation = "standard",
   children,
@@ -156,6 +162,7 @@ export function Menu({
         <Tooltip label={tooltip} wrap><BaseMenu.Trigger render={trigger} /></Tooltip>
       )}
       <MenuPopupSurface
+        anchor={anchor}
         side={side}
         align={align}
         sideOffset={sideOffset}

@@ -5,7 +5,6 @@
     "sortOrder": 233,
     "folderPath": "motion-template/P0-20261111/",
     "folderId": "6acca2cc-3a31-45f4-b931-6d6a59e36044",
-    "indexUrl": null,
     "jsUrl": null,
     "cssUrl": null,
     "previewUrl": "https://r.open-design.ai/files/4adfba61d495d4bb8381ee0e0b918c00102c9c2d07e2e2853705d889d61b500e",
@@ -13,7 +12,56 @@
     "motionDocumentUrl": "https://r.open-design.ai/files/1968023c01f08ece0f62c772029d1250b7994ad7a6a2e3be0c57895e2b8ea397",
     "motionGuideUrl": "https://r.open-design.ai/files/cc443d1b27de6026cbe0b88bc9b9fd3915fab41e11592458a06c6003dd03b2aa",
     "projectFileUrl": null,
-    "files": [],
+    "files": [
+      {
+        "path": "assets/fonts/Inter-variable.woff2",
+        "mimeType": "font/woff2",
+        "bytes": 33788,
+        "sha256": "227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582",
+        "url": "https://r.open-design.ai/files/227fdfe6ded2bbd62eef8f71328190789b38c6148c273d827b5cbbafeb5c9582"
+      },
+      {
+        "path": "assets/fonts/OFL-inter.txt",
+        "mimeType": "text/plain",
+        "bytes": 4477,
+        "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+        "url": "https://r.open-design.ai/files/3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+      },
+      {
+        "path": "assets/gsap.min.js",
+        "mimeType": "text/javascript",
+        "bytes": 72927,
+        "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb",
+        "url": "https://r.open-design.ai/files/92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+      },
+      {
+        "path": "assets/modyfi.js",
+        "mimeType": "text/javascript",
+        "bytes": 6828,
+        "sha256": "f700711a87c1261bd6af9a1d10f4ccc09d40bf0d43db79f5e1d83fbac4fed2d1",
+        "url": "https://r.open-design.ai/files/f700711a87c1261bd6af9a1d10f4ccc09d40bf0d43db79f5e1d83fbac4fed2d1"
+      },
+      {
+        "path": "assets/lfs/original-soundtrack.m4a",
+        "mimeType": "audio/mp4",
+        "bytes": 140452,
+        "sha256": "32536843b2b192a3286c13e83adc6bfc3921db65b2b5debc2196cda01090d25e",
+        "url": "https://r.open-design.ai/files/32536843b2b192a3286c13e83adc6bfc3921db65b2b5debc2196cda01090d25e"
+      },
+      {
+        "path": "compositions/modyfi-type.html",
+        "mimeType": "text/html",
+        "bytes": 1509,
+        "sha256": "68e2fd3f100d5b2afb58954dc6d9e76e0b01f54634552411d9496e190cd28fd7",
+        "url": "https://r.open-design.ai/files/68e2fd3f100d5b2afb58954dc6d9e76e0b01f54634552411d9496e190cd28fd7"
+      },
+      {
+        "path": "index.html",
+        "mimeType": "text/html",
+        "bytes": 3942,
+        "sha256": "52dbfa0eb041e1f9b1a34efb74573271a1e97c4aadf6c43389f90bd830da7fbe"
+      }
+    ],
     "verification": {
       "render": "not_run",
       "portableFiles": "not_run",

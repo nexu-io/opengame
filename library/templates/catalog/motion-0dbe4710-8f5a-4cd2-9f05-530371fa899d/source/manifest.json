@@ -191,6 +191,61 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/THREE-LICENSE.txt",
+      "bytes": 1081,
+      "sha256": "19aa260992514dcb7a91d7ebef5ac6e75c3d2b7ba3562124d5c4fc151d8d0b8b"
+    },
+    {
+      "path": "assets/fonts/Inter-variable-latin.woff2",
+      "bytes": 31388,
+      "sha256": "a7578810fc5ca3ccdb1c56ce077b47f7db921c1860dfb054408d95eb5f9016f9"
+    },
+    {
+      "path": "assets/fonts/OFL-inter.txt",
+      "bytes": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/ground.png",
+      "bytes": 33232,
+      "sha256": "26243c521d67392c3995fb5949ffd8cc13fdd6b7190e360799b2b410686f18ea"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/motion.js",
+      "bytes": 12423,
+      "sha256": "a36d1ebe79689ac0168d93c60c5babc31701bb53d3807c2897ae91d169bb3530"
+    },
+    {
+      "path": "assets/plaster.png",
+      "bytes": 84435,
+      "sha256": "05527dd85e0df9ef0040f0d846e466919b5570d2cb26e0317723734ae279d377"
+    },
+    {
+      "path": "assets/style.css",
+      "bytes": 447,
+      "sha256": "43fb65b2d5b0034e8cce1a74fbe237591cdf4657efc73d7a9efde125e9914ccc"
+    },
+    {
+      "path": "assets/three.min.js",
+      "bytes": 669884,
+      "sha256": "170c6789f43217c96b3170f4b42fafe135de7f7cd48497a4218f9757ee1d49fa"
+    },
+    {
+      "path": "compositions/cube-reveal.html",
+      "bytes": 698,
+      "sha256": "7ea3cf6824d5462a39babb368252ee260dbf89418de2ae66ffacab69c5135f95"
+    },
+    {
+      "path": "index.html",
+      "bytes": 2509,
+      "sha256": "78490c073cc3919b4d41f546c4005bad9ee3ad3d4004f52c689dedb984ed622e"
     }
   ],
   "contentSlots": [

@@ -179,6 +179,71 @@
       "path": "viewer/guide.js",
       "bytes": 4315,
       "sha256": "dd981be273f26282da81a5c957cc078b5e8594b4d1096d93de3ee817b47e90c2"
+    },
+    {
+      "path": "assets/Inter-variable-latin.woff2",
+      "bytes": 31388,
+      "sha256": "a7578810fc5ca3ccdb1c56ce077b47f7db921c1860dfb054408d95eb5f9016f9"
+    },
+    {
+      "path": "assets/OFL-inter.txt",
+      "bytes": 4477,
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+    },
+    {
+      "path": "assets/blue-channel.png",
+      "bytes": 36327,
+      "sha256": "510a7b9dbd7428ee782f8223b349d49cafc9c839063495b09628be0088ebb7a3"
+    },
+    {
+      "path": "assets/glass.js",
+      "bytes": 16702,
+      "sha256": "c665cbecfcf5eda79d15b2d21d9d9120db6c03ca122db723503fa2a048e3fb7b"
+    },
+    {
+      "path": "assets/gsap.min.js",
+      "bytes": 72927,
+      "sha256": "92bb9a96476f983d212a2bc4f54c889039c1696dd4461d40a736860938570fbb"
+    },
+    {
+      "path": "assets/late-lower-glass.png",
+      "bytes": 13829,
+      "sha256": "fba4c21e35ee784d96145126803712fd1360408b3b7e214cbefaa22411fa25b8"
+    },
+    {
+      "path": "assets/late-upper-glass.png",
+      "bytes": 8861,
+      "sha256": "f1725785630705cf67b0a102725e7ba09fadbb51a908b6cc8e2c320e02d405e8"
+    },
+    {
+      "path": "assets/left-flow.png",
+      "bytes": 23371,
+      "sha256": "3ba4fa5a2f1f970e0b23e7227fe62fc263ba335f58557b55c61042d4ba8c4428"
+    },
+    {
+      "path": "assets/motion.js",
+      "bytes": 2032,
+      "sha256": "373d03d86afc5f2d716e9a2f6149594b6f282c420dc9cf8ebd0407649c36e506"
+    },
+    {
+      "path": "assets/optic-core.png",
+      "bytes": 25681,
+      "sha256": "1bf96339cbe11db7621f218820ee6d85e50ea7c431cee9c4b5e3978421dd719e"
+    },
+    {
+      "path": "assets/style.css",
+      "bytes": 861,
+      "sha256": "e5deb591ce07e378218ef81e865b817b70734f8e67623f20e286e4f93acd22d8"
+    },
+    {
+      "path": "assets/volume-end.png",
+      "bytes": 17185,
+      "sha256": "0159f88d97fac5d2bc87d6c8daa919506d3963ac66c0efe464231be7b190e537"
+    },
+    {
+      "path": "index.html",
+      "bytes": 1165,
+      "sha256": "60aa2622e9fddf3b9e53254368b25a4f9b857bf9127e17c2edf0ce635bfd562a"
     }
   ],
   "contentSlots": [
