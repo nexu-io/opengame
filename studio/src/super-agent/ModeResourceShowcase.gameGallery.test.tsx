@@ -9,6 +9,37 @@ import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ModeResourceShowcase, SUPER_AGENT_MODES } from './ModeResourceShowcase';
 
+it('isolates a leaderboard crash from the game composer and tabs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const board = vi.spyOn(await import('../motion/game/GameLeaderboards'), 'GameLeaderboards')
+    .mockImplementation(() => { throw new Error('board'); });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host, { onCaughtError: vi.fn() });
+  try {
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <ModeResourceShowcase mode={SUPER_AGENT_MODES.find(mode => mode.id === 'game')!}
+          attachments={[]} composer={<textarea />} onToggleAttachment={vi.fn()} onApplyTemplate={vi.fn()}
+          onPickPrompt={vi.fn()} onOpenAllResources={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    ));
+    const tabs = host.querySelector('.om-sa-game-showcase-tabs')!;
+    const composer = host.querySelector('textarea')!;
+    const tab = [...tabs.querySelectorAll('button')].find(button => button.textContent === 'Leaderboards')!;
+    await act(async () => tab.click());
+    board.mockImplementation(() => <div>Recovered board</div>);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(host.textContent).toContain('Recovered board');
+    expect(composer.isConnected && tabs.isConnected).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    board.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('retains loaded and failed game covers while appending a delayed hosted page', async () => {
   const games = bundledGames.slice(0, 3).map(game => ({ ...game, cover: `/covers/${game.id}.webp` }));
   const nextPage = Promise.withResolvers<Response>();
@@ -116,7 +147,7 @@ it('virtualizes paginated cloud game templates with bounded DOM, preserves settl
     ...baseGame,
     id: `cloud-tpl-${index + 1}`,
     title: `Cloud Template ${index + 1}`,
-    genre: index % 2 === 0 ? 'puzzle' : 'arcade',
+    genre: 'casual',
     genreId: index % 2 === 0 ? 'puzzle' : 'arcade',
     orientation: (index % 3 === 2 ? 'portrait' : 'landscape') as 'portrait' | 'landscape',
     cover: `/covers/cloud-tpl-${index + 1}.webp`,
@@ -134,12 +165,12 @@ it('virtualizes paginated cloud game templates with bounded DOM, preserves settl
     const offset = Number(url.searchParams.get('offset') || 0);
     const limit = Number(url.searchParams.get('limit') || 24);
     const filtered = category === 'genre:puzzle'
-      ? allGames.filter(g => g.genre === 'puzzle')
+      ? allGames.filter(g => g.genreId === 'puzzle')
       : allGames;
     return Response.json({
       games: filtered.slice(offset, offset + limit),
       total: filtered.length,
-      counts: { all: allGames.length, 'genre:puzzle': allGames.filter(g => g.genre === 'puzzle').length },
+      counts: { all: allGames.length, 'genre:puzzle': allGames.filter(g => g.genreId === 'puzzle').length },
       nextOffset: offset + limit < filtered.length ? offset + limit : null,
       publicationId: 'pub-virtual-1',
     });

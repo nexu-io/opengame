@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { GameCard } from '../../../../shared/game-contract';
+import { writeStorage } from '../../gameHostBoundary/storage';
 import { gameApi } from './gameCatalog';
 import * as cloudRuntime from '../../utils/cloudRuntime';
 import * as swrCache from '../swrCache';
@@ -42,6 +43,57 @@ describe('game remix spec', () => {
     expect(heroPreviewUrl('copy-1', 'data:image/png;base64,AA')).toBe('data:image/png;base64,AA');
     expect(readRemixSpec({ id: 'plain', orientation: 'portrait' })).toBeNull();
     expect(readRemixSpec({ id: 'empty', orientation: 'portrait', remix: { skins: [card.remix.skins[0]], params: [] } })).toBeNull();
+  });
+
+  it('ignores broken JSON and invalid records when restoring a game session', () => {
+    cloudRuntime.setCachedCloudDisklessMode(true);
+    cloudRuntime.setCloudAuthHint('guest');
+    try {
+      writeStorage('local', 'og.remix-flow.copies.v2:cloud:guest', '{');
+      writeStorage('local', 'og.remix-flow.ai-themes.v1:cloud:guest', '{"bad":null}');
+      writeStorage('session', 'og.remix-flow.session.v3:cloud:guest', '{"selections":null,"agentEdits":[],"heroLibrary":{"bad":null}}');
+      expect(getRemixState()).toMatchObject({ copies: {}, aiThemes: {}, selections: {}, agentEdits: {}, heroLibrary: {} });
+    } finally {
+      cloudRuntime.setCachedCloudDisklessMode(null);
+      cloudRuntime.setCloudAuthHint(null);
+      getRemixState();
+    }
+  });
+
+  it('restores valid remix entries alongside incomplete selections, copies, themes, edits and heroes', () => {
+    const selection = { skinId: 'sea', params: { time: 30 } };
+    const copy = { ...selection, templateId: 'demo', createdAt: 1 };
+    const theme = { id: 'ai-1', templateId: 'demo', name: 'Sky', prompt: 'Blue', assets: { car: 'blue.png' }, createdAt: 2 };
+    const edit = { prompt: 'Swap', kind: 'swap', startedAt: 3 };
+    const hero = { id: 'car', src: 'blue.png', kind: 'upload' };
+    cloudRuntime.setCachedCloudDisklessMode(true);
+    cloudRuntime.setCloudAuthHint('guest');
+    try {
+      writeStorage('session', 'og.remix-flow.session.v3:cloud:guest', JSON.stringify({
+        selections: { demo: selection, empty: {}, bad: { ...selection, params: { time: '30' } } },
+        agentEdits: { demo: edit, missing: {}, bad: { ...edit, startedAt: '3' } },
+        heroLibrary: { demo: [null, {}, hero, { ...hero, kind: 'bad' }], bad: 42 },
+        pendingMakeMine: {}, pendingFirstPrompt: [],
+      }));
+      writeStorage('local', 'og.remix-flow.copies.v2:cloud:guest', JSON.stringify({
+        demo: copy, missing: { ...copy, createdAt: undefined }, bad: { ...copy, images: { car: 1 } },
+      }));
+      writeStorage('local', 'og.remix-flow.ai-themes.v1:cloud:guest', JSON.stringify({
+        'ai-1': theme, missing: { templateId: 'demo' }, bad: { ...theme, assets: { car: {} } },
+      }));
+      const restored = getRemixState();
+      expect(restored.selections).toEqual({ demo: selection });
+      expect(restored.agentEdits).toEqual({ demo: edit });
+      expect(restored.heroLibrary).toEqual({ demo: [hero] });
+      expect(restored.copies).toEqual({ demo: copy });
+      expect(restored.aiThemes).toEqual({ 'ai-1': theme });
+      expect(restored.pendingMakeMine).toBeNull();
+      expect(restored.pendingFirstPrompt).toBeNull();
+    } finally {
+      cloudRuntime.setCachedCloudDisklessMode(null);
+      cloudRuntime.setCloudAuthHint(null);
+      getRemixState();
+    }
   });
 
   it('rejects writes from a tab whose persisted account scope was already cleared', () => {

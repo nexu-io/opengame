@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { createSampleResources } from './fixtures/workspaceResources';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -133,48 +134,7 @@ class MockEventSource {
 }
 
 const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-
-const sampleResources: SuperAgentResourceCatalog = {
-  counts: {
-    assets: 2,
-    brandKits: 1,
-    officialBrandKits: 152,
-    motionTemplates: 10,
-    designTemplates: 20,
-    skills: 5,
-    designSkills: 4,
-    designProjects: 1,
-    motionProjects: 1,
-    mediaProvidersAvailable: 1,
-  },
-  generatedAt: Date.now(),
-  items: [
-    {
-      id: 'dproj-1',
-      kind: 'design-project',
-      title: 'Neon Arcade',
-      subtitle: 'prototype',
-      scenario: 'prototype',
-      previewUrl: '/motion-api/design/raw/dproj-1/index.html',
-    },
-    {
-      id: 'asset-img-1',
-      kind: 'asset',
-      title: 'Hero Backdrop',
-      subtitle: 'image',
-      modality: 'image',
-      versionId: 'v1',
-      previewUrl: '/motion-api/assets/asset-img-1/versions/v1/media',
-    },
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ],
-};
+const sampleResources = createSampleResources(['#000000', '#ffffff']);
 
 const sampleChat: SuperAgentChat = {
   id: CHAT_ID,
@@ -353,25 +313,18 @@ beforeEach(() => {
       const next: SuperAgentChat = { ...sampleChat, state: 'running', approvals: [] };
       return json({ conversation: next });
     }
+    const projectSummary = {
+      id: 'dproj-1', title: 'Neon Arcade', scenario: 'prototype', entry: 'index.html',
+      designSystemId: null, templateId: null, source: 'blank', createdAt: 1000, updatedAt: 2000,
+      trashedAt: null, revision: 'rev-1', versionId: null, versionLabel: null,
+    };
     if (url === '/motion-api/design/projects') {
-      return json({ projects: [{ id: 'dproj-1', title: 'Neon Arcade', scenario: 'prototype', entry: 'index.html', updatedAt: 2000 }] });
+      return json({ projects: [projectSummary] });
     }
     if (url === '/motion-api/design/projects/dproj-1') {
       return json({
         project: {
-          id: 'dproj-1',
-          title: 'Neon Arcade',
-          scenario: 'prototype',
-          entry: 'index.html',
-          designSystemId: null,
-          templateId: null,
-          source: 'blank',
-          createdAt: 1000,
-          updatedAt: 2000,
-          trashedAt: null,
-          revision: 'rev-1',
-          versionId: null,
-          versionLabel: null,
+          ...projectSummary,
           files: [{ path: 'index.html', size: 120, sha256: 'abc', kind: 'html' }],
           path: '/tmp/dproj-1',
           previewUrl: '/motion-api/design/raw/dproj-1/index.html',
@@ -643,6 +596,37 @@ async function renderNewConversation(chatId: string | null, changeChat: (...args
   });
   await flush();
 }
+
+it('keeps the Agent composer interactive when the conversation list fails', async () => {
+  const sidebar = vi.spyOn(await import('./ConversationSidebar'), 'ConversationSidebar')
+    .mockImplementation(() => { throw new Error('sidebar'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await renderNewConversation(null, vi.fn());
+  const editor = getComposerEditor(container);
+  sidebar.mockImplementation(() => <aside>Recovered conversations</aside>);
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(container.textContent).toContain('Recovered conversations');
+  expect(getComposerEditor(container)).toBe(editor);
+});
+
+it('recovers the Agent preview independently of the open conversation', async () => {
+  await renderNewConversation(CHAT_ID, vi.fn());
+  const editor = getComposerEditor(container);
+  const readPreference = vi.spyOn(await import('../motion/game/gameAudioPref'), 'readGameAudioPref')
+    .mockImplementation(() => { throw new Error('viewer initialization'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Artifact Viewer"]')!.click());
+  const retry = '.om-sa-viewer-slot [role="alert"] button';
+  await vi.waitFor(async () => {
+    await flush();
+    expect(container.querySelector(retry)).toBeTruthy();
+  });
+  expect(getComposerEditor(container)).toBe(editor);
+  readPreference.mockRestore();
+  await act(async () => container.querySelector<HTMLButtonElement>(retry)!.click());
+  expect(container.querySelector('.om-sa-viewer')).toBeTruthy();
+  expect(getComposerEditor(container)).toBe(editor);
+});
 
 it('keeps unedited starter prompt, parked studio drafts, and guest draft across embedded/popup/stale-scope auth hydration', async () => {
   setCachedCloudDisklessMode(true);
@@ -7668,15 +7652,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
       previewUrl: '/motion-api/design/raw/dproj-custom-1/index.html',
     },
   ];
-  const brandKits = [
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ];
+  const brandKits = sampleResources.items.filter(item => item.kind === 'brand-kit');
   const designSkills = [
     {
       id: 'design-editorial',

@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
@@ -75,10 +76,7 @@ function DeferredNewsColumn({ onOpen }: { onOpen: () => void }) {
   useEffect(() => {
     if (shouldLoad) return;
     const node = placeholderRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setShouldLoad(true);
-      return;
-    }
+    if (!node || typeof IntersectionObserver === 'undefined') return setShouldLoad(true);
     const rect = node.getBoundingClientRect();
     const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
     // In headless DOM environments without layout (happy-dom/jsdom) rects are 0x0 and IO never fires.
@@ -86,42 +84,25 @@ function DeferredNewsColumn({ onOpen }: { onOpen: () => void }) {
       setShouldLoad(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          setShouldLoad(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '600px 0px' },
-    );
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      setShouldLoad(true);
+      observer.disconnect();
+    }, { rootMargin: '600px 0px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [shouldLoad]);
 
-  if (!shouldLoad) {
-    return (
-      <section
-        ref={placeholderRef}
-        className="om-home-card om-home-news"
-        aria-labelledby="om-home-news-title"
-        style={{ minHeight: 220 }}
-      />
-    );
-  }
-  return (
-    <Suspense
-      fallback={
-        <section
-          className="om-home-card om-home-news"
-          aria-labelledby="om-home-news-title"
-          style={{ minHeight: 220 }}
-        />
-      }
-    >
-      <NewsColumn onOpen={onOpen} />
-    </Suspense>
+  const placeholder = (
+    <section
+      ref={placeholderRef}
+      className="om-home-card om-home-news"
+      aria-labelledby="om-home-news-title"
+      style={{ minHeight: 220 }}
+    />
   );
+  if (!shouldLoad) return placeholder;
+  return <Suspense fallback={placeholder}><NewsColumn onOpen={onOpen} /></Suspense>;
 }
 
 type ExploreArea = Parameters<typeof reportCreativeClick>[1];
@@ -719,7 +700,9 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   );
   if (gamesEnabled && isExploreHome && pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH) {
     return <main className="om-explore" data-home-community>
-      <Suspense fallback={null}><HomeCommunity footer={footer} onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense>
+      <SectionErrorBoundary resetKey={locale}>
+        <Suspense fallback={null}><HomeCommunity footer={footer} onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense>
+      </SectionErrorBoundary>
     </main>;
   }
   return <main className="om-explore" data-home-landing={isExploreHome || undefined}>
@@ -754,37 +737,51 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         onOpenGameStudio={() => openGame()}
       />
     )}
-    {isExploreHome && <Suspense fallback={<div data-home-landing-placeholder="true" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
-      onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
-      onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
-      afterModelsSlot={showArcadeYearEndHero ? (
-        <div className="om-discovery-page om-home-editorial-band">
-          <header className="om-discovery-heading om-discovery-heading-compact">
-            <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
-          </header>
-          <ExploreBlackFridaySpotlight
-            active={props.active}
-            onOpenBlackFriday={props.onOpenBlackFriday}
-            onNavigate={props.onNavigate}
-            onOpenMotionEditor={props.onOpenMotionEditor}
-            motionEditorDisabled={props.motionEditorDisabled}
-            onModelHub={props.onModelHub}
-            onOpenGame={openGame}
-          />
-        </div>
-      ) : undefined}
-      onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}
+    {isExploreHome && <SectionErrorBoundary resetKey={locale}>
+      <Suspense fallback={<div data-home-landing-placeholder="true" style={{ minHeight: '960px' }} aria-hidden="true" />}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showArcadeYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
+        onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn}
+        onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
+        afterModelsSlot={showArcadeYearEndHero ? (
+          <div className="om-discovery-page om-home-editorial-band">
+            <header className="om-discovery-heading om-discovery-heading-compact">
+              <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
+            </header>
+            <ExploreBlackFridaySpotlight
+              active={props.active}
+              onOpenBlackFriday={props.onOpenBlackFriday}
+              onNavigate={props.onNavigate}
+              onOpenMotionEditor={props.onOpenMotionEditor}
+              motionEditorDisabled={props.motionEditorDisabled}
+              onModelHub={props.onModelHub}
+              onOpenGame={openGame}
+            />
+          </div>
+        ) : undefined}
+        onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>
+    </SectionErrorBoundary>}
     {isExploreHome ? <div className="om-discovery-page om-home-templates" ref={homeTemplatesRoot}>
-      {gamesEnabled && <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />}
-      {gamesEnabled && <HomeGameShelf active={props.active} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />}
-      <ExploreSeedanceBanner onNavigate={props.onNavigate} onOpenCollection={props.onModelHub} />
-      <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} onOpenSkill={props.onSkill} tracking={{ page: 'explore', area: 'explore_feed' }} />
+      {gamesEnabled && <SectionErrorBoundary resetKey={locale}>
+        <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />
+      </SectionErrorBoundary>}
+      {gamesEnabled && <SectionErrorBoundary resetKey={locale}>
+        <HomeGameShelf active={props.active} onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />
+      </SectionErrorBoundary>}
+      <SectionErrorBoundary>
+        <ExploreSeedanceBanner onNavigate={props.onNavigate} onOpenCollection={props.onModelHub} />
+      </SectionErrorBoundary>
+      <SectionErrorBoundary resetKey={locale}>
+        <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} onOpenSkill={props.onSkill} tracking={{ page: 'explore', area: 'explore_feed' }} />
+      </SectionErrorBoundary>
       {!knownCloudGuest && props.onSelectDesignScene && props.onOpenDesignProject && (
         <Suspense fallback={null}>
-          <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />
+          <SectionErrorBoundary resetKey={locale}>
+            <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />
+          </SectionErrorBoundary>
         </Suspense>
       )}
-      {gamesEnabled && <DeferredNewsColumn onOpen={() => openGame(undefined, 'news')} />}
+      {gamesEnabled && <SectionErrorBoundary resetKey={locale}>
+        <DeferredNewsColumn onOpen={() => openGame(undefined, 'news')} />
+      </SectionErrorBoundary>}
     </div> :     <div className="om-discovery-page">
       <header className={showBlackFridayHero || isExploreHome ? 'om-discovery-heading om-discovery-heading-compact' : 'om-discovery-heading'}>
         {!showBlackFridayHero && !isExploreHome && <h1 className="om-explore-title">{t(!community && props.filters.medium ? mediaLabels[props.filters.medium] : 'Explore')}</h1>}
@@ -800,7 +797,9 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         </nav>}
       </header>
       <div className="om-explore-sections" data-explore-home={isExploreHome}>
-        <ExploreCollection key={locale + '/' + (community?.id ?? '')} firstPages={firstPages} community={community} blackFridayHero={showBlackFridayHero} {...props} />
+        <SectionErrorBoundary key={locale + '/' + (community?.id ?? '')} resetKey={props.filters.medium}>
+          <ExploreCollection firstPages={firstPages} community={community} blackFridayHero={showBlackFridayHero} {...props} />
+        </SectionErrorBoundary>
       </div>
     </div>}
     {footer}

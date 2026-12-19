@@ -15,7 +15,7 @@ import {
   seedExternalPlayableCatalogForTest,
 } from './externalPlayableGames';
 import { bundledGames, communityGames, isMarketGame } from './gameCatalog';
-import { GameLeaderboards, type OpportunitySelection } from './GameLeaderboards';
+import { formatMetric, GameLeaderboards, type OpportunitySelection } from './GameLeaderboards';
 import { bundledMarketTrendsSnapshot } from './gameMarketTrends';
 import {
   seedLiveMarketTrendsSnapshotForTest,
@@ -163,6 +163,15 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('omits the date label for undated games and never echoes a malformed metric', () => {
+  const t = (key: string, values?: Record<string, string | number>) => key.replace('{date}', String(values?.date));
+  const label = (value: string) => formatMetric({ unit: 'date', value }, 'en', t);
+  expect(label('')).toBe('');
+  expect(label('not-a-date')).toBe('');
+  expect(label('2026-02-30')).toBe('');
+  expect(label('1970-01-01T00:00:00Z')).toBe('Added Jan 1');
 });
 
 it('lays every board out on one level, blue-ocean second and the market pulse last, without view tabs', async () => {

@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
@@ -1064,15 +1065,11 @@ export function AppSidebar({
     actions.onOpenGame?.(gameId);
     actions.onAfterNavigate?.();
   }, []);
-  const handleNewTaskFromList = useCallback(() => {
-    taskActionsRef.current.openContextNewTask();
-  }, []);
+  const handleNewTaskFromList = useCallback(() => taskActionsRef.current.openContextNewTask(), []);
   const handleNotifyFromList = useCallback((message: string, tone?: 'info' | 'error') => {
     taskActionsRef.current.onNotify?.(message, tone);
   }, []);
-  const handleTasksPointerEnter = useCallback(() => {
-    scheduleCloseFlyout(70);
-  }, [scheduleCloseFlyout]);
+  const handleTasksPointerEnter = useCallback(() => scheduleCloseFlyout(70), [scheduleCloseFlyout]);
 
   const modalityIcons: Record<Modality, string> = {
     image: 'image-line',
@@ -1886,24 +1883,26 @@ export function AppSidebar({
           )}
         </nav>
 
-        <SidebarTasksSection
-          conversations={conversations}
-          externalTasks={externalTasks}
-          loading={tasksLoading}
-          activeTaskId={currentPage === 'agent' ? activeChatId : null}
-          activeGameId={activeExternalMirrorId}
-          onSelectChat={handleSelectTask}
-          onSelectExternalGame={handleSelectExternalGame}
-          onNewTask={handleNewTaskFromList}
-          onNotify={handleNotifyFromList}
-          onPointerEnter={handleTasksPointerEnter}
-          renameTask={agentTasks?.rename}
-          togglePinTask={agentTasks?.togglePin}
-          removeTask={agentTasks?.remove}
-          dismissExternalTask={agentTasks?.dismissExternalTask}
-          prefetchTask={agentTasks?.prefetch}
-          taskResultRead={agentTasks?.taskResultRead}
-        />
+        <SectionErrorBoundary resetKey={currentPage}>
+          <SidebarTasksSection
+            conversations={conversations}
+            externalTasks={externalTasks}
+            loading={tasksLoading}
+            activeTaskId={currentPage === 'agent' ? activeChatId : null}
+            activeGameId={activeExternalMirrorId}
+            onSelectChat={handleSelectTask}
+            onSelectExternalGame={handleSelectExternalGame}
+            onNewTask={handleNewTaskFromList}
+            onNotify={handleNotifyFromList}
+            onPointerEnter={handleTasksPointerEnter}
+            renameTask={agentTasks?.rename}
+            togglePinTask={agentTasks?.togglePin}
+            removeTask={agentTasks?.remove}
+            dismissExternalTask={agentTasks?.dismissExternalTask}
+            prefetchTask={agentTasks?.prefetch}
+            taskResultRead={agentTasks?.taskResultRead}
+          />
+        </SectionErrorBoundary>
       </div>
 
       <div

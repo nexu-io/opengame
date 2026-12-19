@@ -1,3 +1,4 @@
+import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
@@ -867,16 +868,13 @@ export const gameApi = {
       if (existing) return existing;
     }
     const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}` : '/games';
-    const run = (async () => {
-      const catalog = await retryOnTimeout(
-        () => runWithRequestTimeout(
-          signal => motionApi<GameCatalog>(path, { signal }),
-          DEFAULT_READ_TIMEOUT_MS,
-        ),
-        { retries: 1 },
-      );
-      return { ...catalog, games: catalog.games.filter(game => game.source !== 'template' || isListedGameTemplate(game.id)) };
-    })();
+    const run = retryOnTimeout(
+      () => runWithRequestTimeout(
+        signal => motionApi<GameCatalog>(path, { signal }),
+        DEFAULT_READ_TIMEOUT_MS,
+      ),
+      { retries: 1 },
+    ).then(normalizeGameCatalog);
     if (cloud) return run;
     inflightGameCatalog.set(localeKey, run);
     return run.finally(() => {

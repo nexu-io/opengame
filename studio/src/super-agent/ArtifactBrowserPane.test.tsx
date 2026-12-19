@@ -1001,7 +1001,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
   it('keeps a ready trailer accessible from the viewer menu', async () => {
     const trailerUrl = '/motion-api/games/my-custom-game/trailer.mp4';
     vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({
-      games: [{ id: 'my-custom-game', title: 'My Custom Game', source: 'mine', trailer: { status: 'ready', videoUrl: trailerUrl } }],
+      games: [{ id: 'my-custom-game', title: 'My Custom Game', source: 'mine', status: 'ready', genre: 'casual', playUrl: MY_GAME.url, trailer: { status: 'ready', videoUrl: trailerUrl } }],
     }));
     await renderViewer([MY_GAME], MY_GAME.id, { studioMode: 'game' });
 
@@ -1023,7 +1023,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     { name: 'a game without a cover', cover: null, src: null },
   ])('shows the real cover or the placeholder in the Publish panel for $name', async ({ cover, src }) => {
     vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({
-      games: [{ id: 'my-custom-game', title: 'My Custom Game', source: 'mine', status: 'draft', genre: 'runner', cover, playUrl: '/api/games/my-custom-game/play/index.html' }],
+      games: [{ id: 'my-custom-game', title: 'My Custom Game', source: 'mine', status: 'draft', genre: 'platformer', cover, playUrl: '/api/games/my-custom-game/play/index.html' }],
     }));
     await renderViewer([MY_GAME], MY_GAME.id, { studioMode: 'game' });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -1515,7 +1515,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
       title: 'Half Built',
       status: 'building',
       source: 'mine',
-      genre: 'arcade',
+      genre: 'casual',
       orientation: 'landscape',
       playUrl: '/api/games/half-built/play/index.html',
       updatedAt: '2026-12-01T10:00:00.000Z',

@@ -544,14 +544,18 @@ describe('AssetPoolPanel', () => {
         versions: [{ id: '44444444-4444-4444-8444-444444444444', source: 'generated', mimeType: 'image/png', createdAt: Date.now() }],
       },
     ];
+    const project = {
+      scenario: 'prototype', entry: 'index.html', source: 'blank', createdAt: 1, updatedAt: 2,
+      designSystemId: null, templateId: null, trashedAt: null, versionId: null, versionLabel: null,
+    };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/motion-api/design/projects')) {
         return new Response(
           JSON.stringify({
             projects: [
-              { id: 'd1111111-1111-4111-8111-111111111111', title: 'Landing V1', scenario: 'landing-page', versionId: null, revision: 'a'.repeat(64) },
-              { id: 'd2222222-2222-4222-8222-222222222222', title: 'Sale Page', scenario: 'landing-page', versionId: null, revision: 'b'.repeat(64) },
+              { id: 'd1111111-1111-4111-8111-111111111111', title: 'Landing V1', ...project, revision: 'a'.repeat(64) },
+              { id: 'd2222222-2222-4222-8222-222222222222', title: 'Sale Page', ...project, revision: 'b'.repeat(64) },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },

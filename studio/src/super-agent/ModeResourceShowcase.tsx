@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -1968,9 +1969,7 @@ export function ModeResourceShowcase({
       return;
     }
     const isSelected = isSelectedGameTemplate(game);
-    onChangeModeOptions?.({
-      gameTemplate: isSelected ? null : game,
-    });
+    onChangeModeOptions?.({ gameTemplate: isSelected ? null : game });
     if (!isSelected) {
       onApplyTemplate({ remix: true });
       onFocusComposer?.();
@@ -2200,37 +2199,33 @@ export function ModeResourceShowcase({
     );
   }, [active, mode.id, routeCtx.suppressed, routeCtx.page, routeCtx.scene, routeCtx.studio]);
 
-  function renderGameNews() {
-    return (
-      <Suspense
-        fallback={(
-          <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
-            <Skeleton className="om-sa-showcase-skeleton" />
-          </div>
-        )}
-      >
-        <LazyGameCommunityFeed
-          suppressed={!active || routeCtx.suppressed}
-          signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-          onRequireSignIn={() => {
-            trackV2ElementClicked({
-              page: routeCtx.page,
-              scene: 'community',
-              area: 'game_community',
-              element: 'sign_in',
-              hook_id: 'onboarding_signin',
-              entry_id: newTrackingId(),
-            }, { studio: routeCtx.studio, workType: routeCtx.workType });
-            void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
-          }}
-          games={publishedGameTemplates}
-          getGameTitle={game => localizedGameTitle(game, locale)}
-          onPlayGame={game => playShowcaseGame(game)}
-          onCreate={({ prompt }) => prefillGameBrief(prompt)}
-        />
-      </Suspense>
-    );
-  }
+  const renderGameNews = () => <Suspense fallback={
+    <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
+      <Skeleton className="om-sa-showcase-skeleton" />
+    </div>
+  }>
+    <SectionErrorBoundary resetKey={locale}>
+      <LazyGameCommunityFeed
+        suppressed={!active || routeCtx.suppressed}
+        signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
+        onRequireSignIn={() => {
+          trackV2ElementClicked({
+            page: routeCtx.page,
+            scene: 'community',
+            area: 'game_community',
+            element: 'sign_in',
+            hook_id: 'onboarding_signin',
+            entry_id: newTrackingId(),
+          }, { studio: routeCtx.studio, workType: routeCtx.workType });
+          void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
+        }}
+        games={publishedGameTemplates}
+        getGameTitle={game => localizedGameTitle(game, locale)}
+        onPlayGame={game => playShowcaseGame(game)}
+        onCreate={({ prompt }) => prefillGameBrief(prompt)}
+      />
+    </SectionErrorBoundary>
+  </Suspense>;
 
   function renderShowcaseTabs(templates: ReactNode) {
     if (mode.id !== 'game') return templates;
@@ -2291,37 +2286,41 @@ export function ModeResourceShowcase({
           )}
         </div>
         <TabPanel value="leaderboards">
-          <GameLeaderboards
-            games={publishedGameTemplates}
-            externalGames={externalPlayableGames}
-            onPreloadGameFeed={onPreloadGameFeed}
-            getTitle={game => localizedGameTitle(game, locale)}
-            onOpen={(game, leaderboardOrigin) => playShowcaseGame(game, { clickAlreadyReported: true, leaderboardOrigin })}
-            onRemix={game => {
-              if (game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
-              // Attach the template as a reference, prefill an editable prompt, and focus the composer
-              // so the user can review or customize their request before sending.
-              onChangeModeOptions?.({ gameTemplate: game });
-              onApplyTemplate({ remix: true });
-              onFocusComposer?.();
-            }}
-            onCreateFromTrend={(opportunity) => {
-              onPickPrompt(opportunity.prompt, {
-                optionsPatch: {
-                  gameGenre: opportunity.gameGenre,
-                  gameOrientation: opportunity.orientation,
-                  gameTemplate: null,
-                },
-                clearGameAttachments: true,
-                autoSend: true,
-              });
-              onApplyTemplate();
-            }}
-          />
+          <SectionErrorBoundary resetKey={locale}>
+            <GameLeaderboards
+              games={publishedGameTemplates}
+              externalGames={externalPlayableGames}
+              onPreloadGameFeed={onPreloadGameFeed}
+              getTitle={game => localizedGameTitle(game, locale)}
+              onOpen={(game, leaderboardOrigin) => playShowcaseGame(game, { clickAlreadyReported: true, leaderboardOrigin })}
+              onRemix={game => {
+                if (game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
+                // Attach the template as a reference, prefill an editable prompt, and focus the composer
+                // so the user can review or customize their request before sending.
+                onChangeModeOptions?.({ gameTemplate: game });
+                onApplyTemplate({ remix: true });
+                onFocusComposer?.();
+              }}
+              onCreateFromTrend={(opportunity) => {
+                onPickPrompt(opportunity.prompt, {
+                  optionsPatch: {
+                    gameGenre: opportunity.gameGenre,
+                    gameOrientation: opportunity.orientation,
+                    gameTemplate: null,
+                  },
+                  clearGameAttachments: true,
+                  autoSend: true,
+                });
+                onApplyTemplate();
+              }}
+            />
+          </SectionErrorBoundary>
         </TabPanel>
-        <TabPanel value="templates" className="om-sa-game-template-panel">{templates}</TabPanel>
+        <TabPanel value="templates" className="om-sa-game-template-panel">
+          <SectionErrorBoundary resetKey={activeFilter}>{templates}</SectionErrorBoundary>
+        </TabPanel>
         {gameDiscoveryAvailable && <>
-          <TabPanel value="assets"><GameAssets3D onUse={prefillGameBrief} /></TabPanel>
+          <TabPanel value="assets"><SectionErrorBoundary><GameAssets3D onUse={prefillGameBrief} /></SectionErrorBoundary></TabPanel>
           <TabPanel value="news">{renderGameNews()}</TabPanel>
         </>}
       </Tabs>

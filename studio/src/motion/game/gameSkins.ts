@@ -260,12 +260,65 @@ const AI_THEMES_KEY = 'og.remix-flow.ai-themes.v1';
 const AI_THEMES_PER_TEMPLATE = 6;
 let activeScope = remixScope();
 const scopedKey = (key: string) => activeScope ? key + ':' + activeScope : key;
-const read = <T,>(area: Area, key: string, fallback: T): T => {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const strings = (value: unknown) => isRecord(value) && Object.values(value).every(item => typeof item === 'string');
+const isSelection = (item: unknown): item is GameSkinSelection =>
+  isRecord(item) && typeof item.skinId === 'string' && isRecord(item.params) && Object.values(item.params).every(finite)
+  && (item.hero === undefined || typeof item.hero === 'string');
+const isCopy = (item: unknown): item is GameCopyRecord =>
+  isRecord(item) && typeof item.templateId === 'string' && finite(item.createdAt)
+  && (item.images === undefined || strings(item.images))
+  && (item.agentHero === undefined || typeof item.agentHero === 'boolean') && isSelection(item);
+const isTheme = (item: unknown): item is AiTheme =>
+  isRecord(item) && typeof item.templateId === 'string' && typeof item.id === 'string'
+  && typeof item.name === 'string' && typeof item.prompt === 'string' && strings(item.assets) && finite(item.createdAt)
+  && (item.copyId === undefined || typeof item.copyId === 'string')
+  && (item.thumb === undefined || typeof item.thumb === 'string')
+  && (item.thumbFrom === undefined || item.thumbFrom === 'game' || item.thumbFrom === 'pictures');
+const isEdit = (item: unknown): item is GameAgentEdit =>
+  isRecord(item) && typeof item.prompt === 'string' && finite(item.startedAt)
+  && (item.kind === 'swap' || item.kind === 'gameplay' || item.kind === 'draw')
+  && (item.finishedAt === undefined || finite(item.finishedAt))
+  && (item.chatId === undefined || typeof item.chatId === 'string');
+
+function readRecord(area: Area, key: string): Record<string, unknown> {
   try {
     const raw = readStorage(area, scopedKey(key));
-    return raw ? { ...fallback, ...(JSON.parse(raw) as T) } : fallback;
-  } catch { return fallback; }
-};
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    // fail-open: inaccessible or corrupt storage should start with empty remix data.
+    return {};
+  }
+}
+
+function validEntries<T>(data: unknown, valid: (item: unknown) => item is T): Record<string, T> {
+  if (!isRecord(data)) return {};
+  return Object.fromEntries(Object.entries(data).filter((pair): pair is [string, T] => valid(pair[1])));
+}
+
+const readThemes = () => validEntries(readRecord('local', AI_THEMES_KEY), isTheme);
+const readCopies = () => validEntries(readRecord('local', COPIES_KEY), isCopy);
+function readSession() {
+  const session = readRecord('session', SESSION_KEY);
+  const heroLibrary: RemixState['heroLibrary'] = {};
+  if (isRecord(session.heroLibrary)) {
+    for (const [id, heroes] of Object.entries(session.heroLibrary)) {
+      if (!Array.isArray(heroes)) continue;
+      const valid = heroes.filter(hero => isRecord(hero) && typeof hero.id === 'string' && typeof hero.src === 'string'
+        && (hero.kind === 'upload' || hero.kind === 'ai'));
+      if (valid.length) heroLibrary[id] = valid;
+    }
+  }
+  return {
+    selections: validEntries(session.selections, isSelection),
+    agentEdits: validEntries(session.agentEdits, isEdit),
+    pendingMakeMine: typeof session.pendingMakeMine === 'string' ? session.pendingMakeMine : null,
+    pendingFirstPrompt: typeof session.pendingFirstPrompt === 'string' ? session.pendingFirstPrompt : null,
+    heroLibrary,
+  };
+}
 const write = (area: Area, key: string, value: unknown) => {
   try { writeStorage(area, scopedKey(key), JSON.stringify(value)); } catch { /* private mode or full storage: state stays in memory */ }
 };
@@ -273,9 +326,9 @@ const emptySession = (): Omit<RemixState, 'copies' | 'aiThemes' | 'panelOpenRequ
 const initialState = (): RemixState => {
   const session = typeof window === 'undefined'
     ? emptySession()
-    : read('session', SESSION_KEY, emptySession());
-  const copies = typeof window === 'undefined' ? {} : read<Record<string, GameCopyRecord>>('local', COPIES_KEY, {});
-  const aiThemes = typeof window === 'undefined' ? {} : read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
+    : readSession();
+  const copies = typeof window === 'undefined' ? {} : readCopies();
+  const aiThemes = typeof window === 'undefined' ? {} : readThemes();
   return { ...session, copies, aiThemes, panelOpenRequest: null };
 };
 let state: RemixState = initialState();
@@ -285,19 +338,19 @@ let state: RemixState = initialState();
  */
 function withStoredThemes(): Record<string, AiTheme> {
   if (typeof window === 'undefined') return state.aiThemes;
-  return { ...read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {}), ...state.aiThemes };
+  return { ...readThemes(), ...state.aiThemes };
 }
 // Another tab drew or captured a theme: show it here too.
 function observeRemix(lifetime?: AbortSignal) {
   const offLocal = subscribeStorage('local', event => {
     if (lifetime && event.key === scopedKey(COPIES_KEY)) {
-      state = { ...state, copies: read('local', COPIES_KEY, {}) };
+      state = { ...state, copies: readCopies() };
       emit();
     }
     if (event.key !== scopedKey(AI_THEMES_KEY)) return;
     // What is stored now is the truth: a theme another tab evicted leaves here too, except one just drawn here
     // that only lives for this visit.
-    const stored = read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
+    const stored = readThemes();
     const kept = keepThemeInMemory && state.aiThemes[keepThemeInMemory] && !stored[keepThemeInMemory] ? { [keepThemeInMemory]: state.aiThemes[keepThemeInMemory] } : {};
     const copies = Object.fromEntries(Object.entries(state.aiThemes).filter(([, theme]) => theme.copyId));
     state = { ...state, aiThemes: { ...stored, ...kept, ...copies } };
@@ -307,7 +360,7 @@ function observeRemix(lifetime?: AbortSignal) {
   if (!lifetime) return;
   const offSession = subscribeStorage('session', event => {
     if (event.key !== scopedKey(SESSION_KEY)) return;
-    const session = read('session', SESSION_KEY, emptySession());
+    const session = readSession();
     const intent = state.pendingMakeMine;
     const selection = intent && state.selections[intent];
     state = { ...state, ...session, ...(intent && selection ? {
@@ -354,7 +407,7 @@ const setState = (next: RemixState) => {
     // this visit while the player is told it is not kept).
     if (themesChanged) {
       writeThemes(aiThemes);
-      const stored = read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
+      const stored = readThemes();
       const evicted = Object.keys(aiThemes).filter(id => !aiThemes[id].copyId && id !== keepThemeInMemory && !stored[id]);
       if (evicted.length) state = { ...state, aiThemes: Object.fromEntries(Object.entries(aiThemes).filter(([id]) => !evicted.includes(id))) };
     }
@@ -430,7 +483,7 @@ export function saveAiTheme(theme: AiTheme): boolean {
   keepThemeInMemory = theme.id;
   setState({ ...state, aiThemes: { ...aiThemes, [theme.id]: theme } });
   if (typeof window === 'undefined') return true;
-  return Boolean(read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {})[theme.id]);
+  return Boolean(readThemes()[theme.id]);
 }
 /** Replaces a theme's stand-in thumbnail with a frame the game took while playing it; a frame already taken stays. */
 export function setAiThemeThumb(themeId: string, thumb: string) {

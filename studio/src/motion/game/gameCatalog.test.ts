@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config';
+import { gamesByDate } from './gameCatalogValidation';
 import {
   clearGamePreviewOriginCache,
   gameApi,
@@ -334,4 +335,25 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     expect(calls.some(entry => entry.includes('/card'))).toBe(false);
     expect(calls.filter(entry => entry.includes('/remix'))).toHaveLength(3);
   });
+});
+
+it('normalizes invalid ISO dates independently on complete catalog cards', async () => {
+  const card = {
+    id: 'race', source: 'community', title: 'Race', description: 'Race', controls: 'Tap',
+    genre: 'racing', status: 'published', playUrl: '/play/race',
+  };
+  const valid = '2024-02-29T23:30:00.000-05:00';
+  const games = [
+    { ...card, createdAt: 'not-a-date', updatedAt: 'invalid-date' },
+    { ...card, id: 'leap', createdAt: valid, updatedAt: '2025-02-29' },
+    { ...card, id: 'numeric', createdAt: '123', updatedAt: '2026-12-01' },
+    { ...card, id: 'time', createdAt: '2026-12-01T25:00:00Z', updatedAt: valid },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games })));
+  const catalog = await gameApi.catalog();
+  expect(catalog.games.map(game => [game.createdAt, game.updatedAt])).toEqual([
+    ['', ''], [valid, ''], ['', '2026-12-01'], ['', valid],
+  ]);
+  expect(gamesByDate(catalog.games, 'createdAt').map(game => game.id)).toEqual(['leap', 'race', 'numeric', 'time']);
+  expect(gamesByDate(catalog.games, 'updatedAt').map(game => game.id)).toEqual(['numeric', 'time', 'race', 'leap']);
 });

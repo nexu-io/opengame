@@ -539,3 +539,13 @@ it('folds sparse (<8) external H5 games into the social board and keeps >=8 stan
   expect(mergedSocial.entries.map(e => e.rank)).toEqual(mergedSocial.entries.map((_, i) => i + 1));
   expect(mergedSocial.entries.slice(-3).map(e => e.game.id)).toEqual(sparseExternal.map(g => g.id));
 });
+
+it('keeps missing and invalid creation dates last in input order and omits invalid date metrics', () => {
+  const game = bundledGames[0];
+  const dates = ['not-a-date', '2026-02-28T12:00:00Z', '', '2026-02-30', '2026-03-01'];
+  const games = dates.map((createdAt, index) => ({ ...game, id: String(index), createdAt }));
+  const { entries } = board('new', games);
+  expect(entries.map(({ game, metric }) => [game.id, metric.value])).toEqual([
+    ['4', dates[4]], ['1', dates[1]], ['0', ''], ['2', ''], ['3', ''],
+  ]);
+});

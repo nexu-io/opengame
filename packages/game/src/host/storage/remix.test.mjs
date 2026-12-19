@@ -49,7 +49,7 @@ test("the lazy remix module reads a new snapshot on remount and reports rejected
     const { signal } = controller;
     const sdk = { storage: {
       async get({ key }) {
-        return hostOk({ value: key === "remix.session.v3:cloud:user" ? JSON.stringify({ selections: { demo: { skinId } } }) : null });
+        return hostOk({ value: key === "remix.session.v3:cloud:user" ? JSON.stringify({ selections: { demo: { skinId, params: {} }, damaged: { skinId } } }) : null });
       },
       async set({ key }) { return key.startsWith("remix.ai-themes.") ? hostErr("QUOTA_EXCEEDED", "full") : hostOk(null); },
     } };
@@ -69,7 +69,8 @@ test("the lazy remix module reads a new snapshot on remount and reports rejected
   api.writeStudioUiPreferences({ superAgentFollowUpBehavior: "steer" });
   assert.equal(api.readStudioUiPreferences().superAgentFollowUpBehavior, "steer");
   assert.equal(first.skins.getRemixState().selections.demo.skinId, "one");
-  const drawn = { id: "ai-1", templateId: "demo", name: "Blue", assets: {}, createdAt: 1 };
+  assert.equal(first.skins.getRemixState().selections.damaged, undefined);
+  const drawn = { id: "ai-1", templateId: "demo", name: "Blue", prompt: "Blue sky", assets: {}, createdAt: 1 };
   const scope = api.captureStorageScope();
   assert.equal(await scope.commit(() => first.skins.saveAiTheme(drawn)), false);
   assert.equal(first.skins.getRemixState().aiThemes["ai-1"].name, "Blue");

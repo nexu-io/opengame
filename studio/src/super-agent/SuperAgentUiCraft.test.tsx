@@ -301,11 +301,16 @@ describe('Design composer attachment menu', () => {
   });
 
   it('opens project references beside the attachment menu and adds only a confirmed choice', async () => {
+    const project = {
+      entry: 'index.html', scenario: 'prototype', updatedAt: 400, createdAt: 100, source: 'blank',
+      designSystemId: null, templateId: null, trashedAt: null, revision: '1', versionId: null, versionLabel: null,
+    };
+    const game = { genre: 'casual', status: 'ready', playUrl: '/play/game' };
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
       if (url === '/motion-api/design/projects') return Response.json({ projects: [
-        { id: 'poster', title: 'Poster', entry: 'index.html', scenario: 'prototype', updatedAt: 400 },
-        { id: 'added', title: 'Already attached' },
-        { id: 'removed', title: 'Deleted design', trashedAt: 1 },
+        { ...project, id: 'poster', title: 'Poster' },
+        { ...project, id: 'added', title: 'Already attached' },
+        { ...project, id: 'removed', title: 'Deleted design', trashedAt: 1 },
       ] });
       if (url === '/motion-api/projects') return Response.json({ projects: [
         { id: 'project', title: 'Sample', titleKey: 'OpenMotion Sample Video' },
@@ -313,9 +318,9 @@ describe('Design composer attachment menu', () => {
         { id: 'deleted', title: 'Deleted video', trashedAt: 1 },
       ] });
       if (url === '/cloud-api/games') return Response.json({ games: [
-        { id: 'g1', title: 'My game', source: 'mine', updatedAt: new Date(300).toISOString() },
-        { id: 'public', title: 'Community game', source: 'community' },
-        { id: 'demo', title: 'Official game', source: 'template' },
+        { id: 'g1', ...game, title: 'My game', source: 'mine', updatedAt: new Date(300).toISOString() },
+        { id: 'public', ...game, title: 'Community game', source: 'community' },
+        { id: 'demo', ...game, title: 'Official game', source: 'template' },
       ] });
       throw new Error(String(url));
     });

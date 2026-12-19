@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameGallery } from './useGameGallery';
 import { gameApi } from './gameCatalog';
+import { buildGameLeaderboards } from './gameLeaderboardData';
+import { localizedGameControls, localizedGameDescription, localizedGameTitle } from './gameSuperAgent';
 import { DEFAULT_READ_TIMEOUT_MS } from '../requestTimeout';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 
@@ -18,7 +20,9 @@ function sampleGalleryPage(id = 'game-1') {
       {
         id,
         title: 'Sky Drift',
-        genre: 'Racing',
+        genre: 'racing',
+        status: 'published',
+        playUrl: '/play/game',
         summary: 'Fast neon drift.',
         source: 'template',
         updatedAt: '2026-12-09T00:00:00.000Z',
@@ -137,7 +141,9 @@ describe('Explore and Game Studio catalog timeouts (OPEND-6700)', () => {
           {
             id: 'community-1',
             title: 'Neon Racer',
-            genre: 'Racing',
+            genre: 'racing',
+            status: 'published',
+            playUrl: '/play/community-1',
             summary: 'Arcade drift.',
             source: 'community',
             updatedAt: '2026-12-09T00:00:00.000Z',
@@ -152,4 +158,108 @@ describe('Explore and Game Studio catalog timeouts (OPEND-6700)', () => {
     expect(calls).toBe(2);
     expect(catalog.games.map(game => game.id)).toEqual(['community-1']);
   });
+});
+
+it.each([null, {}, { games: null }, { games: {} }])('settles an invalid game response and permits manual recovery for %j', async response => {
+  vi.useFakeTimers();
+  globalThis.fetch = vi.fn(async () => Response.json(response));
+  await expect(gameApi.catalog()).rejects.toThrow();
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, 'all', '', 'relevance', 'en');
+    return <div>{Object.keys(gallery.counts).length}</div>;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(gallery!).toMatchObject({ pending: false, error: true, settled: true, page: { games: [] } });
+  const page = sampleGalleryPage();
+  globalThis.fetch = vi.fn(async () => Response.json({
+    games: [null, {}, { ...page.games[0], status: null }, { ...page.games[0], genre: 'unknown' }, ...page.games], counts: null, hero: [null], nextOffset: 0,
+  }));
+  await act(async () => gallery.fetchPage());
+  expect(gallery!).toMatchObject({ pending: false, error: false, counts: {}, hero: [], page: { games: page.games, total: 1, nextOffset: null } });
+});
+
+it('normalizes partial summaries and rejects unsafe display fields in both catalog and gallery', async () => {
+  vi.useFakeTimers();
+  const summary = { id: 'one', title: 'One', source: 'mine', cover: 'cover.webp', status: 'ready', genre: 'casual', playUrl: '/play/one' };
+  const invalid = [
+    { status: undefined }, { status: 'unknown' }, { genre: undefined }, { genre: 'constructor' },
+    { playUrl: undefined }, { playUrl: {} }, { description: {} }, { controls: [] },
+    { i18n: { en: null } }, { i18n: { en: { title: {} } } }, { i18n: { en: { description: 1 } } },
+    { i18n: { en: { controls: [] } } }, { external: { url: '/game', author: {} } },
+    { plays: {} }, { likes: [] }, { genreId: {} }, { templatePublicationId: [] },
+  ].map(fields => ({ ...summary, ...fields }));
+  const translated = { ...summary, id: 'two', description: 'Two', controls: 'Tap', i18n: { en: { title: 'Two' } } };
+  const games = [null, {}, ...invalid, summary, { ...translated, createdAt: {}, updatedAt: 1, style: 'illustrated', setting: 'constructor' }];
+  globalThis.fetch = vi.fn(async () => Response.json({ games }));
+  const expected = [
+    { ...summary, createdAt: '', updatedAt: '', description: '', controls: '' },
+    { ...translated, createdAt: '', updatedAt: '', style: null, setting: null },
+  ];
+  expect((await gameApi.catalog()).games).toEqual(expected);
+
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, 'all', '', 'relevance', 'en');
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(gallery!.page.games).toEqual(expected);
+});
+
+it('sorts undated games last and falls back per field when a translation is incomplete', async () => {
+  const card = { ...sampleGalleryPage('undated').games[0], source: 'community', description: 'Race', controls: 'Steer' };
+  const dated = { ...card, id: 'dated', createdAt: card.updatedAt, i18n: { fr: { title: 'Course' } } };
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [card, dated] }));
+
+  const { games } = await gameApi.catalog();
+  const newest = buildGameLeaderboards(games).find(board => board.id === 'new')!;
+  expect(newest.entries.map(entry => entry.game.id)).toEqual(['dated', 'undated']);
+  const first = newest.entries[0].game;
+  expect(localizedGameTitle(first, 'fr')).toBe('Course');
+  expect(localizedGameDescription(first, 'fr')).toBe(card.description);
+  expect(localizedGameControls(first, 'fr')).toBe(card.controls);
+  expect(localizedGameTitle(first, 'en')).toBe(card.title);
+});
+
+it('filters withdrawn templates without hiding community games with the same ID', async () => {
+  const template = sampleGalleryPage('school-tycoon-3d').games[0];
+  const community = { ...template, source: 'community', createdAt: template.updatedAt, description: 'Drift', controls: 'Tap' };
+  globalThis.fetch = vi.fn(async () => Response.json({ games: [template, community] }));
+  expect((await gameApi.catalog()).games).toEqual([community]);
+});
+
+it.each([
+  ['all', 'newest', 'createdAt'],
+  ['mine', 'relevance', 'updatedAt'],
+] as const)('keeps valid %s games ahead of undated games across pages sorted by %s', async (category, sort, field) => {
+  vi.useFakeTimers();
+  const source = category === 'mine' ? 'mine' : 'community';
+  const card = { ...sampleGalleryPage().games[0], source, description: 'Race', controls: 'Steer' };
+  const invalid = { ...card, id: 'bad', createdAt: 'not-a-date', updatedAt: 'invalid-date' };
+  const empty = { ...card, id: 'empty', createdAt: '', updatedAt: '' };
+  const dated = { ...empty, id: 'dated', [field]: card.updatedAt };
+  const pages = [
+    { games: [invalid, empty], nextOffset: 2 },
+    { games: [dated], nextOffset: null },
+  ];
+  globalThis.fetch = vi.fn(async () => Response.json(pages.shift()));
+  let gallery: ReturnType<typeof useGameGallery>;
+  function Probe() {
+    gallery = useGameGallery(true, category, '', sort, 'en');
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root!.render(<Probe />));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  await act(async () => gallery.fetchPage());
+  expect(gallery!.page.games).toMatchObject([
+    { id: 'dated', createdAt: dated.createdAt, updatedAt: dated.updatedAt },
+    { id: 'bad', createdAt: '', updatedAt: '' },
+    { id: 'empty', createdAt: '', updatedAt: '' },
+  ]);
 });

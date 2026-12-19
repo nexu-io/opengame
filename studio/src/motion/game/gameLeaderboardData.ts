@@ -20,6 +20,7 @@ import {
   isExternalEmbedRemixBlocked,
 } from './externalPlayableGames';
 import { communityPostViews, isMarketGame, isTopEarningGame } from './gameCatalog';
+import { gamesByDate } from './gameCatalogValidation';
 import {
   bundledMarketTrendsSnapshot,
   type DesensitizedMechanicTrend,
@@ -292,11 +293,7 @@ export function buildGameLeaderboards(
   const monetize = templates.filter(game => game.orientation === 'portrait' && isTopEarningGame(game));
 
   // New: most recently added OpenGame templates/community entries (keep external H5 feed on its dedicated board).
-  const fresh = games
-    .filter(game => !isExternalEmbedRemixBlocked(game.id))
-    .map((game, index) => ({ game, index }))
-    .sort((a, b) => b.game.createdAt.localeCompare(a.game.createdAt) || a.index - b.index)
-    .map(item => item.game);
+  const fresh = gamesByDate(games.filter(game => !isExternalEmbedRemixBlocked(game.id)), 'createdAt');
 
   // Social: views on the creator's original post, for games that play inside OpenGame.
   const social = games.filter(game => (communityPostViews.get(game.id) ?? 0) > 0)

@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
@@ -468,7 +469,7 @@ export function DesignScenePage({
                   {t('Connect an Agent')}
                 </Button>
               </div>
-              <DesignProjectList onOpen={onOpenProject} />
+              <SectionErrorBoundary><DesignProjectList onOpen={onOpenProject} /></SectionErrorBoundary>
             </div>
           </div>
         </>
@@ -549,48 +550,50 @@ export function DesignScenePage({
               ) : templates.length === 0 ? (
                 <div className="om-design-muted">{t('No matching templates.')}</div>
               ) : (
-                <div className="om-studio-template-grid">
-                  {templates.map((tpl, idx) => (
-                    <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
-                      if (event.target instanceof Element && event.target.closest('button')) return;
-                      event.currentTarget.querySelector<HTMLButtonElement>('.om-design-card-open')?.click();
-                    }}>
-                      <ScaledPreviewThumb
-                        active={previewTemplate === null}
-                        src={tpl.previewUrl}
-                        title={tpl.title}
-                        badge={tpl.category !== tpl.scenario ? tpl.category : undefined}
-                      />
-                      <div className="om-design-card-body om-design-gallery-body">
-                        <div className="om-design-gallery-copy">
-                          <Button type="button" variant="plain" className="om-design-card-open" onClick={event => openPreview(tpl, event.currentTarget)}>
-                            <strong className="om-design-card-title">{tpl.title}</strong>
+                <SectionErrorBoundary resetKey={scene}>
+                  <div className="om-studio-template-grid">
+                    {templates.map((tpl, idx) => (
+                      <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
+                        if (event.target instanceof Element && event.target.closest('button')) return;
+                        event.currentTarget.querySelector<HTMLButtonElement>('.om-design-card-open')?.click();
+                      }}>
+                        <ScaledPreviewThumb
+                          active={previewTemplate === null}
+                          src={tpl.previewUrl}
+                          title={tpl.title}
+                          badge={tpl.category !== tpl.scenario ? tpl.category : undefined}
+                        />
+                        <div className="om-design-card-body om-design-gallery-body">
+                          <div className="om-design-gallery-copy">
+                            <Button type="button" variant="plain" className="om-design-card-open" onClick={event => openPreview(tpl, event.currentTarget)}>
+                              <strong className="om-design-card-title">{tpl.title}</strong>
+                            </Button>
+                            <p className="om-design-card-desc">{tpl.description}</p>
+                          </div>
+                          <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
+                            const templateId = sanitizeV2EntityId(tpl.id);
+                            trackV2ElementClicked(
+                              {
+                                page: 'studio',
+                                scene: 'design',
+                                area: 'design_studio',
+                                element: 'use_in_chat',
+                                ...(templateId ? { template_id: templateId } : {}),
+                                option_value: sanitizeSnakeEnum(tpl.scenario),
+                                position: idx + 1,
+                              },
+                              { studio: 'design', workType: 'design' },
+                            );
+                            void handleUseTemplateWithAgent(tpl).then(setManualPrompt);
+                          }}>
+                            {t('Recreate this template')}
+                            <RemixIcon name="file-copy-line" size={14} />
                           </Button>
-                          <p className="om-design-card-desc">{tpl.description}</p>
                         </div>
-                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
-                          const templateId = sanitizeV2EntityId(tpl.id);
-                          trackV2ElementClicked(
-                            {
-                              page: 'studio',
-                              scene: 'design',
-                              area: 'design_studio',
-                              element: 'use_in_chat',
-                              ...(templateId ? { template_id: templateId } : {}),
-                              option_value: sanitizeSnakeEnum(tpl.scenario),
-                              position: idx + 1,
-                            },
-                            { studio: 'design', workType: 'design' },
-                          );
-                          void handleUseTemplateWithAgent(tpl).then(setManualPrompt);
-                        }}>
-                          {t('Recreate this template')}
-                          <RemixIcon name="file-copy-line" size={14} />
-                        </Button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                      </article>
+                    ))}
+                  </div>
+                </SectionErrorBoundary>
               )}
             </section>
 
@@ -762,16 +765,18 @@ export function DesignScenePage({
 
       {/* Motion-aligned full template detail view */}
       {previewTemplate && (
-        <DesignTemplateDetailModal
-          templates={templates}
-          index={Math.max(0, templates.findIndex(tItem => tItem.id === previewTemplate.id))}
-          remixing={remixingId === previewTemplate.id}
-          studioActions
-          onNavigate={nextIdx => { const next = templates[nextIdx]; if (next) setPreviewTemplate(next); }}
-          onClose={closePreview}
-          onRemix={tpl => void handleRemixTemplate(tpl)}
-          onUseWithAgent={handleUseTemplateWithAgent}
-        />
+        <SectionErrorBoundary resetKey={previewTemplate.id}>
+          <DesignTemplateDetailModal
+            templates={templates}
+            index={Math.max(0, templates.findIndex(tItem => tItem.id === previewTemplate.id))}
+            remixing={remixingId === previewTemplate.id}
+            studioActions
+            onNavigate={nextIdx => { const next = templates[nextIdx]; if (next) setPreviewTemplate(next); }}
+            onClose={closePreview}
+            onRemix={tpl => void handleRemixTemplate(tpl)}
+            onUseWithAgent={handleUseTemplateWithAgent}
+          />
+        </SectionErrorBoundary>
       )}
 
       <StudioToastViewport {...toast} />

@@ -124,6 +124,28 @@ async function waitForHome() {
 }
 const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero');
 
+it('keeps Explore navigation usable while a recommendation shelf retries in Chinese', async () => {
+  const shelf = vi.spyOn(await import('./MotionTemplateShelf'), 'MotionTemplateShelf');
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    shelf.mockImplementation(() => { throw new Error('shelf'); });
+    const { onModelHub } = renderExplore();
+    await waitForHome();
+    const retry = container.querySelector<HTMLButtonElement>('.om-home-templates [role="alert"] button')!;
+    expect(retry.textContent).toBe('重试');
+    const model = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
+    act(() => model.click());
+    expect(onModelHub).toHaveBeenCalled();
+    shelf.mockImplementation(() => <span>Recovered shelf</span>);
+    await act(async () => retry.click());
+    expect(container.textContent).toContain('Recovered shelf');
+    expect(model.isConnected).toBe(true);
+  } finally {
+    shelf.mockRestore();
+    errors.mockRestore();
+  }
+});
+
 it('keeps home without any campaign hero before 2026-11-25 20:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT - 1000);

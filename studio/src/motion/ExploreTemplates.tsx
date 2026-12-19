@@ -3,7 +3,7 @@ import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import { groupBrandSeries, rankDiscoverySeries } from './brandStoryData';
 import { collectionFacet, formatCategories, isFormatCategory, templateCollectionFacets, templatesInCollection, type TemplateCollection } from './templateCollections';
 import { aiTechnologyIndustry, purposeOrder } from './templateDiscoveryTaxonomy';
-import { useCoveredTemplates } from './useCoveredTemplates';
+import { useCoveredTemplates, validTemplateItems } from './useCoveredTemplates';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
@@ -57,7 +57,7 @@ export function useExploreTemplates(category: string | undefined, locale: string
       ),
       { retries: 1, signal: controller.signal },
     ).then(page => {
-      if (!Array.isArray(page.items)) throw new Error('Invalid template page');
+      if (!validTemplateItems(page?.items)) throw new Error('Invalid template page');
       if (controller.signal.aborted) return;
       if (offset === 0) firstPages?.set(cacheKey, page);
       setError(false);

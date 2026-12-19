@@ -529,7 +529,7 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
 /** Returns the same verified location for local diagnostics, even without a DSN. */
 export function captureStudioRenderCrash(
   error: unknown,
-  boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary',
+  boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary' | 'SectionErrorBoundary',
 ): string {
   const frame = error && typeof error === 'object' ? studioCrashFrames.get(error) : undefined;
   const site = frame ? [frame.filename, frame.lineno, frame.colno].join(':') : 'unknown';

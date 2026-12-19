@@ -15,9 +15,26 @@ function coveredTemplatesCacheKey(locale: string, covered: boolean): string {
   return `template-catalog:${locale}:${covered ? '1' : '0'}`;
 }
 
+// Check both network pages and persisted snapshots before discovery indexes their cards.
+export function validTemplateItems(items: GalleryTemplate[] | undefined): boolean {
+  return Array.isArray(items) && items.every(item =>
+    typeof item?.id === 'string' && typeof item.title === 'string'
+    && [item.subtitle, item.description, item.styleDescription, item.reviewFocus, item.role, item.kind, item.collection,
+      item.author, item.authorName, item.authorAvatarUrl, item.brand, item.brandLogoUrl, item.ratio, item.previewUrl,
+      item.posterUrl, item.sourceUrl, item.mediaFingerprint, item.motionDocumentUrl, item.motionGuideUrl, item.projectFileUrl]
+      .every(value => value == null || typeof value === 'string')
+    && [item.duration, item.width, item.height, item.sortOrder, item.featuredOrder]
+      .every(value => value == null || Number.isFinite(value))
+    && (item.hasHtmlProject == null || typeof item.hasHtmlProject === 'boolean')
+    && (item.variants == null || validTemplateItems(item.variants))
+    && Array.isArray(item.tags) && item.tags.every(tag => typeof tag === 'string')
+    && [item.uses, item.styles, item.industries, item.creationModels, item.colors, item.searchAliases]
+      .every(values => values == null || (Array.isArray(values) && values.every(value => typeof value === 'string'))));
+}
+
 export function readCachedCoveredTemplates(locale: string, covered = true): CoveredTemplatesSnapshot | null {
   const cached = readSwrCache<CoveredTemplatesSnapshot>('public', coveredTemplatesCacheKey(locale, covered));
-  if (!cached || !Array.isArray(cached.items) || cached.catalogReady === false || cached.partial) return null;
+  if (!cached || !validTemplateItems(cached.items) || cached.catalogReady === false || cached.partial) return null;
   // Older clients persisted the four fallback cards before Prism had a publication.
   return cached.catalogVersion === 'builtin' && !cached.catalogReady ? null : cached;
 }
@@ -50,7 +67,7 @@ export async function loadCoveredTemplates(
       signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     });
     signal.throwIfAborted();
-    if (!Array.isArray(page.items)) throw new Error('Invalid catalogue');
+    if (!validTemplateItems(page?.items)) throw new Error('Invalid catalogue');
     if (isColdTemplatePage(page)) throw new TemplateCatalogNotReady({ ...page, catalogReady: false });
     if (offset === 0) version = page.catalogVersion;
     else if (version !== page.catalogVersion) throw new Error('Templates could not be loaded.');
