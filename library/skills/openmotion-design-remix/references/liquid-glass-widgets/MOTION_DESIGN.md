@@ -5,7 +5,7 @@ Version: 0.1.0 · Kind: source-backed remix example · Author: OpenMotion docume
 ## Reference and provenance
 
 - Source: [Hyperframes / liquid-glass-widgets](https://github.com/heygen-com/hyperframes/tree/070b964d7b8cd844a893f0abbe8e0b7f1ac6d879/registry/blocks/liquid-glass-widgets); Apache-2.0. Original source revision: `070b964d7b8cd844a893f0abbe8e0b7f1ac6d879`.
-- [Upstream reference video](../../assets/liquid-glass-widgets/reference.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
+- [Upstream reference video](https://releases.open-design.ai/open-game/media/sha256/c283641ad4e60fc9e3bff8cdd30d03996932f8826ebd3414642545ace3ebe95c.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
 - [Editable source](../../assets/liquid-glass-widgets/index.html) · [Exact replacement preset](../../presets/liquid-glass-widgets.json).
 - [Pack instructions](../../SKILL.md) · [Licenses and asset notes](../../NOTICE.md).
 
