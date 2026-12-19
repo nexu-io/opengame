@@ -228,6 +228,7 @@ async function postLfsBatch(
         credentials: 'omit',
         signal: AbortSignal.timeout(30_000),
       });
+      if (response.status !== 200) await response.body?.cancel().catch(() => undefined);
       if (retryableLfsBatchStatuses.has(response.status) && attempt < maxAttempts) {
         const backoffMs = retryBackoffsMs[attempt - 1] ?? 300;
         if (backoffMs > 0) await delay(backoffMs);
