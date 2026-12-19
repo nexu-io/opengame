@@ -25,6 +25,8 @@ import {
   setObservabilityContext,
 } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { installEditorTracking, openTemplateFields, projectFields, projectScaleFields, setProjectTemplate } from './editorTracking';
 import { OpenMotionAgentTools } from './OpenMotionAgentTools';
 import { bindThumbnailPageLifecycle } from '../player/lib/thumbnailPageLifecycle';
@@ -58,7 +60,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     if (chrome?.settingsOpen) usePlayerStore.getState().requestPlayback(false);
   }, [chrome?.settingsOpen]);
   const saving = useSyncExternalStore(subscribeStudioEditSaving, isStudioEditSaving, isStudioEditSaving);
-  const load = useRef({ id: crypto.randomUUID(), sent: false });
+  const load = useRef({ id: crypto.randomUUID(), started: performance.now(), sent: false });
   // The workspace catalogue already says which template a project came from; exports are attributed to it.
   const templateId = chrome?.workspace.projects.find(project => project.id === projectId)?.templateId;
   useEffect(() => { setProjectTemplate(templateId); return () => setProjectTemplate(undefined); }, [templateId]);
@@ -69,7 +71,7 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     setProjectTemplate(templateId);
     // Whatever is in memory right now; the timeline and file tree are usually still loading, so `unknown`.
     const player = usePlayerStore.getState();
-    const loadDurationMs = Math.min(86_400_000, Math.round(performance.now()));
+    const loadDurationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - load.current.started)));
     const embedded = workspacePresentation(location.search).embedded;
     const project = projectFields(projectId);
     recordPerformanceMetric('openmotion.studio.load_ms', loadDurationMs, {
@@ -82,6 +84,20 @@ export function MotionEditorFrame({ children }: { children: ReactNode }) {
     void trackMotion('studio_load_result', { load_id: load.current.id, outcome: 'success',
       embedded, duration_ms: loadDurationMs, ...project,
       ...projectScaleFields(player.timelineReady ? player.elements.length : undefined), ...openTemplateFields() });
+    const v2WorkId = sanitizeV2EntityId(projectId);
+    if (v2WorkId) {
+      trackV2WorkLoadFinished(
+        {
+          load_id: load.current.id,
+          work_id: v2WorkId,
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'success',
+          duration_ms: loadDurationMs,
+        },
+        { studio: 'motion', workType: 'motion', traceId: load.current.id },
+      );
+    }
   }, []);
   // Cloud server-side exports run asynchronously on worker-render against an immutable frozen
   // snapshot, so keep autosave and project switching available unless an in-tab browser-local

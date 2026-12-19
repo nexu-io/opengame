@@ -21,9 +21,8 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
-import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
-import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { trackDesignEditorElementClick, useDesignPreviewLoadTracking } from './useDesignPreviewLoadTracking';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignApiError, designClient, makeRequestId } from './designClient';
@@ -890,18 +889,7 @@ export function DesignProjectEditor({
 
   const handleExport = async (format: DesignExportFormat, versionId?: string | null) => {
     if (!project) return;
-    const workId = sanitizeV2EntityId(project.id);
-    trackV2ElementClicked(
-      {
-        page: 'work_detail',
-        scene: 'design',
-        area: 'design_editor',
-        element: 'export',
-        option_value: sanitizeSnakeEnum(format),
-        ...(workId ? { work_id: workId } : {}),
-      },
-      { studio: 'design', workType: 'design' },
-    );
+    trackDesignEditorElementClick(project, 'export', format);
     setExporting(format);
     setExportOpen(false);
     try {
@@ -920,18 +908,7 @@ export function DesignProjectEditor({
 
   const handleOpenIn = async (editorId: string, label: string) => {
     if (!project) return;
-    const workId = sanitizeV2EntityId(project.id);
-    trackV2ElementClicked(
-      {
-        page: 'work_detail',
-        scene: 'design',
-        area: 'design_editor',
-        element: 'open_in_editor',
-        option_value: sanitizeSnakeEnum(editorId),
-        ...(workId ? { work_id: workId } : {}),
-      },
-      { studio: 'design', workType: 'design' },
-    );
+    trackDesignEditorElementClick(project, 'open_in_editor', editorId);
     setOpenInOpen(false);
     try {
       await designClient.openIn(project.id, editorId);
@@ -943,18 +920,7 @@ export function DesignProjectEditor({
 
   const openPresenterPopup = async () => {
     if (!project) return;
-    const workId = sanitizeV2EntityId(project.id);
-    trackV2ElementClicked(
-      {
-        page: 'work_detail',
-        scene: 'design',
-        area: 'design_editor',
-        element: 'open_in_editor',
-        option_value: 'presenter',
-        ...(workId ? { work_id: workId } : {}),
-      },
-      { studio: 'design', workType: 'design' },
-    );
+    trackDesignEditorElementClick(project, 'open_in_editor', 'presenter');
     const popup = window.open('', 'om-design-presenter', 'width=1200,height=760');
     if (!popup) { showToast(t('Pop-up blocked by browser'), 'error', 'feedback'); return; }
     // The presenter window has no renewal of its own, so a cloud presentation starts from a newly signed address and
@@ -1031,6 +997,18 @@ export function DesignProjectEditor({
     project: previewProject, file: previewFile, frameIdentity, baseRawPreviewUrl, bridgeToken,
     embedded, historical: Boolean(previewVersion), previewing: effectiveViewMode === 'preview',
     fileContent, unavailable: escapeHtml(t('Preview unavailable')),
+  });
+
+  const { onPreviewLoad } = useDesignPreviewLoadTracking({
+    projectId,
+    project,
+    previewFile,
+    previewVersionId: previewVersion?.id,
+    reloadNonce,
+    effectiveViewMode,
+    hasPreviewSource: Boolean(src || srcDoc),
+    loading,
+    error,
   });
 
   const captureDesignSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
@@ -2219,6 +2197,7 @@ export function DesignProjectEditor({
                     src={src}
                     srcDoc={srcDoc}
                     onLoad={() => {
+                      onPreviewLoad();
                       const win = iframeRef.current?.contentWindow;
                       if (!win) return;
                       clearDrawingRequest();
