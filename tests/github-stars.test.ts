@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Hono } from 'hono';
+import type { StarsCache, StarsFailure, StarsValue } from '../shared/github-stars.ts';
+import { githubStarsHandler } from '../src/services/github-stars.ts';
 import { createGithubStarsRelay, failureCooldown } from '../gateway/github-stars.ts';
 
 test('relay reads GitHub once per refresh window for every caller', async () => {
@@ -88,4 +91,64 @@ test('relay clears pending and retries after a synchronous fetcher throw', async
   now += 6 * 60_000;
   assert.equal((await read())?.stars, 112000);
   assert.equal(calls, 2);
+});
+
+test('cold replicas recover the shared snapshot and respect shared rate limits', async () => {
+  for (const status of [403, 429]) {
+    let now = 1_000_000;
+    let calls = 0;
+    let value: StarsValue | undefined;
+    let retryAt = 0;
+    const events: StarsFailure[] = [];
+    const cache: StarsCache = async (time, window, allowed) => ({
+      value, retryAt, busy: false,
+      finish: allowed && time >= retryAt && (!value || time - value.at >= window)
+        ? async (next, retry) => { value = next ?? value; retryAt = retry; } : undefined,
+    });
+    const replica = () => createGithubStarsRelay({
+      cache, now: () => now, token: 'private-marker',
+      onFailure: event => events.push(event),
+      fetcher: async () => {
+        if (++calls === 1) return Response.json({ stargazers_count: 42 });
+        now += 20;
+        return new Response('private-body', { status, headers: {
+          'x-ratelimit-remaining': '0', 'x-private': 'private-header',
+          ...(status === 429 ? { 'retry-after': '900' } : { 'x-ratelimit-reset': '2200' }),
+        } });
+      },
+    });
+    const first = await replica()();
+    assert.equal(first?.stars, 42);
+    assert.deepEqual(await replica()(), first);
+    now += 300_000;
+    assert.deepEqual(await replica()(), first);
+    now += 600_000;
+    assert.deepEqual(await replica()(), first);
+    assert.equal(calls, 2);
+    assert.deepEqual(events, [{
+      phase: 'refresh', category: 'rate_limit', remaining: 0, status,
+      retryAt: status === 429 ? 2200020 : 2200000, hasStale: true, durationMs: 20,
+    }]);
+  }
+});
+
+test('all-cold timeout returns the existing 503 and recovers during local backoff', async () => {
+  let value: StarsValue | undefined;
+  const events: StarsFailure[] = [];
+  const read = createGithubStarsRelay({
+    cache: async () => ({ value, busy: false, retryAt: 0, finish: async () => {} }),
+    fetcher: async () => { throw new DOMException('private-message', 'TimeoutError'); },
+    now: () => 1000, onFailure: event => events.push(event),
+  });
+  const app = new Hono();
+  app.get('/', githubStarsHandler(read));
+  const response = await app.request('/');
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: 'GITHUB_STARS_UNAVAILABLE' });
+  value = { stars: 0, at: 999 };
+  assert.equal((await read())?.stars, 0);
+  assert.deepEqual(events, [{
+    phase: 'cold', category: 'timeout', status: null, remaining: null,
+    retryAt: 301000, hasStale: false, durationMs: 0,
+  }]);
 });

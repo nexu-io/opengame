@@ -27,10 +27,34 @@ export function failureCooldown(response: Response | undefined, now: number): nu
   return FAILURE_RETRY_MS;
 }
 
-export function createGithubStarsRelay(options: { fetcher?: Fetcher; now?: () => number; token?: string } = {}) {
+export type StarsValue = { stars: number; at: number };
+export type StarsClaim = {
+  value?: StarsValue;
+  retryAt: number;
+  busy: boolean;
+  finish?: (value: StarsValue | undefined, retryAt: number) => Promise<void>;
+};
+export type StarsCache = (now: number, refreshMs: number, allowRefresh: boolean) => Promise<StarsClaim>;
+export type StarsFailure = {
+  phase: 'cold' | 'refresh';
+  category: 'http' | 'rate_limit' | 'timeout' | 'network' | 'invalid_response';
+  status: number | null;
+  remaining: number | null;
+  retryAt: number;
+  hasStale: boolean;
+  durationMs: number;
+};
+
+export function createGithubStarsRelay(options: {
+  fetcher?: Fetcher;
+  now?: () => number;
+  token?: string;
+  cache?: StarsCache;
+  onFailure?: (event: StarsFailure) => void;
+} = {}) {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
-  let cached: { stars: number; at: number } | undefined;
+  let cached: StarsValue | undefined;
   let retryAt = 0;
   let pending: Promise<GithubStars | null> | undefined;
 
@@ -38,12 +62,28 @@ export function createGithubStarsRelay(options: { fetcher?: Fetcher; now?: () =>
     ? { repository: OPENDESIGN_STARS_REPOSITORY, stars: cached.stars, fetchedAt: new Date(cached.at).toISOString() }
     : null;
 
-  /** Latest known count; null only when GitHub has never answered since the server started. */
+  // A cold follower can still recover a shared success during its local cooldown.
+  async function claim() {
+    if (!options.cache) return;
+    const deadline = Date.now() + 5500;
+    for (;;) {
+      const state = await options.cache(now(), REFRESH_MS, now() >= retryAt);
+      if (state.value && (!cached || state.value.at > cached.at)) cached = state.value;
+      retryAt = Math.max(retryAt, state.retryAt);
+      if (!state.busy || cached || Date.now() >= deadline) return state;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
+
   return function read(): Promise<GithubStars | null> {
     if (cached && now() - cached.at < REFRESH_MS) return Promise.resolve(snapshot());
-    if (now() < retryAt) return Promise.resolve(snapshot());
+    if ((cached || !options.cache) && now() < retryAt) return Promise.resolve(snapshot());
     if (pending) return pending;
     const task = (async () => {
+      // fail-open: the adapter logs Redis failures and local refresh remains available.
+      const state = options.cache ? await claim().catch(() => undefined) : undefined;
+      if ((state && !state.finish) || now() < retryAt) return snapshot();
+      const started = now();
       let response: Response | undefined;
       try {
         // Read the token per request so a value configured after startup still applies.
@@ -55,15 +95,32 @@ export function createGithubStarsRelay(options: { fetcher?: Fetcher; now?: () =>
         const { stargazers_count: stars } = await response.json() as { stargazers_count?: unknown };
         if (typeof stars !== 'number' || !Number.isSafeInteger(stars) || stars < 0) throw new Error('Invalid star count');
         cached = { stars, at: now() };
-      } catch {
-        retryAt = now() + failureCooldown(response, now());
+        retryAt = 0;
+      } catch (error) {
+        const ended = now();
+        retryAt = ended + failureCooldown(response, ended);
+        const raw = response?.headers.get('x-ratelimit-remaining');
+        const remaining = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
+        const limited = response?.status === 429 || (response?.status === 403 &&
+          (remaining === 0 || response.headers.has('retry-after') || response.headers.has('x-ratelimit-reset')));
+        const timeout = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name);
+        options.onFailure?.({
+          phase: cached ? 'refresh' : 'cold',
+          category: timeout ? 'timeout' : !response ? 'network' : response.ok ? 'invalid_response' : limited ? 'rate_limit' : 'http',
+          status: response?.status ?? null,
+          remaining: Number.isSafeInteger(remaining) ? remaining : null,
+          retryAt, hasStale: !!cached, durationMs: ended - started,
+        });
       }
+      // fail-open: the adapter logs write failures and the local snapshot remains usable.
+      await state?.finish?.(retryAt ? undefined : cached, retryAt).catch(() => undefined);
       return snapshot();
     })();
     pending = task;
-    void task.finally(() => {
+    const clear = () => {
       if (pending === task) pending = undefined;
-    });
+    };
+    void task.then(clear, clear);
     return task;
   };
 }
