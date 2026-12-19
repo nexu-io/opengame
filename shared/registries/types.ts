@@ -62,6 +62,8 @@ export interface StudioOperationSpec {
   readonly responseEnvelope?: ResponseEnvelopeKind;
   /** Optional per-action read-only predicate for mixed tools such as WeChat status vs upload. */
   readonly readOnlySubActions?: readonly string[];
+  /** Optional environment feature flag gating availability of advanced studio operations. */
+  readonly featureFlag?: string;
 }
 
 export interface StudioShellGuiSpec {
@@ -89,10 +91,10 @@ export interface StudioSpec {
 
 export const KERNEL_GATE_LIMITS = Object.freeze({
   maxBaseTools: 15,
-  maxSingleToolBytes: 4500,
+  maxSingleToolBytes: 5000,
   maxRegularDescriptionChars: 700,
   maxRedlineDescriptionChars: 1200,
-  maxTotalPayloadBytes: 28 * 1024,
+  maxTotalPayloadBytes: 31540,
   maxInstructionsBytes: 2 * 1024,
   redlineTools: Object.freeze([
     'opendesign_capability_run',

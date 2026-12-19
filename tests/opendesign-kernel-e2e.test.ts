@@ -232,7 +232,7 @@ test('E2E Streamable HTTP MCP: Full Game + Design + Motion lifecycles, workflow 
   assert.ok(sessionId);
 
   const studios = await callTool('opendesign_discover', { target: 'studios', action: 'list' });
-  assert.deepEqual(studios.studios.map((s: any) => s.id), ['game', 'design', 'motion']);
+  assert.deepEqual(studios.studios.map((s: any) => s.id), ['game', 'design', 'motion', 'tv']);
 
   const gameSpec = await callTool('opendesign_discover', { target: 'studios', action: 'describe', id: 'game' });
   assert.equal(gameSpec.filePolicy.concurrency, 'none');

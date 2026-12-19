@@ -27,6 +27,17 @@ export function pilot(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
       return c.body(null, 204);
     })
     .post('/sessions/:session/turns', async (c) => {
+      // Legacy 12 chatty `tv_*` Pilot turn tools are deprecated for SuperAgent sessions
+      // (SuperAgent routes through the 15-core `opendesign_*` surface over `/api/internal/opentv/*`).
+      if (env.OPENTV_DISABLE_LEGACY_PILOT_TOOLS === '1' || c.req.header('x-opendesign-super-agent') === '1') {
+        return c.json(
+          {
+            error: 'LEGACY_TV_TOOLS_DEPRECATED',
+            message: 'Legacy chatty tv_* MCP tools are not exposed to SuperAgent sessions; use the unified opendesign_* Kernel v2 tools.',
+          },
+          410,
+        );
+      }
       const actor = await subject(db, c, id.parse(c.req.param('session')));
       const turn = z.strictObject({ name: id, arguments: z.record(z.string(), z.unknown()) }).parse(await c.req.json());
       const result = await withTurn(env, c.req.raw.headers, amr, actor, (check) =>

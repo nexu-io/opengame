@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type {
+  TvCanvasGraphDocument,
+  TvInternalInteractiveStoryGraph,
+} from '../../packages/opentv-contracts/index.ts';
+import { runTvCanvasAudit, runTvInteractiveAudit } from '../../src/mcp/pilot-tv-verifiers.ts';
+
+describe('TV Studio Deterministic Read-Only Verifiers', () => {
+  it('canvas_audit passes a clean multi-shot canvas graph with zero errors', () => {
+    const cleanGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      maxDurationSec: 20,
+      consistencyLock: { characterSheetNodeId: 'img-cast' },
+      nodes: [
+        { id: 'script-1', type: 'script', data: { label: 'Beat 1', prompt: 'Hero steps into neon rain' } },
+        { id: 'img-cast', type: 'image', data: { label: 'Character Sheet', prompt: 'Turnaround', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'img-kf1', type: 'image', data: { label: 'Shot 1 KF', mode: 'image-to-image', prompt: 'Wide alley', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'vid-1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', prompt: 'Push in', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+        { id: 'aud-1', type: 'audio', data: { label: 'VO 1', dialogueText: 'Watch the rooftops.', model: 'minimax-speech-02' } },
+        { id: 'ed-1', type: 'editor', data: { label: 'Final Stitch', aspectRatio: '9:16' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'script-1', target: 'img-kf1' },
+        { id: 'e2', source: 'img-cast', target: 'img-kf1', targetHandle: 'reference' },
+        { id: 'e3', source: 'img-kf1', target: 'vid-1', targetHandle: 'first_frame' },
+        { id: 'e4', source: 'vid-1', target: 'ed-1' },
+        { id: 'e5', source: 'aud-1', target: 'ed-1' },
+      ],
+    };
+
+    const report = runTvCanvasAudit(cleanGraph);
+    assert.equal(report.passed, true, JSON.stringify(report.issues));
+    assert.equal(report.stats.errorCount, 0);
+    assert.equal(report.stats.totalVideoDurationSec, 5);
+  });
+
+  it('canvas_audit catches dangling edges, broken node refs, missing media inputs, model/mode mismatch, aspect drift, and duration budget violations', () => {
+    const brokenGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      maxDurationSec: 15,
+      consistencyLock: { characterSheetNodeId: 'missing-cast-node' },
+      nodes: [
+        {
+          id: 'dir-1',
+          type: 'director',
+          data: { scriptShots: [{ imageNodeId: 'missing-shot-img' }] },
+        },
+        {
+          id: 'img-i2i-orphan',
+          type: 'image',
+          data: { mode: 'image-to-image', prompt: 'edit', aspectRatio: '16:9', model: 'happywan-i2v' },
+        },
+        {
+          id: 'vid-i2v-missing',
+          type: 'video',
+          data: { mode: 'image-to-video', prompt: 'run', aspectRatio: '9:16', durationSec: 10, model: 'nano-banana-3' },
+        },
+        {
+          id: 'vid-lipsync-broken',
+          type: 'video',
+          data: { mode: 'lipsync', aspectRatio: '9:16', durationSec: 10, model: 'kling-2.1' },
+        },
+        {
+          id: 'ed-empty',
+          type: 'editor',
+          data: { aspectRatio: '9:16' },
+        },
+      ],
+      edges: [
+        { id: 'e-dangling', source: 'ghost-source', target: 'vid-i2v-missing' },
+        { id: 'e-self', source: 'dir-1', target: 'dir-1' },
+      ],
+    };
+
+    const report = runTvCanvasAudit(brokenGraph);
+    assert.equal(report.passed, false);
+    const codes = new Set(report.issues.map(i => i.code));
+    assert.ok(codes.has('dangling_edge_source'), 'must catch dangling edge');
+    assert.ok(codes.has('self_loop_edge'), 'must catch self-loop edge');
+    assert.ok(codes.has('broken_node_ref'), 'must catch broken consistencyLock / scriptShots node refs');
+    assert.ok(codes.has('missing_reference_media'), 'must catch missing reference media inputs');
+    assert.ok(codes.has('model_mode_incompatible'), 'must catch model/mode/modality mismatch');
+    assert.ok(codes.has('aspect_ratio_drift'), 'must catch aspect ratio drift');
+    assert.ok(codes.has('duration_budget_exceeded'), 'must catch total duration budget overflow (20s > 15s)');
+  });
+
+  it('interactive_audit passes a clean branching story with multiple reachable endings', () => {
+    const cleanStory: TvInternalInteractiveStoryGraph = {
+      id: 'story-clean',
+      projectId: 'tv-1',
+      title: 'Midnight Crossing',
+      startNodeId: 'intro',
+      nodes: [
+        {
+          id: 'intro',
+          role: 'start',
+          choices: [
+            { id: 'c-left', label: 'Take bridge', targetNodeId: 'bridge' },
+            { id: 'c-right', label: 'Take subway', targetNodeId: 'subway' },
+          ],
+        },
+        { id: 'bridge', role: 'main', nextNodeId: 'end-good' },
+        { id: 'subway', role: 'main', nextNodeId: 'end-secret' },
+        { id: 'end-good', role: 'ending', ending: { id: 'e1', title: 'Escape', kind: 'good' } },
+        { id: 'end-secret', role: 'ending', ending: { id: 'e2', title: 'Hidden Truth', kind: 'secret' } },
+      ],
+    };
+
+    const report = runTvInteractiveAudit(cleanStory);
+    assert.equal(report.passed, true, JSON.stringify(report.issues));
+    assert.equal(report.stats.errorCount, 0);
+    assert.deepEqual([...report.reachableEndingIds].sort(), ['end-good', 'end-secret']);
+
+    // Converge role + timeoutTargetNodeId (direct and choiceTrigger) are recognized transitions (no false dead_end_branch)
+    const convergeTimeoutStory: TvInternalInteractiveStoryGraph = {
+      id: 'story-timeout',
+      projectId: 'tv-1',
+      startNodeId: 's-start',
+      nodes: [
+        { id: 's-start', role: 'start', choiceTrigger: { mode: 'at_end', timeoutTargetNodeId: 's-conv' }, choices: [] },
+        { id: 's-conv', role: 'converge', timeoutTargetNodeId: 's-end' },
+        { id: 's-end', role: 'ending', ending: { id: 'e-t', title: 'Timeout Ending', kind: 'neutral' } },
+      ],
+    };
+    const timeoutReport = runTvInteractiveAudit(convergeTimeoutStory);
+    assert.equal(timeoutReport.passed, true, JSON.stringify(timeoutReport.issues));
+    assert.deepEqual(timeoutReport.reachableEndingIds, ['s-end']);
+  });
+
+  it('interactive_audit catches missing start, broken choice targets, orphan scenes, dead ends, missing endings, and inescapable cycles', () => {
+    const brokenStory: TvInternalInteractiveStoryGraph = {
+      id: 'story-broken',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'start',
+          choices: [
+            { id: 'c-dead', targetNodeId: 's-dead' },
+            { id: 'c-loop', targetNodeId: 's-loop-a' },
+            { id: 'c-broken', targetNodeId: 'missing-scene' },
+          ],
+        },
+        { id: 's-dead', role: 'main', choices: [] },
+        { id: 's-loop-a', role: 'main', nextNodeId: 's-loop-b' },
+        { id: 's-loop-b', role: 'main', nextNodeId: 's-loop-a' },
+        { id: 's-orphan', role: 'main', nextNodeId: 'end-unreachable' },
+        { id: 'end-unreachable', role: 'ending', ending: { id: 'e-u', title: 'Unreachable' } },
+      ],
+    };
+
+    const report = runTvInteractiveAudit(brokenStory);
+    assert.equal(report.passed, false);
+    const codes = new Set(report.issues.map(i => i.code));
+    assert.ok(codes.has('broken_choice_target'), 'must catch broken choice target');
+    assert.ok(codes.has('dead_end_branch'), 'must catch dead-end branch');
+    assert.ok(codes.has('orphan_scene'), 'must catch orphan scene');
+    assert.ok(codes.has('unreachable_ending'), 'must catch unreachable ending');
+    assert.ok(codes.has('inescapable_cycle'), 'must catch inescapable cycle');
+    assert.ok(codes.has('no_reachable_ending'), 'must catch zero reachable endings');
+
+    // Missing start scene & zero endings
+    const emptyStoryReport = runTvInteractiveAudit({
+      id: 'story-empty',
+      projectId: 'tv-1',
+      startNodeId: 'missing-start',
+      nodes: [{ id: 'only', role: 'main', choices: [] }],
+    });
+    assert.equal(emptyStoryReport.passed, false);
+    const emptyCodes = new Set(emptyStoryReport.issues.map(i => i.code));
+    assert.ok(emptyCodes.has('missing_start_scene'));
+    assert.ok(emptyCodes.has('missing_endings'));
+  });
+});

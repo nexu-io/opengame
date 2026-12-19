@@ -393,6 +393,7 @@ import {
   InMemoryMcpSessionStore,
   McpToolDispatcher,
   RedisMcpSessionStore,
+  createHttpPilotTvPort,
   createMcpHttpRoutes,
   createPgImportAssetsStore,
   type McpDomainPorts,
@@ -3932,6 +3933,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? {
+          pilotTv: createHttpPilotTvPort({
+            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          }),
+        }
+      : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {

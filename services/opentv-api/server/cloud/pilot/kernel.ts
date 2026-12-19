@@ -1,3 +1,12 @@
+/**
+ * @deprecated Legacy 12-tool chatty OpenTV MCP surface (`tv_*`).
+ * SuperAgent sessions MUST NOT expose or call these 12 chatty `tv_*` tools;
+ * SuperAgent routes exclusively through the unified 15-core `opendesign_*`
+ * Kernel v2 surface over Contract ② (`/api/internal/opentv/*`).
+ *
+ * Retained solely for standalone OpenTV PAT compatibility; quote confirmation
+ * helpers in `./quotes.ts` and DB helpers in `../db/index.ts` remain active.
+ */
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { readCanvas } from '../db/index.ts';

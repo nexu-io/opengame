@@ -14,6 +14,7 @@ import { createOpengameSessionResolver, type IdentityResolver } from '../auth/id
 import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { pilot } from '../pilot/index.ts';
+import { media } from '../pilot/media.ts';
 import type { Storage } from '../storage/index.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
@@ -21,7 +22,7 @@ import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
 import { interactive, preview } from './interactive/index.ts';
-import { internalSuperAgentRoutes } from './internal.ts';
+import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
 import { sculta } from './sculta/index.ts';
@@ -90,7 +91,32 @@ export function cloudApp(
 
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
-    app.route(OPENTV_INTERNAL_PREFIX, internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN));
+    const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+    app.route(
+      OPENTV_INTERNAL_PREFIX,
+      internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
+        quoteSecret: env.SESSION_SECRET,
+        ...(pricing
+          ? {
+              estimateNodeCredits: async (node, actor) => {
+                if (typeof node.data?.model === 'string' && typeof node.data?.resolution === 'string') {
+                  return pricing.estimate(
+                    {
+                      workspaceId: actor.workspaceId,
+                      memberId: actor.memberId,
+                      role: actor.role,
+                      appUserId: actor.memberId,
+                      writable: true,
+                    },
+                    node.data,
+                  );
+                }
+                return defaultEstimateNodeCredits(node);
+              },
+            }
+          : {}),
+      }),
+    );
   }
 
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));

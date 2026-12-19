@@ -37,6 +37,7 @@ import {
   normalizeMotionKernelArgs,
   preparePilotMotionOperation,
 } from './pilot-motion-kernel.ts';
+import { dispatchPilotTvTool, type PilotTvPort } from './pilot-tv-kernel.ts';
 import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
@@ -221,6 +222,8 @@ export interface McpDomainPorts {
       call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
   };
+  /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
+  pilotTv?: PilotTvPort;
 }
 
 export interface McpDispatchContext {
@@ -518,17 +521,21 @@ export class McpToolDispatcher {
       const studio: V2Studio =
         studioArg === 'game' || studioArg === 'motion' || studioArg === 'design' || studioArg === 'super_agent'
           ? studioArg
-          : isGameTool
-            ? 'game'
-            : name === 'openmotion_design_catalog' || webPublishInput?.targetKind === 'design'
-              ? 'design'
-              : 'motion';
+          : studioArg === 'tv'
+            ? 'super_agent'
+            : isGameTool
+              ? 'game'
+              : name === 'openmotion_design_catalog' || webPublishInput?.targetKind === 'design'
+                ? 'design'
+                : 'motion';
       const workType: V2WorkType = workId
         ? studio === 'game'
           ? 'game'
           : studio === 'design'
             ? 'design'
-            : 'motion'
+            : studioArg === 'tv'
+              ? 'other'
+              : 'motion'
         : 'none';
       const isProbe =
         Boolean(ctx.isInternalProbe) ||
@@ -700,6 +707,23 @@ export class McpToolDispatcher {
         assertNotSandboxMountedFileTool(name, argsObj);
         if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
           validateInput(pilotToolDef.inputSchema, normalizeMotionKernelArgs(name, argsObj));
+        }
+
+        if (argsObj.studio === 'tv' && name !== 'opendesign_publish') {
+          validateInput(pilotToolDef.inputSchema, argsObj);
+          accepted = true;
+          const { result: rawResult, workId } = await dispatchPilotTvTool(
+            name,
+            argsObj,
+            ctx.auth,
+            this.ports.pilotTv,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', workId ? { workId } : undefined);
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
         }
 
         if (argsObj.studio === 'motion' && name !== 'opendesign_publish') {

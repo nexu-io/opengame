@@ -1,5 +1,5 @@
 /**
- * Declarative StudioRegistry covering Game, Design, and Motion studios.
+ * Declarative StudioRegistry covering Game, Design, Motion, and TV studios.
  * Pure data + JSON Schema definitions shared across MCP Kernel, Studio GUI shell, and CI gates.
  */
 import { designExportFormats, designScenarios } from '../design-project.ts';
@@ -9,6 +9,21 @@ import { gameCustomizeFields } from '../game-tools.ts';
 import { canvasPresets } from '../composition-canvas.ts';
 import type { StudioApprovalPolicy, StudioOperationSpec, StudioSpec } from './types.ts';
 import { webPublishReadOnlySubActions } from '../web-publish.ts';
+import {
+  isTvAdvancedActionEnabled,
+  isTvAdvancedActionId,
+  resolveTvAdvancedCapabilities,
+  TV_ADVANCED_ACTION_IDS,
+  TV_ADVANCED_ACTIONS_ENV,
+} from '../tv-capabilities.ts';
+
+export {
+  isTvAdvancedActionEnabled,
+  isTvAdvancedActionId,
+  resolveTvAdvancedCapabilities,
+  TV_ADVANCED_ACTION_IDS,
+  TV_ADVANCED_ACTIONS_ENV,
+};
 
 export const cloudWebPublishPolicy = {
   approvalPolicy: 'external_action' satisfies StudioApprovalPolicy,
@@ -559,10 +574,212 @@ const motionStudioSpec: StudioSpec = {
   },
 };
 
+const tvAspectRatioEnum = { enum: ['9:16', '16:9', '1:1', '3:4', '4:3', '2:3', '3:2', '21:9'] };
+const tvRevision = { type: 'string', pattern: '^[0-9]{1,19}$' };
+
+const tvStudioSpec: StudioSpec = {
+  id: 'tv',
+  title: 'TV Studio',
+  summary: 'Author multi-shot narrative AI video canvases: short dramas, motion comics, commercial films, music videos, 3D white-box blocking, and interactive stories.',
+  scenarios: [
+    { id: 'short-drama', title: 'Short Drama', summary: '9:16 vertical episodic AI short drama canvas' },
+    { id: 'comic-drama', title: 'Motion Comic', summary: 'Stylized anime or motion comic multi-shot storyboard' },
+    { id: 'commercial-film', title: 'Commercial Film', summary: 'Product hero, UGC ad, or game PV trailer DAG' },
+    { id: 'music-mv', title: 'Music Video', summary: 'BPM-structured multi-shot music video storyboard' },
+    { id: 'interactive-drama', title: 'Interactive Drama', summary: 'Branching narrative video story with endings and choice audit' },
+  ],
+  createConfigSchema: obj(
+    {
+      title: { type: 'string', minLength: 1, maxLength: 120 },
+      prompt: { type: 'string', minLength: 1, maxLength: 16000 },
+      aspectRatio: tvAspectRatioEnum,
+      scenario: { enum: ['short-drama', 'comic-drama', 'commercial-film', 'music-mv', 'interactive-drama'] },
+      templateId: shortId,
+      referenceUrl: { type: 'string', maxLength: 2000 },
+    },
+    ['title'],
+  ),
+  filePolicy: {
+    concurrency: 'expected_revision',
+    maxFilesPerBatch: 1,
+    maxBatchBytes: 2 * 1024 * 1024,
+    readonlyTemplateGuard: false,
+    postWriteHook: 'none',
+    requiredLockFields: ['expectedRevision'],
+  },
+  versioning: { supported: false },
+  verifiers: {
+    canvas_audit: {
+      id: 'canvas_audit',
+      summary: 'Read-only deterministic canvas wiring audit checking dangling edges, missing reference media inputs, model/mode compatibility, aspect ratio drift, duration budget, and broken node references.',
+      readOnly: true,
+      schemaMode: 'on_demand',
+      inputSchema: obj({
+        canvasId: shortId,
+        targetAspectRatio: tvAspectRatioEnum,
+        maxDurationSec: { type: 'number', minimum: 1, maximum: 3600 },
+        maxShotDurationSec: { type: 'number', minimum: 1, maximum: 120 },
+        graph: { type: 'object', additionalProperties: true },
+      }),
+      responseEnvelope: 'json',
+    },
+    interactive_audit: {
+      id: 'interactive_audit',
+      summary: 'Read-only deterministic branching audit checking start-scene reachability, dead-end branches, orphan scenes, broken choice target IDs, missing endings, and inescapable cycles.',
+      readOnly: true,
+      schemaMode: 'on_demand',
+      inputSchema: obj({
+        storyId: shortId,
+        story: { type: 'object', additionalProperties: true },
+      }),
+      responseEnvelope: 'json',
+    },
+  },
+  actions: {
+    canvas_author: {
+      id: 'canvas_author',
+      summary: 'Batch DAG canvas graph authoring and targeted node/edge edits (prompts, layout, wiring, user-uploaded reference assets). Writing AI-generated media output slots is strictly forbidden.',
+      readOnly: false,
+      schemaMode: 'on_demand',
+      approvalPolicy: 'none',
+      inputSchema: obj(
+        {
+          canvasId: shortId,
+          expectedRevision: tvRevision,
+          graph: { type: 'object', additionalProperties: true },
+          operations: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 200,
+            items: obj(
+              {
+                op: { enum: ['replace_graph', 'add_node', 'update_node', 'delete_node', 'connect_nodes', 'disconnect_nodes'] },
+                graph: { type: 'object', additionalProperties: true },
+                node: { type: 'object', additionalProperties: true },
+                nodeId: shortId,
+                data: { type: 'object', additionalProperties: true },
+                edge: { type: 'object', additionalProperties: true },
+                edgeId: shortId,
+                source: shortId,
+                target: shortId,
+              },
+              ['op'],
+            ),
+          },
+        },
+        ['expectedRevision'],
+      ),
+      responseEnvelope: 'json',
+    },
+    stage_produce: {
+      id: 'stage_produce',
+      summary: 'Staged credit quote preview (dryRun=true or subAction=quote) and human-confirmed production execution, retakes (<= 20% retake cap), or timeline/FFmpeg stitch.',
+      readOnly: false,
+      readOnlySubActions: ['quote', 'preview_quote', 'status'],
+      schemaMode: 'on_demand',
+      asyncJob: true,
+      approvalPolicy: 'billed',
+      inputSchema: obj(
+        {
+          subAction: { enum: ['quote', 'preview_quote', 'execute', 'retake', 'stitch', 'status'] },
+          canvasId: shortId,
+          expectedRevision: tvRevision,
+          batchId: shortId,
+          stage: { enum: ['casting', 'keyframes', 'production', 'stitch', 'retake'] },
+          dryRun: { type: 'boolean' },
+          quoteId: { type: 'string', minLength: 1, maxLength: 256 },
+          nodeId: shortId,
+          nodeIds: { type: 'array', maxItems: 100, items: shortId },
+          targetNodeId: shortId,
+          jobId: shortId,
+        },
+        [],
+      ),
+      responseEnvelope: 'json',
+    },
+    adapt_drama: {
+      id: 'adapt_drama',
+      summary: 'Short-drama reference breakdown and adaptation workflow from uploaded local MP4, direct public media URL, or story text (anti-bot social links are rejected deterministically).',
+      readOnly: false,
+      schemaMode: 'on_demand',
+      asyncJob: true,
+      approvalPolicy: 'none',
+      featureFlag: TV_ADVANCED_ACTIONS_ENV,
+      inputSchema: obj(
+        {
+          subAction: { enum: ['analyze', 'get', 'draft_script', 'build_workflow'] },
+          analysisId: shortId,
+          runId: shortId,
+          blobSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          videoUrl: { type: 'string', maxLength: 2048 },
+          storyText: { type: 'string', minLength: 1, maxLength: 15000 },
+          title: { type: 'string', minLength: 1, maxLength: 120 },
+          aspectRatio: { enum: ['9:16', '16:9', '1:1'] },
+          customDirection: { type: 'string', maxLength: 8192 },
+          shotCount: { type: 'integer', minimum: 1, maximum: 300 },
+        },
+        ['subAction'],
+      ),
+      responseEnvelope: 'json',
+    },
+    sculta_3d: {
+      id: 'sculta_3d',
+      summary: 'Zero-GPU deterministic 3D white-box spatial blocking and multi-view camera renders for cross-shot spatial consistency.',
+      readOnly: false,
+      schemaMode: 'on_demand',
+      approvalPolicy: 'none',
+      featureFlag: TV_ADVANCED_ACTIONS_ENV,
+      inputSchema: obj(
+        {
+          subAction: { enum: ['health', 'create_scene', 'update_scene', 'render_views'] },
+          canvasId: shortId,
+          nodeId: shortId,
+          sceneSpec: { type: 'object', additionalProperties: true },
+          cameraViews: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: true } },
+        },
+        ['subAction'],
+      ),
+      responseEnvelope: 'json',
+    },
+    interactive_story: {
+      id: 'interactive_story',
+      summary: 'Author, inspect, or link branching interactive drama graphs with scenes, choices, variables, and multiple endings.',
+      readOnly: false,
+      readOnlySubActions: ['get', 'list'],
+      schemaMode: 'on_demand',
+      approvalPolicy: 'none',
+      featureFlag: TV_ADVANCED_ACTIONS_ENV,
+      inputSchema: obj(
+        {
+          subAction: { enum: ['create', 'get', 'list', 'update', 'import_canvas', 'link_node'] },
+          storyId: shortId,
+          canvasId: shortId,
+          title: { type: 'string', minLength: 1, maxLength: 120 },
+          aspectRatio: { enum: ['9:16', '16:9', '1:1'] },
+          story: { type: 'object', additionalProperties: true },
+          nodeId: shortId,
+        },
+        ['subAction'],
+      ),
+      responseEnvelope: 'json',
+    },
+  },
+  workflow: { startUri: 'opendesign://workflow/tv/start', skillSlug: 'tv' },
+  runtime: { engineId: 'opentv-cloud', startup: 'lazy' },
+  shellGui: {
+    routePrefix: '/tv',
+    artifactKind: 'tv-canvas',
+    composerIcon: 'clapperboard-line',
+    navOrder: 4,
+    composerVisible: true,
+  },
+};
+
 export const STUDIO_SPECS: readonly StudioSpec[] = Object.freeze([
   gameStudioSpec,
   designStudioSpec,
   motionStudioSpec,
+  tvStudioSpec,
 ]);
 
 const studioById = new Map<string, StudioSpec>(STUDIO_SPECS.map(spec => [spec.id, spec]));
@@ -585,26 +802,38 @@ export function findStudioOperation(
   return spec[kind][operationId];
 }
 
-export function summarizeStudioSpecs() {
-  return STUDIO_SPECS.map(spec => ({
-    id: spec.id,
-    title: spec.title,
-    summary: spec.summary,
-    scenarios: spec.scenarios.map(s => s.id),
-    fileConcurrency: spec.filePolicy.concurrency,
-    requiredLockFields: [...spec.filePolicy.requiredLockFields],
-    versioning: spec.versioning.supported,
-    verifiers: Object.keys(spec.verifiers),
-    actions: Object.keys(spec.actions),
-    workflow: spec.workflow,
-    runtime: spec.runtime,
-    shellGui: spec.shellGui,
-  }));
+export function summarizeStudioSpecs(env?: Record<string, string | undefined>) {
+  const tvCaps = resolveTvAdvancedCapabilities(env);
+  return STUDIO_SPECS.map(spec => {
+    const allActions = Object.keys(spec.actions);
+    const enabledActions = spec.id === 'tv'
+      ? allActions.filter(id => !isTvAdvancedActionId(id) || tvCaps.flags[id])
+      : allActions;
+    const disabledActions = spec.id === 'tv'
+      ? allActions.filter(id => isTvAdvancedActionId(id) && !tvCaps.flags[id])
+      : [];
+    return {
+      id: spec.id,
+      title: spec.title,
+      summary: spec.summary,
+      scenarios: spec.scenarios.map(s => s.id),
+      fileConcurrency: spec.filePolicy.concurrency,
+      requiredLockFields: [...spec.filePolicy.requiredLockFields],
+      versioning: spec.versioning.supported,
+      verifiers: Object.keys(spec.verifiers),
+      actions: enabledActions,
+      ...(disabledActions.length ? { disabledActions, featureFlag: TV_ADVANCED_ACTIONS_ENV } : {}),
+      workflow: spec.workflow,
+      runtime: spec.runtime,
+      shellGui: spec.shellGui,
+    };
+  });
 }
 
-export function describeStudio(studioId: string) {
+export function describeStudio(studioId: string, env?: Record<string, string | undefined>) {
   const spec = getStudioSpec(studioId);
   if (!spec) return undefined;
+  const tvCaps = spec.id === 'tv' ? resolveTvAdvancedCapabilities(env) : undefined;
   return {
     id: spec.id,
     title: spec.title,
@@ -620,15 +849,20 @@ export function describeStudio(studioId: string) {
       schemaMode: v.schemaMode,
       inputSchema: v.inputSchema,
     })),
-    actions: Object.values(spec.actions).map(a => ({
-      id: a.id,
-      summary: a.summary,
-      readOnly: a.readOnly,
-      schemaMode: a.schemaMode,
-      asyncJob: Boolean(a.asyncJob),
-      approvalPolicy: a.approvalPolicy ?? 'none',
-      inputSchema: a.inputSchema,
-    })),
+    actions: Object.values(spec.actions).map(a => {
+      const enabled = tvCaps && isTvAdvancedActionId(a.id) ? tvCaps.flags[a.id] : true;
+      return {
+        id: a.id,
+        summary: a.summary,
+        readOnly: a.readOnly,
+        schemaMode: a.schemaMode,
+        asyncJob: Boolean(a.asyncJob),
+        approvalPolicy: a.approvalPolicy ?? 'none',
+        ...(a.featureFlag ? { featureFlag: a.featureFlag, enabled } : {}),
+        inputSchema: a.inputSchema,
+      };
+    }),
+    ...(tvCaps ? { advancedCapabilities: tvCaps } : {}),
     workflow: spec.workflow,
     runtime: spec.runtime,
     shellGui: spec.shellGui,
