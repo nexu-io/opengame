@@ -16,6 +16,8 @@ import { loadPrismGameAssets, type PrismGameAssetItem } from '../../shared/prism
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { describeGameRuntimeKitReference, listGameRuntimeKits } from '../../shared/game-runtime-kit.ts';
 import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
+import { deriveFallbackMotionTitle, normalizeCloudCatalogArgs, normalizeMotionKernelArgs } from './pilot-kernel-arg-normalization.ts';
+export { normalizeCloudCatalogArgs, normalizeMotionKernelArgs };
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -266,25 +268,6 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
     default:
       throw new ToolInputError(`Unsupported design catalog action '${action}'.`, 'action', 'invalid_enum');
   }
-}
-
-export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
-  if (!isPlainRecord(rawArgs)) return rawArgs;
-  const out: Args = { ...rawArgs };
-  if (out.id === undefined) {
-    if (typeof out.skillId === 'string' && out.skillId.trim()) {
-      out.id = out.skillId.trim();
-      delete out.skillId;
-    } else if (typeof out.templateId === 'string' && out.templateId.trim()) {
-      out.id = out.templateId.trim();
-      delete out.templateId;
-    }
-  }
-  if (out.query === undefined && typeof out.q === 'string') {
-    out.query = out.q;
-    delete out.q;
-  }
-  return out;
 }
 
 async function getGameTemplateCard(id: string) {
@@ -737,34 +720,6 @@ export async function dispatchCloudCatalog(
   throw new ToolInputError(`Unsupported catalog kind '${kind}'.`, 'kind', 'invalid_enum');
 }
 
-export function normalizeMotionKernelArgs(name: string, rawArgs: unknown): unknown {
-  if (!isPlainRecord(rawArgs) || rawArgs.studio !== 'motion') return rawArgs;
-  const out: Args = { ...rawArgs };
-  const params = isPlainRecord(out.params) ? { ...out.params } : undefined;
-  let paramsChanged = false;
-
-  if (name === 'opendesign_file_write' && params) {
-    for (const key of ['expectedRevision', 'expectedVersionId', 'files', 'summary'] as const) {
-      if (out[key] === undefined && params[key] !== undefined) {
-        out[key] = params[key];
-        delete params[key];
-        paramsChanged = true;
-      }
-    }
-  } else if (name === 'opendesign_project_write' && out.action === 'restore_version' && params) {
-    for (const key of ['versionId', 'expectedRevision', 'expectedVersionId'] as const) {
-      if (out[key] === undefined && params[key] !== undefined) {
-        out[key] = params[key];
-        delete params[key];
-        paramsChanged = true;
-      }
-    }
-  }
-
-  if (paramsChanged && params) out.params = params;
-  return out;
-}
-
 function assertNoNestedIdentityOrControls(
   params: Args,
   options: { allowedControlKeys?: readonly string[]; context: string },
@@ -1026,27 +981,31 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         if (!MOTION_PROJECT_TYPES.has(projectType)) {
           throw new ToolInputError(`Unsupported Motion projectType "${projectType}".`, 'projectType', 'invalid_enum');
         }
-        const title = typeof input.title === 'string' && input.title.trim()
+        const explicitTitle = typeof input.title === 'string' && input.title.trim()
           ? input.title.trim()
           : typeof safeParams.title === 'string' && safeParams.title.trim()
             ? safeParams.title.trim()
             : undefined;
-        if (!title) {
-          throw new ToolInputError('title is required when creating a Motion project.', 'title', 'missing');
-        }
         const requirements = typeof input.requirements === 'string' && input.requirements.trim()
           ? input.requirements
           : typeof input.prompt === 'string' && input.prompt.trim()
             ? input.prompt
             : typeof safeParams.requirements === 'string' && safeParams.requirements.trim()
               ? safeParams.requirements
-              : undefined;
-        if (!requirements) {
-          throw new ToolInputError('requirements is required when creating a Motion project.', 'requirements', 'missing');
-        }
+              : typeof safeParams.prompt === 'string' && safeParams.prompt.trim()
+                ? safeParams.prompt
+                : undefined;
         if (projectType === 'template' && !templateId) {
           throw new ToolInputError('templateId is required when projectType="template".', 'templateId', 'missing');
         }
+        if (!templateId && !requirements) {
+          throw new ToolInputError('requirements is required when creating a Motion project.', 'requirements', 'missing');
+        }
+        // Preserve curated localized template titles when cloning a template without an explicit title;
+        // derive a safe single-line fallback title only for non-template creations.
+        const title = templateId
+          ? explicitTitle
+          : explicitTitle ?? (requirements ? deriveFallbackMotionTitle(requirements) : undefined);
 
         const namingLanguage = typeof input.namingLanguage === 'string' ? input.namingLanguage : typeof safeParams.namingLanguage === 'string' ? safeParams.namingLanguage : undefined;
         const sessionId = typeof input.sessionId === 'string' ? input.sessionId : typeof safeParams.sessionId === 'string' ? safeParams.sessionId : undefined;
@@ -1062,8 +1021,8 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
             const created = await ports.projects.createProject(auth, {
               requestId,
               projectType,
-              title,
-              requirements,
+              ...(title ? { title } : {}),
+              ...(requirements ? { requirements } : {}),
               ...(namingLanguage ? { namingLanguage } : {}),
               ...(sessionId ? { sessionId } : {}),
               ...(templateId ? { templateId } : {}),

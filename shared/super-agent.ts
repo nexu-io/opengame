@@ -34,7 +34,8 @@ import {
   type SuperAgentConceptArtOption,
   type SuperAgentInteractionTrack,
 } from './super-agent-choice-card.ts';
-import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
+import { inferGameStudioActionSubAction } from './kernel-arg-normalization.ts';
+import { normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
@@ -1387,9 +1388,8 @@ export function resolveStructuredToolEventMeta(
             : typeof params.command === 'string'
               ? params.command
               : '';
-        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio) && effectiveAction === 'tune'
-          ? (inferGameTuneSubAction(params) ?? '')
-          : '';
+        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio)
+          ? (inferGameStudioActionSubAction(effectiveAction, params) ?? '') : '';
         const sub = explicitSub || inferredSub;
         const readOnly =
           effectiveAction === 'open_in'
@@ -1570,7 +1570,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
             ? tuneParams.subAction
             : typeof tuneParams.action === 'string'
               ? tuneParams.action
-              : (inferGameTuneSubAction(tuneParams) ?? '');
+              : (inferGameStudioActionSubAction('tune', tuneParams) ?? '');
           return sub === 'get'
             ? 'Inspected game tuning parameters'
             : sub === 'propose_presets'

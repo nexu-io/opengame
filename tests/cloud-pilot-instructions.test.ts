@@ -277,4 +277,15 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
       /Copied user uploads live under `\.openmotion\/attachments\/` inside a bound writable game project mount, or read-only at `\/workspace\/refs\/_attachments\/\.openmotion\/attachments\/` otherwise/,
     );
   });
+
+  it('aligns project-scoped vs workspace opendesign_asset_* tool rules and Motion create fields (OPEND-7937)', () => {
+    const l2 = buildCloudHostEnvironment();
+    const full = buildPilotInstructions();
+
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 40);
+    assert.ok(Buffer.byteLength(full, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
+    assert.match(l2, /project-scoped tools take explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
+    assert.match(l2, /workspace `opendesign_asset_\*` tools take `action` directly \(target project in `params\.projectId`\)/);
+    assert.match(l2, /motion project takes `title` and `requirements` \(or `prompt`\), or `templateId` to clone a template/i);
+  });
 });

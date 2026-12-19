@@ -44,6 +44,7 @@ import { explorePreview, providerSettingsPreview, templateLibraryPreview } from 
 import { describeStudio, getStudioSpec, summarizeStudioSpecs } from './shared/registries/studio-registry.ts';
 import { dispatchCatalogQuery } from './catalog-service.ts';
 import { assertProjectWriteMetaFieldScope, getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from './shared/opendesign-kernel-tools.ts';
+import { inferGameCustomizeSubAction } from './shared/kernel-arg-normalization.ts';
 import { resolveAcquireGameKitRequest } from './shared/game-runtime-kit.ts';
 import { gameTools, normalizePlaytestScripts } from './shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
@@ -1144,8 +1145,17 @@ export async function dispatchKernelTool(
 
       if (studio === 'game') {
         if (action === 'customize') {
-          validateInput(opSpec.inputSchema, params);
-          return phase1.runSerialized(() => dispatchGameTool('motion_game_customize', { ...params, id: args.projectId }, store.directory, phase1.runtimeRoot));
+          const inferredSub = inferGameCustomizeSubAction(params);
+          const { value: sub, rest } = resolveValidatedSubAction(params, {
+            allowedKeys: ['subAction', 'action'],
+            allowedValues: new Set(['get', 'save']),
+            ...(inferredSub ? { defaultValue: inferredSub } : {}),
+            context: 'opendesign_studio_action(studio=game, action=customize)',
+            expectedSchema: opSpec.inputSchema,
+          });
+          const normalized = { ...rest, subAction: sub };
+          validateInput(opSpec.inputSchema, normalized);
+          return phase1.runSerialized(() => dispatchGameTool('motion_game_customize', { ...normalized, id: args.projectId }, store.directory, phase1.runtimeRoot));
         }
         if (action === 'capture_cover') {
           const safeParams = rejectControlParams(params, 'opendesign_studio_action(studio=game, action=capture_cover)');
@@ -1168,11 +1178,7 @@ export async function dispatchKernelTool(
             throw schemaRecoveryError(
               `Unsupported export format "${String(safeParams.format)}". Use ${supportedFormats.join(', ')}.`,
               'INVALID_ARGUMENT',
-              {
-                expectedSchema: opSpec.inputSchema,
-                availableActions: supportedFormats,
-                retrySafe: true,
-              },
+              { expectedSchema: opSpec.inputSchema, availableActions: supportedFormats, retrySafe: true },
             );
           }
           return phase1.runSerialized(async () => {
@@ -1181,18 +1187,12 @@ export async function dispatchKernelTool(
               const { data: _rawBytes, ...summary } = exported;
               return { ...summary, studio: 'game' };
             } catch (error) {
-              const code = typeof (error as { code?: unknown } | null)?.code === 'string'
-                ? String((error as { code: string }).code)
-                : '';
+              const code = typeof (error as { code?: unknown } | null)?.code === 'string' ? String((error as { code: string }).code) : '';
               if (code === 'GAME_EXPORT_INVALID') {
                 throw schemaRecoveryError(
                   error instanceof Error ? error.message : String(error),
                   code,
-                  {
-                    expectedSchema: opSpec.inputSchema,
-                    availableActions: supportedFormats,
-                    retrySafe: true,
-                  },
+                  { expectedSchema: opSpec.inputSchema, availableActions: supportedFormats, retrySafe: true },
                 );
               }
               throw error;

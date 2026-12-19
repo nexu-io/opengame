@@ -2,6 +2,7 @@ import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/des
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { gameTools } from '../../shared/game-tools.ts';
+import { inferGameCustomizeSubAction } from '../../shared/kernel-arg-normalization.ts';
 import {
   assertProjectWriteMetaFieldScope,
   getKernelTool,
@@ -437,6 +438,13 @@ export function pilotGameOperation(name: string, raw: Args) {
         }
         delete options.subAction;
         options.action = subAction;
+      } else if (action === 'customize') {
+        const subAction = options.subAction ?? options.action ?? inferGameCustomizeSubAction(options);
+        if (options.action !== undefined && options.action !== subAction) {
+          throw new ToolInputError('Conflicting customize sub-actions.', 'params', 'invalid_combination');
+        }
+        delete options.action;
+        if (subAction !== undefined) options.subAction = subAction;
       }
       break;
     case 'opendesign_publish':
