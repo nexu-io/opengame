@@ -4,7 +4,7 @@
 
 ## Reference and creative intent
 
-[5 tools I use every day — Ali Abdaal](../../assets/ali-abdaal-workflow-reference.mp4), catalog ID `hf-reference-aroll-ali-abdaal-workflow`, alternates a desk-side presenter with tool and document visuals. Its [upstream remix](../../assets/ali-abdaal-workflow-result.mp4) uses another presenter and a different design-workspace story. These are attributed catalog demonstrations, not results produced by this recipe.
+[5 tools I use every day — Ali Abdaal](https://releases.open-design.ai/open-game/media/sha256/3963db40ddc845fae9d212de25f78e19b810ec1ba7dc46e8941d54d9e32a77a4.mp4), catalog ID `hf-reference-aroll-ali-abdaal-workflow`, alternates a desk-side presenter with tool and document visuals. Its [upstream remix](https://releases.open-design.ai/open-game/media/sha256/773ab14af75d92790c9c38cdb860c8bb3fd88a7ed4f597a24e7f10856fbd2019.mp4) uses another presenter and a different design-workspace story. These are attributed catalog demonstrations, not results produced by this recipe.
 
 Let the viewer understand both the person and the workflow: show the speaker for intent, the screen for evidence, and a short motion card for the takeaway. Each insert should answer the sentence immediately around it.
 
