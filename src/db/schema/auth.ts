@@ -51,6 +51,8 @@ export const workspaces = pgTable(
     welcomeBootstrappedAt: timestamp('welcome_bootstrapped_at', { withTimezone: true }),
     /** The workspace's Shelf library project (OPEND-6234), created when the first library file is written. */
     libraryShelfProjectId: text('library_shelf_project_id'),
+    /** Ordered list of all Shelf shard project IDs owned by this workspace's library (OPEND-7848). */
+    libraryShelfShardProjectIds: jsonb('library_shelf_shard_project_ids').$type<string[]>().notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

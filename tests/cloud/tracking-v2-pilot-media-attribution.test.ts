@@ -408,3 +408,27 @@ test('OPEND-7446: synchronous opendesign_capability_run failures extract selecte
     assert.equal(validation.ok, true, `Expected valid Tracking v2 event, got errors: ${validation.errors.join('; ')}`);
   }
 });
+
+test('OPEND-7848: maps reference_image_read_failed to validation storage_failed infra instead of unknown_error', () => {
+  for (const output of [
+    { ok: false, category: 'reference_image_read_failed', error: 'Failed to read staged reference image' },
+    { ok: false, code: 'reference_image_read_failed', error: 'Failed to read staged reference image' },
+  ]) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: 'chat-ref-read-1',
+      callId: 'call-ref-read-1',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-ref-read-1', capabilityId: 'image-edit', model: 'opendesign:seedream-5.5' },
+      output,
+      ok: false,
+      durationMs: 25,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev);
+    assert.equal(ev.outcome, 'failure');
+    assert.equal(ev.failureStage, 'validation');
+    assert.equal(ev.failureCode, 'storage_failed');
+    assert.equal(ev.failureCategory, 'infra');
+  }
+});

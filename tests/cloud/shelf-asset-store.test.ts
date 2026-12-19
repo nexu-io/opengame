@@ -326,4 +326,52 @@ describe('library writes Shelf refuses (OPEND-6960)', () => {
       (error: unknown) => isCloudError(error) && error.code === 'STORAGE_ERROR' && error.status === 503,
     );
   });
+
+  it('rolls over to a new shard project when ShelfError carries project_bytes quota reason (OPEND-7848)', async () => {
+    const state = { projectId: 'p-library', shards: ['p-library'] };
+    const shardDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{
+              projectId: state.projectId,
+              libraryShelfProjectId: state.projectId,
+              shardProjectIds: [...state.shards],
+            }],
+          }),
+        }),
+      }),
+      update: () => ({
+        set: (patch: { libraryShelfProjectId?: string; libraryShelfShardProjectIds?: string[] }) => ({
+          where: () => ({
+            returning: async () => {
+              if (patch.libraryShelfProjectId) state.projectId = patch.libraryShelfProjectId;
+              if (patch.libraryShelfShardProjectIds) state.shards = [...patch.libraryShelfShardProjectIds];
+              return [{ projectId: state.projectId }];
+            },
+          }),
+        }),
+      }),
+    } as unknown as Database;
+    let attempt = 0;
+    const client = {
+      async createProject() { return { projectId: 'p-library-1' }; },
+      async commit(input: { projectId: string }) {
+        attempt += 1;
+        if (input.projectId === 'p-library') {
+          const err = new ShelfError('too_large', 'Project bytes exceeded', { status: 413 }) as ShelfError & {
+            quota?: { actual: number; limit: number; reason?: string };
+          };
+          err.quota = { actual: 1024, limit: 1000, reason: 'project_bytes' };
+          throw err;
+        }
+        return { revision: 'rev-shard-1', files: [{ path: `${putInput.assetId}/${putInput.versionId}/${putInput.filename}`, size: 3 }] };
+      },
+    } as unknown as ShelfClient;
+    const store = new ShelfLibraryFileStore({ db: shardDb, client: () => client });
+    const loc = await store.put({ ...putInput, body: Buffer.from('mp4') });
+    assert.equal(attempt, 2);
+    assert.equal(loc.projectId, 'p-library-1');
+    assert.deepEqual(state.shards, ['p-library', 'p-library-1']);
+  });
 });

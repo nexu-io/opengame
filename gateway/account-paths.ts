@@ -6,3 +6,4 @@ export const accountPaths = {
 } as const;
 
 export const phaseOneCallPath = '/motion-api/phase1/call';
+export const modelsGeneratePath = '/motion-api/models/generate';

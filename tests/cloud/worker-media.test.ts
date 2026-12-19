@@ -749,11 +749,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -926,7 +923,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -2193,23 +2190,18 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
               claimToken = v.claimToken;
-              return [
-                {
-                  id: jobId,
-                  workspaceId: WID_A,
-                  projectId: null,
-                  state: 'running',
-                  claimToken,
-                  remoteId: options.remoteId ?? null,
-                  inputPayload,
-                },
-              ];
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
             }
             if (table === jobs && v.state === 'failed') {
               failedUpdates.push(v);
@@ -2217,11 +2209,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
             return [{ id: jobId }];
           },
         });
-        const jobName = options.name ?? 'generate_media';
-        const jobPayload =
-          jobName === 'resume_generation'
-            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
-            : { jobId, workspaceId: WID_A };
         const result = await processMediaGenerateJob(
           {
             db,

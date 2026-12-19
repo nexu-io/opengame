@@ -201,6 +201,9 @@ const rawConfigSchema = z.object({
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
+  APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(80),
+  APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
+  APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(30 * 60_000),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,

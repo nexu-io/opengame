@@ -77,6 +77,12 @@ export const ENV = {
   // Optional service-to-service storage for cloud Remix projects.
   shelfUrl: 'APP_SHELF_URL',
   shelfServiceToken: 'APP_SHELF_SERVICE_TOKEN',
+  shelfClientTimeoutMs: 'APP_SHELF_CLIENT_TIMEOUT_MS',
+
+  // Media worker queue & concurrency caps (OPEND-7848)
+  mediaQueuedCap: 'APP_MEDIA_QUEUED_CAP_PER_WORKSPACE',
+  mediaRunningCap: 'APP_MEDIA_RUNNING_CAP_PER_WORKSPACE',
+  mediaBusyQueueWindowMs: 'APP_MEDIA_BUSY_QUEUE_WINDOW_MS',
 
   // Hand-off between the product's own processes
   mcpUrl: 'APP_MCP_URL',

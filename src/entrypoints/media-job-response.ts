@@ -1,4 +1,47 @@
+import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import type { jobs } from '../db/schema/jobs.ts';
+import type { Model, Modality } from '../../shared/gateway.ts';
+
+export function resolveGenerationModeAndModel(input: {
+  modality: Modality;
+  requestedMode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
+  modelId: string;
+  matchedCatalogModel?: Model;
+}): {
+  mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
+  modelForValidation: Model;
+} {
+  const { modality, requestedMode, modelId, matchedCatalogModel } = input;
+  const resolvedAudioKind =
+    modality === 'audio'
+      ? matchedCatalogModel
+        ? classifyAudioKind(
+            modelId,
+            matchedCatalogModel.mode,
+            undefined,
+            matchedCatalogModel.label,
+            matchedCatalogModel.audioKind,
+          )
+        : classifyAudioKind(modelId, requestedMode)
+      : undefined;
+  const mode =
+    modality === 'audio' && requestedMode === 'text-to-audio' && resolvedAudioKind === 'speech'
+      ? 'text-to-speech'
+      : requestedMode;
+  const modelForValidation: Model = matchedCatalogModel ?? {
+    id: `opendesign:${modelId}`,
+    provider: 'opendesign',
+    modelId,
+    label: modelId,
+    modality,
+    mode,
+    ...(resolvedAudioKind === 'speech' || resolvedAudioKind === 'sfx' || resolvedAudioKind === 'music'
+      ? { audioKind: resolvedAudioKind }
+      : {}),
+    source: 'live',
+  };
+  return { mode, modelForValidation };
+}
 
 export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unknown> => {
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;

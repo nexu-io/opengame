@@ -204,6 +204,13 @@
       "when": 1797926400000,
       "tag": "0028_scenario_workflows",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798012800000,
+      "tag": "0029_workspace_library_shards",
+      "breakpoints": true
     }
   ]
 }

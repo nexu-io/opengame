@@ -152,3 +152,40 @@ test('OpenDesignGatewayAdapter passes custom voice IDs through to /audio/speech'
     },
   });
 });
+
+test('OPEND-7848: routes elevenlabs-v3 with text-to-audio or omitted mode to /audio/speech rather than /audio/music', async () => {
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const adapter = new OpenDesignModelGateway({
+    apiUrl: 'https://api.example.test',
+    linkUrl: 'https://link.example.test',
+    internalToken: 'test-internal-token',
+    fetcher: async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return Response.json({
+          models: [{ model: 'elevenlabs-v3', kind: 'audio_tts', display_name: 'ElevenLabs V3' }],
+        });
+      }
+      if (method === 'POST') {
+        calls.push({ url, method, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
+      }
+      return Response.json({ task_id: `task-speech-${calls.length}` });
+    },
+  });
+
+  await adapter.submitTask(testCtx, {
+    jobId: 'job-speech-omitted-mode',
+    modality: 'audio',
+    mode: 'text-to-audio',
+    modelId: 'elevenlabs-v3',
+    prompt: 'Spoken narration line',
+    parameters: {},
+    inputs: [],
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.example.test/api/v1/media/audio/speech');
+  assert.equal(calls[0].body?.model, 'elevenlabs-v3');
+  assert.equal(typeof calls[0].body?.voice, 'string');
+});

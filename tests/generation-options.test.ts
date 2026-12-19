@@ -232,7 +232,8 @@ test('ElevenLabs Sound Effects v2 exposes bounded duration_seconds and seamless 
 });
 
 test('OpenDesign speech offers checked voices with a default, accepts other voice IDs, and keeps a free voice ID for other models', () => fixture(async store => {
-  const byteplus = builtinModels.find(m => m.id === 'opendesign:byteplus-tts-2')!, eleven = builtinModels.find(m => m.id === 'opendesign:elevenlabs-v3')!;
+  assert.equal(builtinModels.some(m => m.modelId === 'elevenlabs-v3'), false);
+  const byteplus = builtinModels.find(m => m.id === 'opendesign:byteplus-tts-2')!, eleven: Model = { id: 'opendesign:elevenlabs-v3', provider: 'opendesign', modelId: 'elevenlabs-v3', label: 'ElevenLabs V3', modality: 'audio', mode: 'text-to-speech', audioKind: 'speech', source: 'live' };
   const [voice] = generationOptions(byteplus)!.fields;
   assert.deepEqual([voice.key, voice.kind, voice.default, voice.required, voice.allowCustom], ['voice', 'choice', 'zh_female_vv_uranus_bigtts', undefined, true]);
   assert.equal(generationOptions(eleven)!.fields[0].choices!.length, 6);
@@ -260,7 +261,6 @@ test('OpenDesign speech offers checked voices with a default, accepts other voic
   assert.equal(listed.defaults?.voice, undefined);
   await gateway.close();
 }));
-
 test('OpenDesign Cloud and account video models derive options from published capabilities and native audio policy', async () => {
   // Unsorted AMR-style arrays where default `5` comes first.
   const seedanceDurations = [5, 4, ...Array.from({ length: 25 }, (_, i) => i + 6)];

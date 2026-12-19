@@ -2842,7 +2842,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'speech',
-      model: 'elevenlabs-v3',
+      model: 'byteplus-tts-2',
       prompt: 'Free bare audio model',
       requestId: 'entitle-named-bare-1',
     }),
@@ -2851,7 +2851,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'text-to-image',
-      model: 'account:elevenlabs-v3',
+      model: 'account:byteplus-tts-2',
       prompt: 'Audio model on image capability',
       requestId: 'entitle-named-mismatch-1',
     }),

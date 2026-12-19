@@ -63,13 +63,28 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
+import { modelsGeneratePath } from '../../gateway/account-paths.ts';
 import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstrap.ts';
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
 import { embedFilmstripComment, FILMSTRIP_HEADER_RENDER_KEY, FILMSTRIP_HEADER_SHA256 } from '../../src/studio/engine/composition-filmstrip-sprite.ts';
 import { processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
+import {
+  type Row,
+  colName,
+  evalJoinedW,
+  evalSc,
+  evalW,
+  findKw,
+  fmtRows,
+  qualifiedCol,
+  sortVal,
+  splitTop,
+  splitTuples,
+} from './api-test-pg-where.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SILENT_LOGGER = createLogger({ level: 'error' });
@@ -78,7 +93,6 @@ const SILENT_LOGGER = createLogger({ level: 'error' });
 // Deterministic In-Memory Drizzle PG + S3 + Redis + BullMQ Test Harness
 // ---------------------------------------------------------------------------
 
-type Row = Record<string, unknown>;
 const UUID_TABLES = new Set([
   'workspaces',
   'sessions',
@@ -161,7 +175,9 @@ class ApiTestPgClient {
       this.sessionLocks.delete(String(params[0]));
       return { rows: [{}] };
     }
-    if (upper === 'SELECT PG_ADVISORY_XACT_LOCK(HASHTEXTEXTENDED($1, 0))') return { rows: [[]] };
+    if (upper.startsWith('SELECT PG_ADVISORY_XACT_LOCK(')) {
+      return { rows: [rowMode === 'array' ? [null] : { pg_advisory_xact_lock: '' }] };
+    }
     if (upper === 'SELECT 1') {
       return { rows: [rowMode === 'array' ? [1] : { '?column?': 1 }] };
     }
@@ -285,7 +301,8 @@ class ApiTestPgClient {
       return { rows: out };
     }
 
-    let matched = this.rows(table).filter((r) => (where ? evalW(r, where, params) : true));
+    const rowsFn = (t: string) => this.rows(t);
+    let matched = this.rows(table).filter((r) => (where ? evalW(r, where, params, rowsFn) : true));
     if (/^COALESCE\s*\(\s*MAX\s*\(/i.test(selectList)) {
       const col = /MAX\s*\(\s*"([^"]+)"\s*\)/i.exec(selectList)![1];
       const maxVal = matched.reduce((acc, r) => Math.max(acc, Number(r[col] ?? 0)), 0);
@@ -357,7 +374,7 @@ class ApiTestPgClient {
         const existing = rows.find((r) => target.every((k) => r[k] === row[k]));
         if (existing) {
           if (doNothing) continue;
-          if (whereC && !evalW(existing, whereC, params)) continue;
+          if (whereC && !evalW(existing, whereC, params, (t) => this.rows(t))) continue;
           applySet(existing, setC, params);
           out.push(existing);
           continue;
@@ -380,7 +397,7 @@ class ApiTestPgClient {
     const wIdx = findKw(body, 'where');
     const setC = wIdx >= 0 ? body.slice(0, wIdx).trim() : body;
     const whereC = wIdx >= 0 ? body.slice(wIdx + 5).trim() : '';
-    const matched = this.rows(table).filter((r) => (whereC ? evalW(r, whereC, params) : true));
+    const matched = this.rows(table).filter((r) => (whereC ? evalW(r, whereC, params, (t) => this.rows(t)) : true));
     for (const r of matched) applySet(r, setC, params);
     return { rows: retCols ? fmtRows(matched, retCols, rowMode) : [] };
   }
@@ -396,7 +413,7 @@ class ApiTestPgClient {
     const kept: Row[] = [];
     const removed: Row[] = [];
     for (const r of this.rows(table)) {
-      if (!whereC || evalW(r, whereC, params)) removed.push(r);
+      if (!whereC || evalW(r, whereC, params, (t) => this.rows(t))) removed.push(r);
       else kept.push(r);
     }
     this.tables.set(table, kept);
@@ -404,111 +421,6 @@ class ApiTestPgClient {
   }
 }
 
-function colName(expr: string): string {
-  const m = [...expr.trim().replace(/\s+as\s+"[^"]+"$/i, '').matchAll(/"([^"]+)"/g)];
-  return m.length > 0 ? m[m.length - 1][1] : expr.trim();
-}
-function qualifiedCol(expr: string): { table?: string; col: string } {
-  const trimmed = expr.trim().replace(/\s+as\s+"[^"]+"$/i, '').trim();
-  const m = [...trimmed.matchAll(/"([^"]+)"/g)];
-  if (m.length >= 2) return { table: m[m.length - 2][1], col: m[m.length - 1][1] };
-  return { col: m.length === 1 ? m[0][1] : trimmed };
-}
-function evalJoinedOperand(rowMap: Map<string, Row | null>, expr: string, params: unknown[]): unknown {
-  const t = expr.trim();
-  const qm = /^"([^"]+)"\."([^"]+)"$/.exec(t);
-  if (qm) return rowMap.get(qm[1])?.[qm[2]] ?? null;
-  return evalSc(t, params);
-}
-function evalJoinedW(rowMap: Map<string, Row | null>, raw: string, params: unknown[]): boolean {
-  const terms = splitAnd(stripP(raw));
-  if (terms.length > 1) return terms.every((t) => evalJoinedW(rowMap, t, params));
-  const term = stripP(terms[0]);
-  let m: RegExpExecArray | null;
-  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return evalJoinedOperand(rowMap, m[1], params) == null;
-  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return evalJoinedOperand(rowMap, m[1], params) != null;
-  if ((m = /^([\s\S]+?)\s+in\s*\(([\s\S]+)\)$/i.exec(term))) {
-    const lv = evalJoinedOperand(rowMap, m[1], params);
-    return lv != null && splitTop(m[2], ',').map((v) => evalJoinedOperand(rowMap, v, params)).includes(lv);
-  }
-  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) {
-    const lv = evalJoinedOperand(rowMap, m[1], params);
-    const rv = evalJoinedOperand(rowMap, m[2], params);
-    return lv !== null && rv !== null && lv === rv;
-  }
-  throw new Error(`Unsupported joined WHERE: ${term}`);
-}
-function splitTop(input: string, sep: string): string[] {
-  const out: string[] = [];
-  let d = 0, sq = false, dq = false, st = 0;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (d === 0 && input.slice(i, i + sep.length) === sep) {
-        out.push(input.slice(st, i));
-        st = i + sep.length;
-        i += sep.length - 1;
-      }
-    }
-  }
-  out.push(input.slice(st));
-  return out;
-}
-function splitTuples(input: string): string[] {
-  const out: string[] = [];
-  let d = 0, sq = false, dq = false, st = -1;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') { if (d === 0) st = i + 1; d++; }
-      else if (c === ')') { d--; if (d === 0 && st >= 0) { out.push(input.slice(st, i)); st = -1; } }
-    }
-  }
-  return out;
-}
-function findKw(input: string, kw: string): number {
-  const lo = input.toLowerCase();
-  let d = 0, sq = false, dq = false;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (
-        d === 0 &&
-        lo.slice(i, i + kw.length) === kw &&
-        (i === 0 || /\s/.test(input[i - 1])) &&
-        (i + kw.length === input.length || /\s/.test(input[i + kw.length]))
-      ) return i;
-    }
-  }
-  return -1;
-}
-function evalSc(expr: string, params: unknown[]): unknown {
-  const t = expr.trim();
-  if (/^\$\d+$/.test(t)) {
-    const v = params[Number(t.slice(1)) - 1];
-    if (typeof v === 'string' && (v.startsWith('{') || v.startsWith('['))) {
-      try { return JSON.parse(v); } catch { return v; }
-    }
-    return v;
-  }
-  if (/^null$/i.test(t)) return null;
-  if (/^true$/i.test(t)) return true;
-  if (/^false$/i.test(t)) return false;
-  if (/^now\(\)$/i.test(t)) return new Date().toISOString();
-  if (/^'([^']*)'$/.test(t)) return t.slice(1, -1);
-  if (/^-?\d+(?:\.\d+)?$/.test(t)) return Number(t);
-  return t;
-}
 function evalInsVal(table: string, col: string, expr: string, params: unknown[]): unknown {
   if (/^default$/i.test(expr)) {
     if (col === 'id' && UUID_TABLES.has(table)) return randomUUID();
@@ -525,67 +437,6 @@ function evalInsVal(table: string, col: string, expr: string, params: unknown[])
     return null;
   }
   return evalSc(expr, params);
-}
-function stripP(s: string): string {
-  let out = s.trim();
-  while (out.startsWith('(') && out.endsWith(')')) {
-    let d = 0, ok = true;
-    for (let i = 0; i < out.length - 1; i++) {
-      if (out[i] === '(') d++;
-      else if (out[i] === ')') d--;
-      if (d === 0) { ok = false; break; }
-    }
-    if (!ok) break;
-    out = out.slice(1, -1).trim();
-  }
-  return out;
-}
-function splitAnd(expr: string): string[] {
-  const parts: string[] = [];
-  let d = 0, sq = false, dq = false, st = 0;
-  const lo = expr.toLowerCase();
-  for (let i = 0; i < expr.length; i++) {
-    const c = expr[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (
-        d === 0 &&
-        lo.slice(i, i + 3) === 'and' &&
-        i > 0 && /\s/.test(expr[i - 1]) &&
-        i + 3 < expr.length && /\s/.test(expr[i + 3])
-      ) {
-        parts.push(expr.slice(st, i).trim());
-        st = i + 3;
-        i += 2;
-      }
-    }
-  }
-  parts.push(expr.slice(st).trim());
-  return parts;
-}
-function evalW(row: Row, raw: string, params: unknown[]): boolean {
-  const terms = splitAnd(stripP(raw));
-  if (terms.length > 1) return terms.every((t) => evalW(row, t, params));
-  const term = stripP(terms[0]);
-  let m: RegExpExecArray | null;
-  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return row[colName(m[1])] == null;
-  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return row[colName(m[1])] != null;
-  if ((m = /^([\s\S]+?)\s+in\s*\(([\s\S]+)\)$/i.exec(term))) {
-    return splitTop(m[2], ',').map((v) => evalSc(v, params)).includes(row[colName(m[1])]);
-  }
-  if ((m = /^coalesce\((?:"jobs"\.)?"result_json"->>'outputName',\s*(?:"jobs"\.)?"input_payload"->>'outputName'\)\s*=\s*(\$\d+)$/i.exec(term))) {
-    const result = row.result_json as { outputName?: string } | undefined;
-    const input = row.input_payload as { outputName?: string } | undefined;
-    return (result?.outputName ?? input?.outputName) === evalSc(m[1], params);
-  }
-  if ((m = /^([\s\S]+?)\s*>=\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) >= sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*>\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) > sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*<\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) < sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) return row[colName(m[1])] === evalSc(m[2], params);
-  throw new Error(`Unsupported WHERE: ${term}`);
 }
 function applySet(row: Row, setC: string, params: unknown[]): void {
   for (const a of splitTop(setC, ',')) {
@@ -607,19 +458,6 @@ function applySet(row: Row, setC: string, params: unknown[]): void {
       row[col] = evalSc(rhs, params);
     }
   }
-}
-function sortVal(v: unknown): string | number {
-  if (typeof v === 'number') return v;
-  if (v instanceof Date) return v.getTime();
-  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return Date.parse(v);
-  return String(v ?? '');
-}
-function fmtRows(rows: readonly Row[], cols: readonly string[], rowMode?: string): unknown[] {
-  return rows.map((r) =>
-    rowMode === 'array'
-      ? cols.map((c) => r[c] ?? null)
-      : Object.fromEntries(cols.map((c) => [c, r[c] ?? null])),
-  );
 }
 
 class InMemoryStorage implements StoragePort {
@@ -2625,6 +2463,110 @@ describe('Cloud media generation and library save', () => {
       }),
     });
     assert.equal(retry2.status, 200);
+  });
+
+  it('derives text-to-speech from matched catalog audio_speech model when mode is omitted and modelId is opaque (OPEND-7848)', async (t) => {
+    const { app, gateway, pgClient } = createApiFixture();
+    t.mock.method(gateway, 'listMediaModels', async () => [
+      {
+        id: 'opendesign:acme/narrator-v2',
+        provider: 'opendesign',
+        modelId: 'acme/narrator-v2',
+        label: 'Acme Narrator',
+        modality: 'audio',
+        mode: 'text-to-speech',
+        audioKind: 'speech',
+        source: 'live',
+      },
+      {
+        id: 'opendesign:acme/voice-music-box',
+        provider: 'opendesign',
+        modelId: 'acme/voice-music-box',
+        label: 'Voice Music Box',
+        modality: 'audio',
+        mode: 'text-to-audio',
+        audioKind: 'music',
+        source: 'live',
+      },
+    ]);
+
+    const speechRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/narrator-v2',
+        prompt: 'Welcome to the stage.',
+        parameters: { voice: 'voice_narrator_1' },
+        requestId: 'opaque-speech-omitted-mode-1',
+      }),
+    });
+    assert.equal(speechRes.status, 202, await speechRes.clone().text());
+    const speechBody = (await speechRes.json()) as {
+      job: { mode: string; model: { mode: string } };
+    };
+    assert.equal(speechBody.job.mode, 'text-to-speech');
+    assert.equal(speechBody.job.model.mode, 'text-to-speech');
+
+    const persistedSpeechJob = pgClient
+      .rows('jobs')
+      .find((row) => row.request_id === 'opaque-speech-omitted-mode-1');
+    assert.ok(persistedSpeechJob);
+    const speechPayload = persistedSpeechJob.input_payload as Record<string, unknown>;
+    assert.equal(speechPayload.mode, 'text-to-speech');
+
+    // Verify OpenDesignModelGateway fallback path routes persisted job to /audio/speech even when catalog hydration fails.
+    const submitCalls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const adapter = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-internal-token',
+      fetcher: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (method === 'GET' && url.includes('/media/models')) {
+          return new Response('catalog unavailable', { status: 503 });
+        }
+        submitCalls.push({
+          url,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        });
+        return Response.json({ task_id: 'task-opaque-speech-1' });
+      },
+    });
+    const submitted = await adapter.submitTask(
+      { workspaceId: 'ws-test' },
+      {
+        jobId: String(persistedSpeechJob.id),
+        modality: 'audio',
+        mode: speechPayload.mode as 'text-to-speech' | 'text-to-audio',
+        modelId: String(speechPayload.modelId),
+        prompt: String(speechPayload.prompt),
+        parameters: (speechPayload.parameters ?? {}) as Record<string, unknown>,
+        inputs: [],
+      },
+    );
+    assert.equal(submitted.remoteTaskId, 'task-opaque-speech-1');
+    assert.equal(submitCalls.length, 1);
+    assert.ok(new URL(submitCalls[0].url).pathname.endsWith('/media/audio/speech'));
+    assert.equal(submitCalls[0].body?.model, 'acme/narrator-v2');
+    assert.equal(submitCalls[0].body?.voice, 'voice_narrator_1');
+
+    // Also verify catalog audioKind: 'music' overrides ID heuristic containing 'voice' when mode is omitted.
+    const musicRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/voice-music-box',
+        prompt: 'Warm acoustic melody',
+        parameters: {},
+        requestId: 'catalog-music-overrides-heuristic-1',
+      }),
+    });
+    assert.equal(musicRes.status, 202, await musicRes.clone().text());
+    const musicBody = (await musicRes.json()) as { job: { mode: string } };
+    assert.equal(musicBody.job.mode, 'text-to-audio');
   });
 });
 

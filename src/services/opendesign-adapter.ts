@@ -16,7 +16,7 @@ import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
-import { isSfxModel } from '../../shared/audio-kind.ts';
+import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import {
   parseSignupGrantOffer,
   parseSignupGrantUsage,
@@ -24,10 +24,10 @@ import {
 } from '../../shared/signup-grant.ts';
 import {
   generationOptions,
-  musicWireParameters,
   resolveGenerationParameters,
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
+import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
   GatewayError,
@@ -684,7 +684,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   ): Promise<Model | undefined> {
     ctx.signal?.throwIfAborted();
     const findMatch = (models: readonly Model[]): Model | undefined =>
-      models.find((m) => m.modelId === modelId && m.modality === 'audio' && m.mode === mode);
+      models.find((m) => m.modelId === modelId && m.modality === 'audio' && m.mode === mode) ??
+      models.find((m) => m.modelId === modelId && m.modality === 'audio');
     try {
       const initial = await this.listMediaModels(ctx);
       const match = findMatch(initial);
@@ -708,6 +709,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     input: GatewaySubmitInput,
   ): Promise<{ remoteTaskId: string }> {
+    const inferredAudioKind =
+      input.modality === 'audio' ? classifyAudioKind(input.modelId, input.mode) : undefined;
+    const effectiveMode =
+      input.modality === 'audio' && inferredAudioKind === 'speech' ? 'text-to-speech' : input.mode;
     const modelForValidation: Model =
       input.model ??
       (input.modality === 'image'
@@ -720,7 +725,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
             modelId: input.modelId,
             label: input.modelId,
             modality: input.modality,
-            mode: input.mode,
+            mode: effectiveMode,
+            ...(inferredAudioKind === 'speech' || inferredAudioKind === 'sfx' || inferredAudioKind === 'music'
+              ? { audioKind: inferredAudioKind }
+              : {}),
             source: 'live',
           });
 
@@ -739,48 +747,16 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     const mediaApi = `${this.apiUrl}/api/v1/media`;
-    const isAudio = input.modality === 'audio';
-    const isSpeech = isAudio && input.mode === 'text-to-speech';
-
     let endpoint: string;
     let payload: Record<string, unknown>;
 
-    if (isAudio) {
-      if (isSpeech) {
-        const { voice, ...speechOptions } = resolved;
-        if (typeof voice !== 'string' || !voice.trim()) {
-          throw new GatewayError('invalid_request', 'Choose a provider voice ID in parameters.voice', {
-            status: 400,
-          });
-        }
-        endpoint = '/audio/speech';
-        if (input.modelId === 'elevenlabs-v3' && typeof speechOptions.speed === 'number') {
-          const settings = speechOptions.voice_settings ?? {};
-          if (typeof settings !== 'object' || Array.isArray(settings)) {
-            throw new GatewayError('invalid_request', 'voice_settings must be an object', { status: 400 });
-          }
-          speechOptions.voice_settings = { ...settings, speed: speechOptions.speed };
-          delete speechOptions.speed;
-        }
-        payload = {
-          model: input.modelId,
-          voice,
-          parameters: { ...speechOptions, text: input.prompt },
-        };
-      } else if (isSfxModel(modelForValidation)) {
-        const { voice: _ignoredVoice, ...sfxOptions } = resolved;
-        endpoint = '/audio/sound-effects';
-        payload = {
-          model: input.modelId,
-          parameters: { ...sfxOptions, text: input.prompt },
-        };
-      } else {
-        endpoint = '/audio/music';
-        payload = {
-          model: input.modelId,
-          parameters: { ...musicWireParameters(resolved), prompt: input.prompt },
-        };
-      }
+    if (input.modality === 'audio') {
+      ({ endpoint, payload } = buildAudioSubmitRequest({
+        modelId: input.modelId,
+        prompt: input.prompt,
+        model: modelForValidation,
+        resolvedParameters: resolved,
+      }));
     } else if (input.modality === 'image') {
       const wireParams = this.buildImageWireParameters(resolved);
       const imageIds = input.inputs.map((entry) => entry.remoteAssetId);

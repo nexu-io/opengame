@@ -4802,9 +4802,6 @@
     }
   },
   "src/services/shelf-asset-store.ts": {
-    "od/no-product-token": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 2
     }

@@ -27,6 +27,7 @@ import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
@@ -1293,25 +1294,17 @@ async function promoteFileToLibraryOrProject(
       });
     }
     const library = requireLibrary(deps);
-    libraryLocation = library.putFile
-      ? await library.putFile({
-          workspaceId: params.workspaceId,
-          assetId: libraryAssetId!,
-          versionId: libraryVersionId!,
-          filename: `media.${probed.extension}`,
-          filePath: params.filePath,
-          sha256,
-          sizeBytes,
-          contentType: mimeType,
-        })
-      : await library.put({
-          workspaceId: params.workspaceId,
-          assetId: libraryAssetId!,
-          versionId: libraryVersionId!,
-          filename: `media.${probed.extension}`,
-          body: await readFile(params.filePath),
-          contentType: mimeType,
-        });
+    libraryLocation = await commitLocalFileToLibrary({
+      library,
+      workspaceId: params.workspaceId,
+      assetId: libraryAssetId!,
+      versionId: libraryVersionId!,
+      filename: `media.${probed.extension}`,
+      filePath: params.filePath,
+      sha256,
+      sizeBytes,
+      contentType: mimeType,
+    });
   } else {
     await uploadCasBlobs();
   }
