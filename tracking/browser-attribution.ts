@@ -1,4 +1,4 @@
-import { LANDING_ATTRIBUTION_KEYS, LANDING_UTM_KEYS, parseLandingAttribution, sanitizeLandingAttributionValue, type LandingAttribution } from './landing-attribution.ts';
+import { PRICING_CLICK_KEYS, pricingClickId, LANDING_ATTRIBUTION_KEYS, LANDING_UTM_KEYS, parseLandingAttribution, sanitizeLandingAttributionValue, type LandingAttribution } from './landing-attribution.ts';
 
 const STORAGE_KEY = 'openmotion:tracking:landing_attribution';
 let memory: LandingAttribution = {};
@@ -60,4 +60,32 @@ export function appendLandingAttribution(
 
 export function currentTrackingContext(): string | undefined {
   return captureLandingAttribution().tracking_context;
+}
+
+function pricingAdsDenied(cookies: string): boolean {
+  if (typeof navigator !== 'undefined' && (navigator.doNotTrack === '1' ||
+      (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl)) return true;
+  if (/(?:^|;\s*)(?:od_ads_opt_out=1|od_ads_consent=(?:denied|0|false))(?:;|$)/.test(cookies)) return true;
+  const consent = cookies.match(/(?:^|;\s*)od_consent=([^;]+)/)?.[1];
+  if (!consent) return false;
+  try {
+    const record = JSON.parse(decodeURIComponent(consent));
+    const ads = record.ad_user_data ?? record.ads ?? record.marketing;
+    return ads === false || ads === 'denied';
+  } catch {
+    return true;
+  }
+}
+
+export function applyPricingClickIds(
+  target: URLSearchParams,
+  incoming: URLSearchParams,
+  cookies: string,
+): void {
+  const denied = pricingAdsDenied(cookies);
+  for (const key of PRICING_CLICK_KEYS) {
+    const value = !denied && pricingClickId(key, incoming.get(key) ?? target.get(key));
+    if (value) target.set(key, value);
+    else target.delete(key);
+  }
 }

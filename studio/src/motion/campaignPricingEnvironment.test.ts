@@ -28,12 +28,19 @@ it('never resolves a hosted-web campaign or upgrade entry to the production Pric
   for (const account of accounts) {
     setHostedSubscriptionAccount(account);
     for (const source of CAMPAIGN_ENTRY_SOURCES) {
-      for (const locale of ['en', 'zh-CN']) {
+      for (const [locale, expectedPath] of [
+        ['en', '/pricing'],
+        ['zh-CN', '/zh/pricing'],
+        ['ja', '/ja/pricing'],
+        ['ja-JP', '/ja/pricing'],
+        ['zh', '/zh/pricing'],
+        ['pt-BR', '/pt-br/pricing'],
+      ] as const) {
         const url = new URL(campaignPricingUrl(locale, source, 'entry-1', { recommendedPlan: 'plus', persistAuthContext: true }));
         expect(url.hostname, source).not.toMatch(PRODUCTION_HOST);
         expect(url.origin, source).toBe(window.location.origin);
         expect(url.pathname, source).toBe('/auth/upgrade-handoff');
-        expect(url.searchParams.get('targetPath'), source).toBe(locale === 'en' ? '/pricing' : '/zh/pricing');
+        expect(url.searchParams.get('targetPath'), source).toBe(expectedPath);
         expect(url.searchParams.get('plan'), source).toBe('plus');
         const signedIn = account?.state === 'signed-in';
         expect(url.searchParams.get('requireAuth'), source).toBe(signedIn ? '1' : null);
@@ -68,7 +75,7 @@ it('builds production Pricing addresses only inside the shared campaign Pricing 
     if (!entry.isFile() || !/\.(ts|tsx)$/.test(entry.name) || /\.test\.(ts|tsx)$/.test(entry.name)) continue;
     const file = join(entry.parentPath, entry.name);
     if (file === join(root!, 'motion', 'campaignAttribution.ts')) continue;
-    if (/https:\/\/open-design\.ai\/(zh\/)?pricing/.test(readFileSync(file, 'utf8'))) offenders.push(file.slice(root!.length + 1));
+    if (/https:\/\/open-design\.ai\/([a-z]{2}(?:-[a-z]{2})?\/)?pricing/.test(readFileSync(file, 'utf8'))) offenders.push(file.slice(root!.length + 1));
   }
   expect(offenders).toEqual([]);
 });

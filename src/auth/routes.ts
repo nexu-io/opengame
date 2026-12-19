@@ -1,6 +1,7 @@
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
-import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
+import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
+import { PRICING_CLICK_KEYS, pricingClickId, LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -84,8 +85,8 @@ import { internalReturnTo, mergedSiteCallbackUrl, publicBillingReturn, publicPag
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', '/zh/pricing'] as const;
-const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', '/zh/pricing'] as const;
+const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
+const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
 // Attribution the upgrade handoff may forward to the console. Studio's cloud subscription and plan links emit
 // `od_placement_id`, so the allowlist must carry it or placement attribution survives the direct console URL only.
 const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
@@ -109,6 +110,7 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'template_id',
   // The plan a Studio gate recommends on Pricing; only known plan tiers pass sanitizeUpgradeAttributionValue.
   'plan',
+  ...PRICING_CLICK_KEYS,
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
@@ -275,6 +277,7 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
 const RECOMMENDED_PLAN_VALUES = new Set(['plus', 'pro', 'max']);
 
 function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
+  if (PRICING_CLICK_KEYS.some(candidate => candidate === key)) return pricingClickId(key, value);
   if (key === 'plan') return value && RECOMMENDED_PLAN_VALUES.has(value.trim()) ? value.trim() : undefined;
   const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
   return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
@@ -333,6 +336,9 @@ function resolveSafeUpgradeTargetPath(
 
   for (const [key, value] of attributionParams.entries()) {
     merged.set(key, value);
+  }
+  if (!isPublicPricingTargetPath(pathname)) {
+    for (const key of PRICING_CLICK_KEYS) merged.delete(key);
   }
   const qs = merged.toString();
   return qs ? `${pathname}?${qs}` : pathname;
@@ -2260,6 +2266,42 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       // never authority. Signed-out guests never reach this branch.
       if (externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
+      }
+      // AMR only accepts bare and Chinese Pricing paths. The landing page consumes
+      // od_locale before browser preferences. Keep guest redirects and dashboard tickets intact.
+      if (publicPricing && !campaign) {
+        const prefix = LOCALIZED_PRICING_PREFIXES.find(path =>
+          ticketTarget.pathname === path || ticketTarget.pathname.startsWith(path + '/'));
+        if (prefix && prefix !== '/zh/pricing') {
+          ticketTarget.pathname = '/pricing' + ticketTarget.pathname.slice(prefix.length);
+          ticketTarget.searchParams.set('od_locale', prefix.split('/')[1]!);
+        }
+      }
+      // AMR caps the serialized path at 512 characters. Pricing and Dashboard both
+      // accept od_entry_id as the entry key and strip the product prefix for joins.
+      // Only elide an exact duplicate after all routing and workspace fields are set.
+      if (publicPricing && deps.config.APP_PRODUCT === 'opengame' &&
+          (ticketTarget.pathname + ticketTarget.search).length > 512) {
+        const params = ticketTarget.searchParams;
+        const entry = params.get('entry_id');
+        if (params.get('od_origin') === 'opengame' && entry &&
+            /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(entry) &&
+            params.get('od_entry_id') === `opengame-${entry}`) {
+          params.delete('entry_id');
+        }
+        // Prefer the explicit locale. Only defer to the landing page's saved or
+        // browser preference when that alone restores a valid Pricing ticket.
+        if (params.has('od_locale') && (ticketTarget.pathname + ticketTarget.search).length > 512) {
+          const fallback = new URL(ticketTarget);
+          // CMS links may retain a trailing slash. Only normalize the Pricing root.
+          if (fallback.pathname === '/pricing/') fallback.pathname = '/pricing';
+          fallback.searchParams.delete('od_locale');
+          if ((fallback.pathname + fallback.search).length <= 512) {
+            ticketTarget.pathname = fallback.pathname;
+            ticketTarget.search = fallback.search;
+            oauthLog.warn('Pricing handoff deferred locale selection to the landing page due to ticket length');
+          }
+        }
       }
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)

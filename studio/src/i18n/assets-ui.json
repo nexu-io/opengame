@@ -716,7 +716,19 @@
     "Shoot an AI blockbuster in 3 steps": "3ステップでAI大作を撮ろう",
     "Turn reference materials into moving images and bring your ideas to life.": "参考素材から動きのある映像へ。アイデアを形にしましょう。",
     "Scene reference": "シーン参考",
-    "Character reference": "人物参考"
+    "Character reference": "人物参考",
+    "One library for every creation.": "すべての制作素材をひとつのライブラリで管理。",
+    "Workspace assets": "ライブラリ",
+    "Asset library": "ライブラリ",
+    "Trash": "ゴミ箱",
+    "AI Create": "AI で作成",
+    "Upload": "アップロード",
+    "Uploading…": "アップロード中…",
+    "Tasks": "タスク",
+    "All tasks": "すべてのタスク",
+    "Asset removed": "素材を削除しました",
+    "Asset restored": "素材を復元しました",
+    "Undo": "元に戻す"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",

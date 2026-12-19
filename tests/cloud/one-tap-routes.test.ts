@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -589,6 +590,17 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhDest.pathname, '/zh/pricing');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const guestLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-loc-1`,
+      );
+      assert.equal(guestLocalePricing.status, 302);
+      const guestLocaleDest = new URL(guestLocalePricing.headers.get('location')!);
+      assert.equal(guestLocaleDest.origin, 'https://open-design.ai');
+      assert.equal(guestLocaleDest.pathname, localePath);
+      assert.equal(guestLocaleDest.searchParams.get('od_entry_id'), 'guest-loc-1');
+    }
+
     // 2. Non-session PAT Bearer -> 403
     const pat = await createPat(store, {
       userId: projected.user.id,
@@ -632,6 +644,18 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(okZhPricing.status, 302);
     assert.equal(okZhPricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
     assert.match(String(capturedTicketBodies.at(-1)?.targetPath), /^\/zh\/pricing\?.*utm_medium=header/);
+
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const okLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&utm_medium=header`,
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+      );
+      assert.equal(okLocalePricing.status, 302);
+      assert.equal(okLocalePricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
+      const ticket = new URL(String(capturedTicketBodies.at(-1)?.targetPath), 'https://example.invalid');
+      assert.equal(ticket.pathname, '/pricing');
+      assert.equal(ticket.searchParams.get('od_locale'), localePath.split('/')[1]);
+    }
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
     ticketMode = 'unavailable';
@@ -951,8 +975,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     const personal = await store.projectAmrUserAndWorkspace({
       ...profile, externalWorkspaceId: 'ws_default', workspaceName: 'Default',
     });
+    const activeWorkspace = 'w'.repeat(24);
     const team = await store.projectAmrUserAndWorkspace({
-      ...profile, externalWorkspaceId: 'ws_active', workspaceName: 'Pro', workspaceType: 'team',
+      ...profile, externalWorkspaceId: activeWorkspace, workspaceName: 'Pro', workspaceType: 'team',
     });
     const session = await createBrowserSession(store, { userId: personal.user.id, workspaceId: personal.workspace.id });
     await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
@@ -979,7 +1004,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           });
         }
         if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
-          tickets.push(JSON.parse(String(init?.body)));
+          const payload = JSON.parse(String(init?.body));
+          tickets.push(payload);
+          if (!z.string().trim().min(1).max(512).safeParse(payload.targetPath).success) {
+            return Response.json({ code: 'CHALLENGE_INVALID', message: 'Invalid target' }, { status: 400 });
+          }
           return Response.json({ ticket: 'pricing-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
         }
         return new Response(null, { status: 404 });
@@ -987,7 +1016,11 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     });
     const app = createAuthRoutes({ config, store, cache, amrIdentity });
 
-    for (const pathname of ['/pricing', '/zh/pricing']) {
+    const expired = await createBrowserSession(store, { userId: personal.user.id, workspaceId: team.workspace.id, ttlSec: -60 });
+    const staleHeaders = { Cookie: `${SESSION_COOKIE_NAME}=${expired.token}` };
+    const enabled = createAuthRoutes({ config: { ...config, OPENDESIGN_BILLING_RETURN_ENABLED: true }, store, cache, amrIdentity });
+    const locales = ['ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr'];
+    for (const pathname of ['/pricing', '/zh/pricing', ...locales.map(locale => `/${locale}/pricing`)]) {
       const link = (extra: Record<string, string> = {}) => '/auth/upgrade-handoff?' + new URLSearchParams({
         targetPath: pathname,
         od_entry_source: 'header_pricing',
@@ -999,20 +1032,22 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
       // A signed-in sidebar or account-menu click lands on Pricing with the session's AMR workspace, not AMR's current one.
       const before = tickets.length;
-      const bound = await app.request(link({ requireAuth: '1', expectedAppUserId: 'usr_pricing', expectedExternalWorkspaceId: 'ws_active' }), { headers });
+      const bound = await app.request(link({ requireAuth: '1', expectedAppUserId: 'usr_pricing', expectedExternalWorkspaceId: activeWorkspace }), { headers });
       assert.equal(bound.status, 302);
       assert.equal(bound.headers.get('location'), destination);
       assert.equal(tickets.length, before + 1);
       const target = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
-      assert.equal(target.pathname, pathname);
-      assert.deepEqual(target.searchParams.getAll('workspaceId'), ['ws_active']);
+      const locale = locales.find(value => pathname === `/${value}/pricing`);
+      assert.equal(target.pathname, locale ? '/pricing' : pathname);
+      assert.equal(target.searchParams.get('od_locale'), locale ?? null);
+      assert.deepEqual(target.searchParams.getAll('workspaceId'), [activeWorkspace]);
       assert.equal(target.searchParams.get('od_entry_id'), 'entry-pricing');
       assert.equal(target.searchParams.has('expectedExternalWorkspaceId'), false);
       assert.equal(tickets.at(-1)!.billingReturnTo, undefined);
 
       // Links without a workspace expectation (older tabs, campaign banners) still bind the session's workspace.
       assert.equal((await app.request(link(), { headers })).status, 302);
-      assert.deepEqual(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.getAll('workspaceId'), ['ws_active']);
+      assert.deepEqual(new URL(tickets.at(-1)!.targetPath, 'https://example.invalid').searchParams.getAll('workspaceId'), [activeWorkspace]);
 
       // A tab rendered for another workspace is stopped before AMR mints a ticket.
       const stale = tickets.length;
@@ -1040,7 +1075,147 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(guestUrl.searchParams.has('workspaceId'), false);
       assert.equal(guestUrl.searchParams.get('od_entry_id'), 'entry-pricing');
       assert.equal(new URL((await app.request(link({ plan: 'plus' }))).headers.get('location')!).searchParams.get('plan'), 'plus');
+      for (const routes of [app, enabled]) {
+        const staleClick = await routes.request(link({ requireAuth: '1' }), { headers: staleHeaders });
+        assert.equal(staleClick.status, 401);
+      }
+      const guestEnabled = await enabled.request(link());
+      assert.equal(guestEnabled.status, 302);
+      assert.equal(new URL(guestEnabled.headers.get('location')!).pathname, pathname);
       assert.equal(tickets.length, minted);
+      const dashboard = await enabled.request(link({ requireAuth: '1', studioReturnPage: '/explore' }), { headers });
+      assert.equal(dashboard.status, 302);
+      const plan = new URL(tickets.at(-1)!.targetPath, 'https://example.invalid');
+      assert.equal(plan.pathname, '/dashboard');
+      assert.equal(plan.searchParams.get('billing'), 'plan');
+      assert.equal(plan.searchParams.get('workspaceId'), activeWorkspace);
+      assert.equal(plan.searchParams.has('od_locale'), false);
+      assert.equal(new URL(tickets.at(-1)!.billingReturnTo!).pathname, '/explore');
+
+      if (!locale) continue;
+      const entry = '12345678-1234-4234-8234-123456789012';
+      const campaign = {
+        surface: 'cloud_web', device_id: '12345678-2345-4321-8765-0123456789ab',
+        hook_id: 'pricing_cta', entry_id: entry, od_origin: 'opengame',
+        od_entry_source: 'header_pricing', od_entry_id: 'opengame-' + entry,
+        od_entry_at: '2026-12-19T10:00:00.000Z', od_placement_id: 'gui__studio__header__all',
+        od_campaign_id: 'year_end_2026', utm_source: 'google', utm_medium: 'cpc',
+        utm_campaign: 'year_end_2026', tracking_context: entry,
+      };
+      for (const routes of [app, enabled]) {
+        const returning = routes === enabled;
+        const originalLength: number = returning ? 524 : locale === 'pt-br' ? 525 : 522;
+        for (const size of [511, 512, 513, originalLength]) {
+          const fields: Record<string, string> = size === originalLength ? campaign : {
+            ...campaign, utm_source: 'ad', utm_campaign: 'x'.repeat(size - originalLength + 17),
+          };
+          const response = await routes.request(link({ ...fields, studioReturnPage: '/explore' }), { headers });
+          assert.equal(response.status, 302);
+          assert.equal(response.headers.get('location'), destination);
+          const ticket = tickets.at(-1)!;
+          assert.equal(ticket.targetPath.length, size > 512 ? size - 46 : size);
+          const url = new URL(ticket.targetPath, 'https://example.invalid');
+          assert.equal(url.pathname, returning ? '/dashboard' : '/pricing');
+          assert.equal(url.searchParams.get('od_locale'), returning ? null : locale);
+          assert.equal(url.searchParams.get('billing'), returning ? 'plan' : null);
+          assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+          assert.equal(ticket.billingReturnTo && new URL(ticket.billingReturnTo).pathname, returning ? '/explore' : undefined);
+          for (const [key, value] of Object.entries(fields)) {
+            assert.equal(url.searchParams.get(key), key === 'entry_id' && size > 512 ? null : value);
+          }
+          if (size === 513) {
+            // Independent IDs must both survive the fallback.
+            const distinct = { ...fields, entry_id: campaign.device_id, studioReturnPage: '/explore' };
+            const result = await routes.request(link(distinct), { headers: { ...headers, Accept: 'text/html' } });
+            const sent = tickets.at(-1)!.targetPath;
+            assert.equal(sent.length, returning ? 513 : locale === 'pt-br' ? 497 : 500);
+            assert.equal(result.status, returning ? 400 : 302);
+            assert.equal(new URL(sent, destination).searchParams.get('entry_id'), campaign.device_id);
+          }
+        }
+
+        // At 559 characters the shared UUID saves 46, leaving a 513-character ticket.
+        const cost: number = locale === 'pt-br' ? 16 : 13;
+        const large = { ...campaign, utm_campaign: 'x'.repeat(559 - originalLength + 13) };
+        const edge = await routes.request(link({ ...large, studioReturnPage: '/explore' }),
+          { headers: { ...headers, Accept: 'text/html' } });
+        assert.equal(edge.status, returning ? 400 : 302);
+        assert.equal(tickets.at(-1)!.targetPath.length, returning ? 513 : 513 - cost);
+
+        // DNT disables V2. CMS placements may supply a separate V2 entry.
+        const { surface, device_id, hook_id, entry_id, tracking_context, utm_medium, utm_campaign, ...base } = campaign;
+        const cms = { ...campaign, hook_id: 'campaign_cta', od_entry_source: 'bf_banner' };
+        const clicks = { gclid: 'g_1', gbraid: 'b_1', wbraid: 'w_1', twclid: 't_1' };
+        const banner = {
+          ...base, surface, device_id, entry_id, hook_id: 'campaign_cta', od_entry_source: 'bf_banner',
+        };
+        for (const suffix of ['', '/']) {
+          const targetPath = pathname + suffix;
+          const send = async (params: Record<string, string>) => {
+            const response = await routes.request(link({ ...params, targetPath, studioReturnPage: '/explore' }),
+              { headers: { ...headers, Accept: 'text/html' } });
+            const ticket = tickets.at(-1)!;
+            const url = new URL(ticket.targetPath, destination);
+            assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+            assert.equal(url.searchParams.get('od_entry_id'), campaign.od_entry_id);
+            assert.equal(ticket.billingReturnTo && new URL(ticket.billingReturnTo).pathname, returning ? '/explore' : undefined);
+            return { status: response.status, url, length: ticket.targetPath.length };
+          };
+          const short = await send({ ...banner, ...clicks });
+          assert.equal(short.status, 302);
+          assert.equal(short.url.pathname, returning ? '/dashboard' : '/pricing' + suffix);
+          assert.equal(short.url.searchParams.get('od_locale'), returning ? null : locale);
+          for (const [key, value] of Object.entries(clicks)) assert.equal(short.url.searchParams.get(key), value);
+
+          // A CMS trailing slash can be the last character preventing a 512-character fallback.
+          for (const size of [511, 512, 513, 512 + cost + suffix.length, 513 + cost + suffix.length]) {
+            if (returning) continue;
+            const distinct = { ...banner, ...clicks, entry_id: campaign.device_id, utm_source: 'x'.repeat(size - short.length + 6) };
+            const sent = await send(distinct);
+            const fallback: boolean = size > 512 && size - cost - suffix.length <= 512;
+            assert.equal(sent.length, fallback ? size - cost - suffix.length : size);
+            assert.equal(sent.status, sent.length <= 512 ? 302 : 303);
+            assert.equal(sent.url.pathname, fallback ? '/pricing' : '/pricing' + suffix);
+            assert.equal(sent.url.searchParams.get('od_locale'), fallback ? null : locale);
+            for (const [key, value] of Object.entries(distinct)) assert.equal(sent.url.searchParams.get(key), value);
+          }
+          for (const count of [17, 18]) {
+            const utm_source = '中'.repeat(count);
+            const sent = await send({ ...banner, utm_source });
+            assert.equal(sent.url.searchParams.get('utm_source'), utm_source);
+            assert.equal(sent.length, returning ? (count === 17 ? 525 : 534) : count === 17 ? 510 : 519 + cost + suffix.length);
+            assert.equal(sent.status, returning ? 400 : count === 17 ? 302 : 303);
+          }
+          const plan = await send({ ...cms, entry_id: campaign.device_id, plan: 'pro' });
+          assert.equal(plan.length, returning ? 529 : 514 + cost + suffix.length);
+          assert.equal(plan.status, returning ? 400 : 303);
+          assert.equal(plan.url.searchParams.get('plan'), 'pro');
+          assert.equal(plan.url.searchParams.get('entry_id'), campaign.device_id);
+        }
+        const samples: [number, Record<string, string>][] = [
+          [508, { ...base, tracking_context, utm_medium, utm_campaign, utm_content: '中'.repeat(13) }],
+          [505, { ...cms, entry_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],
+          [505, { ...cms, entry_id: 'x'.repeat(36) }],
+        ];
+        // Sweep 25 encoded sizes, including OD's 25-character source at 501.
+        for (let baseline = 489; baseline <= 513; baseline++) {
+          const bytes = baseline - 276;
+          samples.push([baseline, { ...base, utm_source: '中'.repeat(Math.floor(bytes / 9)) + 'x'.repeat(bytes % 9) }]);
+        }
+        for (const [baseline, sample] of samples) {
+          const result = await routes.request(link({ hook_id: '', ...sample, studioReturnPage: '/explore' }),
+            { headers: { ...headers, Accept: 'text/html' } });
+          const sent = tickets.at(-1)!.targetPath;
+          const url = new URL(sent, destination);
+          const explicit: boolean = !returning && (baseline + cost <= 512 || baseline > 512);
+          assert.equal(sent.length, baseline + (returning ? 15 : explicit ? cost : 0));
+          assert.equal(result.status, sent.length <= 512 ? 302 : returning ? 400 : 303);
+          assert.equal(url.pathname, returning ? '/dashboard' : '/pricing');
+          assert.equal(url.searchParams.get('od_locale'), explicit ? locale : null);
+          assert.equal(url.searchParams.get('workspaceId'), activeWorkspace);
+          for (const [key, value] of Object.entries(sample)) assert.equal(url.searchParams.get(key), value);
+        }
+      }
     }
   });
 

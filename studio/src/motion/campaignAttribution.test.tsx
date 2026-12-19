@@ -56,6 +56,8 @@ const entryIdPattern = () => currentProductId() === 'opengame' ? /^opengame-[0-9
 it('builds a Pricing link that carries the 4D od_* attribution without utm_* params', () => {
   const url = new URL(campaignPricingUrl('zh-CN', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z')));
   expect(url.origin + url.pathname).toBe('https://open-design.ai/zh/pricing/');
+  expect(new URL(campaignPricingUrl('ja', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z'))).pathname).toBe('/ja/pricing/');
+  expect(new URL(campaignPricingUrl('pt-BR', 'openmotion_bf_banner', '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11', new Date('2026-12-15T00:00:00Z'))).pathname).toBe('/pt-br/pricing/');
   expect(Object.fromEntries(url.searchParams)).toEqual({
     od_origin: currentProductId(),
     od_entry_source: 'bf_banner',

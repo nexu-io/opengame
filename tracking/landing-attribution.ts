@@ -31,3 +31,12 @@ export function parseLandingAttribution(params: URLSearchParams): LandingAttribu
   }
   return result;
 }
+
+// Click IDs are forwarded on pricing links only, never persisted with tab attribution.
+export const PRICING_CLICK_KEYS = ['gclid', 'gbraid', 'wbraid', 'twclid'] as const;
+
+export function pricingClickId(key: string, raw: string | null): string | undefined {
+  const value = raw?.trim();
+  return value && value.length <= (key === 'twclid' ? 256 : 512) && /^[A-Za-z0-9._~+/=-]+$/.test(value)
+    ? value : undefined;
+}

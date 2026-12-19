@@ -132,6 +132,28 @@ describe('opengame globalPlacementsClient', () => {
     expect(ov?.links.go.href).toBe('https://open-design.ai/pricing/');
   });
 
+  it('keeps permitted pricing click IDs and honors browser and cookie opt-outs after CMS overrides', () => {
+    const ids = { gclid: 'g_1', gbraid: 'b_1', wbraid: 'w_1', twclid: 't_1' };
+    const href = (path: string, cookieHeader = '') => new URL(mergeAttributedPlacementHref(path, {
+      currentUrl: 'https://apps.open-design.ai/explore?utm_source=google&' + new URLSearchParams(ids),
+      fallbackAttributedUrl: 'https://apps.open-design.ai/auth/upgrade-handoff?targetPath=/ja/pricing',
+      defaultQuery: { gclid: 'default' }, cookieHeader,
+    })).searchParams;
+    for (const path of ['/pricing', '/ja/pricing/?gbraid=cms']) {
+      for (const [key, value] of Object.entries(ids)) expect(href(path).get(key)).toBe(value);
+      for (const cookie of ['od_ads_opt_out=1', 'od_ads_consent=denied', 'od_consent=%7B%22ads%22%3Afalse%7D']) {
+        for (const key of Object.keys(ids)) expect(href(path, cookie).has(key)).toBe(false);
+      }
+      for (const signal of [{ doNotTrack: '1' }, { globalPrivacyControl: true }]) {
+        vi.stubGlobal('navigator', signal);
+        const params = href(path);
+        expect(params.get('utm_source')).toBe('google');
+        for (const key of Object.keys(ids)) expect(params.has(key)).toBe(false);
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
   it('preserves inbound UTM/gclid over CMS defaultQuery and fixed href while retaining Studio handoff params', () => {
     const href = mergeAttributedPlacementHref('https://open-design.ai/pricing/?utm_source=cms_override', {
       currentUrl: 'https://apps.open-design.ai/explore?utm_source=google&gclid=g_123&ref=partner',
@@ -223,6 +245,20 @@ describe('opengame globalPlacementsClient', () => {
     expect(parsedPricing.searchParams.get('utm_source')).toBe('google');
     expect(parsedPricing.searchParams.get('gclid')).toBe('g_1');
     expect(parsedPricing.searchParams.get('utm_medium')).toBe('cms_fallback');
+
+    // Allowed localized pricing paths (e.g. /ja/pricing/, /pt-br/pricing/) stay on /auth/upgrade-handoff
+    for (const [localePath, expectedTarget] of [
+      ['https://open-design.ai/ja/pricing/', '/ja/pricing/'],
+      ['https://open-design.ai/pt-br/pricing/', '/pt-br/pricing/'],
+    ] as const) {
+      const locOut = mergeAttributedPlacementHref(localePath, {
+        currentUrl: 'https://apps.open-design.ai/studios/game?utm_source=google',
+        fallbackAttributedUrl: handoff,
+      });
+      const parsedLoc = new URL(locOut);
+      expect(parsedLoc.pathname).toBe('/auth/upgrade-handoff');
+      expect(parsedLoc.searchParams.get('targetPath')).toBe(expectedTarget);
+    }
 
     // Allowed non-pricing upgrade path (e.g. /plans) stays on /auth/upgrade-handoff with forwarded targetPath
     const plansOut = mergeAttributedPlacementHref('https://open-design.ai/plans', {
