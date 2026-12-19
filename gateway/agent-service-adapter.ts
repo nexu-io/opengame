@@ -11,6 +11,12 @@ import type { AgentAuth, LocalAgent } from '../shared/local-agents.ts';
 import { normalizeAgentModels } from './agent-discovery.ts';
 import { fetchService, validateServiceHost } from './agent-service-network.ts';
 import { readCappedText } from './network.ts';
+import {
+  QODER_CLOUD_PROTOCOL,
+  executeQoderCloudRun,
+  isQoderCloudEndpoint,
+  probeQoderCloudService,
+} from './qoder-cloud-provider.ts';
 
 const MAX_PROBE_BYTES = 1024 * 1024;
 const MAX_RUN_BYTES = 64 * 1024 * 1024;
@@ -24,6 +30,7 @@ export type RemoteServiceConnectionConfig = {
   authType: RemoteServiceAuthType;
   secret?: string;
   headerName?: string;
+  protocol?: string;
 };
 
 export function validateServiceEndpoint(raw: unknown): string {
@@ -129,6 +136,9 @@ export async function probeRemoteAgentService(
   config: RemoteServiceConnectionConfig,
 ): Promise<AgentServiceProbeResult> {
   const endpoint = validateServiceEndpoint(config.endpoint);
+  if (config.protocol === QODER_CLOUD_PROTOCOL || isQoderCloudEndpoint(endpoint)) {
+    return await probeQoderCloudService({ ...config, endpoint });
+  }
   const headers = buildServiceHeaders(config.authType, config.secret, config.headerName, {
     Accept: 'application/json',
   });
@@ -230,6 +240,10 @@ export async function executeRemoteServiceRun(
   },
 ): Promise<void> {
   const endpoint = validateServiceEndpoint(config.endpoint);
+  if (config.protocol === QODER_CLOUD_PROTOCOL || isQoderCloudEndpoint(endpoint)) {
+    await executeQoderCloudRun({ ...config, endpoint }, dispatch, handlers);
+    return;
+  }
   const jsonHeaders = buildServiceHeaders(config.authType, config.secret, config.headerName, {
     'Content-Type': 'application/json',
     Accept: 'application/json',
