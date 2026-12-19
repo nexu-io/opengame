@@ -404,7 +404,31 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const rawParameters = parameterModel ? parameterDrafts[parameterKey] ?? restoredParameters(parameterModel) : emptyParameters;
   const parameters = parameterModel ? sanitizeParameterDraft(rawParameters, parameterModel, draft.references.length > 0) : emptyParameters;
-  const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, draft.references.length > 0);
+  const submittedReferences: AssetReference[] = isVideoSidebar
+    ? (videoMediaMode === 'frames'
+        ? [
+            ...(videoFirstFrameItem
+              ? [{
+                  assetId: videoFirstFrameItem.reference.assetId,
+                  versionId: videoFirstFrameItem.reference.versionId,
+                  ...(videoLastFrameItem || videoFirstFrameItem.reference.role === 'first_frame' ? { role: 'first_frame' as const } : {}),
+                }]
+              : []),
+            ...(videoLastFrameItem && videoSupportsEndFrame
+              ? [{
+                  assetId: videoLastFrameItem.reference.assetId,
+                  versionId: videoLastFrameItem.reference.versionId,
+                  role: 'last_frame' as const,
+                }]
+              : []),
+          ]
+        : draft.references.map(r => ({
+            assetId: r.reference.assetId,
+            versionId: r.reference.versionId,
+            ...(maximumReferences > 1 && (draft.references.length > 1 || r.reference.role === 'reference') ? { role: 'reference' as const } : {}),
+          })))
+    : draft.references.map(r => r.reference);
+  const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, submittedReferences);
   const kind = creationKinds.find(k => k.id === draft.modality)!;
   const latest = jobs.find(job => job.id === taskIds.direct);
   useEffect(() => {
@@ -446,7 +470,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : undefined;
     const sourceContext = generationSource(draft.source, draft.prompt);
     try {
-      const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
+      const parsed = requestParameters(parameters, selected, submittedReferences, studioDefaultValues(selected));
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
@@ -475,30 +499,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const submittedCapabilityId = activeCapability?.id === 'text-to-video' && draft.references.length > 0
         ? 'image-to-video'
         : activeCapability?.id;
-      const submittedReferences: AssetReference[] = isVideoSidebar
-        ? (videoMediaMode === 'frames'
-            ? [
-                ...(videoFirstFrameItem
-                  ? [{
-                      assetId: videoFirstFrameItem.reference.assetId,
-                      versionId: videoFirstFrameItem.reference.versionId,
-                      ...(videoLastFrameItem || videoFirstFrameItem.reference.role === 'first_frame' ? { role: 'first_frame' as const } : {}),
-                    }]
-                  : []),
-                ...(videoLastFrameItem && videoSupportsEndFrame
-                  ? [{
-                      assetId: videoLastFrameItem.reference.assetId,
-                      versionId: videoLastFrameItem.reference.versionId,
-                      role: 'last_frame' as const,
-                    }]
-                  : []),
-              ]
-            : draft.references.map(r => ({
-                assetId: r.reference.assetId,
-                versionId: r.reference.versionId,
-                ...(maximumReferences > 1 && (draft.references.length > 1 || r.reference.role === 'reference') ? { role: 'reference' as const } : {}),
-              })))
-        : draft.references.map(r => r.reference);
       if (submittedReferences.some(ref => !ref.assetId?.trim() || !ref.versionId?.trim())) {
         throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
       }
@@ -509,7 +509,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         openGrantPricing('plan_locked');
         return;
       }
-      const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences.length > 0);
+      const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences);
       validateGenerationOptions(selected, resolvedSubmitParams, submittedReferences.length > 0);
       assertOpenDesignMediaRequestParameters(selected, resolvedSubmitParams, prompt);
       const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
@@ -1067,7 +1067,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const generationSettings = parameterModel && <GenerationParameters key={isDock ? scene?.id : parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
-    hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
+    references={submittedReferences} hidden={Object.keys(featureRule?.parameters ?? {})}
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedParameter={isLockedGrantParameter}
@@ -1086,7 +1086,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onChange={value => {
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
-        const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) };
+        const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, submittedReferences, activeDefaultValues) };
         setDraft(current => {
           if (selected && !hostedGuest) return { ...current, model: isDock && !modelId ? undefined : selected.id, parameters: nextParameters };
           // In preview mode, keep current.model unpinned and avoid overwriting parameters belonging to a different pinned model.

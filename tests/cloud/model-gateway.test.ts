@@ -169,6 +169,25 @@ describe('MockModelGateway Deterministic Valid PNG/MP4/WAV Generation', () => {
 });
 
 describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero BYOK)', () => {
+  it('sends the fixed Seedance 2.6 ratio alongside a reference role and blocks it for frames', async () => {
+    const bodies: unknown[] = [];
+    const gateway = new OpenDesignModelGateway({ apiUrl: 'https://amr.example.test', linkUrl: 'https://link.example.test',
+      fetcher: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ task_id: 'video-task' });
+      },
+    });
+    const ctx = { workspaceId: 'workspace' };
+    const request = { jobId: 'video-job', modality: 'video', mode: 'text-to-video', modelId: 'doubao-seedance-2-6-261215',
+      prompt: 'Move forward', parameters: { ratio: '9:16' } } as const;
+    for (const role of ['first_frame', 'last_frame'] as const) {
+      await assert.rejects(gateway.submitTask(ctx, { ...request, inputs: [{ remoteAssetId: 'pin', role }] }), /adaptive/);
+    }
+    await gateway.submitTask(ctx, { ...request, inputs: [{ remoteAssetId: 'pin', role: 'reference' }] });
+    assert.deepEqual(bodies, [{ model: request.modelId, prompt: request.prompt, ratio: '9:16',
+      images: [{ asset_id: 'pin', role: 'reference' }] }]);
+  });
+
   it('sends speech speed in ElevenLabs voice settings and preserves other voice settings', async () => {
     const gateway = new OpenDesignModelGateway({ apiUrl: 'https://amr.example.test', linkUrl: 'https://link.example.test',
       fetcher: async (_url, init) => {

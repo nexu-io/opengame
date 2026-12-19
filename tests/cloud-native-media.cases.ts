@@ -25,6 +25,7 @@ const catalogue = [
   { model: 'i2v', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 } } },
   { model: 't2v-only', kind: 'video', capabilities: {} },
   { model: 'wide-edit', kind: 'image', capabilities: { edits: true, max_input_images: 20 } },
+  { model: 'doubao-seedance-2-6-261215', kind: 'video', capabilities: { max_input_images: 30, ratios: ['16:9', '9:16', 'adaptive'] } },
   { model: 'multi-input-video', kind: 'video', capabilities: { max_input_images: 2 } },
   ...['wan-2.7', 'doubao-seedance-2-5-260628'].map(model => ({ model, kind: 'video', capabilities: { max_input_images: 1, ratios: { values: ['16:9', 'adaptive'], default: '16:9' } } })),
 ];
@@ -191,6 +192,28 @@ test('Cloud rejects explicit first-frame ratios through MCP before reference res
       parameters: { ratio: '16:9', images: [{ asset_id: 'ma_existing', role: 'first_frame' }] } }), /First-frame video/);
   }
   assert.deepEqual(calls, []); assert.equal((await gateway.listJobs()).length, 0);
+  await gateway.close();
+}));
+
+test('Seedance 2.6 keeps a fixed ratio through capability validation, library upload and the Cloud video request', () => fixture(async store => {
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  gateway.options.pollMs = 1;
+  const submits: unknown[] = [];
+  cloud(gateway, (_, body) => submits.push(body));
+  await gateway.configureProvider('opendesign', { apiKey: 'cloud-key', baseUrl: 'https://cloud.example' });
+  await gateway.listModels({ provider: 'opendesign', refresh: true });
+  const pin = await libraryRef(store, 'reference.png', 'red');
+  const request = { action: 'run', capabilityId: 'image-to-video', model: 'opendesign:doubao-seedance-2-6-261215', modality: 'video',
+    prompt: 'style match', parameters: { ratio: '9:16' } };
+  await assert.rejects(capabilityRun(store, { ...request, requestId: 'bad-frame-ratio',
+    references: [{ ...pin, role: 'first_frame' }] }), /First-frame video/);
+  const { job } = await capabilityRun(store, { ...request, requestId: 'fixed-reference-ratio',
+    references: [{ ...pin, role: 'reference' }] });
+  const completed = await finish(store, job.id);
+  assert.equal(completed.state, 'completed', completed.error);
+  assert.deepEqual(submits, [{ model: 'doubao-seedance-2-6-261215', prompt: request.prompt, ratio: '9:16',
+    images: [{ asset_id: 'ma_0', role: 'reference' }] }]);
   await gateway.close();
 }));
 

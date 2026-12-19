@@ -300,7 +300,7 @@ function buildOpenDesignCuratedEndpoints(): ModelEndpointEntry[] {
         ? {
             nativeOptions: {
               ratios: {
-                values: [...(OPENDESIGN_VIDEO_RATIOS[model.modelId] ?? ['adaptive', '16:9', '9:16', '1:1'])],
+                values: [...(OPENDESIGN_VIDEO_RATIOS[model.modelId] ?? videoMeta.ratios)],
                 default: '16:9',
               },
               resolutions: {
@@ -355,7 +355,7 @@ function buildOpenDesignCuratedEndpoints(): ModelEndpointEntry[] {
         type: 'array',
         itemType: 'string',
         required: false,
-        maxItems: model.modelId === 'magi-2' ? 1 : 10,
+        maxItems: videoMeta?.preview?.maxInputImages ?? (model.modelId === 'magi-2' ? 1 : 10),
       });
     }
 

@@ -13,6 +13,7 @@ import { checkRepositoryStorage } from './check-repository-storage.ts';
 import { checkTemplateLibrary } from './check-template-library.ts';
 import { publishTemplateCatalog } from '../.github/scripts/publish-template-catalog.mjs';
 import { mergeCleanupPullRequest } from './merge-published-cleanup.ts';
+import { publishStudioPreviews } from './publish-studio-previews.ts';
 
 const execute = promisify(execFile);
 const repository = 'nexu-io/opengame';
@@ -165,6 +166,8 @@ export async function publishRepositoryAssets(root: string, gameManifestPath?: s
   await publishBeforeCleanup({
     sourceSHA, currentHead,
     upload: async () => {
+      const previews = await publishStudioPreviews(root, storage, { hydrateMissingLfs: true });
+      console.log(`Verified ${previews.verifiedObjects} public objects for ${previews.previews} Studio previews.`);
       for (const lock of media.media) {
         const bytes = await readFile(path.join(root, lock.path));
         assert(!lfsPointer(bytes), 'Fetch Git LFS source before publication: ' + lock.path);

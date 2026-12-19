@@ -1422,7 +1422,7 @@ function createCloudMediaJobsPort(deps: {
       if (isProfileDependentUnmatchedImage) {
         assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
       } else {
-        const resolvedParams = resolveGenerationParameters(modelForValidation, parameters, hasInputRefs);
+        const resolvedParams = resolveGenerationParameters(modelForValidation, parameters, resolvedRefs);
         validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
         assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
       }

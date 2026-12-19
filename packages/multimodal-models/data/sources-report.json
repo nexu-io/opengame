@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-11-23T12:30:54.579Z",
+  "generatedAt": "2026-12-19T15:26:07.119Z",
   "syncScope": "flagship",
   "stats": {
-    "totalEndpoints": 738,
-    "totalCanonicalModels": 241,
-    "withDetailedSchema": 213,
+    "totalEndpoints": 743,
+    "totalCanonicalModels": 246,
+    "withDetailedSchema": 218,
     "byModality": {
-      "image": 361,
-      "video": 270,
-      "audio": 103,
+      "image": 362,
+      "video": 272,
+      "audio": 105,
       "3d": 4
     },
     "byProvider": {
@@ -19,12 +19,12 @@
       "modelsdev-kilo": 20,
       "openrouter": 19,
       "modelsdev-openrouter": 17,
+      "opendesign": 15,
       "modelsdev-google": 14,
       "modelsdev-kenari": 13,
       "modelsdev-edenai": 12,
       "modelsdev-digitalocean": 10,
       "modelsdev-fastrouter": 10,
-      "opendesign": 10,
       "modelsdev-nvidia": 9,
       "modelsdev-aihubmix": 8,
       "modelsdev-alibaba-quota-plan": 7,
@@ -70,15 +70,15 @@
       "wan": 59,
       "flux": 51,
       "kling": 44,
-      "seedance": 42,
+      "seedance": 43,
+      "nano-banana": 40,
       "seedream": 40,
       "hailuo": 39,
-      "nano-banana": 39,
       "veo": 28,
       "vidu": 27,
       "gpt": 16,
       "qwen-image": 14,
-      "elevenlabs": 11,
+      "elevenlabs": 12,
       "pixverse": 11,
       "lyria": 10,
       "recraft": 10,
@@ -120,6 +120,7 @@
       "deep-research-preview": 1,
       "drama": 1,
       "elevenlabs-music": 1,
+      "elevenlabs-sound": 1,
       "fast-sdxl": 1,
       "flux-kontext-lora": 1,
       "glm-image": 1,
@@ -131,6 +132,7 @@
       "heygen-video": 1,
       "lucid-origin": 1,
       "lucid-realism": 1,
+      "magi": 1,
       "magpie-tts-zeroshot": 1,
       "muse-image": 1,
       "orpheus": 1,
@@ -155,7 +157,7 @@
     },
     "bySchemaQuality": {
       "openapi-live": 188,
-      "verified-curated": 25,
+      "verified-curated": 30,
       "catalog-metadata": 525
     }
   },
@@ -163,10 +165,10 @@
     {
       "source": "curated",
       "status": "ok",
-      "fetchedAt": "2026-11-23T12:30:54.579Z",
+      "fetchedAt": "2026-12-19T15:26:07.119Z",
       "durationMs": 0,
-      "endpointCount": 25,
-      "withDetailedSchema": 25,
+      "endpointCount": 30,
+      "withDetailedSchema": 30,
       "note": "OpenDesign Cloud, OpenAI, Google, ByteDance, Kling, BFL, Ideogram, Recraft, ElevenLabs, and Suno verified profiles."
     },
     {

@@ -202,7 +202,7 @@ export function MediaStep(props: StepProps) {
 
   // Minimal parameters
   const hasEditingInput = hasInputImage;
-  const inputRatioLocked = Boolean(selectedModel && usesInputImageRatio(selectedModel, hasInputImage));
+  const inputRatioLocked = Boolean(selectedModel && hasInputImage && usesInputImageRatio(selectedModel, [{ role: 'first_frame' }]));
   const musicDuration = useMemo(() => workflowMusicDurationField(selectedModel), [selectedModel]);
   const paramFields = useMemo<GenerationOption[]>(
     () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput).filter(field => !inputRatioLocked || (field.presentation !== 'ratio' && field.key !== 'ratio' && field.key !== 'aspect_ratio')),

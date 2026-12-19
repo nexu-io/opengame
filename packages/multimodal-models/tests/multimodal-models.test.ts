@@ -214,6 +214,19 @@ test('curated shard stays aligned with shared OpenDesign contracts and Codex pro
   assert.equal(toOpenMotionGenerationOptions(codex).delivery, 'prompt');
 });
 
+test('Seedance 2.6 exposes all ratios and the image limit in both generated and shipped registries', () => {
+  const id = 'opendesign:doubao-seedance-2-6-261215';
+  const ratios = ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'];
+  for (const registry of [createRegistryFromShards([buildCuratedShard()]), loadRegistry({ forceReload: true })]) {
+    const endpoint = getEndpoint(id, registry);
+    assert.ok(endpoint);
+    assert.deepEqual(endpoint.capabilities.aspectRatios, ratios);
+    assert.deepEqual(endpoint.parameters.find(field => field.key === 'ratio')?.enum, ratios);
+    assert.equal(endpoint.capabilities.maxReferenceImages, 30);
+    assert.equal(endpoint.parameters.find(field => field.key === 'images')?.maxItems, 30);
+  }
+});
+
 test('syncFalSource surfaces failures and runSync preserves previous shards without leaving orphans', async () => {
   const alwaysFail = async () => {
     throw new Error('simulated network outage');

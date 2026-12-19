@@ -2010,7 +2010,7 @@ export class OpenDesignAccount {
     const invalidLocalParam = (error: unknown) => withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
     let params: Record<string, unknown>;
     try {
-      params = resolveGenerationParameters(job.model, job.parameters, !!reference || references.length > 0);
+      params = resolveGenerationParameters(job.model, job.parameters, references.length ? references : reference ? [{}] : []);
     } catch (error) {
       throw invalidLocalParam(error);
     }
