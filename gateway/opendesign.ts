@@ -10,6 +10,7 @@ import {
   applyAmrSpatialRowPatch,
   getAmrSpatialFallbackLabel,
   getAmrSpatialParameters,
+  getAmrVideoReferenceRoles,
   type AmrSpatialParameter,
 } from '../shared/amr-media-contract.ts';
 import { apiJson, isPreConnectNetworkError, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
@@ -302,6 +303,21 @@ function inputImages(row: any, provider: 'opendesign' | 'account' = 'opendesign'
   return { nativeOptions: capabilities, ...(provider === 'opendesign' && row.kind === 'image' && capabilities.edits === false ? { supportsImageReference: false } : {}) };
 }
 
+/** Validate AMR video reference roles against a known model contract (e.g. Kling accepts only first_frame/last_frame). */
+export function assertAmrVideoReferenceRoles(model: Pick<Model, 'id' | 'modelId'>, roles: readonly (AssetReferenceRole | undefined)[]): void {
+  const allowed = getAmrVideoReferenceRoles(model.modelId);
+  if (!allowed) return;
+  const seen = new Set<AssetReferenceRole>();
+  for (const role of roles) {
+    if (role === undefined) continue;
+    if (!allowed.includes(role)) {
+      throw new Error(`Model ${model.id} accepts only ${allowed.join(' or ')} image roles; change or remove the "${role}" reference role.`);
+    }
+    if (seen.has(role)) throw new Error(`Model ${model.id} accepts each of ${allowed.join(' or ')} at most once.`);
+    seen.add(role);
+  }
+}
+
 /** Shared OpenDesign `/api/v1/media/*` endpoint and request payload builder for Cloud API key and signed-in Account. */
 export function buildOpenDesignMediaRequest(
   job: Pick<GenerationJob, 'modality' | 'model' | 'prompt'>,
@@ -340,10 +356,27 @@ export function buildOpenDesignMediaRequest(
     };
   }
   const singleVideoInputOnly = modelReferenceLimit(job.model) <= 1;
+  const modelReferenceRoles = getAmrVideoReferenceRoles(job.model.modelId);
+  const usedReferenceRoles = new Set<AssetReferenceRole>();
+  if (modelReferenceRoles) {
+    assertAmrVideoReferenceRoles(job.model, referenceRoles ?? []);
+    if (uploadedIds.length > modelReferenceRoles.length) {
+      throw new Error(`Model ${job.model.id} accepts at most ${modelReferenceRoles.length} frame images (first_frame then last_frame); assign roles explicitly.`);
+    }
+    for (const explicitRole of referenceRoles ?? []) {
+      if (explicitRole !== undefined) usedReferenceRoles.add(explicitRole);
+    }
+  }
   const images = uploadedIds.length
     ? {
         images: uploadedIds.map((asset_id, index) => {
           const explicitRole = referenceRoles?.[index];
+          if (modelReferenceRoles) {
+            const role = explicitRole ?? modelReferenceRoles.find(candidate => !usedReferenceRoles.has(candidate));
+            if (!role) throw new Error(`Model ${job.model.id} accepts at most ${modelReferenceRoles.length} frame images (first_frame then last_frame); assign roles explicitly.`);
+            usedReferenceRoles.add(role);
+            return { asset_id, role };
+          }
           const role: AssetReferenceRole = singleVideoInputOnly
             ? 'first_frame'
             : explicitRole && videoReferenceRoles.includes(explicitRole)
@@ -529,6 +562,7 @@ export const opendesign: ProviderAdapter = {
         assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt);
         // Validate image parameter geometry before uploading reference bytes.
         if (job.modality === 'image') cloudImageParameters(parameters);
+        if (job.modality === 'video') assertAmrVideoReferenceRoles(job.model, ctx.references?.map(item => item.role) ?? []);
       } catch (error) {
         throw withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
       }

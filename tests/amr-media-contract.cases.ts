@@ -11,7 +11,10 @@ import {
   getAmrSpatialParameters,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
+  getAmrVideoReferenceRoles,
   isAmrFirstFrameRatioModel,
+  isAmrVideoAudioUnsupported,
+  requiresFrameForAmrAdaptiveRatio,
 } from '../shared/amr-media-contract.ts';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -33,6 +36,7 @@ import {
   parseOpenDesignMediaCatalog,
   productionApi,
 } from '../gateway/opendesign.ts';
+import { filterGlbCompatible3dOperations } from '../gateway/opendesign-3d.ts';
 
 test('consolidated AMR registry is deeply frozen and retires expand=schema', () => {
   assert.equal(OPEN_DESIGN_MEDIA_MODELS_PATH, '/api/v1/media/models?include_audio=true');
@@ -53,6 +57,8 @@ test('consolidated AMR registry is deeply frozen and retires expand=schema', () 
   const voicesCopy = getAmrVerifiedSpeechVoices('byteplus-tts-2')!;
   voicesCopy.push({ value: 'mutated', label: 'Mutated' });
   assert.equal(AMR_VERIFIED_SPEECH_VOICES['byteplus-tts-2'].length, 10);
+  assert.equal(AMR_VERIFIED_SPEECH_VOICES['elevenlabs-v3'].length, 7);
+  assert.equal(knownSpeechVoiceName('ErXwobaYiN019PkySvjV'), 'Antoni');
   const initialHyParamsLen = AMR_SPATIAL_FALLBACKS['hy-3d-3.6'].parameters!.length;
   const hyParamsCopy = getAmrSpatialParameters('hy-3d-3.6')!;
   hyParamsCopy.push({ key: 'mutated' });
@@ -63,11 +69,28 @@ test('consolidated AMR registry is deeply frozen and retires expand=schema', () 
   assert.equal(openDesignImageReferenceCap('gpt-image-2.6-sunburst'), getAmrImageReferenceCap('gpt-image-2.6-sunburst'));
   assert.equal(openDesignImageReferenceCap('seedream-5.5'), 10);
   assert.equal(openDesignImageReferenceCap('constructor'), undefined);
+  assert.equal(getAmrImageReferenceCap('gpt-image-2'), 10);
+  assert.equal(getAmrImageReferenceCap('nano-banana-2'), 14);
+  assert.equal(getAmrImageReferenceCap('nano-banana-2-lite'), 14);
+  assert.equal(getAmrImageReferenceCap('nano-banana-3'), 14);
+  assert.equal(getAmrImageReferenceCap('nano-banana-3-lite'), 5);
+  assert.equal(getAmrImageReferenceCap('seedream-5.0'), 10);
+  assert.equal(getAmrImageReferenceCap('seedream-5.0-pro'), 10);
   assert.equal(getAmrVideoAudioFallback('wan-2.7'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('magi-2'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('doubao-seedance-2-5-260628'), 'toggle_on');
+  assert.equal(isAmrVideoAudioUnsupported('wan-2.7'), true);
+  assert.equal(isAmrVideoAudioUnsupported('kling-4.5-preview'), true);
+  assert.equal(isAmrVideoAudioUnsupported('doubao-seedance-2-6-261215'), false);
   assert.equal(isAmrFirstFrameRatioModel('wan-2.7'), true);
+  assert.equal(isAmrFirstFrameRatioModel('doubao-seedance-2-6-261215'), true);
+  assert.equal(isAmrFirstFrameRatioModel('kling-4.5-preview'), true);
   assert.equal(isAmrFirstFrameRatioModel('happywan'), false);
+  assert.equal(requiresFrameForAmrAdaptiveRatio('kling-4.5-preview'), true);
+  assert.equal(requiresFrameForAmrAdaptiveRatio('wan-2.7'), false);
+  assert.equal(requiresFrameForAmrAdaptiveRatio('doubao-seedance-2-6-261215'), false);
+  assert.deepEqual(getAmrVideoReferenceRoles('kling-4.5-preview'), ['first_frame', 'last_frame']);
+  assert.equal(getAmrVideoReferenceRoles('magi-2'), undefined);
   assert.equal(openDesignVideoModels.find(m => m.modelId === 'magi-2')?.durations.default, 5);
   assert.deepEqual(getAmrSpatialMeshFaceParam('hy-3d-3.6'), {
     key: 'face_count',
@@ -227,6 +250,9 @@ test('spatial contract unlocks 3D/World operations, limits, and parameters from 
   assert.ok(tripo.operations?.includes('smartsegment'));
   assert.equal(tripo.operations?.includes('image_to_splat'), false, 'must not advertise unexecutable Tripo operation');
   assert.equal(tripo.operations?.includes('mesh_edit'), false, 'must not advertise unexecutable Tripo operation');
+  const compatibleTripoOps = filterGlbCompatible3dOperations(tripo)!;
+  assert.ok(compatibleTripoOps.includes('rig_retarget'), 'rig_retarget stays discoverable as on main');
+  assert.equal(compatibleTripoOps.includes('image_to_splat'), false, 'must not advertise unexecutable Tripo operation');
 
   const hy = models3d.find(m => m.modelId === 'hy-3d-3.6')!;
   assert.equal(hy.label, getAmrSpatialFallbackLabel('hy-3d-3.6'));

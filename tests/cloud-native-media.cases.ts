@@ -27,6 +27,8 @@ const catalogue = [
   { model: 'wide-edit', kind: 'image', capabilities: { edits: true, max_input_images: 20 } },
   { model: 'multi-input-video', kind: 'video', capabilities: { max_input_images: 2 } },
   ...['wan-2.7', 'doubao-seedance-2-5-260628'].map(model => ({ model, kind: 'video', capabilities: { max_input_images: 1, ratios: { values: ['16:9', 'adaptive'], default: '16:9' } } })),
+  { model: 'doubao-seedance-2-6-261215', kind: 'video', capabilities: { max_input_images: 30, ratios: { values: ['16:9', 'adaptive'], default: '16:9' } } },
+  { model: 'kling-4.5-preview', kind: 'video', capabilities: { max_input_images: 2, ratios: { values: ['16:9', 'adaptive'], default: '16:9' } } },
 ];
 function service(store: any) { return new Phase1Service(store, pluginRoot, { origin: () => 'http://127.0.0.1:4173', nativeUrl: () => undefined,
   openProject: async () => {}, mutation: async task => task(), cancel: async () => {} }); }
@@ -184,7 +186,7 @@ test('Cloud rejects explicit first-frame ratios through MCP before reference res
   await gateway.listModels({ provider: 'opendesign', refresh: true }); calls.length = 0;
   // These references do not exist: ratio validation must fail before opening them.
   const references = [{ assetId: randomUUID(), versionId: randomUUID() }];
-  for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628']) {
+  for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-6-261215', 'kling-4.5-preview']) {
     await assert.rejects(api.call('openmotion_assets_use', { action: 'generate', requestId: `bad-ratio-${modelId.replaceAll('.', '-')}`, model: `opendesign:${modelId}`,
       modality: 'video', prompt: 'slow push', references, parameters: { ratio: '16:9' } }), /First-frame video.*Remove parameters.ratio.*adaptive/);
     await assert.rejects(gateway.submit({ library: {}, model: `opendesign:${modelId}`, modality: 'video', prompt: 'hosted first frame',
@@ -200,7 +202,7 @@ test('Cloud first-frame video accepts omitted or adaptive ratios despite saved t
   await gateway.configureProvider('opendesign', { apiKey: 'cloud-key', baseUrl: 'https://cloud.example' });
   await gateway.listModels({ provider: 'opendesign', refresh: true });
   const ref = await libraryRef(store, 'first-frame.png', 'red');
-  for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628']) {
+  for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-6-261215', 'kling-4.5-preview']) {
     await gateway.registerModel({ provider: 'opendesign', modelId, label: modelId, modality: 'video', mode: 'text-to-video', defaults: { ratio: '16:9', duration: 5 } });
     for (const ratio of [undefined, 'adaptive']) {
       const parameters = ratio ? { ratio } : {};
@@ -216,7 +218,21 @@ test('Cloud first-frame video accepts omitted or adaptive ratios despite saved t
     assert.equal(textOnly.state, 'completed', textOnly.error);
     assert.deepEqual(submits.at(-1), ['/api/v1/media/videos/tasks', { ratio: '16:9', duration: 5, model: modelId, prompt: 'text only' }]);
   }
-  assert.equal(submits.length, 6);
+  assert.equal(submits.length, 12);
+  await gateway.close();
+}));
+
+test('Cloud rejects Kling reference roles outside first_frame/last_frame before queueing', () => fixture(async store => {
+  const gateway = gatewayFor(store); gateway.options.detect = async () => [];
+  cloud(gateway, () => assert.fail('invalid Kling reference role must not submit'));
+  await gateway.configureProvider('opendesign', { apiKey: 'cloud-key', baseUrl: 'https://cloud.example' });
+  await gateway.listModels({ provider: 'opendesign', refresh: true });
+  const ref = await libraryRef(store, 'kling-reference.png', 'red');
+  await assert.rejects(
+    gateway.submit({ library: { references: [{ ...ref, role: 'reference' }] }, model: 'opendesign:kling-4.5-preview', modality: 'video', prompt: 'slow push' }),
+    /accepts only first_frame or last_frame/,
+  );
+  assert.equal((await gateway.listJobs()).length, 0);
   await gateway.close();
 }));
 
