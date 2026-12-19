@@ -17,7 +17,7 @@ import type { MonetizationModality } from '../../../shared/product-identity';
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
-type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
+type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string; placementId?: string };
 
 const SIGN_IN_POLL_MS = 1500;
 // Longer than the connector keeps a browser authorization open, so the account's own end state stops the wait.
@@ -171,7 +171,7 @@ export function routeUpgradeClick(
   source: CampaignEntrySource,
   entryId: string,
   options: {
-    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>;
+    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId' | 'placementId'>;
     /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
     signedIn?: boolean;
     report?: (destination: UpgradeDestination) => void;

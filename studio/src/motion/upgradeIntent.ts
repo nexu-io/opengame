@@ -26,7 +26,7 @@ import { openPlansDialogWith } from './upgradeRouting';
  */
 
 export type UpgradeIntentReason = 'agent_media_sign_in' | 'upgrade_sign_in_retry';
-export type UpgradeIntentAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string };
+export type UpgradeIntentAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; placementId?: string };
 type StoredIntent = { attribution: UpgradeIntentAttribution; reason: UpgradeIntentReason; savedAt: number };
 
 const STORAGE_KEY = 'opengame.upgradeIntent.v1';

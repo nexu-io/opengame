@@ -133,9 +133,9 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
  * before it lands the plans page, so one click works whether the browser already holds a session or not.
  */
 export function buildCloudSubscriptionUrl(
-  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
+  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId' | 'placementId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
+  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge'; recommendedPlan?: 'plus' | 'pro' | 'max' },
 ): string {
   const params = new URLSearchParams({
     billing: options?.billing ?? 'plan',
@@ -143,12 +143,13 @@ export function buildCloudSubscriptionUrl(
     od_entry_source: attribution.hookId,
     od_entry_id: attributedEntryId(attribution.entryId),
     od_entry_at: new Date().toISOString(),
-    od_placement_id: buildPlacementId(
+    od_placement_id: attribution.placementId || buildPlacementId(
       'gui',
       'studio',
       attribution.studioId ?? 'settings',
       attribution.modality ?? 'all',
     ),
+    ...(options?.recommendedPlan ? { plan: options.recommendedPlan, plan_id: options.recommendedPlan } : {}),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });

@@ -6,6 +6,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { ReturningUserUpsellBar } from '../motion/monetization/ReturningUserUpsellBar';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import designArt from './art/home-design.webp';
 import prototypeArt from './art/home-prototype.webp';
@@ -46,11 +47,12 @@ const FEATURED_STARTERS: (Starter & { art: string; description: string })[] = [
   },
 ];
 
-export function CreationHome({ active, composer, examples, templates, onEnterMode, onOpenModelHub }: {
+export function CreationHome({ active, composer, examples, templates, historyCount = 0, onEnterMode, onOpenModelHub }: {
   active: boolean;
   composer: ReactNode;
   examples: ReactNode;
   templates: ReactNode;
+  historyCount?: number;
   onOpenModelHub?: (id: string) => void;
   onEnterMode: (mode: SuperAgentCreationModeId, designModule?: SuperAgentDesignModuleId, patch?: Partial<ModeComposerOptions>, prompt?: string) => void;
 }) {
@@ -84,6 +86,7 @@ export function CreationHome({ active, composer, examples, templates, onEnterMod
       <h2 className="om-sa-home-hero">{t('What would you like to create today?')}</h2>
       {composer}
       {examples}
+      <ReturningUserUpsellBar historyCount={historyCount} studioId="super_agent" />
       <div className="om-sa-starter-grid">
         <Button type="button" variant="plain" className="om-sa-starter-card om-sa-game-feature" aria-label={t(GAME_STARTER.title)} onClick={() => openStarter(GAME_STARTER, 1)}>
           <span className="om-sa-starter-surface">

@@ -28,6 +28,7 @@ import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier } from './yearEndFlagships';
+import { LOW_QUOTA_THRESHOLD, resolveTierUpgradeOffer } from './monetization/highArpuUpsell';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 
@@ -123,7 +124,8 @@ export function ApplicationAccountMenu({
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
   const billingAvailable = signedIn && !account.billingUnavailable;
-  const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  const lowQuotaTierUpgrade = billingAvailable && share !== null && share <= LOW_QUOTA_THRESHOLD && Boolean(resolveTierUpgradeOffer(account));
+  const showYearEndMenuItem = billingAvailable && !isUltraPlanTier(account.plan) && (campaignActive || lowQuotaTierUpgrade);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
   // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',

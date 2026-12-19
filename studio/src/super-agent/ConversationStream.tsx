@@ -3543,10 +3543,7 @@ export function ConversationStream({
               motionEditorDisabled={motionEditorDisabled}
             />
           ) : (
-            <CreationHome
-              active={active}
-              templates={homeTemplates}
-              composer={landingComposer}
+            <CreationHome active={active} historyCount={conversations.length} templates={homeTemplates} composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && promptStarters.length > 0 && (
                 <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')} data-composer-source>
                   {promptStarters.slice(0, 4).map((starter, index) => (

@@ -196,6 +196,17 @@
   font-size: var(--motion-text-step-10);
   font-weight: var(--motion-weight-bold);
   line-height: 1;
+  white-space: nowrap;
+}
+
+.tierBadge {
+  font-family: var(--motion-font-sans);
+  font-weight: var(--motion-weight-semibold);
+}
+
+.yearEndChevron {
+  flex: none;
+  color: var(--motion-warning);
 }
 
 :global([data-theme="paper"]) .yearEndBadge {

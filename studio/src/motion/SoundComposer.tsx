@@ -41,7 +41,8 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
-import { handleMonetizationGateError, openBalanceGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError, openPlanGate } from './monetization/monetizationGateBus';
+import { buildStudioPlacementId, handleLockedModelGateClick } from './monetization/composerModelGates';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -733,127 +734,103 @@ export function SoundComposer({
 
         <section className="om-sound-block om-sound-model-block">
           <div className="om-creation-model">
-            {studio.guestPreview ? (
-              <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={fallbackModelHeading} disabled={!compatible.length} onChoose={studio.chooseModel} />
-            ) : !cloudGuestSubmit && gateway && !failed && compatible.length > 0 ? (
-              <CreationModelPicker
-                models={compatible}
-                providers={gateway.status.providers}
-                selected={preferred}
-                account={account}
-                providerHeading={providerHeading}
-                modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
-                suppressCampaign
-                disabled={busy}
-                onChoose={model => studio.chooseModel(model)}
-                onLockedModelClick={() => {
-                  const entryId = tracking.newTrackingId();
-                  trackV2ElementClicked(
-                    {
-                      page: 'studio',
-                      scene: 'audio',
-                      area: 'entitlement_gate',
-                      element: 'upgrade',
-                      hook_id: 'model_switcher_gate',
-                      entry_id: entryId,
-                    },
-                    v2SoundCtx,
-                  );
-                  openBalanceGate({
-                    reason: 'plan_not_included',
-                    pageName: 'creative_studio',
-                    studioId,
-                    modality: 'audio',
-                    entryId,
-                    hookId: 'model_picker_upgrade',
-                  });
-                }}
-                onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
-                onConfigureProvider={providerId => providerId === 'account'
-                  ? (openAccountSettings ?? openModelSettings)()
-                  : openProviderSettings ? openProviderSettings(providerId) : openModelSettings()}
-              />
-            ) : (
-              <>
-                {!(cloudEmptyCatalog && hostedPlanUpgrade) && fallbackModelHeading}
-                {cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked) ? (
-                  <div className="om-creation-setup" role="status" data-guest-model-guide="true">
-                    <RemixIcon name="lock-line" size={18} />
-                    <p className="om-muted">{t('Sign in with OpenDesign to continue.')}</p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="om-button h-auto"
-                      onClick={() => {
-                        const entryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
-                        trackV2ElementClicked(
-                          {
-                            page: 'studio',
-                            scene: 'audio',
-                            area: 'entitlement_gate',
-                            element: 'sign_in',
-                            hook_id: normalizeHookId('studio_generate'),
-                            entry_id: entryId,
-                          },
-                          v2SoundCtx,
-                        );
-                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId });
-                      }}
-                    >
-                      {t('Sign in with OpenDesign')}
-                    </Button>
-                  </div>
-                ) : failed ? (
-                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
-                    <RemixIcon name="refresh-line" size={16} />
-                    {t('Retry loading models')}
+            {(() => {
+              const guestGuide = (
+                <div className="om-creation-setup" role="status" data-guest-model-guide="true">
+                  <RemixIcon name="lock-line" size={18} />
+                  <p className="om-muted">{t('Sign in with OpenDesign to continue.')}</p>
+                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={() => {
+                    const entryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
+                    trackV2ElementClicked({ page: 'studio', scene: 'audio', area: 'entitlement_gate', element: 'sign_in', hook_id: normalizeHookId('studio_generate'), entry_id: entryId }, v2SoundCtx);
+                    openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId });
+                  }}>{t('Sign in with OpenDesign')}</Button>
+                </div>
+              );
+              const upgradeNotice = (
+                <div className="om-creation-setup" role="status" data-testid="sound-model-upgrade-notice">
+                  <RemixIcon name="sparkling-line" size={18} />
+                  <p className="om-muted">{t('Upgrade to Plus to unlock cloud audio generation.')}</p>
+                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={() => openPlanGate({ pageName: 'creative_studio', studioId, modality: 'audio', hookId: 'model_picker_upgrade', placementId: buildStudioPlacementId(studioId, 'audio', 'model_picker_upgrade') })}>
+                    {t('Upgrade to Plus')}
                   </Button>
-                ) : !gateway ? (
-                  <Skeleton className="om-asset-model-skeleton" />
-                ) : cloudEmptyCatalog ? (
-                  hostedPlanUpgrade ? null : (
-                    <CloudEmptyModelsNotice
-                      consoleUrl={gateway.status.consoleUrl}
-                      onOpenSubscription={openSubscription}
+                </div>
+              );
+              if (studio.guestPreview) {
+                return <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={fallbackModelHeading} disabled={!compatible.length} onChoose={studio.chooseModel} />;
+              }
+              if (gateway && !failed && compatible.length > 0) {
+                return (
+                  <>
+                    <CreationModelPicker
+                      models={compatible}
+                      providers={gateway.status.providers}
+                      selected={preferred}
+                      account={account}
+                      providerHeading={providerHeading}
+                      modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
+                      suppressCampaign
+                      disabled={busy}
+                      onChoose={model => studio.chooseModel(model)}
+                      onLockedModelClick={(lockedModel, entryId) => handleLockedModelGateClick({
+                        lockedModel, entryId, isGuest: cloudGuestSubmit, studioId, modality: 'audio',
+                        pageName: 'creative_studio', v2Page: 'studio', v2Scene: 'audio',
+                        draftPreserved: Boolean(draft.prompt.trim()),
+                        onSaveDraft: () => savePersistedStudioDraft(soundDraftKey, draft),
+                      })}
+                      onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
+                      onConfigureProvider={providerId => providerId === 'account'
+                        ? (openAccountSettings ?? openModelSettings)()
+                        : openProviderSettings ? openProviderSettings(providerId) : openModelSettings()}
                     />
-                  )
-                ) : unifiedCloudOnly ? (
-                  <div className="om-creation-setup" role="status">
-                    <RemixIcon name="information-line" size={18} />
-                    <p className="om-muted">{t('No models available')}</p>
-                    {modelProvidersEnabled && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="om-button h-auto"
-                        onClick={openModelSettings}
-                      >
-                        {t('Model settings')}
-                      </Button>
-                    )}
-                  </div>
-                ) : accountNotIncluded ? null : (
-                  <div className="om-creation-setup">
-                    <RemixIcon name="plug-line" size={18} />
-                    <p className="om-muted">
-                      {t(tabId === 'sfx'
-                        ? 'Configure a sound-effects provider such as fal.'
-                        : 'Configure a provider or sign in to use media models.')}
-                    </p>
-                    {modelProvidersEnabled && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="om-button h-auto"
-                        onClick={() => tabId === 'sfx' && openProviderSettings ? openProviderSettings('fal') : openModelSettings()}
-                      >
-                        {tabId === 'sfx' ? t('Configure {provider}', { provider: 'fal' }) : t('Model providers')}
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+                    {cloudGuestSubmit && (cloudEmptyCatalog || cloudMediaLocked) && guestGuide}
+                  </>
+                );
+              }
+              return (
+                <>
+                  {!(cloudEmptyCatalog && hostedPlanUpgrade) && fallbackModelHeading}
+                  {cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked) ? guestGuide : failed ? (
+                    <Button type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
+                      <RemixIcon name="refresh-line" size={16} />
+                      {t('Retry loading models')}
+                    </Button>
+                  ) : !gateway ? (
+                    <Skeleton className="om-asset-model-skeleton" />
+                  ) : cloudEmptyCatalog ? (
+                    hostedPlanUpgrade ? upgradeNotice : (
+                      <CloudEmptyModelsNotice consoleUrl={gateway.status.consoleUrl} onOpenSubscription={openSubscription} />
+                    )
+                  ) : unifiedCloudOnly ? (
+                    <div className="om-creation-setup" role="status">
+                      <RemixIcon name="information-line" size={18} />
+                      <p className="om-muted">{t('No models available')}</p>
+                      {modelProvidersEnabled && (
+                        <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model settings')}</Button>
+                      )}
+                    </div>
+                  ) : accountNotIncluded ? upgradeNotice : (
+                    <div className="om-creation-setup">
+                      <RemixIcon name="plug-line" size={18} />
+                      <p className="om-muted">
+                        {t(tabId === 'sfx'
+                          ? 'Configure a sound-effects provider such as fal.'
+                          : 'Configure a provider or sign in to use media models.')}
+                      </p>
+                      {modelProvidersEnabled && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="om-button h-auto"
+                          onClick={() => tabId === 'sfx' && openProviderSettings ? openProviderSettings('fal') : openModelSettings()}
+                        >
+                          {tabId === 'sfx' ? t('Configure {provider}', { provider: 'fal' }) : t('Model providers')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && unconfiguredPreferred && (

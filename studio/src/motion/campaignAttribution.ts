@@ -267,13 +267,23 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_explore_bf_grid: 'explore',
 };
 
+export type CampaignPricingPlan = 'go' | 'plus' | 'pro' | 'max' | 'ultra';
+export type CampaignBillingIntervalInput = 'month' | 'year' | 'monthly' | 'yearly';
+
+function normalizeCampaignBillingInterval(interval?: CampaignBillingIntervalInput): 'monthly' | 'yearly' | undefined {
+  if (!interval) return undefined;
+  return interval === 'year' || interval === 'yearly' ? 'yearly' : 'monthly';
+}
+
 export type CampaignPricingContext = {
   hookId?: EntitlementHookId;
   studioId?: string;
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
-  recommendedPlan?: 'plus' | 'pro' | 'max';
+  placementId?: string;
+  recommendedPlan?: CampaignPricingPlan;
+  billingInterval?: CampaignBillingIntervalInput;
   at?: Date;
   campaign?: boolean;
   campaignId?: string;
@@ -372,20 +382,28 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
+  const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval);
   const url = new URL(publicPricingUrlForLocale(locale));
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
     od_entry_source: entrySourceHookId[source],
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: at.toISOString(),
-    od_placement_id: buildPlacementId(
+    od_placement_id: context?.placementId || buildPlacementId(
       'gui',
       'studio',
       context?.studioId ?? defaultStudioForSource[source],
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
-    ...(context?.recommendedPlan ? { plan: context.recommendedPlan } : {}),
+    ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
+    ...(normalizedInterval
+      ? {
+          interval: normalizedInterval,
+          billing_interval: normalizedInterval,
+          billing_cycle: normalizedInterval,
+        }
+      : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   });
@@ -410,13 +428,29 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & { persistAuthContext?: boolean; studioId?: string },
+  signedInBinding?: PricingHandoffBinding & {
+    persistAuthContext?: boolean;
+    studioId?: string;
+    modality?: MonetizationModality;
+    placementId?: string;
+    recommendedPlan?: CampaignPricingPlan;
+    billingInterval?: CampaignBillingIntervalInput;
+  },
 ): string {
   const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext || signedInBinding?.studioId
+    signedInBinding?.persistAuthContext
+    || signedInBinding?.studioId
+    || signedInBinding?.modality
+    || signedInBinding?.placementId
+    || signedInBinding?.recommendedPlan
+    || signedInBinding?.billingInterval
       ? {
           ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
           ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
+          ...(signedInBinding.modality ? { modality: signedInBinding.modality } : {}),
+          ...(signedInBinding.placementId ? { placementId: signedInBinding.placementId } : {}),
+          ...(signedInBinding.recommendedPlan ? { recommendedPlan: signedInBinding.recommendedPlan } : {}),
+          ...(signedInBinding.billingInterval ? { billingInterval: signedInBinding.billingInterval } : {}),
         }
       : undefined;
   const direct = publicCampaignPricingUrl(locale, source, entryId, directContext);
@@ -428,13 +462,14 @@ export function campaignPricingHref(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>) {
+export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId' | 'placementId'>) {
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
   };

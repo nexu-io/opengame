@@ -15,6 +15,7 @@ export type AttributionContext = {
   entryFrom?: ProviderSetupEntry;
   gameId?: string;
   templateId?: string;
+  placementId?: string;
 };
 export type EntryAttribution = {
   hookId: EntitlementHookId;
@@ -24,6 +25,7 @@ export type EntryAttribution = {
   entryFrom?: ProviderSetupEntry;
   gameId?: string;
   templateId?: string;
+  placementId?: string;
 };
 export type ConsumedAttribution = EntryAttribution;
 type PendingAttribution = EntryAttribution & { expiresAt: number };
@@ -92,13 +94,12 @@ export function setPendingAttribution(
     ...(context?.entryFrom ? { entryFrom: context.entryFrom } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
     expiresAt: Date.now() + PENDING_TTL_MS,
   });
 }
 
-export function peekPendingAttribution(kind: AttributionKind): EntryAttribution | null {
-  const entry = pendingByKind.get(kind);
-  if (!entry || entry.expiresAt <= Date.now()) return null;
+function toEntryAttribution(entry: PendingAttribution): EntryAttribution {
   return {
     hookId: entry.hookId,
     entryId: entry.entryId,
@@ -107,7 +108,14 @@ export function peekPendingAttribution(kind: AttributionKind): EntryAttribution 
     ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
     ...(entry.gameId ? { gameId: entry.gameId } : {}),
     ...(entry.templateId ? { templateId: entry.templateId } : {}),
+    ...(entry.placementId ? { placementId: entry.placementId } : {}),
   };
+}
+
+export function peekPendingAttribution(kind: AttributionKind): EntryAttribution | null {
+  const entry = pendingByKind.get(kind);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return toEntryAttribution(entry);
 }
 
 export function consumePendingAttribution(
@@ -118,15 +126,7 @@ export function consumePendingAttribution(
   const entry = pendingByKind.get(kind);
   pendingByKind.delete(kind);
   if (entry && entry.expiresAt > Date.now()) {
-    return {
-      hookId: entry.hookId,
-      entryId: entry.entryId,
-      ...(entry.studioId ? { studioId: entry.studioId } : {}),
-      ...(entry.modality ? { modality: entry.modality } : {}),
-      ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
-      ...(entry.gameId ? { gameId: entry.gameId } : {}),
-      ...(entry.templateId ? { templateId: entry.templateId } : {}),
-    };
+    return toEntryAttribution(entry);
   }
   return { hookId: fallbackHookId, entryId: fallbackEntryId || newTrackingId() };
 }
@@ -149,6 +149,7 @@ export function resolveSettingsAttribution(attribution: EntryAttribution): Entry
     ...(entryFrom ? { entryFrom } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
+    ...(attribution.placementId ? { placementId: attribution.placementId } : {}),
   };
 }
 

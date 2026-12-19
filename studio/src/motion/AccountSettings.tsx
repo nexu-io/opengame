@@ -60,6 +60,7 @@ import { setMotionSignedIn } from './trackingContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { formatBalance } from './balanceFormat';
+import { AccountTierUpgradeBar } from './monetization/AccountTierUpgradeBar';
 
 type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
@@ -140,7 +141,6 @@ export function isInsufficientBalanceError(error: string | null | undefined): bo
   }
   return /\b402\b|insufficient[\s_-]?(balance|credit|credits|funds|quota)|balance is too low|low[\s_-]?balance|out of credits|not enough credits|余额不足|额度不足/i.test(error);
 }
-
 
 export function upgradePlan(account: AccountSummary | null | undefined): 'free' | 'go' | undefined {
   const plan = account?.state === 'signed-in' && !account.billingUnavailable ? account.plan?.trim().toLowerCase() : undefined;
@@ -1126,7 +1126,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
           </div>}
           {signedIn && account.billingUnavailable && <div className="om-settings-row"><p className="om-muted">{t(account.billingError?.status === 403 ? "The billing service declined this request. Open Manage subscription to check your plan in OpenDesign." : "Couldn't load your plan and balance. Account models are unaffected and can be used as usual.")}</p><Button variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()}><RemixIcon name={refreshing ? 'loader-4-line' : 'refresh-line'} size={15} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />{t('Refresh')}</Button></div>}
           {signedIn && plan !== 'free' && <>{subscriptionOpener.button('manage_subscription')}{!plan && subscriptionOpener.link}</>}
-        </section>
+        </section><AccountTierUpgradeBar account={account} />
       </> : <>
         {modelProvidersEnabled && (
           <section className="om-card om-settings-row">

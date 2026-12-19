@@ -58,6 +58,7 @@ export function MediaModelPopover({
     filtering: boolean;
     badge?: ReactNode;
     description?: string;
+    footer?: ReactNode;
     tier: (model: Model) => { locked: boolean; badge: ReactNode };
   };
 }) {
@@ -148,9 +149,9 @@ export function MediaModelPopover({
           </Button>}
 
           {list.map(model => {
-            const isSelected = modelsActive && selectedModel?.id === model.id;
-            const ready = isModelRunnableOnProvider(model, providers);
             const tier = dock?.tier(model);
+            const isSelected = modelsActive && selectedModel?.id === model.id && !tier?.locked;
+            const ready = isModelRunnableOnProvider(model, providers);
             return (
               <Button
                 key={model.id}
@@ -189,6 +190,7 @@ export function MediaModelPopover({
             </div>
           )}
         </div>
+        {dock?.footer}
         {onOpenModelSettings && (
           <div className="om-sa-model-menu-foot">
             <Button

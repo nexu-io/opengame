@@ -232,6 +232,28 @@
   background: var(--motion-accent-soft);
 }
 
+.om-sa-mode-model-row[data-locked="true"] .om-sa-mode-model-avatar {
+  opacity: 0.48;
+  filter: grayscale(0.3);
+}
+
+.om-sa-mode-model-row[data-locked="true"] .om-sa-mode-model-copy strong {
+  color: var(--motion-muted);
+  font-weight: var(--motion-weight-regular);
+}
+
+.om-sa-mode-model-row[data-locked="true"] .om-sa-mode-model-copy > span:last-child {
+  opacity: 0.72;
+}
+
+.om-sa-mode-model-row[data-locked="true"]:hover .om-sa-mode-model-avatar {
+  opacity: 0.74;
+}
+
+.om-sa-mode-model-row[data-locked="true"]:hover .om-sa-mode-model-copy strong {
+  color: var(--motion-text);
+}
+
 .om-sa-mode-model-avatar {
   width: 26px;
   height: 26px;
@@ -356,10 +378,10 @@
 /* Keep both panes anchored while model-specific controls change. */
 .om-sa-creation-settings {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  width: min(40rem, calc(100vw - var(--motion-space-24)));
-  height: min(23rem, var(--available-height, 68dvh), 68dvh);
+  width: min(44rem, calc(100vw - var(--motion-space-24)));
+  height: min(24rem, var(--available-height, 68dvh), 68dvh);
 }
 
 .om-sa-creation-settings > .om-sa-mode-menu {
@@ -386,10 +408,17 @@
   color: var(--motion-strong);
 }
 
+.om-sa-creation-settings > .om-sa-mode-menu:first-child {
+  overflow: hidden;
+  min-height: 0;
+}
+
 .om-sa-creation-settings .om-sa-mode-model-list {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: none;
-  overflow: visible;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* In the light theme the inset and hover surfaces coincide. Give the current
@@ -400,6 +429,14 @@
 
 .om-sa-creation-settings .om-sa-mode-model-row {
   align-items: center;
+  gap: var(--motion-space-8);
+  padding: var(--motion-space-6) var(--motion-space-8);
+}
+
+.om-sa-creation-settings .om-picker-yearend-footer {
+  flex-shrink: 0;
+  padding: var(--motion-space-8) 0 0;
+  margin-top: 0;
 }
 
 .om-sa-creation-settings .om-sa-mode-model-row > svg {
@@ -419,6 +456,27 @@
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="resolution"],
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="size"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: var(--motion-space-4);
+}
+
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="resolution"] .om-sa-popover-pill,
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="size"] .om-sa-popover-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px var(--motion-space-6);
+  white-space: nowrap;
+}
+
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="resolution"] .om-sa-popover-pill[data-locked="true"],
+.om-sa-creation-settings .om-sa-popover-pills[data-field-key="size"] .om-sa-popover-pill[data-locked="true"] {
+  color: var(--motion-muted);
 }
 
 .om-parameter-popover .om-sa-mode-field {
@@ -486,6 +544,11 @@
   .om-sa-creation-settings > .om-sa-mode-menu:first-child {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    overflow: visible;
+  }
+
+  .om-sa-creation-settings .om-picker-yearend-footer {
+    grid-column: 1 / -1;
   }
 
   .om-sa-creation-settings .om-sa-mode-menu > .om-sa-model-menu-foot {
