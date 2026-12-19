@@ -1,3 +1,5 @@
+import { Server, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Logger } from './logger.ts';
 
 export interface ShutdownHook {
@@ -17,6 +19,40 @@ export interface HttpServerDrainOptions {
 }
 
 export const DEFAULT_HTTP_DRAIN_TIMEOUT_MS = 5_000;
+
+/**
+ * server.close() reaps sockets idle at that instant. Mark the last outstanding
+ * response on each HTTP/1 socket before the bridge drains. Closing on finish
+ * alone races an immediate reuse by the peer before it sees the TCP FIN.
+ */
+export function retireDrainingSockets(server: ClosableHttpServer, shutdown: Pick<ShutdownCoordinator, 'isShuttingDown' | 'register'>) {
+  if (!(server instanceof Server)) return;
+  const last = new Map<Socket, ServerResponse>();
+  const watched = new WeakSet<Socket>();
+  const retire = (res: ServerResponse) => {
+    if (!res.headersSent && !res.destroyed) res.setHeader('Connection', 'close');
+  };
+  server.prependListener('request', (req, res) => {
+    const socket = req.socket;
+    // A queued response may never emit close if the client abandons the pipeline.
+    if (!watched.has(socket)) {
+      watched.add(socket);
+      socket.once('close', () => { last.delete(socket); });
+    }
+    // HTTP/1 replies flush in request order. Never end a pipelined socket early.
+    last.set(socket, res);
+    if (shutdown.isShuttingDown()) retire(res);
+    res.once('close', () => {
+      if (last.get(socket) !== res) return;
+      last.delete(socket);
+      // A streaming response can already have committed its headers.
+      if (shutdown.isShuttingDown() && res.writableFinished && socket.writable) socket.end();
+    });
+  });
+  shutdown.register('http-keep-alive', () => {
+    for (const res of last.values()) retire(res);
+  });
+}
 
 /**
  * Stop accepting new connections, immediately close idle HTTP keep-alive sockets,
