@@ -224,6 +224,17 @@ export class PrismMotionCatalog {
     this.onPublicationChanged = options.onPublicationChanged;
   }
 
+  /** Allow the 15s first-load budget plus 5s of slack, independent of the 90s download timeout. */
+  startReadinessWarmup(timeoutMs = 20_000): () => boolean {
+    const deadline = this.now() + timeoutMs;
+    this.getPublication();
+    let ready = false;
+    return () => {
+      ready ||= this.cached !== undefined || this.now() >= deadline;
+      return ready;
+    };
+  }
+
   /** Starts a refresh when due and immediately returns the last validated publication, if any. */
   getPublication(): readonly PreparedCatalogTemplate[] | undefined {
     if (!this.pending && this.now() >= this.checkAfter) {

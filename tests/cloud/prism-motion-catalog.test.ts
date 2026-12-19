@@ -305,3 +305,44 @@ test('requires an explicit HTTPS origin in the test environment', () => {
     assert.throws(() => new PrismMotionCatalog('dev', { publicOrigin }), /HTTPS origin/);
   }
 });
+
+test('startup readiness waits for validation and survives a failed refresh with a cached publication', async () => {
+  const cms = fakeCms();
+  const ready = cms.catalog.startReadinessWarmup();
+  assert.equal(ready(), false);
+  assert.equal(cms.requests.length, 1);
+  await setImmediate();
+  assert.equal(ready(), true);
+  cms.advance(101);
+  cms.fail(true);
+  cms.catalog.getPublication();
+  await setImmediate();
+  assert.equal(cms.errors.length, 1);
+  assert.equal(ready(), true);
+  assert.equal(cms.catalog.startReadinessWarmup()(), true);
+});
+
+test('startup readiness opens after 20 seconds even with a pending download', async () => {
+  const cms = fakeCms();
+  const release = cms.pause();
+  const ready = cms.catalog.startReadinessWarmup();
+  cms.advance(19_999);
+  assert.equal(ready(), false);
+  cms.advance(1);
+  assert.equal(ready(), true);
+  release();
+  await setImmediate();
+});
+
+test('an initial Prism error keeps readiness closed only until the configured deadline', async () => {
+  const cms = fakeCms();
+  cms.fail(true);
+  const ready = cms.catalog.startReadinessWarmup(500);
+  await setImmediate();
+  assert.equal(cms.errors.length, 1);
+  cms.advance(499);
+  assert.equal(ready(), false);
+  cms.advance(1);
+  assert.equal(ready(), true);
+  assert.equal(cms.requests.length, 1);
+});

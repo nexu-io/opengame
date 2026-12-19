@@ -116,6 +116,18 @@ function baseDevEnv(overrides: Record<string, string | undefined> = {}): NodeJS.
 }
 
 describe('P1 Infra Config Validation & Safety Latch', () => {
+  it('preserves the default Prism readiness wait for blank values and accepts explicit zero', () => {
+    const timeout = (value: string) =>
+      parseConfig(baseDevEnv({ PRISM_CATALOG_READINESS_TIMEOUT_MS: value })).PRISM_CATALOG_READINESS_TIMEOUT_MS;
+    assert.equal(timeout(''), undefined);
+    assert.equal(timeout('  \t '), undefined);
+    assert.equal(timeout('0'), 0);
+    assert.equal(timeout('15000'), 15_000);
+    assert.equal(timeout('30000'), 30_000);
+    assert.throws(() => timeout('-1'), /INVALID_CONFIG/);
+    assert.throws(() => timeout('30001'), /INVALID_CONFIG/);
+  });
+
   it('uses the hosted OpenGame Prism environment for Motion when no separate catalog was selected', () => {
     const game = { APP_PRODUCT: 'opengame', APP_PRISM_ENV: 'dev' };
     const motion = (settings: Record<string, string>) => {
