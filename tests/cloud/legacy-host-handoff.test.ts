@@ -5,6 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
+import { generateKeyPair, SignJWT } from 'jose';
+import { oidcConfigFromAppConfig } from '../../src/auth/oidc.ts';
 import { Hono } from 'hono';
 import {
   AmrIdentityClient,
@@ -14,7 +16,7 @@ import {
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
   type AuthEnv,
-  type OidcService,
+  OidcService,
 } from '../../src/auth/index.ts';
 import {
   createLegacyHostHandoffRoutes,
@@ -104,6 +106,8 @@ interface Fixture {
   readonly ticketProofs: string[];
   readonly endSessionHints: string[];
   readonly stoppedPilotSessions: string[];
+  nonce?: string;
+  offline?: boolean;
   amrStatus: 'active' | 'banned';
   user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
 }
@@ -162,7 +166,7 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; moun
       return new Response('Not Found', { status: 404 });
     }) as typeof fetch,
   });
-  const oidc = {
+  const oidc = config.APP_MERGED_SITE_PASSTHROUGH ? await offlineOidc(config, state) : {
     async endSession(idToken: string) {
       state.endSessionHints.push(idToken);
       return { ended: true };
@@ -171,7 +175,7 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; moun
   installMergedSite(state.app, config);
   if (options.mountLikeApi) {
     // As the API entrypoint mounts it, with the application's page hooks.
-    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity });
+    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity, oidc });
   } else {
     const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
     if (handoff) state.app.route('/', handoff);
@@ -198,6 +202,7 @@ function cookieValue(response: Response, name: string): { value: string; header:
 /** Runs start → application-host page → complete like a browser; each step can be altered. */
 async function handOff(f: Fixture, oldToken: string | null, options: {
   passthrough?: boolean;
+  attempt?: string;
   returnTo?: string;
   mergedCookies?: string[];
   alterCode?: (code: string) => string;
@@ -205,11 +210,12 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   beforeComplete?: () => Promise<void>;
 } = {}) {
   const prefix = options.passthrough ? '/studio' : '';
-  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}`, {
+  const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}${options.attempt ? '&attempt=' + options.attempt : ''}`, {
     headers: { ...GATEWAY, ...NAV },
   });
   assert.equal(start.status, 302);
-  const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+  const stateName = start.headers.getSetCookie().find(h => h.startsWith(LEGACY_HANDOFF_STATE_COOKIE))!.split('=')[0]!;
+  const state = cookieValue(start, stateName)!;
   const pageUrl = new URL(start.headers.get('location')!);
   const page = await f.app.request(pageUrl.pathname + pageUrl.search, {
     headers: { ...NAV, ...(oldToken ? { cookie: `${SESSION_COOKIE_NAME}=${oldToken}` } : {}) },
@@ -227,7 +233,7 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
   if (code && options.alterCode) completeUrl.searchParams.set('code', options.alterCode(code));
   await options.beforeComplete?.();
   const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
-  const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${LEGACY_HANDOFF_STATE_COOKIE}=${encodeURIComponent(stateValue)}`] : [])];
+  const cookies = [...(options.mergedCookies ?? []), ...(stateValue ? [`${stateName}=${encodeURIComponent(stateValue)}`] : [])];
   assert.equal(completeUrl.origin + completeUrl.pathname, options.passthrough ? SITE + prefix + '/auth/legacy-handoff/complete' : COMPLETE);
   const complete = await f.app.request(`${prefix}/auth/legacy-handoff/complete${completeUrl.search}`, {
     headers: { ...GATEWAY, ...NAV, ...(cookies.length ? { cookie: cookies.join('; ') } : {}) },
@@ -830,7 +836,8 @@ it('binds the application-host hop, code, session cookie and logout to each init
     const headers = { ...NAV, host: gateway, [MERGED_SITE_ORIGIN_HEADER]: origin };
     const original = await createBrowserSession(f.store, user);
     const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=%2Fstudio%2Fmotion', { headers });
-    const state = cookieValue(start, LEGACY_HANDOFF_STATE_COOKIE)!;
+    const stateName = start.headers.getSetCookie().find(h => h.startsWith(LEGACY_HANDOFF_STATE_COOKIE))!.split('=')[0]!;
+    const state = cookieValue(start, stateName)!;
     assert.match(state.header, /Path=\/studio\/auth\/legacy-handoff/);
     assert.doesNotMatch(state.header, /domain=/i);
     const old = new URL(start.headers.get('location')!);
@@ -844,7 +851,7 @@ it('binds the application-host hop, code, session cookie and logout to each init
     assert.ok(target.searchParams.get('code'));
     const complete = (site: string) => f.app.request(target.pathname + target.search, {
       headers: { ...headers, [MERGED_SITE_ORIGIN_HEADER]: site,
-        cookie: LEGACY_HANDOFF_STATE_COOKIE + '=' + encodeURIComponent(state.value) },
+        cookie: stateName + '=' + encodeURIComponent(state.value) },
     });
     // Even copying the state cookie and code together cannot redeem them at the other host.
     assert.equal(cookieValue(await complete(other), SESSION_COOKIE_NAME), null);
@@ -869,4 +876,354 @@ it('binds the application-host hop, code, session cookie and logout to each init
     assert.deepEqual(await response.json(), { ok: true });
     assert.equal(await signedIn(f, session.value), null);
   }
+});
+
+
+async function offlineOidc(config: AppConfig, f: Fixture) {
+  const cfg = oidcConfigFromAppConfig(config);
+  const keys = await generateKeyPair('RS256');
+  return new OidcService({
+    ...cfg,
+    discovery: {
+      issuer: cfg.issuer,
+      authorization_endpoint: cfg.issuer + '/authorize',
+      token_endpoint: cfg.issuer + '/token',
+    },
+    jwks: async () => keys.publicKey,
+    fetcher: async () => {
+      if (f.offline) throw new TypeError('Simulated network interruption');
+      const token = await new SignJWT({ sub: 'ba_usr_1', nonce: f.nonce, email: 'ba_usr_1@example.test' })
+        .setProtectedHeader({ alg: 'RS256' }).setIssuer(cfg.issuer).setAudience(cfg.clientId)
+        .setIssuedAt().setExpirationTime('1h').sign(keys.privateKey);
+      return Response.json({ id_token: token });
+    },
+  }, f.cache);
+}
+
+describe('L17 passthrough top-level silent sign-in', () => {
+  const fresh = () => fixture({ mountLikeApi: true, config: makeConfig({
+    APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+  }) });
+  const returnTo = '/studio/motion?templates=1';
+  const attempt = 'a'.repeat(32);
+  async function begin(f: Fixture, target = returnTo) {
+    const result = await handOff(f, null, { passthrough: true, returnTo: target, attempt });
+    assert.equal(result.completeUrl.searchParams.get('error'), 'no_session');
+    const authorize = new URL(result.complete.headers.get('location')!, SITE);
+    assert.equal(authorize.pathname, '/oauth/authorize');
+    assert.equal(authorize.searchParams.get('prompt'), 'none');
+    assert.equal(authorize.searchParams.get('redirect_uri'), SITE + '/studio/auth/callback');
+    f.nonce = authorize.searchParams.get('nonce')!;
+    const tx = result.complete.headers.getSetCookie().find(h => h.startsWith('om_oidc_silent_'))!;
+    assert.match(tx, /Path=\/studio\/auth;/);
+    const callback = (query: string, extra = '', origin = SITE) => {
+      const path = origin === APP ? '/auth/callback' : '/studio/auth/callback';
+      return f.app.request(path + '?state=' + authorize.searchParams.get('state') + '&' + query, {
+        headers: { ...(origin === APP ? {} : { ...GATEWAY, [MERGED_SITE_ORIGIN_HEADER]: origin }), ...NAV, cookie: tx.split(';')[0] + extra },
+      });
+    };
+    return { result, callback, cookie: tx.split(';')[0]! };
+  }
+
+  it('returns to the original query and creates only one session for concurrent callbacks', async () => {
+    const f = await fresh();
+    const { callback } = await begin(f);
+    const responses = await Promise.all([callback('code=test'), callback('code=test')]);
+    const issued = responses.filter(r => cookieValue(r, 'om_sso_session'));
+    assert.equal(issued.length, 1);
+    for (const response of responses) assert.equal(cookieValue(response, 'om_handoff_failed_' + attempt), null);
+    assert.equal(issued[0]!.headers.get('location'), returnTo);
+    assert.equal(await signedIn(f, cookieValue(issued[0]!, 'om_sso_session')!.value), (await f.user()).userId);
+  });
+
+  it('returns login_required to the guest page and consumes the guest proof once', async () => {
+    const f = await fresh();
+    const { result, callback, cookie } = await begin(f);
+    const replay = await f.app.request(result.completeUrl.pathname + result.completeUrl.search, {
+      headers: { ...GATEWAY, ...NAV, cookie: result.state.header.split(';')[0]! },
+    });
+    assert.equal(replay.headers.get('location'), returnTo + '#');
+    const otherTab = await handOff(f, null, { passthrough: true, returnTo, mergedCookies: [cookie] });
+    assert.equal(otherTab.complete.headers.get('location'), returnTo + '#');
+    const guest = await callback('error=login_required');
+    assert.equal(guest.status, 302);
+    assert.equal(guest.headers.get('location'), returnTo);
+    assert.match(cookieValue(guest, 'om_handoff_failed_' + attempt)!.header, /Path=\/studio; Max-Age=120; SameSite=Lax; Secure/);
+    assert.equal(cookieValue(guest, 'om_sso_session'), null);
+    assert.equal(cookieValue(await callback('code=test'), 'om_sso_session'), null);
+  });
+
+  for (const fault of ['session write', 'network interruption', 'temporarily_unavailable']) {
+    it(`allows a successful retry after a transient ${fault}`, async () => {
+      const f = await fresh();
+      const first = await begin(f);
+      const create = f.store.createSession.bind(f.store);
+      let writes = 0;
+      if (fault === 'session write') {
+        f.store.createSession = async () => {
+          writes++;
+          throw new Error('Simulated session write failure');
+        };
+      }
+      f.offline = fault === 'network interruption';
+      const failed = await first.callback(fault === 'temporarily_unavailable' ? 'error=temporarily_unavailable' : 'code=test');
+      assert.equal(writes, fault === 'session write' ? 1 : 0);
+      assert.equal(failed.headers.get('location'), returnTo);
+      assert.equal(cookieValue(failed, 'om_sso_session'), null);
+      assert.equal(cookieValue(failed, 'om_handoff_failed_' + attempt), null);
+      f.store.createSession = create;
+      f.offline = false;
+      const retry = await begin(f);
+      const success = await retry.callback('code=test');
+      assert.equal(success.headers.get('location'), returnTo);
+      assert.equal(await signedIn(f, cookieValue(success, 'om_sso_session')!.value), (await f.user()).userId);
+    });
+  }
+
+  async function sharedBrowser(dual: boolean) {
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({
+      APP_MERGED_SITE_ORIGIN: dual ? SITE + ', https://second.example.test' : SITE,
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }) });
+    const jar = new Map<string, string>();
+    const request = async (path: string, beforeCookieWrite = false) => {
+      const url = new URL(path, SITE);
+      const cookie = [...jar].filter(([key]) => !beforeCookieWrite || !key.startsWith('om_oidc_silent_'))
+        .map(([key, value]) => key + '=' + value).join('; ');
+      const response = await f.app.request(url.pathname + url.search, {
+        headers: url.origin === SITE ? { ...GATEWAY, ...NAV, cookie } : NAV,
+      });
+      assert.equal(response.status, 302);
+      return () => {
+        for (const header of response.headers.getSetCookie()) {
+          const [key, value] = header.split(';')[0]!.split('=');
+          if (value) jar.set(key!, value);
+          else jar.delete(key!);
+        }
+        return new URL(response.headers.get('location')!, url);
+      };
+    };
+    const step = async (path: string, beforeCookieWrite = false) => (await request(path, beforeCookieWrite))();
+    const start = async (page: string, id: string) => {
+      const params = new URLSearchParams({ returnTo: page, attempt: id });
+      return step((await step('/studio/auth/legacy-handoff/start?' + params)).href);
+    };
+    return { start, step, jar, request, f };
+  }
+
+  for (const dual of [false, true]) {
+    it(`reconciles independent starts before overlapping completions (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { request, step, start } = await sharedBrowser(dual);
+      const launch = (target: string, id: string) => request('/studio/auth/legacy-handoff/start?' +
+        new URLSearchParams({ returnTo: target, attempt: id }));
+      const deliverA = await launch(returnTo, attempt);
+      t.mock.timers.tick(16000);
+      const deliverB = await launch('/studio/game', 'b'.repeat(32));
+      const b = await step(deliverB().href);
+      const a = await step(deliverA().href);
+      const responses = await Promise.all([request(a.href), request(b.href)]);
+      const destinations = responses.map(deliver => deliver());
+      assert.equal(destinations.filter(url => url.searchParams.get('prompt') === 'none').length, 1);
+      for (const [index, url] of destinations.entries()) {
+        const back = url.searchParams.has('prompt')
+          ? await step('/studio/auth/callback?error=login_required&state=' + url.searchParams.get('state'))
+          : url;
+        assert.equal(back.pathname + back.search, index === 0 ? returnTo : '/studio/game');
+      }
+      const retry = await step((await start('/studio/sound', 'c'.repeat(32))).href);
+      assert.equal(retry.searchParams.get('prompt'), 'none');
+    });
+
+    for (const delay of [14000, 16000]) {
+      for (const success of [true, false]) {
+        it(`keeps one authorization while complete is in transit (dual=${dual}, delay=${delay}, success=${success})`, async t => {
+          t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+          const { start, step, request, jar, f } = await sharedBrowser(dual);
+          const deliver = await request((await start(returnTo, attempt)).href);
+          t.mock.timers.tick(delay);
+          const b = await start('/studio/sound', 'b'.repeat(32));
+          const c = await start('/studio/game', 'c'.repeat(32));
+          assert.equal((await step(c.href)).pathname, '/studio/game');
+          assert.equal((await step(b.href)).pathname, '/studio/sound');
+          assert.equal([...jar.keys()].some(key => key.startsWith('om_handoff_failed_')), false);
+          const auth = deliver();
+          assert.equal(auth.searchParams.get('prompt'), 'none');
+          f.nonce = auth.searchParams.get('nonce')!;
+          const outcome = success ? 'code=test' : 'error=login_required';
+          const back = await step('/studio/auth/callback?' + outcome + '&state=' + auth.searchParams.get('state'));
+          assert.equal(back.pathname + back.search, returnTo);
+          assert.equal(jar.has('om_sso_session'), success);
+          assert.equal(jar.has('om_handoff_failed_' + attempt), !success);
+        });
+      }
+    }
+
+    it(`recovers after closing a tab before delivery of complete (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { start, step, request } = await sharedBrowser(dual);
+      await request((await start(returnTo, attempt)).href);
+      t.mock.timers.tick(16000);
+      assert.equal((await step((await start('/studio/game', 'b'.repeat(32))).href)).pathname, '/studio/game');
+      t.mock.timers.tick(105000);
+      const retry = await step((await start('/studio/game', 'c'.repeat(32))).href);
+      assert.equal(retry.searchParams.get('prompt'), 'none');
+    });
+
+    for (const outcome of ['success', 'denied', 'delayed', 'closed']) {
+      it(`preserves a new target when a stale completion arrives first (dual=${dual}, ${outcome})`, async t => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        const { start, step, request, jar, f } = await sharedBrowser(dual);
+        const a = await start('/studio/game', attempt);
+        t.mock.timers.tick(16000);
+        const b = await step((await start('/studio/sound', 'b'.repeat(32))).href);
+        await step('/studio/auth/callback?error=login_required&state=' + b.searchParams.get('state'));
+        t.mock.timers.tick(16000);
+        const c = await start(returnTo, 'c'.repeat(32));
+        const stale = await request(a.href);
+        if (outcome !== 'delayed') assert.equal(stale().pathname, '/studio/game');
+        const deliver = await request(c.href);
+        if (outcome === 'closed') {
+          t.mock.timers.tick(121000);
+          const retry = await step((await start(returnTo, 'd'.repeat(32))).href);
+          assert.equal(retry.searchParams.get('prompt'), 'none');
+          return;
+        }
+        if (outcome === 'delayed') {
+          t.mock.timers.tick(16000);
+          assert.equal(stale().pathname, '/studio/game');
+        }
+        const auth = deliver();
+        assert.equal(auth.searchParams.get('prompt'), 'none');
+        f.nonce = auth.searchParams.get('nonce')!;
+        const result = outcome === 'denied' ? 'error=login_required' : 'code=test';
+        const back = await step('/studio/auth/callback?' + result + '&state=' + auth.searchParams.get('state'));
+        assert.equal(back.pathname + back.search, returnTo);
+        assert.equal(jar.has('om_sso_session'), outcome !== 'denied');
+        assert.equal(jar.has('om_handoff_failed_' + 'c'.repeat(32)), outcome === 'denied');
+      });
+    }
+
+    it(`ignores an abandoned state after another tab consumed its claim (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { start, step } = await sharedBrowser(dual);
+      const abandoned = await start('/studio/game', attempt);
+      t.mock.timers.tick(16000);
+      const b = await step((await start(returnTo, 'b'.repeat(32))).href);
+      assert.equal(b.searchParams.get('prompt'), 'none');
+      const back = await step('/studio/auth/callback?error=login_required&state=' + b.searchParams.get('state'));
+      assert.equal(back.pathname + back.search, returnTo);
+      t.mock.timers.tick(16000);
+      const c = await start('/studio/editor/c?file=another%2Ftarget', 'c'.repeat(32));
+      const d = await start('/studio/sound', 'd'.repeat(32));
+      const winner = await step(c.href);
+      assert.equal(winner.searchParams.get('prompt'), 'none');
+      assert.equal((await step(d.href, true)).pathname, '/studio/sound');
+      assert.equal((await step(abandoned.href, true)).pathname, '/studio/game');
+      const result = await step('/studio/auth/callback?error=interaction_required&state=' + winner.searchParams.get('state'));
+      assert.equal(result.pathname + result.search, '/studio/editor/c?file=another%2Ftarget');
+    });
+
+    it(`preserves both slow tab destinations and skips an abandoned transaction without a cooldown (dual=${dual})`, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const { start, step, jar } = await sharedBrowser(dual);
+      const a = await start('/studio/game', attempt);
+      t.mock.timers.tick(16000);
+      const b = await start(returnTo, 'b'.repeat(32));
+      const authorize = await step(a.href);
+      assert.equal(authorize.searchParams.get('prompt'), 'none');
+      // B's request left the browser before A's authorization cookie was received.
+      const skipped = await step(b.href, true);
+      assert.equal(skipped.pathname + skipped.search, returnTo);
+      assert.equal([...jar.keys()].some(key => key.startsWith('om_handoff_failed_')), false);
+      const back = await step('/studio/auth/callback?error=login_required&state=' + authorize.searchParams.get('state'));
+      assert.equal(back.pathname, '/studio/game');
+      assert.ok(jar.has('om_handoff_failed_' + attempt));
+      assert.equal(jar.has('om_handoff_failed_' + 'b'.repeat(32)), false);
+    });
+  }
+
+  it('does not start after a state, intent or account change', async () => {
+    const f = await fresh();
+    const user = await f.user('other');
+    const active = await createBrowserSession(f.store, user);
+    for (const changes of [
+      { alterStateCookie: (value: string) => (value.startsWith('A') ? 'B' : 'A') + value.slice(1) },
+      { mergedCookies: ['om_oidc_intent=changed'] },
+      { mergedCookies: [SESSION_COOKIE_NAME + '=' + active.token] },
+      { mergedCookies: ['om_oidc_tx=interactive'] },
+    ]) {
+      const { complete } = await handOff(f, null, { passthrough: true, returnTo, ...changes });
+      assert.equal(complete.headers.get('location'), 'alterStateCookie' in changes ? '/studio#' : returnTo + '#');
+    }
+    assert.equal(await signedIn(f, active.token), user.userId);
+  });
+
+  it('preserves another account and rejects a callback after logout or on the original host', async () => {
+    const f = await fresh();
+    const other = await f.user('other');
+    const session = await createBrowserSession(f.store, other);
+    const first = await begin(f);
+    const kept = await first.callback('code=test', '; ' + SESSION_COOKIE_NAME + '=' + session.token);
+    assert.equal(cookieValue(kept, 'om_sso_session'), null);
+    assert.equal(await signedIn(f, session.token), other.userId);
+    const second = await begin(f);
+    const logout = await f.app.request('/studio/auth/logout', {
+      method: 'POST', headers: { ...GATEWAY, origin: SITE, cookie: second.cookie },
+    });
+    assert.equal(logout.status, 200);
+    assert.equal(cookieValue(await second.callback('code=test'), 'om_sso_session'), null);
+    const third = await begin(f);
+    const wrong = await third.callback('code=test', '', APP);
+    assert.equal(cookieValue(wrong, 'om_sso_session'), null);
+  });
+
+  it('accepts only the initiating origin even with two configured gateways', async () => {
+    const other = 'https://second.example.test';
+    const f = await fixture({ mountLikeApi: true, config: makeConfig({
+      APP_MERGED_SITE_ORIGIN: other + ', ' + SITE,
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }) });
+    const { callback } = await begin(f);
+    const wrong = await callback('code=test', '', other);
+    assert.equal(wrong.status, 302);
+    assert.equal(cookieValue(wrong, 'om_sso_session'), null);
+    assert.notEqual(wrong.headers.get('location'), returnTo);
+  });
+
+  it('keeps revoked or suspended legacy accounts and unverified guest errors out of silent authorization', async () => {
+    const f = await fresh();
+    const session = await createBrowserSession(f.store, await f.user());
+    f.amrStatus = 'banned';
+    for (const revoked of [false, true]) {
+      if (revoked) await revokeBrowserSession(f.store, { sessionId: session.sessionId });
+      const result = await handOff(f, session.token, { passthrough: true, returnTo });
+      assert.equal(result.completeUrl.searchParams.has('miss'), false);
+      assert.equal(result.complete.headers.get('location'), returnTo + '#');
+    }
+    const start = await f.app.request('/studio/auth/legacy-handoff/start?returnTo=' + encodeURIComponent(returnTo), {
+      headers: { ...GATEWAY, ...NAV },
+    });
+    const cookie = start.headers.getSetCookie()[0]!.split(';')[0]!;
+    const guest = await f.app.request('/studio/auth/legacy-handoff/complete?error=no_session&sh=' + new URL(start.headers.get('location')!).searchParams.get('sh'), {
+      headers: { ...GATEWAY, ...NAV, cookie },
+    });
+    assert.equal(guest.headers.get('location'), returnTo + '#');
+  });
+
+  it('preserves encoded query data on both outcomes without accepting traversal or foreign targets', async () => {
+    const f = await fresh();
+    for (const query of ['file=a%2Fb', 'path=C%3A%5Cwork', 'file=C%3A%5cwork', 'name=a%2Eb', 'od_entry_id=q%2Fr', 'next=%2Fstudio%2Fgame', 'utm_source=a%2Fb&tag=a&tag=b']) {
+      const target = '/studio/editor/p1?' + query;
+      const { result, callback } = await begin(f, target);
+      assert.equal(result.pageUrl.searchParams.get('returnTo'), target);
+      const response = await callback(query.startsWith('file') ? 'code=test' : 'error=login_required');
+      assert.equal(response.headers.get('location'), target);
+    }
+    for (const bad of ['/studio/a%2Fb', '/studio/a%5Cb', '/studio/a%2Eb', '/studio/a/../b', '/studio/%2e%2e/x',
+      '/studio/auth/logout', '/studio/api/x', '//elsewhere.test/studio', 'https://elsewhere.test/studio']) {
+      const { pageUrl } = await handOff(f, null, { passthrough: true, returnTo: bad });
+      assert.equal(pageUrl.searchParams.get('returnTo'), '/studio');
+    }
+  });
 });
