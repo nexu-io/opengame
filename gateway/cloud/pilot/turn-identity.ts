@@ -29,3 +29,8 @@ export function pilotTurnIdentity(
   const owner = grant ? { workspaceId: grant.workspace, userId: grant.actor } : store;
   return { owner, ...(store && issuer ? { turnToken: { ...store, issuer } } : {}) };
 }
+
+/** The Pilot input request ID of a turn. */
+export function pilotInputRequestId(chatId: string, turnRequestId: string): string {
+  return `og-turn:${chatId}:${turnRequestId}`;
+}

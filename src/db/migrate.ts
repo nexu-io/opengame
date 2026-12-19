@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isMain } from '../../shared/entry.ts';
 import { createDb, createDbPool } from './client.ts';
+import { checkGameTaskMigrations } from './game-task-migration.ts';
 
 const MIGRATION_LOCK_KEY = 'openmotion:db:migrate';
 const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
@@ -52,6 +53,7 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
   try {
     await lockClient.query('SELECT pg_advisory_lock(hashtext($1))', [MIGRATION_LOCK_KEY]);
     try {
+      await checkGameTaskMigrations(lockClient, migrationsFolder);
       const db = createDb(pool);
       await migrate(db, { migrationsFolder });
     } finally {

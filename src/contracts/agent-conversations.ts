@@ -28,7 +28,29 @@ export const CHAT_SAVE_CONFLICT = 'CHAT_SAVE_CONFLICT';
 /** Thrown by `ChatStore.save` for a turn's save when another process holds the conversation's turn. */
 export const CHAT_TURN_HELD_ELSEWHERE = 'CHAT_TURN_HELD_ELSEWHERE';
 
+export interface GameTaskSnapshot {
+  taskId: string;
+  seq: number;
+  terminal: boolean;
+  conversation: StoredChat;
+}
+
+export interface GameTaskPage {
+  seq: number;
+  terminal: boolean;
+  first: number;
+  events: GameTaskSnapshot[];
+}
+
+/** Bound to one owner. A legacy writer may have advanced the chat without advancing the journal. */
+export interface GameTaskStore {
+  receipt(chatId: string, taskId: string): Promise<string | undefined>;
+  snapshot(chatId: string, taskId: string): Promise<GameTaskSnapshot | 'legacy' | null>;
+  page(chatId: string, taskId: string, after: number): Promise<GameTaskPage | 'legacy' | null>;
+}
+
 export interface ChatStore {
+  tasks?: GameTaskStore;
   /** The conversation, or null when there is none. */
   read(chatId: string): Promise<VersionedChat | null>;
   /** Every conversation of this person. */
@@ -48,7 +70,7 @@ export interface ChatStore {
    * still holds that turn lease, nothing is saved and `CHAT_TURN_HELD_ELSEWHERE` is thrown, so a stale turn cannot
    * overwrite the conversation.
    */
-  save(chat: StoredChat, options: { version: number | null; turn?: boolean | string }): Promise<number>;
+  save(chat: StoredChat, options: { version: number | null; turn?: boolean | string; task?: { taskId: string; inputHash: string; display: StoredChat } }): Promise<number>;
   /** Removes the conversation and its messages; nothing happens when there is none. */
   remove(chatId: string): Promise<void>;
 }

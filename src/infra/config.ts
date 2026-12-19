@@ -196,6 +196,7 @@ const rawConfigSchema = z.object({
   APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   // OpenGame defaults to the Game shell setting unless the Motion mount is configured separately.
   APP_MOTION_LANE_ENABLED: booleanEnv.optional(),
+  APP_GAME_TASK_RESUME_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 

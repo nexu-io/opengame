@@ -385,7 +385,7 @@ import {
   cancelChannel,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
@@ -764,7 +764,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
-> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig, 'APP_GAME_TASK_RESUME_ENABLED' | 'PAT_AUTH_ENABLED' | 'PILOT_GRANT_ENCRYPTION_KEY' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV' | 'PREVIEW_PUBLIC_ORIGIN'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>, db?: Database, clusterDeps?: { redis: SuperAgentClusterRedisHash; eventBus: SuperAgentClusterEventBus; rateLimiter?: RateLimitConsumer }): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
@@ -820,7 +820,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
               NODE_ENV: config.NODE_ENV ?? 'production',
             }, { holder: PROCESS_TURN_HOLDER }),
             // The same holder: a turn's save checks that this process still holds the turn.
-            conversations: createPgConversationStores(db, { holder: PROCESS_TURN_HOLDER }),
+            conversations: createPgConversationStores(db, { holder: PROCESS_TURN_HOLDER, resume: config.APP_GAME_TASK_RESUME_ENABLED }),
             // Used with Shelf only; `cloudGameRecords` reads the same games for play, publish and search.
             games: createPgGameStores(db),
             // Used with Shelf only, where the trailer video is kept.
@@ -4531,10 +4531,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     logger, limiter: requestRateLimiter, trustProxyHops: config.TRUST_PROXY_HOPS, appOrigin: appOriginUrl.origin,
   }));
 
-  // Signal keep-alive clients and upstream proxies to release TCP sockets once shutdown starts.
+  // Setting a header on a finalized Hono response clones the bridge sentinel and triggers a second writeHead.
   app.use('*', async (c, next) => {
     await next();
-    if (deps.isShuttingDown?.()) {
+    if (deps.isShuttingDown?.() && c.res !== RESPONSE_ALREADY_SENT) {
       c.header('Connection', 'close');
     }
   });
@@ -5960,7 +5960,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       allow: owner => requestRateLimiter.allow('game-chat-upload', owner, { perKeyLimit: 120, globalLimit: 1200 }),
       save: async (owner, file, bytes) => (await loadCloudBridge(config, authStore, authCache)).saveChatUpload(owner, file, bytes),
       cleanupFailed: () => logger.warn('Could not remove staged chat upload'),
-    } : undefined);
+    } : undefined, config.APP_GAME_TASK_RESUME_ENABLED ? authStore : undefined);
 
   const CATALOG_SEARCH_RATE_LIMIT_PER_MIN = 30;
   const CATALOG_SEARCH_GLOBAL_LIMIT_PER_MIN = 300;
@@ -6690,12 +6690,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       if (!resolved) reject(error);
     });
   });
-
   registerHttpShutdown(
     shutdown,
     () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
     isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore) : undefined,
   );
+  retireDrainingSockets(server, shutdown);
 
   // Periodic cleanup of anonymous DCR OAuth clients that never exchanged a token (spec §6.6).
   if (config.AUTH_MODE === 'oidc' && config.MCP_OAUTH_MODE === 'proxy') {

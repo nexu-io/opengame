@@ -32,7 +32,7 @@ import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPol
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
-import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
+import { pilotInputRequestId, pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
@@ -256,10 +256,7 @@ export const PILOT_MESSAGES = {
   noWorkspaceAccess: 'Your account cannot use the cloud Agent in this workspace.',
 } as const;
 
-/** The Pilot input request ID of a turn. */
-export function pilotInputRequestId(chatId: string, turnRequestId: string): string {
-  return `og-turn:${chatId}:${turnRequestId}`;
-}
+export { pilotInputRequestId };
 
 function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;

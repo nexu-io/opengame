@@ -33,6 +33,7 @@ import {
   opendesignAutomationTool,
   resolveDefaultV2KernelMode,
 } from './shared/opendesign-kernel-tools.ts';
+import { handleChatAction } from './gateway/super-agent-http.ts';
 import { superAgentConversations } from './gateway/super-agent.ts';
 import { CatalogUnavailableError, searchModels } from './gateway/model-catalog.ts';
 import { collectWorkspaceResources } from './gateway/super-agent-resources.ts';
@@ -1168,6 +1169,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/super-agent')) {
       const superAgent = superAgentConversations(store, context.tracking);
       const superAgentRuntime = () => superAgentRuntimeFor(store, context, originUrl, pilotAccess);
+      const taskResume = superAgent.taskStreams.enabled && url.searchParams.get('taskResume') === '1';
       if (url.pathname === '/api/super-agent/capabilities' && req.method === 'GET') {
         const {
           CLOUD_PILOT_ENABLED_STUDIOS,
@@ -1413,10 +1415,17 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           const data = req.headers['content-type']?.includes('application/json') ? await input(req, 512 * 1024) : {};
           try {
             const { turn, ...createInput } = data;
+            if (!turn) return json(res, 200, { conversation: await superAgent.create(createInput) });
+            if (taskResume && createInput.intent === 'game') {
+              createInput.requestId ??= turn.requestId;
+              if (createInput.requestId !== turn.requestId) throw new Error('REQUEST_ID_CONFLICT');
+            }
+            const conversation = await superAgent.createAndStart(createInput, turn, superAgentRuntime());
             // `turnStarted` lets a client tell this server from one that ignores `turn` during a rolling deploy.
-            return json(res, 200, turn
-              ? { conversation: await superAgent.createAndStart(createInput, turn, superAgentRuntime()), turnStarted: true }
-              : { conversation: await superAgent.create(createInput) });
+            return json(res, 200, {
+              conversation, turnStarted: true,
+              ...(taskResume ? await superAgent.taskStreams.metadata(conversation.id, turn.requestId) : {}),
+            });
           } catch (error) {
             const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
             const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined;
@@ -1573,42 +1582,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       const saChat = url.pathname.match(/^\/api\/super-agent\/chats\/([^/]+)(?:\/(events|turn|stop|approve|compact|export|model))?$/);
       if (saChat) {
-        const [, id, action] = saChat;
-        // A cloud turn left running by a restart is picked up by the first request for its conversation.
-        await superAgent.resumePilot(id, superAgentRuntime());
-        if (!action) {
-          if (req.method === 'GET') return json(res, 200, { conversation: await superAgent.get(id) });
-          if (req.method === 'PATCH') return json(res, 200, { conversation: await superAgent.update(id, await input(req, 64 * 1024)) });
-          if (req.method === 'DELETE') { await superAgent.remove(id, pilotAccess); return json(res, 200, { deleted: true }); }
-        }
-        if (action === 'events' && req.method === 'GET') { await superAgent.subscribe(id, res); return; }
-        if (action === 'export' && req.method === 'GET') {
-          const exported = await superAgent.exportLogZip(id);
-          res.writeHead(200, {
-            'Content-Type': 'application/zip',
-            'Content-Length': exported.data.length,
-            'Content-Disposition': attachmentDisposition(exported.filename, exported.filename),
-            'Cache-Control': 'no-store',
-          });
-          res.end(exported.data);
-          return;
-        }
-        if (req.method === 'POST') {
-          const data = req.headers['content-type']?.includes('application/json') ? await input(req, 512 * 1024) : {};
-          if (action === 'turn') {
-            return json(res, 200, {
-              conversation: await superAgent.start(id, data, superAgentRuntime()),
-            });
-          }
-          if (action === 'model') {
-            return json(res, 200, {
-              conversation: await superAgent.switchModel(id, data, superAgentRuntime()),
-            });
-          }
-          if (action === 'stop') return json(res, 200, { conversation: await superAgent.stop(id, undefined, 'cancelled', { userCancelled: true }) });
-          if (action === 'approve') return json(res, 200, { conversation: await superAgent.answer(id, data.approvalId, data.accepted, Boolean(data.alwaysAllow)) });
-          if (action === 'compact') return json(res, 200, await superAgent.compact(id));
-        }
+        return await handleChatAction(req, res, url, saChat, superAgent, superAgentRuntime, taskResume, input, json);
       }
       return json(res, 405, { error: 'Unsupported Super Agent request' });
     }
