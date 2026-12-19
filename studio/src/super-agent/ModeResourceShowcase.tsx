@@ -1,10 +1,12 @@
+import { DesignCatalogSceneContext } from '../opendesign/DesignCatalogScene';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -1244,6 +1246,7 @@ export function ModeResourceShowcase({
   motionEditorDisabled?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const catalogScene = useContext(DesignCatalogSceneContext) ?? modeOptions?.designScenario ?? 'prototype';
   const isZh = locale === 'zh-CN';
   const templateHeadingId = useId();
 
@@ -2557,12 +2560,13 @@ export function ModeResourceShowcase({
             }
           >
             <LazyOpenDesignCatalogSurface
-              scene="prototype"
+              scene={catalogScene}
               projectId={null}
               catalogOnly
-              activeScenario={modeOptions?.designScenario ?? 'prototype'}
-              onNavigateDesign={({ projectId: nextProjectId }) => {
+              activeScenario={catalogScene}
+              onNavigateDesign={({ projectId: nextProjectId, scene }, replace) => {
                 if (nextProjectId) onOpenInDesignStudio?.(nextProjectId);
+                else void navigateWorkspaceHistory(`/design/${scene === 'systems' ? 'design-systems' : scene}`, replace);
               }}
               onAttachResource={item => {
                 if (onToggleAttachment(item)) {

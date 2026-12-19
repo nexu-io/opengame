@@ -76,7 +76,7 @@ export function CloudWorkspace({
       <Projects
         pilotEnabled={pilotEnabled && !isCompanion(host)}
         catalogOnly={catalogOnly}
-        activeScenario={activeScenario}
+        activeScenario={route.view === 'projects' || route.view === 'systems' ? route.view : activeScenario}
         onAttachTemplate={onAttachTemplate}
         onAttachSystem={onAttachSystem}
         {...actions}

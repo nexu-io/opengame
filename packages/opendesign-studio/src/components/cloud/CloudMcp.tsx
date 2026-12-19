@@ -1,3 +1,4 @@
+import { useWorkbenchTheme } from '../../platform/hosted-runtime';
 import { Button } from 'open-design-ui-tabs/button';
 import type { DesignMcpToken } from '../../shims/contracts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -30,6 +31,7 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
   const { locale, t } = useI18n();
   const [title, info, read, write, restricted, once, revoke, revoked, expired, failed] = mcpCopy[locale];
   const heading = useId();
+  const theme = useWorkbenchTheme();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   const [tokens, setTokens] = useState<DesignMcpToken[]>([]);
@@ -91,7 +93,7 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
   }
 
   const format = (date: string) => new Date(date).toLocaleString(locale);
-  return <dialog ref={dialog} className={`${actions.dialog} ${styles.manager} ph-no-capture`}
+  return <dialog ref={dialog} data-theme={theme} className={`${actions.dialog} ${styles.manager} ph-no-capture`}
     aria-labelledby={heading} onCancel={close} onClose={close}>
     <div className={styles.row}>
       <h2 id={heading}>{title}</h2>

@@ -130,7 +130,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? settingsSections.find(value => value === section) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
-  const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || Boolean(rawDesignProject));
+  const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || sceneId === 'design-systems' || Boolean(rawDesignProject));
   const designScene: DesignSceneTarget | null = !isDesignHtmlScene ? null
     : isDesignScenario(sceneId) ? sceneId : sceneId === 'projects' || rawDesignProject ? 'projects' : defaultDesignScene;
   const designProject = isDesignHtmlScene ? rawDesignProject : null;

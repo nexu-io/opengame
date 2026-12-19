@@ -2877,14 +2877,14 @@ export function SuperAgentWorkspace({
     attachment: SuperAgentResourceAttachment,
     sendImmediately = false,
     sourceChatId?: string | null,
-  ) => {
+  ): 'sent' | 'attached' | 'ignored' => {
     if (sourceChatId !== undefined && sourceChatId !== (routedChatIdRef.current ?? null)) {
-      return;
+      return 'ignored';
     }
     const currentAttachments = attachmentsRef.current;
-    const nextAttachments = currentAttachments.some(existing => resourceKey(existing) === resourceKey(attachment))
-      ? currentAttachments
-      : [...currentAttachments, attachment].slice(0, 30);
+    const duplicate = currentAttachments.some(existing => resourceKey(existing) === resourceKey(attachment));
+    if (!duplicate && currentAttachments.length >= 30) return 'ignored';
+    const nextAttachments = duplicate ? currentAttachments : [...currentAttachments, attachment];
     attachmentsRef.current = nextAttachments;
     setAttachments(nextAttachments);
     const waitingApproval = activeChat?.state === 'waiting' || Boolean(activeChat?.approvals?.length);
@@ -2897,9 +2897,10 @@ export function SuperAgentWorkspace({
             : t('Update the page based on the attached browser preview annotation.');
       const promptText = attachment.annotation?.comment?.trim() || fallbackPrompt;
       void handleSend(promptText, { overrideAttachments: nextAttachments });
-      return;
+      return 'sent';
     }
     showToast(t('Attached "{title}" to prompt', { title: attachment.title }), 'info', 'feedback');
+    return 'attached';
   };
 
   const playingGameId = useMemo(() => {

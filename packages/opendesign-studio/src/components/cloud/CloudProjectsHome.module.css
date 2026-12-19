@@ -132,7 +132,6 @@
   border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
   border-radius: 50%;
   background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-  backdrop-filter: blur(8px);
   color: var(--text);
   display: inline-flex;
   align-items: center;
@@ -189,7 +188,7 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.migration::backdrop { background: var(--scrim-tint); backdrop-filter: var(--scrim-backdrop); }
+.migration::backdrop { background: var(--scrim-tint); }
 .migration h2 { margin: 0; margin-inline-end: auto; font-size: 18px; }
 .migration small { color: var(--text-muted); font-size: 13px; }
 .migration section { margin-block: 16px 24px; }

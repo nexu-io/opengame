@@ -226,13 +226,9 @@ export function CloudDesignLanding({
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (!activeScenario) return;
-    if ((categories as readonly string[]).includes(activeScenario)) {
-      const next = activeScenario as typeof categories[number];
-      setScene(next);
-      setTab(next);
-      setQuery('');
-    }
+    const next = activeScenario === 'projects' || activeScenario === 'systems'
+      ? activeScenario : categories.find(id => id === activeScenario);
+    if (next) select(next);
   }, [activeScenario]);
 
   function handleAttachTemplate(item: DesignTemplate) {

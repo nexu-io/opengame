@@ -1,4 +1,9 @@
-// Lightweight fallback when Excalidraw sketch files are opened in the cloud web viewer.
-export function SketchEditor(_props: Record<string, unknown>) {
-  return null;
+import styles from './cloud/CloudEditor.module.css';
+
+export function SketchEditor() {
+  return (
+    <p className={styles.notice} role="status">
+      Interactive Excalidraw preview is unavailable in Cloud. Open Code to inspect the JSON or export the project.
+    </p>
+  );
 }

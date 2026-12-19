@@ -56,11 +56,6 @@ import {
   rootRelativeProjectAssetPath,
 } from '../file-viewer-preview-assets';
 import { SketchEditor } from '../SketchEditor';
-import {
-  isSketchJsonFileName,
-  parseSketchWorkspaceDocument,
-  serializeExcalidrawSketchScene,
-} from '../sketch-model';
 import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisualEditPanel';
 import { projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
@@ -195,8 +190,6 @@ export function CloudDocument(props: Props) {
   const hasConflict = Boolean(state.conflict)
     || (state.hasUnsavedChanges && state.remoteHeadRevision !== state.headRevision);
   const canSave = writable && !saving && !agentBusy && !hasConflict;
-  const sketch = useMemo(() => (isSketchJsonFileName(path) && text !== undefined
-    ? parseSketchWorkspaceDocument(text) : null), [path, text]);
   const preview = html || markdown;
   const showVisualPanel = inspect && !source && html;
   const showAnnotateControls = annotate && !source && html && !historical && Boolean(comments?.canComment);
@@ -748,16 +741,8 @@ export function CloudDocument(props: Props) {
             </div>
           </div>
         )}
-        {sketch && writable && !source ? (
-          <SketchEditor
-            fileName={path}
-            scene={sketch.scene}
-            legacyItems={sketch.items}
-            dirty={state.hasUnsavedChanges}
-            saving={saving}
-            onSceneChange={(scene: unknown) => edit(serializeExcalidrawSketchScene(scene, path), true)}
-            onSave={(scene: unknown) => save(scene ? serializeExcalidrawSketchScene(scene, path) : text, true)}
-          />
+        {/\.excalidraw$/i.test(path) && !source ? (
+          <SketchEditor />
         ) : preview && !source ? (
           <div ref={stageRef} className={styles.stage}>
             <CloudPreview

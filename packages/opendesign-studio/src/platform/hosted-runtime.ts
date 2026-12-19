@@ -3,6 +3,7 @@
  * never installs this runtime. Keep this boundary independent of Next and
  * of the daemon's authentication/authorization model.
  */
+import { useSyncExternalStore } from 'react';
 import type { CompanionEvent, designAttachments } from './design-companion';
 import type { SessionAccount, JsonObject } from '../shims/contracts';
 
@@ -19,7 +20,7 @@ export interface WorkbenchHost {
   readonly embedded?: boolean;
   /** Optional direct integration for a locally mounted workspace. */
   readonly theme?: 'dark' | 'light';
-  onSendToSuperAgent?(attachments: ReturnType<typeof designAttachments>): boolean | void;
+  onSendToSuperAgent?(attachments: ReturnType<typeof designAttachments>): boolean | 'sent' | 'attached' | void;
   onRequestHostSidebarCollapse?(collapsed: boolean): void;
   /** Only supply trusted blobs safe to open in a new tab, or PNG screenshots. */
   resolvePreviewUrl?(url: string): string | undefined;
@@ -56,6 +57,18 @@ export function installWorkbenchHost(host: WorkbenchHost): void {
 
 export function workbenchHost(): WorkbenchHost | undefined {
   return runtime;
+}
+
+function readTheme() {
+  return workbenchHost()?.theme ?? 'dark';
+}
+
+function subscribeTheme(listener: () => void) {
+  return workbenchHost()?.subscribe(listener) ?? (() => {});
+}
+
+export function useWorkbenchTheme(): WorkbenchSnapshot['theme'] {
+  return useSyncExternalStore(subscribeTheme, readTheme, readTheme);
 }
 
 export function isCompanion(host: WorkbenchHost | undefined) {
