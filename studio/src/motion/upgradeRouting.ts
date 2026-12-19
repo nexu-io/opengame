@@ -17,7 +17,7 @@ import type { MonetizationModality } from '../../../shared/product-identity';
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
-type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
+type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string; billing?: 'plan' | 'recharge' };
 
 const SIGN_IN_POLL_MS = 1500;
 // Longer than the connector keeps a browser authorization open, so the account's own end state stops the wait.
@@ -40,7 +40,10 @@ export function upgradeDestination(): UpgradeDestination {
  * back to Pricing. Never reads `settings/account` or starts `settings/account/login`.
  */
 async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<UpgradeDestination> {
-  const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
+  const url = buildCloudSubscriptionUrl(attribution, undefined, {
+    requireAuth: true,
+    ...(attribution.billing ? { billing: attribution.billing } : {}),
+  });
   if (isDesktopApp()) {
     await openExternalUrl(url);
     return 'amr_plans';
