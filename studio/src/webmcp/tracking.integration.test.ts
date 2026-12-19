@@ -83,7 +83,11 @@ it('keeps successful tool calls successful during collector outages without repl
   tracking.setMotionTrackingEnabled(false);
 });
 
-it('reports completed v2 calls through the server endpoint and honors opt-out and DNT', async () => {
+it.each([
+  { ok: false, kind: 'invalid', message: 'PRIVATE_RESULT' },
+  { ok: false, error: { code: 'INVALID_ARGUMENT' } },
+  { ok: false, error: { code: 'OPTIONS_INVALID' } },
+])('attributes WebMCP argument failures to the product and honors opt-out and DNT (%j)', async result => {
   const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ accepted: true }));
   vi.stubGlobal('fetch', fetcher);
   const tracking = await import('../motion/trackingV2');
@@ -92,7 +96,6 @@ it('reports completed v2 calls through the server endpoint and honors opt-out an
     locked: false, reason: null, tracert: null, env: 'test', surface: 'cloud_web',
   }));
   const { withWebMcpTracking } = await import('./tracking');
-  const result = { ok: false, kind: 'invalid', message: 'PRIVATE_RESULT' };
   const tool = withWebMcpTracking({
     name: 'openmotion_get_template', description: 'Read one template', execute: async () => result,
   });
@@ -104,7 +107,7 @@ it('reports completed v2 calls through the server endpoint and honors opt-out an
   const report = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
   expect(report).toEqual({
     call_id: expect.any(String), duration_ms: expect.any(Number), tool_name: 'openmotion_get_template',
-    outcome: 'failure', failure_code: 'invalid_arguments', failure_category: 'user',
+    outcome: 'failure', failure_code: 'invalid_arguments', failure_category: 'product',
     work_id: 'template_9', studio: 'motion',
   });
   expect(tracking.trackingV2PendingCount()).toBe(0);

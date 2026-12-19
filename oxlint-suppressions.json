@@ -4476,9 +4476,6 @@
     }
   },
   "src/mcp/tool-dispatcher.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 2
     },

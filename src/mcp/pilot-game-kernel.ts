@@ -11,9 +11,17 @@ import {
 } from '../../shared/opendesign-kernel-tools.ts';
 import { normalizeToolInput, validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
+import { normalizeArgument, recoverableTools } from './tool-arguments.ts';
 import { CloudError } from '../contracts/errors.ts';
 
 type Args = Record<string, unknown>;
+
+// Cloud Pilot defaults game-scoped calls to Game when the studio is omitted (OPEND-6489).
+export function isPilotGameTool(name: string, studio: unknown): boolean {
+  if (name === 'opendesign_catalog' || name === 'opendesign_asset_read' || name === 'opendesign_asset_write') return false;
+  if (name === 'opendesign_present') return studio === 'game';
+  return (studio ?? 'game') === 'game';
+}
 
 function buildScopedKernelTool(
   name: string,
@@ -410,7 +418,13 @@ export function pilotGameOperation(name: string, raw: Args) {
   }
   if (typeof projectId !== 'string') throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
   const gameId = projectId;
-  const options = { ...(params as Args), ...fields };
+  const nested = (params ?? {}) as Args;
+  for (const key of Object.keys(fields)) {
+    if (Object.hasOwn(nested, key) && nested[key] !== fields[key]) {
+      throw new ToolInputError(`Conflicting ${key} and params.${key}. Pass only ${key}.`, key, 'invalid_combination');
+    }
+  }
+  const options = { ...nested, ...fields };
   if (Object.hasOwn(options, 'id') || Object.hasOwn(options, 'projectId') || Object.hasOwn(options, 'studio')) {
     throw new ToolInputError('Pass the game identity as studio and projectId at the top level.', 'params', 'invalid_combination');
   }
@@ -446,7 +460,24 @@ export function pilotGameOperation(name: string, raw: Args) {
       throw new Error('No Pilot game operation for ' + name);
   }
   const bridge = gameOperations.get('openmotion_game_' + operation)!;
-  const args = normalizeToolInput(bridge.inputSchema, { ...options, id: gameId });
-  validateInput(bridge.inputSchema, args);
+  // Bridge fields are flattened from params. Report failures at the caller's original path.
+  const recoverable = recoverableTools.has(name);
+  let args: Args;
+  try {
+    const bridgeInput = { ...options, id: gameId };
+    const normalized = recoverable
+      ? normalizeArgument(bridge.inputSchema, bridgeInput) as Args
+      : bridgeInput;
+    args = normalizeToolInput(bridge.inputSchema, normalized);
+    validateInput(bridge.inputSchema, args, 'arguments', 'arguments', undefined, recoverable ? 'input' : 'schema');
+  } catch (error) {
+    if (!(error instanceof ToolInputError) || !recoverable) throw error;
+    const rawMessage = error.message.replace(/^INVALID_ARGUMENT: /, '');
+    const key = error.invalid_field.split(/[.[]/)[0];
+    if (Object.hasOwn(fields, key)) throw error;
+    const path = key === 'id' ? 'projectId' : key === 'action' ? 'params.subAction' : 'params.' + key;
+    const message = rawMessage.replace('arguments.' + key, () => 'arguments.' + path);
+    throw new ToolInputError(message, path + error.invalid_field.slice(key.length), error.validation_rule);
+  }
   return { bridge, args, result, gameId };
 }

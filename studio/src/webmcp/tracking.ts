@@ -27,7 +27,8 @@ function v2Failure(error: unknown): { failure_code: V2ToolFailureCode; failure_c
   switch (code) {
     case 'INVALID_ARGUMENT':
     case 'OPTIONS_INVALID':
-      return { failure_code: 'invalid_arguments', failure_category: 'user' };
+      // WebMCP callbacks receive model-generated arguments. Manual forms report separately.
+      return { failure_code: 'invalid_arguments', failure_category: 'product' };
     case 'OPENDESIGN_SIGN_IN_REQUIRED':
     case 'ACCOUNT_SIGNED_OUT':
       return { failure_code: 'unauthorized', failure_category: 'user' };
