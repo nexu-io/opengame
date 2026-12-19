@@ -101,9 +101,8 @@
       {
         "path": "compositions/catalog-scene.html",
         "mimeType": "text/html",
-        "bytes": 4610,
-        "sha256": "bc7667dd48041110956c8cd724e8119b91de7d3a6a6daedfb91bdbbce0a5fde1",
-        "url": "https://r.open-design.ai/files/bc7667dd48041110956c8cd724e8119b91de7d3a6a6daedfb91bdbbce0a5fde1"
+        "bytes": 4701,
+        "sha256": "d920435078ac93f58351f110acb8e58b7f40ff7149157cdeba1219c5ab97d33e"
       },
       {
         "path": "index.html",
@@ -445,6 +444,16 @@
       "url": "https://r.open-design.ai/files/35b72f0e3fce577c79bc23e23ef51eed22ce0988f837722e2dbb2a059e7f2783",
       "bytes": 40338,
       "sha256": "35b72f0e3fce577c79bc23e23ef51eed22ce0988f837722e2dbb2a059e7f2783"
+    },
+    {
+      "url": "https://releases.open-design.ai/open-game/media/sha256/4899fbb7f08c9aad917f0aa25724422a2deede78eae08aac3a21f9ae635003d0.m4a",
+      "bytes": 888059,
+      "sha256": "4899fbb7f08c9aad917f0aa25724422a2deede78eae08aac3a21f9ae635003d0",
+      "source": {
+        "path": "assets/lfs/original-audio.m4a",
+        "bytes": 888059,
+        "sha256": "4899fbb7f08c9aad917f0aa25724422a2deede78eae08aac3a21f9ae635003d0"
+      }
     }
   ]
 }
