@@ -1,3 +1,4 @@
+import { createGenerationMetrics } from './generation-attempts.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
@@ -204,12 +205,11 @@ function normalizeDependencyOp(op: string): string {
   return KNOWN_DEPENDENCY_OPS.has(normalized) ? normalized : 'other';
 }
 
-// ---------------------------------------------------------------------------
-// Metric Definitions
-// ---------------------------------------------------------------------------
-
 /** Product prefix for metric names exported by this service. */
 export const METRIC_NAME_PREFIX = 'opengame_';
+
+export const { generationAttempts, generationAttemptsLost, generationAttemptGaps, withGenerationMonitor } =
+  createGenerationMetrics(metricsRegistry, METRIC_NAME_PREFIX);
 
 export const httpRequestsTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}http_requests_total`,

@@ -1,3 +1,5 @@
+import { withGenerationMonitor } from './observability/metrics.ts';
+import type { GenerationMeta } from './observability/generation-attempts.ts';
 import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,
@@ -67,11 +69,7 @@ import {
   type UnknownHostSummary,
 } from '../tracking/v2/ingest-helpers.ts';
 
-export {
-  CLOUD_ALLOWED_STUDIO_EVENTS,
-  CLOUD_V2_CLIENT_EVENTS,
-  isCloudFullTrackingEnabled,
-};
+export { CLOUD_ALLOWED_STUDIO_EVENTS, CLOUD_V2_CLIENT_EVENTS, isCloudFullTrackingEnabled };
 
 const MAX_BROWSER_BATCH_SIZE = 25;
 const MAX_POSTHOG_QUEUE_SIZE = 1024;
@@ -167,7 +165,7 @@ export interface V2ServerActorContext {
   readonly anonymousKey?: string | null;
 }
 
-export interface V2EmitMeta {
+export interface V2EmitMeta extends GenerationMeta {
   readonly occurredAt?: Date | string;
   readonly eventId?: string;
 }
@@ -369,7 +367,9 @@ export function resolveCloudTrackingAppCommit(
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
 }
 
-export function createCloudTracking(
+export const createCloudTracking = withGenerationMonitor(createAnalyticsTracking);
+
+function createAnalyticsTracking(
   appVersion: string,
   env: NodeJS.ProcessEnv = process.env,
   options: CloudTrackingOptions = {},

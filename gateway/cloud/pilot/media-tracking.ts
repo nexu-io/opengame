@@ -8,6 +8,7 @@
  * SuperAgent media tracking gap without double-counting OpenGame MCP media tools or re-emitted
  * poll responses.
  */
+import { addGeneration, immediateGeneration, sourceGap, type PilotGenerationEvent } from './generation-observations.ts';
 import { createHash } from 'node:crypto';
 import {
   designScenarioToV2WorkType,
@@ -815,7 +816,7 @@ function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null 
  */
 export function extractPilotMediaGenerationEvents(
   input: PilotMediaGenerationInput,
-): CloudBridgeGenerationFinishedEvent[] {
+): PilotGenerationEvent[] {
   if (!PILOT_BUILTIN_MEDIA_TOOLS.has(input.tool)) return [];
   if (!input.callId || !input.callId.trim()) return [];
 
@@ -861,24 +862,23 @@ export function extractPilotMediaGenerationEvents(
     }
   }
 
-  const events: CloudBridgeGenerationFinishedEvent[] = [];
-  const seenKeys = new Set<string>();
+  const events: PilotGenerationEvent[] = [];
+  const seenKeys = new Map<string, number>();
   for (const job of jobRecords) {
     const terminalState = normalizeTerminalJobState(readString(job, 'state'));
     if (!terminalState) continue;
-    const rawJobId =
-      readString(job, 'id') ??
-      readString(job, 'jobId') ??
+    // Request and call IDs preserve legacy event identity but cannot identify an attempt.
+    const jobId = readString(job, 'id') ?? readString(job, 'jobId');
+    const legacyId =
+      jobId ??
       readString(job, 'requestId') ??
-      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined) ??
-      input.callId.trim();
-    const generationKey = `job:${rawJobId}`;
+      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined);
+    const generationKey = `job:${legacyId ?? input.callId.trim()}`;
     // Only AMR knows whether recovery actually advanced the job. Reads and replays keep its number.
     const attemptNo = typeof job.attemptNo === 'number' && Number.isSafeInteger(job.attemptNo) && job.attemptNo > 0
       ? job.attemptNo : 1;
+    const generationGap = sourceGap(jobId, job.attemptNo);
     const attemptKey = `${generationKey}:${attemptNo}`;
-    if (seenKeys.has(attemptKey)) continue;
-
     const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
     const outcomeInfo =
       terminalState === 'completed'
@@ -902,10 +902,7 @@ export function extractPilotMediaGenerationEvents(
       rawErrorText,
       durationMs: jobDurationMs,
     });
-    if (event) {
-      seenKeys.add(attemptKey);
-      events.push(event);
-    }
+    if (event) addGeneration(events, seenKeys, attemptKey, event, generationGap);
   }
 
   // Immediate failure on `opendesign_capability_run` before a job object is returned.
@@ -914,13 +911,10 @@ export function extractPilotMediaGenerationEvents(
       typeof input.output === 'string'
         ? input.output
         : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
-    const rawJobId =
-      readString(outputObj, 'jobId') ??
-      readString(outputObj, 'id') ??
-      readString(args, 'requestId') ??
-      input.callId.trim();
+    const jobId = readString(outputObj, 'jobId') ?? readString(outputObj, 'id');
+    const legacyId = jobId ?? readString(args, 'requestId') ?? input.callId.trim();
     const event = buildGenerationFinishedEvent(input, {
-      generationKey: `job:${rawJobId}`,
+      generationKey: `job:${legacyId}`,
       args,
       record: outputObj,
       // No job was created, so a content-policy refusal here rejected the input.
@@ -928,7 +922,7 @@ export function extractPilotMediaGenerationEvents(
       rawErrorText,
       durationMs: input.durationMs,
     });
-    if (event) events.push(event);
+    if (event) events.push(immediateGeneration(event, jobId, outputObj?.attemptNo));
   }
 
   return events;

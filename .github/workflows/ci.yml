@@ -708,6 +708,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
       postgres:
         image: postgres:16-alpine
         env:
@@ -803,6 +812,12 @@ jobs:
           wait "$tracking_pid" || status=1
           wait "$ffmpeg_pid" || status=1
           exit "$status"
+      - name: Test generation attempts against Redis
+        env:
+          TEST_GENERATION_REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          : "${TEST_GENERATION_REDIS_URL:?Redis is required for generation tests}"
+          node --test gateway/cloud/pilot/generation-attempts.test.js
       - name: Run PostgreSQL migrations & cloud suite
         env:
           APP_TELEMETRY: '0'

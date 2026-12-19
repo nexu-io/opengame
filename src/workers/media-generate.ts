@@ -490,10 +490,8 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
       raw.workspaceType === 'team' || raw.workspaceType === 'personal' || raw.workspaceType === 'none'
         ? raw.workspaceType
         : undefined,
-    attemptNo:
-      typeof raw.attemptNo === 'number' && Number.isInteger(raw.attemptNo) && raw.attemptNo >= 1
-        ? raw.attemptNo
-        : 1,
+    attemptNo: typeof raw.attemptNo === 'number' && Number.isInteger(raw.attemptNo) && raw.attemptNo >= 1
+      ? raw.attemptNo : 1,
     modelProvider:
       typeof raw.modelProvider === 'string' && raw.modelProvider.trim()
         ? raw.modelProvider.trim()
@@ -716,6 +714,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         ...(chatId ? { chat_id: chatId } : {}),
         ...(turnId ? { turn_id: turnId } : {}),
       },
+      claimedJob?.inputPayload?.attemptNo === attemptNo ? undefined : { generationGap: 'invalid_attempt' },
     );
   };
 
