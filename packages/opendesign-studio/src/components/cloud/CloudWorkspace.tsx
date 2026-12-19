@@ -6,18 +6,21 @@ import { CloudWorkspaceSwitcher } from './CloudWorkspaceSwitcher';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
 import { CloudPilotSession, setInitialPrompt, useCloudPilotActions } from './CloudPilot';
 import { DesktopMigrationModal } from './DesktopMigrationModal';
-import { ArrowUpFromLine, File, Lock, LogOut, Users } from '../../shims/lucide-icons';
+import { Dialog, DialogDescription, DialogFooter, DialogTitle } from '../../shims/components';
+import { ArrowUpFromLine, File, Lock, LogOut, RefreshCw, Trash2, Users } from '../../shims/lucide-icons';
 import { Button, Divider } from 'open-design-ui-tabs';
 import { cloudLabels } from '../../collab/cloud-labels';
 import { CloudProjectActions } from './CloudProjectActions';
 import { migrationCopy } from './migration-copy';
+import { formatTrashTimestamp, trashCopy } from './trash-copy';
 import { workspaceReadOnlyCopy, workspaceReadOnlyMessage, workspaceReadOnlyState } from './workspace-readonly-copy';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { navigate, registerNavigationGuard, useRoute } from '../../router';
 import {
   createDesignCloudClient, DesignCloudApiError, type DesignCloudClient, type DesignProjectDetail,
   type DesignProjectSummary, type DesignSystemSummary, type DesignTemplate, type DesignTemplateProjectInput,
+  type DesignTrashedProject,
 } from '../../providers/design-cloud-client';
 import { CloudDesignLanding } from './CloudDesignLanding';
 import {
@@ -113,10 +116,12 @@ function Projects({
 }) {
   const hosted = workbenchHost() !== undefined;
   const oidc = !!client.workspaceMemberId && isBrowserWorkspace(context);
+  const canUseTrash = Boolean(client.workspaceMemberId) && client.workspaceId !== 'guest';
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const { t, locale } = useI18n();
   const copy = migrationCopy[locale];
+  const tCopy = trashCopy(locale);
   const readOnlyState = workspaceReadOnlyState(context);
   const workspaceReadOnly = readOnlyState.readOnly;
   const readOnlyCopy = workspaceReadOnlyCopy(locale);
@@ -125,6 +130,17 @@ function Projects({
   const [catalogAttempt, retryCatalog] = useState(0);
   const reload = () => refresh(n => n + 1);
   const [projects, setProjects] = useState<DesignProjectSummary[]>();
+  const [trashedProjects, setTrashedProjects] = useState<DesignTrashedProject[]>();
+  const [trashError, setTrashError] = useState(false);
+  const [trashNotice, setTrashNotice] = useState<string | null>(null);
+  const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
+  const [pendingPermanentDelete, setPendingPermanentDelete] = useState<DesignTrashedProject | null>(null);
+  const [permanentDeleteError, setPermanentDeleteError] = useState<string | null>(null);
+  const activeClientRef = useRef(client);
+  activeClientRef.current = client;
+  const trashBusyRef = useRef(false);
+  const permanentDeleteLabel = useId();
+  const permanentDeleteDesc = useId();
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>([]);
   const [creating, setCreating] = useState<string>();
@@ -181,6 +197,99 @@ function Projects({
     });
     return () => { current = false; };
   }, [client, revision, refreshSession, verifiedContext]);
+
+  useEffect(() => {
+    setTrashedProjects(undefined);
+    setTrashError(false);
+    setTrashNotice(null);
+    setPendingPermanentDelete(null);
+    setPermanentDeleteError(null);
+    setTrashBusyId(null);
+    trashBusyRef.current = false;
+  }, [client]);
+
+  useEffect(() => {
+    if (!canUseTrash) {
+      setTrashedProjects(undefined);
+      setTrashError(false);
+      return;
+    }
+    let current = true;
+    void client.listTrashedProjects().then(list => {
+      if (!current) return;
+      setTrashError(false);
+      setTrashedProjects(list);
+    }, cause => {
+      if (!current) return;
+      setTrashError(true);
+      if (cause instanceof DesignCloudApiError && [401, 403].includes(cause.status)) {
+        setTrashedProjects([]);
+        if (!recheckingAccess.current) {
+          recheckingAccess.current = true;
+          void refreshSession();
+        }
+      }
+    });
+    return () => { current = false; };
+  }, [client, canUseTrash, revision, refreshSession, verifiedContext]);
+
+  async function restoreTrashed(item: DesignTrashedProject) {
+    if (workspaceReadOnly || !item.canManageProject || trashBusyRef.current) return;
+    const requestClient = client;
+    trashBusyRef.current = true;
+    setTrashBusyId(item.projectId);
+    setTrashNotice(null);
+    try {
+      await requestClient.restoreProject(item.projectId, item.deletedAt);
+      if (!mounted.current || activeClientRef.current !== requestClient) return;
+      reload();
+    } catch (cause) {
+      if (!mounted.current || activeClientRef.current !== requestClient) return;
+      if (cause instanceof DesignCloudApiError && cause.status === 409) {
+        setTrashNotice(tCopy.conflictNotice);
+        reload();
+      } else {
+        setTrashNotice(tCopy.actionFailed);
+        if (cause instanceof DesignCloudApiError && [401, 403].includes(cause.status)) void refreshSession();
+      }
+    } finally {
+      if (mounted.current && activeClientRef.current === requestClient) {
+        trashBusyRef.current = false;
+        setTrashBusyId(null);
+      }
+    }
+  }
+
+  async function confirmPermanentDelete() {
+    const item = pendingPermanentDelete;
+    if (!item || workspaceReadOnly || !item.canManageProject || trashBusyRef.current) return;
+    const requestClient = client;
+    trashBusyRef.current = true;
+    setTrashBusyId(item.projectId);
+    setPermanentDeleteError(null);
+    setTrashNotice(null);
+    try {
+      await requestClient.deleteTrashedProject(item.projectId, item.deletedAt);
+      if (!mounted.current || activeClientRef.current !== requestClient) return;
+      setPendingPermanentDelete(null);
+      reload();
+    } catch (cause) {
+      if (!mounted.current || activeClientRef.current !== requestClient) return;
+      if (cause instanceof DesignCloudApiError && cause.status === 409) {
+        setPendingPermanentDelete(null);
+        setTrashNotice(tCopy.conflictNotice);
+        reload();
+      } else {
+        setPermanentDeleteError(tCopy.actionFailed);
+        if (cause instanceof DesignCloudApiError && [401, 403].includes(cause.status)) void refreshSession();
+      }
+    } finally {
+      if (mounted.current && activeClientRef.current === requestClient) {
+        trashBusyRef.current = false;
+        setTrashBusyId(null);
+      }
+    }
+  }
 
   async function create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string) {
     if (workspaceReadOnly || creating) return;
@@ -261,10 +370,50 @@ function Projects({
         }}>{t('preview.retry')}</Button>
       </div>}
       <CloudDesignLanding hosted={hosted} pilotEnabled={pilotEnabled} client={client} templates={templates} systems={designSystems}
-        projects={projects} workspaceReadOnly={workspaceReadOnly} creating={creating}
+        projects={projects} showTrash={canUseTrash} trashedProjects={trashedProjects}
+        trashNotice={trashNotice} trashError={trashError} onRetryTrash={reload}
+        workspaceReadOnly={workspaceReadOnly} creating={creating}
         catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogHeaderTools}
         onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
-        create={create} renderProject={project => {
+        create={create} renderTrashedProject={item => {
+          const itemDisabled = workspaceReadOnly || !item.canManageProject || trashBusyId !== null;
+          const itemBusy = trashBusyId === item.projectId;
+          const disabledTitle = workspaceReadOnly || !item.canManageProject ? tCopy.readOnlyHint : undefined;
+          return <article className={`${styles.card} ${styles.trashCard}`} key={`${item.projectId}:${item.deletedAt}`}
+            data-testid={`cloud-trash-card-${item.projectId}`}>
+            <div className={styles.trashBody}>
+              <span className={styles.cover}>
+                <span aria-hidden="true" className={styles.sheet}>
+                  <Trash2 size={22} />
+                </span>
+              </span>
+              <strong dir="auto" title={item.title} className={styles.trashTitle}>{item.title}</strong>
+              <time dateTime={item.deletedAt} className={styles.trashTime}>
+                {tCopy.deletedPrefix} · {formatTrashTimestamp(item.deletedAt, locale)}
+              </time>
+            </div>
+            <div className={styles.trashActions}>
+              <Button size="xs" variant="secondary" icon={<RefreshCw size={13} />}
+                data-testid={`cloud-trash-restore-${item.projectId}`}
+                disabled={itemDisabled} loading={itemBusy && !pendingPermanentDelete}
+                title={disabledTitle ?? tCopy.restore}
+                onClick={() => void restoreTrashed(item)}>
+                {itemBusy && !pendingPermanentDelete ? tCopy.restoring : tCopy.restore}
+              </Button>
+              <Button size="xs" variant="ghost" className={styles.trashDeleteBtn} icon={<Trash2 size={13} />}
+                data-testid={`cloud-trash-delete-${item.projectId}`}
+                disabled={itemDisabled}
+                title={disabledTitle ?? tCopy.deletePermanently}
+                onClick={() => {
+                  setPermanentDeleteError(null);
+                  setPendingPermanentDelete(item);
+                }}>
+                {tCopy.deletePermanently}
+              </Button>
+            </div>
+          </article>;
+        }}
+        renderProject={project => {
           const matchedTemplate = project.templateId ? templates.find(item => item.templateId === project.templateId) : undefined;
           const posterUrl = matchedTemplate?.previewPosterUrl;
           return <article className={styles.card} key={project.projectId}>
@@ -298,6 +447,31 @@ function Projects({
               onChanged={reload} />
           </article>;
         }} />
+      {pendingPermanentDelete && (
+        <Dialog as="form" role="alertdialog" className={styles.dialog}
+          ariaLabelledBy={permanentDeleteLabel} ariaDescribedBy={permanentDeleteDesc}
+          inertBackground closeOnEscape
+          onClose={trashBusyId ? undefined : () => { setPendingPermanentDelete(null); setPermanentDeleteError(null); }}
+          onSubmit={event => { event.preventDefault(); void confirmPermanentDelete(); }}>
+          <DialogTitle id={permanentDeleteLabel}>{tCopy.confirmDeleteTitle}</DialogTitle>
+          <DialogDescription id={permanentDeleteDesc}>
+            <bdi>{pendingPermanentDelete.title}</bdi>
+            <span>{tCopy.confirmDeleteDescription}</span>
+          </DialogDescription>
+          {permanentDeleteError && <span role="alert">{permanentDeleteError}</span>}
+          <DialogFooter>
+            <Button type="button" disabled={trashBusyId !== null}
+              onClick={() => { setPendingPermanentDelete(null); setPermanentDeleteError(null); }}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="danger" loading={trashBusyId !== null}
+              disabled={workspaceReadOnly || !pendingPermanentDelete.canManageProject || trashBusyId !== null}
+              data-testid="cloud-trash-confirm-delete">
+              {trashBusyId !== null ? tCopy.deleting : tCopy.deletePermanently}
+            </Button>
+          </DialogFooter>
+        </Dialog>
+      )}
     </div>
   </main>;
 }

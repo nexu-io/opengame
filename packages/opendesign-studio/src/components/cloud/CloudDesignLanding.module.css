@@ -210,6 +210,30 @@
 .tile .actions button, .panel .empty button { background: var(--bg-elevated); border-radius: 99px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px #0003; }
 .tile .actions button:hover { background: var(--studio-strong); color: var(--studio-bg); }
 .empty { flex-direction: column; justify-content: center; color: var(--text-muted); padding: 24px; }
+.trashBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text);
+  font-size: 13px;
+}
+.trashBanner button {
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--line);
+  font-size: 12px;
+  font-weight: 500;
+}
+.trashHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 @container (max-width: 1080px) {
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

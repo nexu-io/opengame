@@ -7,6 +7,7 @@ export interface CloudVisualEditStrings {
   redo: string;
   empty: string;
   deleteEl: string;
+  cannotDeleteLastEl: string;
   selectParent: string;
   hierarchy: string;
   text: string;
@@ -50,6 +51,7 @@ const en: CloudVisualEditStrings = {
   redo: 'Redo',
   empty: 'Select an element',
   deleteEl: 'Delete',
+  cannotDeleteLastEl: 'Cannot delete the last visible element on the page',
   selectParent: 'Parent',
   hierarchy: 'Element hierarchy',
   text: 'Text',
@@ -93,6 +95,7 @@ const zhCN: CloudVisualEditStrings = {
   redo: '重做',
   empty: '选择画布元素',
   deleteEl: '删除元素',
+  cannotDeleteLastEl: '不能删除页面中最后一个可见元素',
   selectParent: '选父级',
   hierarchy: '元素层级',
   text: '文本内容',
@@ -136,6 +139,7 @@ const zhTW: CloudVisualEditStrings = {
   redo: '重做',
   empty: '選取畫布元素',
   deleteEl: '刪除元素',
+  cannotDeleteLastEl: '無法刪除頁面中最後一個可見元素',
   selectParent: '選父層',
   hierarchy: '元素層級',
   text: '文字內容',

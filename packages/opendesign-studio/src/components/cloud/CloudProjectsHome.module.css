@@ -8,7 +8,7 @@
 }
 
 /* Let the library's layered button utilities win over the app's bare button rule. */
-:is(.tools, .state, .dialog, .notice, .migration, .identity) button[data-odui-component="button"] {
+:is(.tools, .state, .dialog, .notice, .migration, .identity, .trashActions) button[data-odui-component="button"] {
   all: revert-layer;
 }
 
@@ -120,6 +120,36 @@
 }
 .open strong { margin: 12px 2px 0; font-size: 14px; font-weight: 600; line-height: 20px; text-align: match-parent; }
 .open time { display: block; white-space: normal; margin: 4px 2px 0; color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.trashCard { display: flex; flex-direction: column; gap: 10px; }
+.trashBody { display: flex; flex-direction: column; min-width: 0; }
+.trashTitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 12px 2px 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.trashTime {
+  display: block;
+  white-space: normal;
+  margin: 4px 2px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.trashActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+.trashDeleteBtn {
+  color: var(--danger, #ef4444);
+}
 .card .more {
   position: absolute;
   z-index: 2;

@@ -45,6 +45,22 @@ export interface DesignProjectSummary extends ProjectHead {
   createdAt: string;
 }
 
+export interface DesignTrashedProject {
+  projectId: string;
+  workspaceId: string;
+  title: string;
+  /** Raw PostgreSQL microsecond timestamp string; pass verbatim to restore/delete. */
+  deletedAt: string;
+  canManageProject: boolean;
+}
+
+export interface DesignTrashActionResult {
+  projectId: string;
+  workspaceId: string;
+  action: 'trash' | 'restore' | 'delete';
+  deletedAt: string | null;
+}
+
 export interface DesignManifestFile {
   path: string;
   blobSha256: string;
@@ -581,9 +597,17 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     },
     renameProject: (id: string, title: string) =>
       json<DesignProjectSummary>(project(id), 'PATCH', { workspaceId, title }),
+    listTrashedProjects: async () =>
+      (await json<{ projects: DesignTrashedProject[] }>(scoped('/api/design/trash'))).projects,
     trashProject: (id: string) =>
       json<{ projectId: string; workspaceId: string; action: 'trash'; deletedAt: string }>(
         project(id) + '/trash', 'POST', { workspaceId }),
+    restoreProject: (id: string, deletedAt: string) =>
+      json<{ projectId: string; workspaceId: string; action: 'restore'; deletedAt: null }>(
+        project(id) + '/restore', 'POST', { workspaceId, deletedAt }),
+    deleteTrashedProject: (id: string, deletedAt: string) =>
+      json<{ projectId: string; workspaceId: string; action: 'delete'; deletedAt: null }>(
+        project(id) + '/delete', 'POST', { workspaceId, deletedAt }),
     updateProjectVisibility: (id: string, visibility: DesignVisibilityInput) =>
       json<DesignProjectSummary>(project(id) + '/visibility', 'PATCH', { workspaceId, visibility }),
     moveProject: (id: string, input: DesignProjectMoveInput) =>

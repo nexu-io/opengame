@@ -231,6 +231,7 @@
 .opacity input { width: 56px; }
 .colorRow input[type="color"] { width: 28px; flex: none; height: 28px; padding: 0; cursor: pointer; background: transparent; border: 0; }
 .visualError { margin: 0; color: var(--red, #c33); font-size: 12px; }
+.visualHint { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .conflictBox, .handoffCard { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: #e3a42320; font-size: 12px; }
 .visualFooter { padding-block: 10px; border-block-start: 1px solid var(--line); background: var(--paper); }
 .visualPanel .visualFooter { position: sticky; bottom: 0; margin-top: auto; z-index: 1; }

@@ -19,6 +19,7 @@ import { getCloudCommentStreamCopy } from '../../comments/cloud-comments-copy';
 import {
   applyVisualPatchToElement,
   applyVisualPatchToHtml,
+  canDeleteVisualElement,
   canRedoVisualHistory,
   canUndoVisualHistory,
   createVisualHistory,
@@ -105,6 +106,7 @@ type VisualShortcutAction = 'save' | 'undo' | 'redo';
 type AnnotateTool = 'element' | 'region' | 'pen';
 
 interface CloudPreviewHandle {
+  canDeleteElement(selector: string, elementId?: string): boolean | null;
   applyLivePatch(
     selector: string,
     elementId: string | undefined,
@@ -337,12 +339,22 @@ export function CloudDocument(props: Props) {
     const targetSelector = options?.target?.selector ?? selected?.selector;
     const targetElementId = options?.target ? options.target.elementId : selected?.elementId;
     if (!targetSelector) return;
+    let verifiedLiveDelete = false;
+    if (patch.delete && previewRef.current) {
+      // Fail closed when the live iframe is reloading or sees no remaining visible element
+      // (including stylesheet-hidden siblings). Honor a live `true` verdict when updating
+      // stylesheet-blind DOMParser HTML so CSS-sized siblings stay deletable.
+      const liveCanDelete = previewRef.current.canDeleteElement(targetSelector, targetElementId);
+      if (liveCanDelete !== true) return;
+      verifiedLiveDelete = true;
+    }
 
     const { html: nextHtml, applied } = applyVisualPatchToHtml(
       history.present,
       targetSelector,
       patch,
       targetElementId,
+      verifiedLiveDelete ? { allowDelete: true } : undefined,
     );
     if (!applied) return;
     const nextHistory = pushVisualSnapshot(history, nextHtml, { coalesceKey: options?.coalesceKey });
@@ -1244,6 +1256,13 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   }, [ensureOutlines, recomputePins]);
 
   useImperativeHandle(ref, () => ({
+    canDeleteElement(selector, elementId) {
+      const doc = iframeRef.current?.contentDocument;
+      if (!doc || doc.URL !== 'about:srcdoc') return null;
+      const target = resolveVisualTarget(doc, selector, elementId);
+      if (!target) return null;
+      return canDeleteVisualElement(target, doc);
+    },
     applyLivePatch(selector, elementId, patch) {
       const doc = iframeRef.current?.contentDocument;
       if (!doc || doc.URL !== 'about:srcdoc') return { applied: false, element: null };

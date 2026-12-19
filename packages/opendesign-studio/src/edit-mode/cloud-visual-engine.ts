@@ -46,6 +46,7 @@ export interface CloudVisualSelectedElement {
   hasElementChildren: boolean;
   isImage: boolean;
   isTextEditable: boolean;
+  canDelete: boolean;
   imageSrc?: string;
   imageAlt?: string;
   isLinkOrButton: boolean;
@@ -93,6 +94,46 @@ const NON_TEXT_EDITABLE_TAGS = new Set([
   'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'hr', 'br', 'input', 'select', 'textarea',
   'path', 'circle', 'rect', 'line', 'polygon', 'polyline', 'ellipse', 'g', 'use', 'defs',
 ]);
+
+const NON_RENDERED_TAGS = new Set([
+  'script', 'style', 'link', 'meta', 'noscript', 'template', 'title', 'base', 'head', 'param', 'source', 'track',
+]);
+
+const VISIBLE_CONTENT_TAGS = new Set([
+  'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'picture',
+  'input', 'textarea', 'select', 'button', 'hr', 'progress', 'meter',
+]);
+
+const NON_ZERO_DIMENSION_RE = /^(?:[1-9]\d*(?:\.\d+)?|0?\.[1-9]\d*)/;
+const ZERO_DIMENSION_RE = /^0+(?:\.0+)?(?:[a-z%]+)?$/i;
+
+function hasExplicitZeroDimension(el: Element): boolean {
+  const htmlEl = el as HTMLElement;
+  const styleWidth = htmlEl.style?.width?.trim() ?? '';
+  const styleHeight = htmlEl.style?.height?.trim() ?? '';
+  if (ZERO_DIMENSION_RE.test(styleWidth) || ZERO_DIMENSION_RE.test(styleHeight)) return true;
+  const attrWidth = el.getAttribute('width')?.trim() ?? '';
+  const attrHeight = el.getAttribute('height')?.trim() ?? '';
+  if (ZERO_DIMENSION_RE.test(attrWidth) || ZERO_DIMENSION_RE.test(attrHeight)) return true;
+  return false;
+}
+
+function isVisibleContentElement(el: Element, hasLayout: boolean): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'audio' && !el.hasAttribute('controls')) return false;
+  if (hasLayout) {
+    if (typeof el.getBoundingClientRect !== 'function') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  if (VISIBLE_CONTENT_TAGS.has(tag)) {
+    return !hasExplicitZeroDimension(el);
+  }
+  const htmlEl = el as HTMLElement;
+  const width = htmlEl.style?.width?.trim() ?? '';
+  const height = htmlEl.style?.height?.trim() ?? '';
+  return NON_ZERO_DIMENSION_RE.test(width) && NON_ZERO_DIMENSION_RE.test(height);
+}
 
 /** Raster-only upload allowlist (SVG intentionally excluded to prevent stored XSS). */
 const MIME_TO_EXT: Record<string, string> = {
@@ -399,6 +440,85 @@ function readElementText(target: Element): string {
   return target.textContent ?? '';
 }
 
+/**
+ * Determine whether deleting `rawTarget` (and its subtree) still leaves at least one visible
+ * content node inside `doc.body`. Excludes editor outlines, non-rendered tags, zero-sized
+ * graphics/sprites, audio without controls, and hidden elements (`hidden`, `display:none`,
+ * `visibility:hidden`, `<input type="hidden">`).
+ */
+export function canDeleteVisualElement(
+  rawTarget: Element | null,
+  doc: Document | null = rawTarget?.ownerDocument ?? null,
+): boolean {
+  const target = normalizeVisualTarget(rawTarget);
+  if (!target || !doc || !doc.body) return false;
+  if (target === doc.documentElement || target === doc.body) return false;
+  if (!doc.body.contains(target)) return false;
+
+  const win = doc.defaultView;
+  const getCs = win && typeof win.getComputedStyle === 'function'
+    ? (el: Element) => win.getComputedStyle(el)
+    : null;
+  const bodyRect = typeof doc.body.getBoundingClientRect === 'function'
+    ? doc.body.getBoundingClientRect()
+    : { width: 0, height: 0 };
+  const hasLayout = bodyRect.width > 0 || bodyRect.height > 0;
+
+  function isDisplayNone(el: Element): boolean {
+    if (el.hasAttribute('hidden')) return true;
+    const tag = el.tagName.toLowerCase();
+    if (NON_RENDERED_TAGS.has(tag)) return true;
+    if (tag === 'input' && el.getAttribute('type')?.trim().toLowerCase() === 'hidden') return true;
+    const inlineDisplay = (el as HTMLElement).style?.display?.trim().toLowerCase();
+    if (inlineDisplay === 'none') return true;
+    if (getCs && !(tag === 'audio' && el.hasAttribute('controls') && !hasLayout)) {
+      const cs = getCs(el);
+      if (cs && cs.display === 'none') return true;
+    }
+    return false;
+  }
+
+  function isHiddenVisibility(el: Element, inheritedHidden: boolean): boolean {
+    const inlineVis = (el as HTMLElement).style?.visibility?.trim().toLowerCase();
+    if (inlineVis === 'visible') return false;
+    if (inlineVis === 'hidden' || inlineVis === 'collapse') return true;
+    if (getCs) {
+      const cs = getCs(el);
+      if (cs) {
+        if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
+        if (cs.visibility === 'visible') return false;
+      }
+    }
+    return inheritedHidden;
+  }
+
+  function hasRemainingVisibleContent(container: Element, inheritedHidden: boolean): boolean {
+    for (let child = container.firstChild; child; child = child.nextSibling) {
+      if (child === target) continue;
+      if (child.nodeType === 3) {
+        if (!inheritedHidden && (child.nodeValue ?? '').trim().length > 0) return true;
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      if (el === target || isVisualOutlineNode(el)) continue;
+      if (isDisplayNone(el)) continue;
+
+      const hiddenByVisibility = isHiddenVisibility(el, inheritedHidden);
+      const isAncestorOfTarget = el.contains(target);
+
+      if (!hiddenByVisibility && !isAncestorOfTarget && isVisibleContentElement(el, hasLayout)) {
+        return true;
+      }
+
+      if (hasRemainingVisibleContent(el, hiddenByVisibility)) return true;
+    }
+    return false;
+  }
+
+  return hasRemainingVisibleContent(doc.body, false);
+}
+
 export function describeVisualElement(
   rawEl: Element,
   doc: Document = rawEl.ownerDocument,
@@ -444,6 +564,7 @@ export function describeVisualElement(
     hasElementChildren: el.children.length > 0,
     isImage,
     isTextEditable,
+    canDelete: canDeleteVisualElement(el, doc),
     ...(isImage ? { imageSrc: el.getAttribute('src') ?? '', imageAlt: el.getAttribute('alt') ?? '' } : {}),
     isLinkOrButton,
     ...(isLinkOrButton
@@ -471,11 +592,13 @@ export function applyVisualPatchToElement(
   target: Element,
   patch: CloudVisualPatch,
   resolveLiveImageSrc?: (rawSrc: string) => string,
+  options?: { allowDelete?: boolean },
 ): boolean {
   const doc = target.ownerDocument;
   if (!doc || target === doc.documentElement || target === doc.body) return false;
 
   if (patch.delete) {
+    if (!options?.allowDelete && !canDeleteVisualElement(target, doc)) return false;
     target.remove();
     return true;
   }
@@ -547,11 +670,12 @@ export function applyVisualPatchToHtml(
   selector: string,
   patch: CloudVisualPatch,
   elementId?: string,
+  options?: { allowDelete?: boolean },
 ): { html: string; applied: boolean } {
   const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
   const target = resolveVisualTarget(doc, selector, elementId);
   if (!target) return { html: sourceHtml, applied: false };
-  const applied = applyVisualPatchToElement(target, patch);
+  const applied = applyVisualPatchToElement(target, patch, undefined, options);
   if (!applied) return { html: sourceHtml, applied: false };
   return { html: serializeDocument(doc, sourceHtml), applied: true };
 }

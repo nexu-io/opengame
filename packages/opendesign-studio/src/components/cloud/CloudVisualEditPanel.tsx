@@ -271,10 +271,18 @@ export function CloudVisualEditPanel({
             </div>
             {writable && (
               <Button variant="ghost" size="xs" icon={<RiDeleteBinLine />}
-                aria-label={copy.deleteEl} title={copy.deleteEl} disabled={disabled}
+                aria-label={copy.deleteEl}
+                title={selected.canDelete ? copy.deleteEl : copy.cannotDeleteLastEl}
+                data-testid="cloud-visual-delete-element"
+                disabled={disabled || !selected.canDelete}
                 onClick={() => onApplyPatch({ delete: true })} />
             )}
           </div>
+          {writable && !selected.canDelete && (
+            <p className={styles.visualHint} role="status" data-testid="cloud-visual-delete-guard">
+              {copy.cannotDeleteLastEl}
+            </p>
+          )}
 
           {selected.ancestors.length > 0 && (
             <Breadcrumb className={styles.visualBreadcrumb} aria-label={copy.hierarchy}>
