@@ -1170,10 +1170,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const superAgentRuntime = () => superAgentRuntimeFor(store, context, originUrl, pilotAccess);
       if (url.pathname === '/api/super-agent/capabilities' && req.method === 'GET') {
         const {
-          CLOUD_PILOT_ENABLED_STUDIOS,
-          configuredPilotSkills,
-          isEvalSkillOverrideAllowed,
-          isGameArchiveImportEnabled,
+          CLOUD_PILOT_ENABLED_STUDIOS, describePilotDefaultSkills, isEvalSkillOverrideAllowed, isGameArchiveImportEnabled,
         } = await import('./gateway/cloud/pilot/sessions.ts');
         const mode = deploymentMode();
         return json(res, 200, {
@@ -1184,7 +1181,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             gameArchiveExport: true,
             candidateSkillsOverride: isEvalSkillOverrideAllowed(),
           },
-          defaultSkillsVersion: configuredPilotSkills()?.version ?? null,
+          ...describePilotDefaultSkills(),
         });
       }
       if (url.pathname === '/api/super-agent/resources' && req.method === 'GET') {

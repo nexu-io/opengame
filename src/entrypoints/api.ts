@@ -364,15 +364,11 @@ import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
-  METRICS_CONTENT_TYPE,
-  beginHttpInFlight,
-  elapsedSecondsSince,
-  isMetricsScrapeAuthorized,
-  normalizeHttpRouteLabel,
-  observeDependencyOp,
-  recordHttpRequest,
-  renderPrometheusMetrics,
+  METRICS_CONTENT_TYPE, beginHttpInFlight, elapsedSecondsSince, isMetricsScrapeAuthorized,
+  normalizeHttpRouteLabel, observeDependencyOp, recordHttpRequest, renderPrometheusMetrics,
 } from '../observability/metrics.ts';
+import { createPilotSkillBundleRoute } from '../mcp/skill-bundle-route.ts';
+import { startPilotSkillBundleRuntime, type PilotSkillBundleStore } from '../services/pilot-skill-bundle-store.ts';
 import { relocateFontCacheToDataDir, startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
   workspaceCatalogChannel,
@@ -894,6 +890,7 @@ export interface CreateApiAppDeps {
   readonly amrIdentity?: AmrIdentityClient;
   readonly gateway?: PlatformModelGateway;
   readonly mcpSessionStore?: McpSessionStore;
+  readonly pilotSkillBundleStore?: PilotSkillBundleStore;
   readonly welcomeBootstrap?: WelcomeBootstrapService;
   readonly disableWelcomeBootstrap?: boolean;
   readonly requireBearerOnDevMcp?: boolean;
@@ -4831,6 +4828,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       rateLimiter: deps.rateLimiter,
     }),
   );
+  if (deps.pilotSkillBundleStore) app.route('/', createPilotSkillBundleRoute({ config, store: deps.pilotSkillBundleStore, authStore, rateLimiter: deps.rateLimiter }));
 
   // -------------------------------------------------------------------------
   // 4. Static Design System, Studio Assets, MCP UI & Read-Only Vendor GSAP
@@ -6674,6 +6672,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const authStore = createPgAuthStore(dbHandle.db);
   const authCache = createRedisAuthCache(redisCmd);
   const mcpSessionStore = new RedisMcpSessionStore(redisCmd);
+  const pilotSkillBundleStore = await startPilotSkillBundleRuntime({ redis: redisCmd, shutdown, logger });
 
   // Load the cloud bridge before serving so a wrong deployment mode or working directory stops startup.
   if (isCloudBridgeEnabled(config)) {
@@ -6713,6 +6712,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     authStore,
     authCache,
     mcpSessionStore,
+    pilotSkillBundleStore,
     publishApprovalStore: new RedisPublishApprovalStore(redisCmd),
     logger,
     lens,

@@ -45,7 +45,12 @@ import {
   type OAuth21Config,
 } from './oauth21.ts';
 import { createPat, listPats, revokePat } from './pat.ts';
-import { authenticatePilotOAuthClient, isPilotOAuthClient, refreshPilotTurnTokens } from './pilot-turn-grants.ts';
+import {
+  authenticatePilotOAuthClient,
+  isPilotOAuthClient,
+  parseBasicClientAuth,
+  refreshPilotTurnTokens,
+} from './pilot-turn-grants.ts';
 import { resolvePreviewTokenSecret } from './preview-token.ts';
 import {
   DEFAULT_SESSION_TTL_SEC,
@@ -514,21 +519,6 @@ function isTerminalSessionProofRejection(error: AmrOneTapError): boolean {
     (error.status === 401 && error.code === 'SESSION_PROOF_INVALID') ||
     (error.status === 404 && error.code === 'USER_NOT_FOUND')
   );
-}
-
-function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
-  if (!header || !header.startsWith('Basic ')) return null;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
-    const sep = decoded.indexOf(':');
-    if (sep <= 0) return null;
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, sep)),
-      clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-    };
-  } catch {
-    return null;
-  }
 }
 
 /**

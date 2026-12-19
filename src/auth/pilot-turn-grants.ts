@@ -161,6 +161,28 @@ export async function isPilotTurnGrantLive(store: AuthStore, claims: PilotTurnCl
   return Boolean(grant && sameTurn(grant, turnClaims(claims)) && !grant.revokedAt && grant.expiresAt.getTime() > Date.now());
 }
 
+/**
+ * Parses an HTTP Basic `Authorization` header using RFC 6749 §2.3.1 percent-decoding.
+ * Shared between `/oauth/token` and Pilot's authenticated skill-bundle endpoint (`GET /mcp/skill-bundles/:sha256`).
+ */
+export function parseBasicClientAuth(
+  header: string | undefined,
+): { clientId: string; clientSecret: string } | null {
+  if (!header || !header.startsWith('Basic ')) return null;
+  try {
+    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
+    const sep = decoded.indexOf(':');
+    if (sep <= 0) return null;
+    return {
+      clientId: decodeURIComponent(decoded.slice(0, sep)),
+      clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
+    };
+  } catch {
+    // fail-open: malformed Basic header encoding fails closed as unauthenticated
+    return null;
+  }
+}
+
 /** True when `clientId` names Pilot's configured OAuth client. */
 export function isPilotOAuthClient(
   config: Pick<AppConfig, 'PILOT_OAUTH_CLIENT_ID'>,

@@ -94,7 +94,7 @@ COPY studio/src/motion/skillCatalog.ts ./studio/src/motion/skillCatalog.ts
 COPY gateway/ ./gateway/
 COPY tracking/ ./tracking/
 COPY skills/ ./skills/
-COPY skills-v2/game/ ./skills-v2/game/
+COPY skills-v2/ ./skills-v2/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
 COPY library/brand-kits/ ./library/brand-kits/
@@ -204,6 +204,9 @@ RUN node --experimental-strip-types --input-type=module -e " \
   await import('./server.ts'); \
   const { GameRuntime } = await import('./gateway/game-vm-runtime.ts'); \
   new GameRuntime('export const meta={minPlayers:1,maxPlayers:1,tickRate:20};export function setup(){return{};}export function validateAction(){return true;}export function applyAction(s){return s;}export function isGameOver(){return{over:false};}export function viewFor(s){return s;}', 'docker-smoke').dispose(); \
+  const { buildSkillPackage, CLOUD_SKILLS } = await import('./shared/pilot-skill-bundle.ts'); \
+  const skillPkg = await buildSkillPackage(); \
+  if (skillPkg.skills.length !== CLOUD_SKILLS.length || !skillPkg.instructions?.content) throw new Error('Bundled Pilot skills incomplete'); \
   await import('./scripts/init-s3.ts'); \
   await import('./src/db/migrate.ts'); \
   const { readMigrationFiles } = await import('drizzle-orm/migrator'); \

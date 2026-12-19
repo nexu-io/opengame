@@ -352,7 +352,7 @@ export function resolveCloudTurnClarification(
       : turnUserMessage?.supportsChoiceCard === true
         && turnUserMessage?.interactionTrack === 'creative-align';
   return resolveTurnClarificationGuard({
-    isEval: Boolean(turn.chat.remote?.evalSkillsVersion),
+    isEval: Boolean(turn.chat.remote?.evalSkillsVersion || turn.chat.remote?.evalMode),
     failFastOnApproval: Boolean(options.failFastOnApproval),
     isDirectTrack,
     isCoding: turn.chat.intent === 'coding' || turnUserMessage?.mode === 'coding',

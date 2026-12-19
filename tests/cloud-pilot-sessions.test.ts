@@ -15,12 +15,15 @@ import {
   DEFAULT_PILOT_SKILLS_RESOURCE_ID,
   PILOT_SESSION_RESTARTED_NOTICE,
   pilotMcpUrl,
+  pilotSkillsKey,
   PilotSessionError,
   type PilotSessionGame,
   type PilotSessionsClient,
   type PilotSessionsDeps,
   type PilotTurn,
 } from '../gateway/cloud/pilot/sessions.ts';
+import { resolveCloudTurnClarification } from '../gateway/cloud/pilot/input.ts';
+import { setBundledPilotSkills } from '../shared/pilot-bundled-skills.ts';
 import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { projectMountPath } from '../shared/agent-projects.ts';
 import { memoryChatProjectStore } from '../gateway/chat-project-bindings.ts';
@@ -840,6 +843,72 @@ describe('Pilot session management', () => {
     assert.equal(pilotMcpUrl(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://opengame.example/app/' })), 'https://opengame.example/mcp');
     assert.equal(pilotMcpUrl(new RuntimeEnv({})), undefined);
     assert.equal(pilotMcpUrl(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'not a url' })), undefined);
+  });
+
+  it('defaults to code-bundled MCP skills when registered, honors Prism env/eval overrides, and rotates on digest change (OPEND-6926)', async () => {
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    setBundledPilotSkills({ sha256: shaA });
+    try {
+      const originEnv = new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai' });
+      assert.deepEqual(configuredPilotSkills(originEnv), { source: 'mcp', sha256: shaA });
+      assert.deepEqual(
+        configuredPilotSkills(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_SKILLS_VERSION: 'bundled' })),
+        { source: 'mcp', sha256: shaA },
+      );
+      // Explicit env version pins Prism hotfix override over code-bundled skills.
+      assert.deepEqual(
+        configuredPilotSkills(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_SKILLS_VERSION: '2.1.7' })),
+        { resourceId: DEFAULT_PILOT_SKILLS_RESOURCE_ID, version: '2.1.7' },
+      );
+      // Without APP_PUBLIC_ORIGIN, MCP bundled mode stays inactive.
+      assert.equal(configuredPilotSkills(new RuntimeEnv({})), undefined);
+
+      // Session creation with bundled skills records canonical `mcp:<sha256>` key and rotates on new deploy digest.
+      const allowEvalEnv = new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: 'true' });
+      const first = setup({
+        skills: { source: 'mcp', sha256: shaA },
+        mcpUrl: 'https://apps.open-design.ai/mcp',
+        env: allowEvalEnv,
+      });
+      await first.sessions.ensureSession(userTurn(first.chat, 'm1', 'Make a game', 'game-a'));
+      assert.deepEqual(first.pilot.calls[0].config.skills, [{ source: 'mcp', sha256: shaA }] as unknown);
+      assert.equal(first.chat.remote?.session?.skillsVersion, pilotSkillsKey({ source: 'mcp', sha256: shaA }));
+
+      // Same bundled digest reuses session.
+      const same = createPilotSessions({ ...sessionDeps(first), skills: { source: 'mcp', sha256: shaA }, mcpUrl: 'https://apps.open-design.ai/mcp', env: allowEvalEnv });
+      assert.equal((await same.ensureSession(userTurn(first.chat, 'm2', 'Add score'))).fresh, false);
+
+      // Updated bundled digest rotates cleanly to a fresh session.
+      const rotated = createPilotSessions({ ...sessionDeps(first), skills: { source: 'mcp', sha256: shaB }, mcpUrl: 'https://apps.open-design.ai/mcp', env: allowEvalEnv });
+      const s2 = await rotated.ensureSession(userTurn(first.chat, 'm3', 'Polish audio'));
+      assert.equal(s2.fresh, true);
+      assert.equal(s2.sessionId, 'session-2');
+      assert.deepEqual(first.pilot.calls[1].config.skills, [{ source: 'mcp', sha256: shaB }] as unknown);
+      assert.equal(first.chat.remote?.session?.skillsVersion, `mcp:${shaB}`);
+
+      // Per-chat evalSkillsVersion overrides bundled skills with Prism A/B candidate.
+      first.chat.remote = { ...first.chat.remote, evalSkillsVersion: '2.2.0-exp1' };
+      const s3 = await rotated.ensureSession(userTurn(first.chat, 'm4', 'Eval candidate'));
+      assert.equal(s3.fresh, true);
+      assert.deepEqual(first.pilot.calls[2].config.skills, [{ resourceId: DEFAULT_PILOT_SKILLS_RESOURCE_ID, version: '2.2.0-exp1' }]);
+
+      // Explicit `evalMode` forbids Turn-1 clarification even without `evalSkillsVersion`.
+      first.chat.remote = { evalMode: true };
+      const turn = userTurn(first.chat, 'm5', 'Build something cool');
+      first.chat.messages = [first.chat.messages.at(-1)!];
+      assert.equal(
+        resolveCloudTurnClarification(turn, {
+          hasActiveOrReferencedProjects: false,
+          hasAttachments: false,
+          hasPublishSelection: false,
+          supportsChoiceCard: true,
+        }),
+        'forbid',
+      );
+    } finally {
+      setBundledPilotSkills(undefined);
+    }
   });
 
   it('starts a new session when the Skills version changes and reuses it while it stays the same', async () => {

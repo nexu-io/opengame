@@ -1020,8 +1020,8 @@ export type SuperAgentRemoteState = {
   modelSwitch?: SuperAgentPilotModelSwitch;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
-  /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
-  evalSkillsVersion?: string;
+  /** Optional candidate Prism Skills version or explicit evalMode (gated by `APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE`). */
+  evalSkillsVersion?: string; evalMode?: boolean;
   /**
    * The Shelf project that holds what the Agent writes for a conversation without a project it may write
    * (OPEND-6755). Created on first need and kept, so its files stay reachable after the conversation takes on a game.

@@ -89,15 +89,25 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
         'GAME_ARCHIVE_IMPORT_DISABLED',
       );
 
-      // POST /cloud-api/super-agent/chats rejects pilotSkillsVersion with 403 when override is disabled.
-      const rejectedResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'Unauthorized override', pilotSkillsVersion: '2026.12.07-cand' }),
-      });
+      // POST /cloud-api/super-agent/chats rejects pilotSkillsVersion and evalMode with 403 when override is disabled.
+      const postChat = (payload: Record<string, unknown>) =>
+        fetch(`${base}/cloud-api/super-agent/chats`, {
+          method: 'POST',
+          headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+      const rejectedResp = await postChat({ title: 'Unauthorized override', pilotSkillsVersion: '2026.12.07-cand' });
       assert.equal(rejectedResp.status, 403);
       const rejectedBody = (await rejectedResp.json()) as { code?: string };
       assert.equal(rejectedBody.code, 'EVAL_SKILL_OVERRIDE_DISABLED');
+
+      const rejectedEvalModeResp = await postChat({ title: 'Unauthorized evalMode', evalMode: true });
+      assert.equal(rejectedEvalModeResp.status, 403);
+      assert.equal(
+        ((await rejectedEvalModeResp.json()) as { code?: string }).code,
+        'EVAL_SKILL_OVERRIDE_DISABLED',
+      );
 
       // Enable both flags and verify capabilities + validation + creation succeed.
       process.env.APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE = 'true';
@@ -109,25 +119,30 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
       assert.equal(capsEnabled.features.candidateSkillsOverride, true);
       assert.equal(capsEnabled.features.gameArchiveImport, true);
 
-      const badVerResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'Bad override', pilotSkillsVersion: '../bad ver' }),
-      });
+      const badEvalModeResp = await postChat({ title: 'Invalid evalMode', evalMode: 'yes' });
+      assert.equal(badEvalModeResp.status, 400);
+      assert.equal(
+        ((await badEvalModeResp.json()) as { code?: string }).code,
+        'INVALID_EVAL_MODE',
+      );
+
+      const okEvalModeResp = await postChat({ title: 'Lane bundled eval', evalMode: true });
+      assert.equal(okEvalModeResp.status, 200);
+      const okEvalModeBody = (await okEvalModeResp.json()) as { conversation: SuperAgentChat };
+      assert.equal(okEvalModeBody.conversation.remote?.evalMode, true);
+      assert.equal(okEvalModeBody.conversation.remote?.evalSkillsVersion, undefined);
+
+      const badVerResp = await postChat({ title: 'Bad override', pilotSkillsVersion: '../bad ver' });
       assert.equal(badVerResp.status, 400);
       assert.equal(
         ((await badVerResp.json()) as { code?: string }).code,
         'INVALID_PILOT_SKILLS_VERSION',
       );
 
-      const okResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: 'Allowed override',
-          model: 'vela/gpt-sol-6.2',
-          pilotSkillsVersion: '2026.12.07-cand1',
-        }),
+      const okResp = await postChat({
+        title: 'Allowed override',
+        model: 'vela/gpt-sol-6.2',
+        pilotSkillsVersion: '2026.12.07-cand1',
       });
       assert.equal(okResp.status, 200);
       const okBody = (await okResp.json()) as { conversation: SuperAgentChat };
