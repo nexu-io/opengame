@@ -200,6 +200,8 @@ export interface InternalDesignSyncCommentsRequest {
   actor: SuperAgentDesignActor;
   projectId: string;
   comments: InternalDesignCommentDto[];
+  /** Comment IDs observed by the caller before mutation; only omitted observed IDs are deleted. */
+  observedCommentIds?: string[];
 }
 
 export interface InternalDesignReceiptGetRequest {

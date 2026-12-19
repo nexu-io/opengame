@@ -911,16 +911,35 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
-            const incomingIds = payload.comments.map(c => c.id);
-            if (incomingIds.length === 0) {
-              await tx.query('DELETE FROM design_project_comments WHERE project_id = $1', [projectId]);
-            } else {
+            const existingRes = await tx.query<
+              Pick<DesignCommentRecord, 'comment_id' | 'file_path' | 'anchor' | 'body' | 'status'>
+            >(
+              `SELECT comment_id, file_path, anchor, body, status
+                 FROM design_project_comments
+                WHERE project_id = $1`,
+              [projectId],
+            );
+            const existingById = new Map(existingRes.rows.map(row => [row.comment_id, row]));
+            const incomingIds = new Set(payload.comments.map(c => c.id));
+            const observedIds = Array.isArray(payload.observedCommentIds)
+              ? payload.observedCommentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+              : null;
+            const idsToDelete = observedIds !== null
+              ? observedIds.filter(id => !incomingIds.has(id) && existingById.has(id))
+              : [...existingById.values()]
+                .filter(row => !incomingIds.has(row.comment_id) && row.status !== 'pending_review')
+                .map(row => row.comment_id);
+
+            if (idsToDelete.length > 0) {
               await tx.query(
-                'DELETE FROM design_project_comments WHERE project_id = $1 AND NOT (comment_id = ANY($2::text[]))',
-                [projectId, incomingIds],
+                'DELETE FROM design_project_comments WHERE project_id = $1 AND comment_id = ANY($2::text[])',
+                [projectId, idsToDelete],
               );
             }
+
             for (const item of payload.comments) {
+              const existing = existingById.get(item.id);
+              const filePath = item.file || 'index.html';
               const anchor = {
                 ...(item.target && typeof item.target === 'object' ? item.target : {}),
                 __superagent: {
@@ -932,7 +951,22 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                   ...(item.resolution !== undefined ? { resolution: item.resolution } : {}),
                 },
               };
-              const status = item.status === 'resolved' ? 'resolved' : 'open';
+              const serializedAnchor = JSON.stringify(anchor);
+              // Legacy SuperAgent comments only know open/resolved; preserve pending_review unless explicitly resolved.
+              const status = item.status === 'resolved'
+                ? 'resolved'
+                : existing?.status === 'pending_review'
+                  ? 'pending_review'
+                  : 'open';
+              if (
+                existing &&
+                existing.file_path === filePath &&
+                existing.body === item.body &&
+                existing.status === status &&
+                JSON.stringify(existing.anchor ?? {}) === serializedAnchor
+              ) {
+                continue;
+              }
               await tx.query(
                 `INSERT INTO design_project_comments
                   (comment_id, project_id, author_app_user_id, author_member_id, author_display_name,
@@ -950,8 +984,8 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                   actor.appUserId,
                   actor.memberId,
                   actor.displayName,
-                  item.file || 'index.html',
-                  JSON.stringify(anchor),
+                  filePath,
+                  serializedAnchor,
                   item.body,
                   status,
                   locked.head_revision,

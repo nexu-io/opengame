@@ -383,6 +383,123 @@ test('Contract 1: session resolve, guest catalog, CSRF origin protection, worksp
   }
 });
 
+test('Contract 2: projects/comments/sync preserves pending_review and concurrently inserted comments', async () => {
+  const superAgentToken = 'sa_comments_sync_token';
+  const projectId = randomUUID();
+  const actor = {
+    workspaceId: 'ws_sync',
+    userId: 'usr_sync',
+    appUserId: 'app_sync',
+    workspaceMemberId: 'mem_sync',
+    workspaceType: 'team' as const,
+    effectiveWriteAccess: 'writable' as const,
+    displayName: 'Sync Tester',
+  };
+
+  type CommentRow = {
+    comment_id: string;
+    file_path: string;
+    anchor: Record<string, unknown>;
+    body: string;
+    status: string;
+  };
+
+  const rows = new Map<string, CommentRow>([
+    ['c_pending_keep', { comment_id: 'c_pending_keep', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Keep pending', status: 'pending_review' }],
+    ['c_pending_edit', { comment_id: 'c_pending_edit', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Old body', status: 'pending_review' }],
+    ['c_pending_resolve', { comment_id: 'c_pending_resolve', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Resolve me', status: 'pending_review' }],
+    ['c_deleted', { comment_id: 'c_deleted', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Remove me', status: 'open' }],
+    ['c_concurrent_new', { comment_id: 'c_concurrent_new', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Teammate new comment', status: 'open' }],
+  ]);
+  const updatedIds: string[] = [];
+
+  const mockTx = {
+    async query(sql: string, params: unknown[] = []) {
+      const normalized = sql.trim();
+      if (normalized.startsWith('SELECT * FROM design_projects')) {
+        return {
+          rows: [{
+            project_id: projectId,
+            workspace_id: actor.workspaceId,
+            owner_app_user_id: actor.appUserId,
+            owner_member_id: actor.workspaceMemberId,
+            project_mode: 'editable',
+            head_revision: '5',
+          }],
+          rowCount: 1,
+        };
+      }
+      if (normalized.startsWith('SELECT comment_id')) {
+        return { rows: [...rows.values()], rowCount: rows.size };
+      }
+      if (normalized.startsWith('DELETE FROM design_project_comments')) {
+        for (const id of (params[1] as string[])) rows.delete(id);
+        return { rows: [], rowCount: 1 };
+      }
+      if (normalized.startsWith('INSERT INTO design_project_comments')) {
+        const id = String(params[0]);
+        updatedIds.push(id);
+        rows.set(id, {
+          comment_id: id,
+          file_path: String(params[5]),
+          anchor: JSON.parse(String(params[6])),
+          body: String(params[7]),
+          status: String(params[8]),
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const mockDb = {
+    query: mockTx.query,
+    withTransaction: async <T>(fn: (tx: typeof mockTx) => Promise<T>) => fn(mockTx),
+  };
+
+  const app = createApp(
+    'https://preview.open-design.app',
+    { postgres: async () => {}, redis: async () => {}, storage: async () => {} },
+    {
+      db: mockDb as never,
+      shelf: new ShelfClient({ baseUrl: 'http://127.0.0.1:1' }),
+      superAgentServiceToken: superAgentToken,
+      appPublicOrigin: 'https://apps.open-design.ai',
+      bindAuthorize: async () => async () => { throw new Error('unused'); },
+    },
+  );
+  const running = await listenServer(app);
+  try {
+    const res = await fetch(`${running.url}/api/internal/design/projects/comments/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-service-token': superAgentToken,
+      },
+      body: JSON.stringify({
+        actor,
+        projectId,
+        observedCommentIds: ['c_pending_keep', 'c_pending_edit', 'c_pending_resolve', 'c_deleted'],
+        comments: [
+          { id: 'c_pending_keep', file: 'index.html', target: {}, body: 'Keep pending', author: 'user', status: 'open', createdAt: 1, updatedAt: 1 },
+          { id: 'c_pending_edit', file: 'index.html', target: {}, body: 'Edited body', author: 'user', status: 'open', createdAt: 1, updatedAt: 2 },
+          { id: 'c_pending_resolve', file: 'index.html', target: {}, body: 'Resolve me', author: 'user', status: 'resolved', createdAt: 1, updatedAt: 2 },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(rows.get('c_pending_keep')?.status, 'pending_review');
+    assert.equal(rows.get('c_pending_edit')?.status, 'pending_review');
+    assert.equal(rows.get('c_pending_edit')?.body, 'Edited body');
+    assert.equal(rows.get('c_pending_resolve')?.status, 'resolved');
+    assert.equal(rows.has('c_deleted'), false);
+    assert.equal(rows.has('c_concurrent_new'), true);
+    assert.deepEqual(updatedIds, ['c_pending_edit', 'c_pending_resolve']);
+  } finally {
+    await running.close();
+  }
+});
+
 test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration (real PostgreSQL)', {
   skip: !process.env.TEST_OPENDESIGN_DATABASE_URL,
 }, async () => {
