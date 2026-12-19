@@ -463,6 +463,41 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
     assert.equal(codedFailed.error?.upstreamCode, 'provider_concurrency_exceeded');
   });
 
+  it('pollTask accepts in_progress as running and treats error/expired as terminal failures', async () => {
+    const responses: Array<Record<string, unknown>> = [
+      { status: 'in_progress' },
+      { status: 'error', error: { message: 'executor crashed' } },
+      { status: 'expired' },
+      { status: 'mystery' },
+    ];
+    let idx = 0;
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      fetcher: async () => Response.json(responses[idx++]!),
+    });
+    const ctx = { workspaceId: 'ws-status-test' };
+
+    const running = await gateway.pollTask(ctx, { modality: 'video', remoteTaskId: 'vid_1' });
+    assert.equal(running.status, 'running');
+    assert.equal(running.error, undefined);
+
+    const errored = await gateway.pollTask(ctx, { modality: 'video', remoteTaskId: 'vid_2' });
+    assert.equal(errored.status, 'failed');
+    assert.equal(errored.error?.code, 'provider_error');
+    assert.equal(errored.error?.upstreamCode, undefined);
+
+    const expired = await gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'img_3' });
+    assert.equal(expired.status, 'failed');
+    assert.equal(expired.error?.code, 'expired');
+    assert.equal(expired.error?.upstreamCode, undefined);
+
+    await assert.rejects(
+      gateway.pollTask(ctx, { modality: 'image', remoteTaskId: 'img_4' }),
+      /Unknown OpenDesign task status: mystery/,
+    );
+  });
+
   it('fetches the media catalog without expand=schema, preserves actor scope, and surfaces HTTP errors', async () => {
     const calls: string[] = [];
     let status = 200;

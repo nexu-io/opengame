@@ -112,7 +112,7 @@ Every provider submission includes `Idempotency-Key`. The service maps a stable 
 
 ## Polling and output retrieval
 
-Submission returns HTTP 202 and `task_id`; this is acceptance, not an output file. The adapter polls the matching path in the wire mapping above. Wait through `queued`, `pending`, `running`, `processing` or `submitted`. `succeeded` retrieves output; `failed` / `cancelled` ends local work. In the Agent workflow, poll the local ID:
+Submission returns HTTP 202 and `task_id`; this is acceptance, not an output file. The adapter polls the matching path in the wire mapping above. Wait through `queued`, `pending`, `running`, `in_progress`, `processing` or `submitted`. `succeeded` retrieves output; `failed` / `error` / `expired` / `cancelled` ends local work. In the Agent workflow, poll the local ID:
 
 ```json
 {"action":"status","jobId":"LOCAL_JOB_ID_FROM_GENERATE"}
@@ -134,7 +134,7 @@ The supplied contract does **not** define a complete authoritative Cloud HTTP er
 | Quota/balance rejection | Check workspace model allowance and recharge balance. The contract does not assign one guaranteed HTTP status to this case. |
 | HTTP 429 / 5xx / network timeout | Possible limits/transient failure or uncertain outcome. Check the original task/history before another paid submit; do not assume a timeout means no task was created. |
 | `audio_outcome_unknown` | Explicit unknown audio outcome. Query the original task and workspace usage before considering another generation. Do not treat it as a definite failure or a refund. |
-| `status: failed` / `cancelled` | Terminal task state. Preserve task ID and available detail; transport success is not media success. Local cancellation alone does not prove the provider stopped. |
+| `status: failed` / `error` / `expired` / `cancelled` | Terminal task state. Preserve task ID and available detail; transport success is not media success. Local cancellation alone does not prove the provider stopped. |
 | Asset download failure after success | Check the original task/output link and expiry first. Regeneration can double-charge and does not fix a stale link. |
 
 Current OpenMotion non-2xx handling does not expose raw Cloud error bodies/headers, and generic failed-task text may omit application codes such as `audio_outcome_unknown`. The suffix `credentials or permissions rejected` is synthesized locally. Report only observed status/detail; when absent, state that the exact cause is unknown and consult the workspace's task/usage view. Never expose keys or authenticated headers.

@@ -10,6 +10,7 @@ import {
   type Fetcher,
 } from '../../gateway/network.ts';
 import {
+  classifyAmrTaskStatus,
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
 import { parseSignupGrant } from '../../shared/signup-grant.ts';
@@ -892,14 +893,15 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     );
 
     const status = typeof result.status === 'string' ? result.status : '';
-    if (['queued', 'pending', 'submitted'].includes(status)) {
+    const statusClass = classifyAmrTaskStatus(status);
+    if (statusClass === 'pending') {
       return { remoteTaskId: input.remoteTaskId, status: 'pending' };
     }
-    if (['running', 'processing'].includes(status)) {
+    if (statusClass === 'running') {
       return { remoteTaskId: input.remoteTaskId, status: 'running' };
     }
 
-    if (status === 'succeeded') {
+    if (statusClass === 'succeeded') {
       let metadata: Record<string, unknown> | undefined;
       if (result.result && typeof result.result === 'object' && !Array.isArray(result.result)) {
         const serialized = JSON.stringify(result.result);
@@ -941,11 +943,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     }
 
-    if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
+    if (statusClass === 'failed' || statusClass === 'cancelled' || statusClass === 'expired') {
+      const fallbackCode = statusClass === 'cancelled' ? 'cancelled' : statusClass === 'expired' ? 'expired' : undefined;
       return {
         remoteTaskId: input.remoteTaskId,
-        status: status === 'failed' ? 'failed' : 'cancelled',
-        error: classifyGatewayError(readErrorDetails(result), status === 'failed' ? undefined : 'cancelled'),
+        status: statusClass === 'cancelled' ? 'cancelled' : 'failed',
+        error: classifyGatewayError(readErrorDetails(result), fallbackCode),
       };
     }
 

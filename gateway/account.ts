@@ -28,8 +28,10 @@ import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } f
 import { apiJson, boundedInvalidParam, classifyInvalidIssueReason, MAX_JSON_BYTES, MAX_MEDIA_BYTES, mediaUploadFetch, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
   buildOpenDesignMediaRequest,
+  classifyAmrTaskStatus,
   cloudImageParameters,
   fetchOpenDesignMediaModels,
+  isAmrTaskTerminalFailure,
   mediaSubmitHeaders,
   parseOpenDesignMediaCatalog,
   productionApi,
@@ -2082,15 +2084,16 @@ export class OpenDesignAccount {
     };
     for (;;) {
       const task = await read();
-      if (['failed', 'cancelled', 'canceled', 'expired'].includes(task.status)) {
+      const statusClass = classifyAmrTaskStatus(task.status);
+      if (isAmrTaskTerminalFailure(task.status)) {
         const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'video_content_expired');
         const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
         await progress('remote_failed');
         await onResult?.({ error: { ...(code ? { code } : {}), ...(retryable !== undefined ? { retryable } : {}) } }, true);
         throw withErrorMeta(new Error(accountTerminalTaskMessage(code)), { upstreamCode: code, ...(retryable !== undefined ? { retryable } : {}) });
       }
-      if (task.status === 'succeeded') break;
-      if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(task.status)) throw new Error(jobMessages.unknownTaskStatus);
+      if (statusClass === 'succeeded') break;
+      if (statusClass !== 'pending' && statusClass !== 'running') throw new Error(jobMessages.unknownTaskStatus);
       await progress('generating'); await delay(this.options.pollMs ?? 2000, undefined, { signal });
     }
     await progress('downloading');
@@ -2176,15 +2179,16 @@ export class OpenDesignAccount {
     let completedTask: any;
     for (;;) {
       const task = await read();
-      if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
+      const statusClass = classifyAmrTaskStatus(task.status);
+      if (isAmrTaskTerminalFailure(task.status)) {
         const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
         const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
         await progress('remote_failed');
         await onResult?.({ error: { ...(code ? { code } : {}), ...(retryable !== undefined ? { retryable } : {}) } }, true);
         throw withErrorMeta(new Error(accountTerminalTaskMessage(code)), { upstreamCode: code, ...(retryable !== undefined ? { retryable } : {}) });
       }
-      if (task.status === 'succeeded') { completedTask = task; break; }
-      if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(task.status)) throw new Error(jobMessages.unknownTaskStatus);
+      if (statusClass === 'succeeded') { completedTask = task; break; }
+      if (statusClass !== 'pending' && statusClass !== 'running') throw new Error(jobMessages.unknownTaskStatus);
       await progress('generating'); await delay(this.options.pollMs ?? 2000, undefined, { signal });
     }
     const initialAsset = assetFrom(completedTask);
@@ -2195,7 +2199,8 @@ export class OpenDesignAccount {
     if (typeof initialAsset.size === 'number' && Number.isSafeInteger(initialAsset.size) && initialAsset.size >= 24) {
       return resumableDownload(directory, async () => {
         const task = await read();
-        if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
+        const statusClass = classifyAmrTaskStatus(task.status);
+        if (isAmrTaskTerminalFailure(task.status)) {
           const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
           const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
           await progress('remote_failed');
@@ -2205,7 +2210,7 @@ export class OpenDesignAccount {
             ...(retryable !== undefined ? { retryable } : {}),
           });
         }
-        if (task.status !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
+        if (statusClass !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
         const resolved = assetFrom(task);
         if (typeof resolved.size !== 'number') throw new Error(jobMessages.resultUnreadable);
         return { ...resolved, size: resolved.size };
@@ -2257,7 +2262,8 @@ export class OpenDesignAccount {
     };
     for (;;) {
       const task = await read();
-      if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
+      const statusClass = classifyAmrTaskStatus(task.status);
+      if (isAmrTaskTerminalFailure(task.status)) {
         const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
         const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
         await progress('remote_failed');
@@ -2267,14 +2273,15 @@ export class OpenDesignAccount {
           ...(retryable !== undefined ? { retryable } : {}),
         });
       }
-      if (task.status === 'succeeded') break;
-      if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(task.status)) throw new Error(jobMessages.unknownTaskStatus);
+      if (statusClass === 'succeeded') break;
+      if (statusClass !== 'pending' && statusClass !== 'running') throw new Error(jobMessages.unknownTaskStatus);
       await progress('generating'); await delay(this.options.pollMs ?? 2000, undefined, { signal });
     }
     await progress('downloading');
     return resumableDownload(directory, async () => {
       const task = await read();
-      if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status)) {
+      const statusClass = classifyAmrTaskStatus(task.status);
+      if (isAmrTaskTerminalFailure(task.status)) {
         const code = resolveRemoteTaskUpstreamCode(task.status, task.error, 'expired');
         const retryable = typeof task.error?.retryable === 'boolean' ? task.error.retryable : undefined;
         await progress('remote_failed');
@@ -2284,7 +2291,7 @@ export class OpenDesignAccount {
           ...(retryable !== undefined ? { retryable } : {}),
         });
       }
-      if (task.status !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
+      if (statusClass !== 'succeeded') throw new Error(jobMessages.resultUnreadable);
       return assetFrom(task);
     }, signal, download => progress('downloading', undefined, download), this.options.download);
   }

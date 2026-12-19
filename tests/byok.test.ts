@@ -5,15 +5,19 @@ import './reference-upload.cases.ts';
 import test from 'node:test';
 import { mediaBytes } from './media-fixtures.ts';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.ts';
 import { gatewayFor } from '../gateway/service.ts';
+import { OpenDesignAccount } from '../gateway/account.ts';
+import { providerAdapters } from '../gateway/providers.ts';
 import { Phase1Service } from '../phase1.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { accountMediaState } from '../gateway/account-media.ts';
 import { providerOrigin } from '../gateway/network.ts';
 import type { Fetcher } from '../gateway/network.ts';
+import type { GenerationJob, Model } from '../shared/gateway.ts';
+import type { AccountSummary } from '../shared/provider-directory.ts';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=', 'base64');
 const mp4 = await mediaBytes('video');
@@ -321,3 +325,117 @@ test('account media hints distinguish personal tiers, invalid balances and unfet
     assert.equal(hint.mediaEntitlement, input.state === 'signed-in' ? 'unknown' : undefined); assert.equal(hint.plan, undefined); assert.equal(hint.hasBalance, undefined);
   }
 });
+
+test('OpenDesign Cloud and account pollers accept in_progress as running and error/expired as terminal failures', () => fixture(async store => {
+  const cloudModel: Model = { id: 'opendesign:test-video', provider: 'opendesign', modelId: 'test-video', label: 'Test video', modality: 'video', mode: 'text-to-video', source: 'live' };
+  const cloudJob = { id: 'a8dafdad-86ed-47e1-ac9a-8392cc71a52e', model: cloudModel, modality: 'video', prompt: 'slow push', parameters: {} } as GenerationJob;
+  const cloudContext = (statuses: string[]) => {
+    let poll = 0;
+    return {
+      key: 'fixture-key', baseUrl: 'https://cloud.example', signal: new AbortController().signal, progress: async () => {}, pollMs: 0,
+      fetcher: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const url = new URL(String(input));
+        if ((init.method ?? 'GET').toUpperCase() === 'POST') return Response.json({ task_id: 'cloud-task' }, { status: 202 });
+        if (url.pathname.endsWith('/content')) return new Response(mp4);
+        return Response.json({ status: statuses[Math.min(poll++, statuses.length - 1)] });
+      }) as typeof fetch,
+    };
+  };
+  assert.deepEqual(await providerAdapters.opendesign.generate(cloudJob, cloudContext(['in_progress', 'succeeded'])), [mp4]);
+  await assert.rejects(
+    providerAdapters.opendesign.generate({ ...cloudJob, id: 'cloud-error-job' }, cloudContext(['error'])),
+    /OpenDesign Cloud task error; the remote task is terminal/,
+  );
+  await assert.rejects(
+    providerAdapters.opendesign.generate({ ...cloudJob, id: 'cloud-expired-job' }, cloudContext(['expired'])),
+    /OpenDesign Cloud task expired \(expired\); the remote task is terminal/,
+  );
+  await assert.rejects(
+    providerAdapters.opendesign.generate({ ...cloudJob, id: 'cloud-unknown-job' }, cloudContext(['mystery'])),
+    /OpenDesign Cloud returned an unknown task status/,
+  );
+
+  const accountPolls = new Map<string, number>();
+  const nextPoll = (taskId: string) => {
+    const count = (accountPolls.get(taskId) ?? 0) + 1;
+    accountPolls.set(taskId, count);
+    return count;
+  };
+  const account = new OpenDesignAccount(store.directory, {
+    pollMs: 0,
+    download: async url => new Response(String(url).endsWith('.png') ? png : audio, { status: 200 }),
+    fetcher: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const pathname = url.pathname;
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && pathname.endsWith('/videos/tasks')) {
+        const body: unknown = JSON.parse(String(init.body ?? '{}'));
+        const prompt = body && typeof body === 'object' && 'prompt' in body && typeof body.prompt === 'string' ? body.prompt : undefined;
+        const taskId = prompt === 'error' ? 'acct-video-error' : prompt === 'expired' ? 'acct-video-expired' : prompt === 'unknown' ? 'acct-video-unknown' : 'acct-video';
+        return Response.json({ task_id: taskId, status: 'queued' }, { status: 202 });
+      }
+      if (method === 'POST' && pathname.endsWith('/images/generations')) {
+        const body: unknown = JSON.parse(String(init.body ?? '{}'));
+        const prompt = body && typeof body === 'object' && 'prompt' in body && typeof body.prompt === 'string' ? body.prompt : undefined;
+        return Response.json({ task_id: prompt === 'resume-expired' ? 'acct-image-resume-expired' : 'acct-image', status: 'queued' }, { status: 202 });
+      }
+      if (method === 'POST' && pathname.endsWith('/audio/music')) return Response.json({ task_id: 'acct-audio', status: 'queued' }, { status: 202 });
+      if (pathname.endsWith('/videos/tasks/acct-video/content')) return new Response(mp4, { status: 200 });
+      if (pathname.endsWith('/videos/tasks/acct-video')) {
+        return Response.json({ task_id: 'acct-video', model: 'test-video', status: nextPoll('video') === 1 ? 'in_progress' : 'succeeded' });
+      }
+      if (pathname.endsWith('/videos/tasks/acct-video-error')) return Response.json({ task_id: 'acct-video-error', model: 'test-video', status: 'error' });
+      if (pathname.endsWith('/videos/tasks/acct-video-expired')) return Response.json({ task_id: 'acct-video-expired', model: 'test-video', status: 'expired' });
+      if (pathname.endsWith('/videos/tasks/acct-video-unknown')) return Response.json({ task_id: 'acct-video-unknown', model: 'test-video', status: 'mystery' });
+      if (pathname.endsWith('/images/tasks/acct-image-resume-expired')) {
+        return Response.json(nextPoll('image-resume-expired') === 1
+          ? { task_id: 'acct-image-resume-expired', model: 'test-image', status: 'succeeded', assets: [{ status: 'ready', asset_id: 'asset_img_2', url: 'https://cdn.example/out.png', mime_type: 'image/png', size_bytes: png.length }] }
+          : { task_id: 'acct-image-resume-expired', model: 'test-image', status: 'expired' });
+      }
+      if (pathname.endsWith('/images/tasks/acct-image')) {
+        const first = nextPoll('image') === 1;
+        return Response.json(first
+          ? { task_id: 'acct-image', model: 'test-image', status: 'in_progress' }
+          : { task_id: 'acct-image', model: 'test-image', status: 'succeeded', assets: [{ status: 'ready', asset_id: 'asset_img_1', url: 'https://cdn.example/out.png', mime_type: 'image/png', size_bytes: png.length }] });
+      }
+      if (pathname.endsWith('/audio/tasks/acct-audio')) {
+        const first = nextPoll('audio') === 1;
+        return Response.json(first
+          ? { task_id: 'acct-audio', model: 'test-audio', status: 'in_progress' }
+          : { task_id: 'acct-audio', model: 'test-audio', status: 'succeeded', assets: [{ asset_id: 'asset_aud_1', url: 'https://cdn.example/out.wav', mime_type: 'audio/wav', size_bytes: audio.length }] });
+      }
+      throw new Error(`unexpected account HTTP call: ${method} ${pathname}`);
+    }) as typeof fetch,
+    run: async () => { throw new Error('unexpected connector call'); },
+  });
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'config.json'), JSON.stringify({ profiles: { prod: { apiUrl: 'https://amr-api.open-design.ai', user: { id: 'test' }, controlKey: 'test-control', controlKeyId: 'test-id', runtimeKey: 'test-runtime' } } }));
+  account.identity = async () => 'fixture-session';
+  account.summary = async () => ({ state: 'signed-in' } as AccountSummary);
+  try {
+    const videoJob = (id: string, prompt: string): GenerationJob => ({
+      id, model: { id: 'account:test-video', provider: 'account', modelId: 'test-video', label: 'Test video', modality: 'video', mode: 'text-to-video', source: 'live' },
+      modality: 'video', prompt, parameters: {}, providerOrigin: 'fixture-session',
+    }) as GenerationJob;
+    assert.deepEqual(await account.generate(videoJob('account-video-job', 'slow push'), store.directory, new AbortController().signal, async () => {}), [mp4]);
+    await assert.rejects(account.generate(videoJob('account-video-error-job', 'error'), store.directory, new AbortController().signal, async () => {}), /Account media task failed/);
+    await assert.rejects(account.generate(videoJob('account-video-expired-job', 'expired'), store.directory, new AbortController().signal, async () => {}), /expired before download/);
+    await assert.rejects(account.generate(videoJob('account-video-unknown-job', 'unknown'), store.directory, new AbortController().signal, async () => {}), /does not recognize/);
+    const imageJob = {
+      id: 'account-image-job', model: { id: 'account:test-image', provider: 'account', modelId: 'test-image', label: 'Test image', modality: 'image', mode: 'text-to-image', source: 'live' },
+      modality: 'image', prompt: 'a cup', parameters: {}, providerOrigin: 'fixture-session',
+    } as GenerationJob;
+    assert.deepEqual(await account.generate(imageJob, store.directory, new AbortController().signal, async () => {}), [png]);
+    await assert.rejects(
+      account.generate({ ...imageJob, id: 'account-image-resume-expired-job', prompt: 'resume-expired' }, store.directory, new AbortController().signal, async () => {}),
+      /expired before download/,
+    );
+    const audioJob = {
+      id: 'account-audio-job', model: { id: 'account:test-audio', provider: 'account', modelId: 'test-audio', label: 'Test audio', modality: 'audio', mode: 'text-to-audio', source: 'live' },
+      modality: 'audio', prompt: 'rain', parameters: {}, providerOrigin: 'fixture-session',
+    } as GenerationJob;
+    assert.deepEqual(await account.generate(audioJob, store.directory, new AbortController().signal, async () => {}), [audio]);
+  } finally {
+    account.close();
+  }
+}));
