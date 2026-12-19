@@ -153,15 +153,8 @@ const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
   ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
 };
 
-/** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
-const SIDEBAR_STUDIO_ORDER: readonly string[] = [
-  'game',
-  'motion',
-  'cinema',
-  'shorts',
-  'marketing',
-  'explainer',
-];
+/** Same studios, same order as the cloud sidebar. Design Studio stays routable but is not listed yet. */
+const SIDEBAR_STUDIO_ORDER: readonly string[] = ['game', 'ads', 'motion', 'cinema', 'shorts', 'marketing', 'explainer'];
 
 function readStudiosExpanded(): boolean {
   try {
@@ -1017,13 +1010,13 @@ export function AppSidebar({
     if (studio.surface === 'editor') return motionActive;
     if (studio.id === 'design' && designActive) return true;
     if (studio.id === 'cinema' && cinemaActive) return true;
-    if (studio.id === 'ads' && Boolean(scenarioActive)) return true;
+    if (studio.id === 'ads' && Boolean(scenarioActive) && !designActive && !motionActive) return true;
     if (studio.id === 'game' && activeExternalMirrorId) return false;
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'motion', 'design'] as const)
-    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
+  const workspacePrimaryStudios = (['game', 'ads', 'motion', 'design'] as const)
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
@@ -1045,6 +1038,7 @@ export function AppSidebar({
   const isWorkspaceStudioActive = (studio: CreativeStudio) => {
     if (isNewTaskActive || activeChatId || assetsOpen || settings) return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
+    if (studio.id === 'ads') return activeStudioContext === 'ads';
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
     return isStudioActive(studio);

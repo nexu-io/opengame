@@ -158,24 +158,24 @@ it('opens Super Agent creation modes and launches game creation from the navigat
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });
 
-const SIDEBAR_STUDIOS_EN = ['Game Studio', 'Motion Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
+const SIDEBAR_STUDIOS_EN = ['Game Studio', 'OpenAds', 'Motion Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
 
-it('keeps Workflows, OpenAds and Design Studio out of the Studios list', async () => {
+it('keeps Workflows and Design Studio out of the Studios list while exposing OpenAds', async () => {
   await renderNav();
   expect(sidebarButton('Workflows')).toBeUndefined();
-  expect(sidebarButton('OpenAds')).toBeUndefined();
+  expect(sidebarButton('OpenAds')).toBeTruthy();
   expect(sidebarButton('Design Studio')).toBeUndefined();
 });
 
-it('does not list OpenAds in the sidebar even on scenario hub and active scenario routes', async () => {
+it('highlights OpenAds in the sidebar on scenario hub and active scenario routes', async () => {
   await renderNav({ currentPage: null, scenarioActive: 'hub' });
-  expect(sidebarButton('OpenAds')).toBeUndefined();
+  expect(sidebarButton('OpenAds')?.getAttribute('aria-current')).toBe('page');
 
   await renderNav({ currentPage: null, scenarioActive: 'ai-influencer' as ScenarioId });
-  expect(sidebarButton('OpenAds')).toBeUndefined();
+  expect(sidebarButton('OpenAds')?.getAttribute('aria-current')).toBe('page');
 });
 
-it('lists the six cloud studios in the collapsed Studios flyout without Workflows, OpenAds or Design Studio', async () => {
+it('lists the seven cloud studios including OpenAds in the collapsed Studios flyout without Workflows or Design Studio', async () => {
   localStorage.setItem('openmotion.app-sidebar.studios-expanded', '0');
   const props = await renderNav();
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Studios · More Studio"]')!;
@@ -183,7 +183,7 @@ it('lists the six cloud studios in the collapsed Studios flyout without Workflow
   const flyout = document.querySelector<HTMLElement>('.om-sidebar-studios-flyout')!;
   expect(flyout).not.toBeNull();
   const buttons = [...flyout.querySelectorAll<HTMLButtonElement>('button')];
-  for (const hidden of ['Workflows', 'OpenAds', 'Design Studio']) {
+  for (const hidden of ['Workflows', 'Design Studio']) {
     expect(buttons.find(btn => btn.textContent?.includes(hidden)), hidden).toBeUndefined();
   }
   for (const studio of SIDEBAR_STUDIOS_EN) {
@@ -222,15 +222,14 @@ it('deduplicates recent runs per sub-workflow and caps the mega-menu recent stri
   expect(hiddenCount).toBe(2);
 });
 
-it('lists exactly the cloud studios in order: Game, Motion, Cinema, Shorts, Marketing, Explainer', async () => {
+it('lists the cloud studios in order: Game, OpenAds, Motion, Cinema, Shorts, Marketing, Explainer', async () => {
   await renderNav();
   const labels = [...container.querySelectorAll<HTMLElement>('.om-app-sidebar-sublist .om-app-sidebar-item-label')].map(el => el.textContent?.trim());
   expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
-  expect(labels).not.toContain('OpenAds');
   expect(labels).not.toContain('Design Studio');
 });
 
-it('localizes the sidebar studios and never lists OpenAds or Design Studio across all 11 supported locales', async () => {
+it('localizes the sidebar studios including OpenAds and never lists Design Studio across all 11 supported locales', async () => {
   const locales = ['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const;
   for (const locale of locales) {
     await act(async () => {
@@ -244,12 +243,10 @@ it('localizes the sidebar studios and never lists OpenAds or Design Studio acros
       await Promise.resolve();
     });
     const labels = [...container.querySelectorAll<HTMLElement>('.om-app-sidebar-sublist .om-app-sidebar-item-label')].map(el => el.textContent?.trim());
-    expect(labels, locale).toHaveLength(6);
-    expect(labels, locale).not.toContain('OpenAds');
-    expect(labels, locale).not.toContain('广告工作室');
+    expect(labels, locale).toHaveLength(7);
     expect(labels, locale).not.toContain('Design Studio');
     if (locale === 'zh-CN') {
-      expect(labels).toEqual(['游戏工作室', 'Motion 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
+      expect(labels).toEqual(['游戏工作室', '广告工作室', 'Motion 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
     }
     if (locale === 'en') expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
   }
