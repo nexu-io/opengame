@@ -108,6 +108,25 @@ test('launchGameBrowser fails closed on Linux and keeps the launch diagnostic', 
     assert.ok(!calls[0].includes('--disable-setuid-sandbox'));
   }
 
+  // As root, Chrome's sandbox refusal surfaces as an opaque protocol error;
+  // the diagnostic must name root as the cause while still failing closed.
+  await assert.rejects(
+    launchGameBrowser(
+      {
+        async launch() {
+          throw new Error('Protocol error (Target.setDiscoverTargets): Target closed');
+        },
+      },
+      { executablePath: '/usr/bin/chromium', userDataDir: '/tmp/profile' },
+      'linux',
+      0,
+    ),
+    (error: unknown) => error instanceof GameError
+      && error.code === 'GAME_BROWSER_LAUNCH_FAILED'
+      && error.message.includes('running as root')
+      && error.message.includes('non-root user'),
+  );
+
   const macCalls: string[][] = [];
   await assert.rejects(
     launchGameBrowser(
