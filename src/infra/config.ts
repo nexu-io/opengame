@@ -84,6 +84,8 @@ const rawConfigSchema = z.object({
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),
   AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
+  // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
+  AMR_SESSION_SYNC_ENABLED: booleanEnv.default(true),
   AMR_EMBEDDED_AUTH_ORIGIN: optionalUrl,
   AMR_EMBEDDED_AUTH_CLIENT_ID: optionalNonEmptyString,
   AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),

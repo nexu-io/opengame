@@ -17,7 +17,8 @@ import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
-import { isAmrOneTapError, type AmrOneTapAttribution, type AmrOneTapError } from './amr-identity.ts';
+import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
+import { createAmrSessionFallbackRoutes, createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
   DesktopOidcProvenanceStore,
@@ -504,18 +505,6 @@ function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   });
 }
 
-/**
- * AMR handoff-ticket rejections that retrying with the same Motion session cannot fix: the stored
- * session proof is invalid, expired or no longer matches the account (401 SESSION_PROOF_INVALID), or
- * the proof's account no longer exists (404 USER_NOT_FOUND).
- */
-function isTerminalSessionProofRejection(error: AmrOneTapError): boolean {
-  return (
-    (error.status === 401 && error.code === 'SESSION_PROOF_INVALID') ||
-    (error.status === 404 && error.code === 'USER_NOT_FOUND')
-  );
-}
-
 function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
   if (!header || !header.startsWith('Basic ')) return null;
   try {
@@ -711,6 +700,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   async function discardSilentSession(token: string) {
     await revokeBrowserSession(deps.store, { rawToken: token }, deps.cache);
     await deleteSessionProof(sha256Hex(token));
+    await revokeAmrSessionSyncQuota(deps.cache, sha256Hex(token));
     await deps.cache?.del(oidcIdTokenCacheKey(token));
   }
 
@@ -1302,6 +1292,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         cache: deps.cache,
       }).catch(() => null);
       await deleteSessionProof(tokenHash);
+      await revokeAmrSessionSyncQuota(deps.cache, tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {
         await deps.onBrowserLogout(tokenHash).catch(() => {
@@ -1407,6 +1398,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
     const explicitChallengeKey = (bindingHash: string) => `om:onetap:explicit:${bindingHash}`;
 
+    app.route('/', createAmrSessionSyncRoutes({
+      config: deps.config, store: deps.store, cache: deps.cache, amrIdentity, readSessionProof, deleteSessionProof,
+      isSafeHandoffUrl: (url) => isSafeOpenDesignHandoffUrl(url, deps.config), isOneTapBindingRevoked, hasUserLoggedOutSince, explicitChallengeKey,
+    }));
+
     app.post('/auth/one-tap/cancel', async (c) => {
       c.header('Cache-Control', 'no-store');
       if (c.req.header('origin') !== expectedOrigin) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
@@ -1435,7 +1431,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         const hash = sha256Hex(value);
         const binding = await deps.cache.get(oneTapSessionBindingCacheKey(sha256Hex(token)));
         if (binding && JSON.parse(binding).bindingHash === hash && !await isOneTapBindingRevoked(hash)) {
-          await deps.cache.del(explicitChallengeKey(hash));
+          // Only the call that clears a pending confirmation grants the AMR session sync quota.
+          if (await deps.cache.getdel?.(explicitChallengeKey(hash))) await grantAmrSessionSyncQuota(deps.config, deps.cache, sha256Hex(token));
+          else await deps.cache.del(explicitChallengeKey(hash));
           c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
         }
       }
@@ -1851,6 +1849,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               409,
             );
           }
+          if (!explicit) await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
         }
 
         const headers = new Headers({
@@ -2864,5 +2863,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return c.json({ ok: true, clientId, revokedTokens }, 200);
   });
 
+  app.route('/', createAmrSessionFallbackRoutes());
   return app;
 }

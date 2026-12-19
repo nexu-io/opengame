@@ -12,6 +12,7 @@ import { showcaseQuery } from './signInShowcaseLoader';
 import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
+import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
@@ -130,7 +131,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId }));
   };
-  const authenticated = async () => {
+  const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;
     const action = props.pendingRedirectDraft?.action;
     const resumeInteraction = (action === 'game_reaction' || action === 'game_favorite') && props.onAuthSuccess;
@@ -141,7 +142,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
-    void completeGoogleAttempt('finish', googleChallenge.current);
+    const googleFinished = completeGoogleAttempt('finish', googleChallenge.current);
+    // A Google sign-in may restore the AMR browser session only after the account was confirmed.
+    if (options.viaGoogle) void googleFinished.then(() => startAmrSessionSync());
     window.dispatchEvent(new Event('motion:account-changed'));
     // Only replay explicit reaction/favorite clicks after account-scoped consumers advance.
     // Creation, remixing, and other authoring callbacks must remain user-initiated.
@@ -198,7 +201,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
           account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}
           onChallengeReady={challengeId => { googleChallenge.current = challengeId; }} onButtonReady={() => setGoogleReady(true)}
-          refreshAccount={async () => {}} onSuccess={async () => { try { await authenticated(); } catch { setGoogleError(true); } }}
+          refreshAccount={async () => {}} onSuccess={async () => { try { await authenticated({ viaGoogle: true }); } catch { setGoogleError(true); } }}
           onError={() => setGoogleError(true)} locale={locale} />}
       </div>
       {showcaseVisible && <div className="om-embedded-auth-showcase">

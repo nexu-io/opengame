@@ -20,7 +20,7 @@ export function normalizeCspOrigin(raw: string | null | undefined): string | nul
  * and Studio's embedded game/preview frames. Enforces the `identity-credentials-get`
  * Permissions-Policy and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (never
  * `same-origin`). The document CSP `frame-src` allowlist merges `'self'`, `blob:`, GIS,
- * `previewOrigin`, server-derived embeddable game origins (embeddable community games plus
+ * `previewOrigin`, the AMR API origin used by the post-sign-in AMR session sync iframe, server-derived embeddable game origins (embeddable community games plus
  * approved external playable H5 embed hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
  * config without a frontend or desktop release. Framing is denied by default (`'none'` /
@@ -34,6 +34,8 @@ export function buildStudioDocumentSecurityHeaders(
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
+    /** AMR API origin framed by the post-sign-in AMR session sync iframe (`/auth/amr-session/sync`). */
+    amrSessionSyncOrigin?: string | null;
     enforce?: boolean;
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
@@ -43,6 +45,7 @@ export function buildStudioDocumentSecurityHeaders(
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
+  const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
   const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
@@ -65,6 +68,7 @@ export function buildStudioDocumentSecurityHeaders(
     prismGuideFiles,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
+    amrSessionSyncOrigin,
   ]);
   const connectSrc = uniqueSources([
     "'self'",

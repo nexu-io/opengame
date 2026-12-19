@@ -10,18 +10,13 @@ import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
 import {
-  buildV2RequestHeaders,
-  getOrCreateV2DeviceId,
-  getV2ActivePageContext,
-  isTrackingV2Active,
-  readV2FirstTouch,
-  readV2LastTouch,
-  trackV2ElementClicked,
-  trackV2ElementViewed,
+  buildV2RequestHeaders, getOrCreateV2DeviceId, getV2ActivePageContext, isTrackingV2Active,
+  readV2FirstTouch, readV2LastTouch, trackV2ElementClicked, trackV2ElementViewed,
 } from './trackingV2';
 import { readWorkspacePage } from './workspacePageRouting';
 import { ENTITLEMENT_MODAL_OPEN_EVENT, isEntitlementModalOpen } from './entitlementModalBus';
 import { resolveV2PageArrival } from '../router/routeRegistry';
+import { startAmrSessionSync } from './amrSessionSync';
 
 export const GOOGLE_GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client' as const;
 export const GOOGLE_GIS_LOAD_TIMEOUT_MS = 5000;
@@ -1187,6 +1182,8 @@ export function useMotionGoogleOneTap({
             });
 
             removeOneTapAnchor();
+            // Background, best-effort AMR session restore so mounted Motion signs in silently.
+            startAmrSessionSync();
             onSuccessRef.current?.();
             clearPrivateSwrCache();
             setCloudAuthHint('authenticated');

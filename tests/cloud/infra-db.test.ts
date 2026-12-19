@@ -741,6 +741,17 @@ describe('Auth Scopes, Errors, Logger Redaction, Shutdown & Extracted Helpers', 
     assert.deepEqual(parsed.nested, { authorization: '[REDACTED]', safe: 'ok' });
     assert.equal(redactString('redis://:mysecret@redis:6379'), 'redis://:[REDACTED]@redis:6379');
     assert.deepEqual(redactValue({ token: 'x' }), { token: '[REDACTED]' });
+    // One-time AMR handoff tickets never reach logs, even inside a URL or error message.
+    assert.equal(
+      redactString('redirect to https://amr-api.open-design.ai/api/auth/one-tap/handoff?ticket=oth_AbCdEfGhIjKlMnOpQrStUvWx&x=1'),
+      'redirect to https://amr-api.open-design.ai/api/auth/one-tap/handoff?ticket=[REDACTED]&x=1',
+    );
+    assert.equal(redactString('ticket oth_AbCdEfGhIjKlMnOpQrStUvWx expired'), 'ticket [REDACTED] expired');
+    assert.equal(redactString('/auth/amr-session/complete?result=skipped'), '/auth/amr-session/complete?result=skipped');
+    const ticketLines: string[] = [];
+    createLogger({ sink: (_level, line) => ticketLines.push(line) })
+      .warn('handoff failed', { handoffUrl: 'https://amr.example/handoff?ticket=oth_AbCdEfGhIjKlMnOpQrStUvWx' });
+    assert.doesNotMatch(ticketLines.join(''), /oth_AbCd/);
   });
 
   it('executes ShutdownCoordinator hooks in LIFO order once', async () => {
