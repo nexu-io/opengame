@@ -325,10 +325,7 @@ import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
-  cloudRuntimeDirectory,
-  getCachedCloudModels,
-  listCloudModels,
-  listPublicCloudModels,
+  guestPilotDirectory,
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -5941,15 +5938,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const publicAgentRuntimes = async (c: Context<AuthEnv>) => {
     if (c.get('auth')) return guardedCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
-    let models = await listPublicCloudModels();
-    if (!models?.length) {
-      if (!bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
-        models = await listCloudModels();
-      } else {
-        models = getCachedCloudModels();
-      }
-    }
-    return c.json(cloudRuntimeDirectory(models, publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN));
+    const origin = publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN;
+    const allowStaticFallback = !bridgeAmrPilotAuth && Boolean(process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim());
+    return c.json(await guestPilotDirectory(origin, allowStaticFallback));
   };
   app.get('/cloud-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   app.get('/motion-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);

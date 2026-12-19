@@ -16,6 +16,7 @@ import {
   splitModelValue,
   type CloudModel,
 } from '../gateway/cloud/pilot/models.ts';
+import { pilotPreviewModels } from '../gateway/cloud/pilot/preview-models.ts';
 import { AgentRuntimeRegistry, cloudRuntimeDirectory } from '../gateway/agent-runtimes.ts';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
@@ -281,12 +282,22 @@ describe('public cloud model catalog and fallback', () => {
     }
   });
 
-  it('keeps signed-in model directories isolated per AMR grant, retries transient 503 once, and never seeds or reads the public cache', async () => {
+  it('keeps signed-in model directories isolated per AMR grant, retries transient 503 once, and separates guest previews from grants', async () => {
     resetCloudModelCacheForTest();
     const saved = { ...process.env };
     const tempDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-models-entitlement-'));
+    const originalPreviews = pilotPreviewModels.splice(0);
+    let publicReads = 0;
+    let unavailable = false;
+    const alternate = { ...HAIKU, provider: 'other' };
+    const vision = { ...SONNET, id: 'vision', inputModalities: ['text', 'image'] };
+    const publicModels = [HAIKU, SONNET, alternate, vision, { ...HAIKU, id: 'unlisted' }];
     const server = createServer((req, res) => {
       if (req.method === 'GET' && req.url === '/v1/models') {
+        if (req.headers.authorization === 'Bearer empty-ticket') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [] }));
+          return;
+        }
         if (req.headers.authorization === 'Bearer pro-ticket') {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU, SONNET] }));
           return;
@@ -295,7 +306,12 @@ describe('public cloud model catalog and fallback', () => {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU] }));
           return;
         }
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU] }));
+        publicReads++;
+        if (unavailable) {
+          res.writeHead(503).end();
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: publicModels }));
         return;
       }
       res.writeHead(404).end();
@@ -336,9 +352,9 @@ describe('public cloud model catalog and fallback', () => {
     try {
       const registry = new AgentRuntimeRegistry(tempDir);
 
-      // Warm the public guest cache first ([HAIKU] only).
+      // Warm the public guest cache first.
       const guestModels = await listPublicCloudModels();
-      assert.deepEqual(guestModels?.map(m => m.id), ['claude-haiku-5.5']);
+      assert.equal(guestModels?.length, publicModels.length);
 
       // Pro user gets their own entitled list ([HAIKU, SONNET]) via their grant, not the public cache.
       const pro = makeAccess('pro-ticket');
@@ -358,6 +374,38 @@ describe('public cloud model catalog and fallback', () => {
         ['vela/claude-haiku-5.5'],
       );
 
+      assert.equal(publicReads, 1);
+      assert.equal(freeDir.runtimes[0]?.agents[0]?.previewModels, undefined);
+      const origin = 'https://app.example.test';
+      const paid = { provider: SONNET.provider, id: SONNET.id, label: SONNET.label, minPlan: 'plus' } as const;
+      pilotPreviewModels.push(
+        { ...HAIKU, minPlan: 'go' }, paid, paid, { ...alternate, minPlan: 'pro' },
+        { ...vision, minPlan: 'plus' }, { ...paid, id: 'missing' },
+      );
+      const guest = (await registry.directory(origin)).runtimes[0]?.agents[0];
+      assert.equal(guest?.models.length, publicModels.length);
+      const other = { provider: alternate.provider, id: alternate.id, label: alternate.label, minPlan: 'pro' };
+      assert.deepEqual(guest?.previewModels, [
+        { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other,
+      ]);
+      const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
+      assert.deepEqual(empty?.agents[0]?.models, []);
+      assert.deepEqual(empty?.runnableAgentIds, []);
+      assert.deepEqual(empty?.agents[0]?.previewModels, guest?.previewModels);
+      const locked = (await registry.directory(origin, free.access)).runtimes[0]?.agents[0];
+      assert.deepEqual(locked?.models, freeDir.runtimes[0]?.agents[0]?.models);
+      assert.deepEqual(locked?.previewModels, [paid, other]);
+      const upgraded = (await registry.directory(origin, pro.access)).runtimes[0]?.agents[0];
+      assert.deepEqual(upgraded?.previewModels, [other]);
+      assert.deepEqual(upgraded?.models, proDir.runtimes[0]?.agents[0]?.models);
+
+      unavailable = true;
+      assert.deepEqual(await quiet(() => registry.directory(origin, free.access)), freeDir);
+      const cached = await quiet(() => registry.directory(origin));
+      assert.deepEqual(cached.runtimes[0]?.agents[0]?.models, guest?.models);
+      assert.equal(cached.runtimes[0]?.agents[0]?.previewModels, undefined);
+      unavailable = false;
+
       // Transient 503 on first attempt recovers automatically via single retry.
       let failOnce = true;
       const flaky = makeAccess('pro-ticket', () => {
@@ -376,6 +424,7 @@ describe('public cloud model catalog and fallback', () => {
       const degraded503 = await quiet(() => registry.directory('https://app.example.test', down.access));
       assert.equal(down.opens(), 2);
       assert.equal(degraded503.runtimes[0]?.status, 'offline');
+      assert.equal(degraded503.runtimes[0]?.agents[0]?.previewModels, undefined);
 
       // Lost AMR identity (401) does not retry and degrades cleanly to offline.
       const unauth = makeAccess('expired', () => new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again'));
@@ -383,6 +432,7 @@ describe('public cloud model catalog and fallback', () => {
       assert.equal(unauth.opens(), 1);
       assert.equal(degraded401.runtimes[0]?.status, 'offline');
     } finally {
+      pilotPreviewModels.splice(0, pilotPreviewModels.length, ...originalPreviews);
       process.env = saved;
       resetCloudModelCacheForTest();
       await rm(tempDir, { recursive: true, force: true });
