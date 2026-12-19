@@ -114,16 +114,14 @@
       {
         "path": "assets/style.css",
         "mimeType": "text/css",
-        "bytes": 10440,
-        "sha256": "2ab1aa8b3ffa31c97403bd9a2c97c7987513623192902cb67ce77e024c0a9d1b",
-        "url": "https://r.open-design.ai/files/2ab1aa8b3ffa31c97403bd9a2c97c7987513623192902cb67ce77e024c0a9d1b"
+        "bytes": 10645,
+        "sha256": "e6fe83417631c04c7614281ffc3226df0ddd7dadc494394d39ba874fbf790012"
       },
       {
         "path": "compositions/catalog-scene.html",
         "mimeType": "text/html",
-        "bytes": 18939,
-        "sha256": "44835ed919380194d3ee4f9f3a8647f557d424cc0b9ac4aeb09aa9f8c92e21d4",
-        "url": "https://r.open-design.ai/files/44835ed919380194d3ee4f9f3a8647f557d424cc0b9ac4aeb09aa9f8c92e21d4"
+        "bytes": 19030,
+        "sha256": "bba32812184870135a362db4fa1a2c7bb02756c101692d0feee60005944f9d7b"
       },
       {
         "path": "index.html",
@@ -453,5 +451,37 @@
     "url": "https://r.open-design.ai/files/669e4387cf4944060f0eabaa867feff7ad3d036f465c7d564edb1f1003b7c731",
     "bytes": 153877,
     "sha256": "669e4387cf4944060f0eabaa867feff7ad3d036f465c7d564edb1f1003b7c731"
-  }
+  },
+  "remoteAssets": [
+    {
+      "url": "https://releases.open-design.ai/open-game/media/sha256/0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988.ttf",
+      "bytes": 403648,
+      "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+      "source": {
+        "path": "assets/lfs/Caveat.ttf",
+        "bytes": 403648,
+        "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988"
+      }
+    },
+    {
+      "url": "https://releases.open-design.ai/open-game/media/sha256/4b661adcf6a5d38bf5befdc4d976e8a7238a4aeb57e62c1c1a67775380a09df9.ttf",
+      "bytes": 1835176,
+      "sha256": "4b661adcf6a5d38bf5befdc4d976e8a7238a4aeb57e62c1c1a67775380a09df9",
+      "source": {
+        "path": "assets/lfs/NotoSerifDisplay-VF.ttf",
+        "bytes": 1835176,
+        "sha256": "4b661adcf6a5d38bf5befdc4d976e8a7238a4aeb57e62c1c1a67775380a09df9"
+      }
+    },
+    {
+      "url": "https://releases.open-design.ai/open-game/media/sha256/846a482f23a61850e06acb7508cf891aa75b5a31197bcc9966253f1b986bf140.m4a",
+      "bytes": 341646,
+      "sha256": "846a482f23a61850e06acb7508cf891aa75b5a31197bcc9966253f1b986bf140",
+      "source": {
+        "path": "assets/lfs/original-audio.m4a",
+        "bytes": 341646,
+        "sha256": "846a482f23a61850e06acb7508cf891aa75b5a31197bcc9966253f1b986bf140"
+      }
+    }
+  ]
 }
