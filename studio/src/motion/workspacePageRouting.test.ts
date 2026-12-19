@@ -636,3 +636,11 @@ it('round-trips ?tab=community and ?hub= on image/video generators, keeps them a
     }),
   ).toBe('/create/image-edit');
 });
+
+it.each(['/cinema/text-to-video', '/create/text-to-video'])('opens Seedance 2.6 from %s', pathname => {
+  expect(readWorkspacePage('?tab=community&hub=seedance-2-6', '', pathname)).toMatchObject({
+    studioTab: 'community',
+    communityHub: 'seedance-2-6',
+    studio: { scene: { id: 'text-to-video' } },
+  });
+});

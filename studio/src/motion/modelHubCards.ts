@@ -2,6 +2,7 @@ import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
 import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
 import nanoBanana3HeroPoster from './model-hubs/nano-banana-3/hero.webp?no-inline';
 import happywanHeroPoster from './model-hubs/happywan/hero.jpg?no-inline';
+import seedance26HeroPoster from './model-hubs/seedance-2-6/hero.webp?no-inline';
 import castleValleyPoster from './game/community/omw-castle-valley.webp';
 import { gemini4Spotlight } from './gemini4Spotlight';
 import type { ModelHubRouteId } from './modelHubRoutes';
@@ -23,6 +24,14 @@ export interface ModelHubCardMeta {
  * full showcase prompt catalogs until a visitor opens a `/model-hub/:id` page.
  */
 export const modelHubCards: readonly ModelHubCardMeta[] = [
+  {
+    id: 'seedance-2-6',
+    kind: 'showcase',
+    title: 'Seedance 2.6',
+    latestModel: 'Seedance 2.6',
+    vendor: 'ByteDance',
+    poster: seedance26HeroPoster,
+  },
   {
     id: 'nano-banana-3',
     kind: 'nano-banana-3',

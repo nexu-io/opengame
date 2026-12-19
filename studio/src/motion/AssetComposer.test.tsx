@@ -3516,7 +3516,7 @@ it.each(['active', 'unknown', 'billing-unavailable', 'billing-unavailable-pinned
     chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
   }} />);
   generate.mockResolvedValue({ job: { id: 'restored-job' } });
-  armGuestStudioAutoSubmit(draftKey);
+  armGuestStudioAutoSubmit(draftKey, pinnedFlagship ? flagship.id : lite.id);
   try {
     // Public preview cannot submit, despite having the same ID and complete parameter controls.
     await act(async () => renderCatalog([preview], []));

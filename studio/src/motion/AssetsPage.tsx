@@ -61,14 +61,13 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
+import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
 
-const LazyStudioCommunityShowcase = lazy(() =>
-  Promise.all([
-    import('./StudioCommunityShowcase'),
-    ensureActiveLocaleNamespaces(['model-hub']),
-  ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })),
-);
+const LazyStudioCommunityShowcase = lazy(() => Promise.all([
+  import('./StudioCommunityShowcase'),
+  ensureActiveLocaleNamespaces(['model-hub']),
+]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
 export type LibraryAssetTab = AssetKind | 'games';
 
 function hasUnseenJobOutput(
@@ -142,7 +141,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     studio?.initialTab === 'community' && !studio.destination.model ? (studio.communityHub ?? null) : null,
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
-  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab ? 'library' : 'create'));
+  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => initialStudioMobileView(studio?.initialTab, draft));
   const [narrowWorkspace, setNarrowWorkspace] = useState(false);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
@@ -158,7 +157,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       pendingBannerHubRef.current = nextPropTab === 'community' && !studio.destination.model ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
-      if (nextPropTab) setMobileView('library');
+      setMobileView(initialStudioMobileView(studio.initialTab, studio.initialDraft));
       setSelected(undefined);
       setVersionId('');
       setCreating(Boolean(studio) && !studio.openCreate);
@@ -187,10 +186,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
+      if (active && draft.prompt !== lastStudioDraft.current.prompt) clearStudioRemixParams();
       lastStudioDraft.current = draft;
       studioForm.remember(draft);
     }
-  }, [studioForm, draft, draftKeyState]);
+  }, [active, studioForm, draft, draftKeyState]);
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());

@@ -1,9 +1,10 @@
+import { GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
 
 export const AUTH_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
-export const STUDIO_DRAFTS_STORAGE_KEY = 'openmotion.studio.drafts.v1';
+export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
@@ -87,7 +88,7 @@ export function hadAuthenticatedSession(): boolean {
 export function readPersistedStudioDrafts<T = Record<string, unknown>>(): Record<string, T> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.sessionStorage.getItem(STUDIO_DRAFTS_STORAGE_KEY);
+    const raw = studioSessionStorage()?.getItem(STUDIO_DRAFTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -146,9 +147,9 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
       current[key] = serializable;
     }
     if (Object.keys(current).length === 0) {
-      window.sessionStorage.removeItem(STUDIO_DRAFTS_STORAGE_KEY);
+      studioSessionStorage()?.removeItem(STUDIO_DRAFTS_STORAGE_KEY);
     } else {
-      window.sessionStorage.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
+      studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
   } catch {
     // Ignore storage quota / private mode failures.
@@ -162,9 +163,9 @@ export function clearPersistedStudioDraft(key: string): void {
     if (!(key in current)) return;
     delete current[key];
     if (Object.keys(current).length === 0) {
-      window.sessionStorage.removeItem(STUDIO_DRAFTS_STORAGE_KEY);
+      studioSessionStorage()?.removeItem(STUDIO_DRAFTS_STORAGE_KEY);
     } else {
-      window.sessionStorage.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
+      studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
   } catch {
     // Ignore storage failures.
@@ -369,39 +370,55 @@ export function clearAuthPendingDraft(): void {
   notifyAuthPendingDraftChanged();
 }
 
-const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
-
 interface GuestStudioAutoSubmitEntry {
+  model?: string;
   draftKey: string;
   savedAt: number;
 }
 
-export function armGuestStudioAutoSubmit(draftKey: string): void {
+export function armGuestStudioAutoSubmit(draftKey: string, model?: string): void {
   if (typeof window === 'undefined' || !draftKey) return;
   try {
-    const entry: GuestStudioAutoSubmitEntry = { draftKey, savedAt: Date.now() };
-    window.sessionStorage.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
+    const savedModel = model ?? readPersistedStudioDrafts<{ model?: string }>()[draftKey]?.model;
+    const entry: GuestStudioAutoSubmitEntry = { draftKey, model: savedModel, savedAt: Date.now() };
+    studioSessionStorage()?.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
   } catch {
     // Ignore storage quota / private mode failures.
+  }
+}
+
+/** A signed-in workspace must consume the guest intent before it is torn down. */
+export function retireUnclaimedStudioIntent(): void {
+  try {
+    const raw = studioSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+    if (!raw) return;
+    const { draftKey, model } = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
+    clearGuestStudioAutoSubmit();
+    // Legacy unbound intents have no trustworthy model. A bound draft survives a catalog miss.
+    if (draftKey && !model) clearPersistedStudioDraft(draftKey);
+  } catch {
+    clearGuestStudioAutoSubmit();
   }
 }
 
 export function clearGuestStudioAutoSubmit(draftKey?: string): void {
   if (typeof window === 'undefined') return;
   try {
+    const storage = studioSessionStorage();
+    if (!storage) return;
     if (draftKey) {
-      const raw = window.sessionStorage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+      const raw = storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
       if (parsed.draftKey !== draftKey) return;
     }
-    window.sessionStorage.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+    revokeStudioIntent(storage);
   } catch {
     // Ignore storage failures.
   }
 }
 
-export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now()): boolean {
+export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.now(), selectedModel?: string): boolean {
   if (typeof window === 'undefined' || !draftKey) return false;
   try {
     const url = new URL(window.location.href);
@@ -409,12 +426,16 @@ export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.n
       clearGuestStudioAutoSubmit(draftKey);
       return false;
     }
-    const raw = window.sessionStorage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+    const raw = studioSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
     if (parsed.draftKey !== draftKey) return false;
+    if (selectedModel && parsed.model !== selectedModel) {
+      clearGuestStudioAutoSubmit(draftKey);
+      return false;
+    }
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
-      window.sessionStorage.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+      studioSessionStorage()?.removeItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
       return false;
     }
     return true;

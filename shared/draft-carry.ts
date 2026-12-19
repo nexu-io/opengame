@@ -22,6 +22,8 @@ export const DRAFT_CARRY_MAX_BYTES = 32 * 1024;
 
 export const CARRY_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const CARRY_GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
+export const STUDIO_DRAFT_OWNER_KEY = 'om:studio-draft-owner';
+export const STUDIO_LOGOUT_REVISION = 'om:studio-logout-revision';
 export const CARRY_STUDIO_DRAFTS_KEY = 'openmotion.studio.drafts.v1';
 export const CARRY_HOME_DRAFT_KEY = 'motion.home.draft.v1';
 export const CARRY_CONVERSATION_DRAFT_PREFIX = 'motion.conversation.draft.v1:';
@@ -81,6 +83,8 @@ export interface DraftCarryCollection {
 }
 
 export interface DraftCarryCollectOptions {
+  /** Verified account on the handoff page, when available. */
+  readonly expectedScope?: string;
   /** C path: the "My products" list, carried after the drafts it outranks. */
   readonly products?: readonly unknown[];
   /** Tests only: a smaller size limit. */
@@ -153,7 +157,14 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
   add(${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)})));
   add(${JSON.stringify(CARRY_PENDING_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_PENDING_DRAFT_KEY)})));
   add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)})));
-  add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));
+  // The session may have missed an account change while the tab was away.
+  var scope = drafts[${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}] || null;
+  var revision = read('localStorage', ${JSON.stringify(STUDIO_LOGOUT_REVISION)});
+  var owner = read('sessionStorage', ${JSON.stringify(STUDIO_DRAFT_OWNER_KEY)});
+  var matchesAccount = !scope || !opts.expectedScope || scope === opts.expectedScope;
+  if (matchesAccount && owner === JSON.stringify([scope, scope, revision])) {
+    add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));
+  }
   add(${JSON.stringify(CARRY_HOME_DRAFT_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_HOME_DRAFT_KEY)})));
   if (Array.isArray(opts.products) && opts.products.length) {
     payload.products = opts.products.slice();

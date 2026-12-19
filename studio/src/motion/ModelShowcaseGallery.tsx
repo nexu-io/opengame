@@ -30,7 +30,7 @@ export interface ModelShowcaseGalleryProps {
   /** Resets category filter, lightbox, and hover playback when switching models/views. */
   galleryKey: string;
   title: string;
-  summary: string;
+  summary: ReactNode;
   summaryNote?: ReactNode;
   defaultModelLabel: string;
   cases: readonly ShowcaseCaseEntry[];

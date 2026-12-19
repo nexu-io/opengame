@@ -26,9 +26,10 @@ describe('mediaHubTargets', () => {
     expect(findMediaShowcaseHubTarget('happywan')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
     expect(findMediaShowcaseHubTarget('seedance-2-5')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
     expect(findMediaShowcaseHubTarget('gemini-4')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
+    expect(findMediaShowcaseHubTarget('seedance-2-6')).toMatchObject({ modality: 'video', sceneId: 'text-to-video' });
     expect(findMediaShowcaseHubTarget('fable-5-2')).toBeUndefined();
     expect(mediaShowcaseHubsForModality('image').map(item => item.id)).toEqual(['nano-banana-3', 'gpt-image-2-6']);
-    expect(mediaShowcaseHubsForModality('video').map(item => item.id)).toEqual(['happywan', 'seedance-2-5', 'gemini-4']);
+    expect(mediaShowcaseHubsForModality('video').map(item => item.id)).toEqual(['happywan', 'seedance-2-5', 'gemini-4', 'seedance-2-6']);
   });
 
   it('prefers runnable primary matches over unconfigured or family fallbacks', () => {
@@ -59,5 +60,10 @@ describe('mediaHubTargets', () => {
     // Live Happywan takes precedence over Wan 2.7.
     expect(resolveStudioModelForHub('happywan', [seedance, wan27, happywan], cloudProviders)?.id).toBe(happywan.id);
     expect(resolveStudioModelForHub('seedance-2-5', [wan27, seedance], cloudProviders)?.id).toBe(seedance.id);
+    // The new campaign can precede rollout. Do not pin a 2.5 model as a 2.6 match.
+    expect(resolveStudioModelForHub('seedance-2-6', [wan27, seedance], cloudProviders)).toBeUndefined();
+    const seedance26 = model({ id: 'opendesign:doubao-seedance-2-6', provider: 'opendesign', modelId: 'doubao-seedance-2-6', label: 'Seedance 2.6', modality: 'video', mode: 'text-to-video' });
+    expect(resolveStudioModelForHub('seedance-2-6', [seedance], cloudProviders, [seedance26])).toBe(seedance26);
+    expect(resolveStudioModelForHub('seedance-2-6', [wan27, seedance, seedance26], cloudProviders)?.id).toBe(seedance26.id);
   });
 });

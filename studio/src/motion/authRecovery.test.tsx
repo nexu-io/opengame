@@ -18,6 +18,7 @@ import {
   savePersistedStudioDraft,
 } from './authRecovery';
 import {
+  retireUnclaimedStudioIntent,
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   hasPendingGuestStudioAutoSubmit,
@@ -312,6 +313,17 @@ describe('authRecovery (A01 / A03)', () => {
     } finally {
       window.removeEventListener('motion:auth-recovery', listener);
     }
+  });
+
+  it.each(['model change', 'catalog miss'])('keeps the draft without authorization after a %s', reason => {
+    const key = 'cinema/text-to-video';
+    savePersistedStudioDraft(key, { modality: 'video', prompt: 'original', model: 'video-a', references: [] });
+    armGuestStudioAutoSubmit(key);
+    expect(hasPendingGuestStudioAutoSubmit(key, Date.now(), 'video-a')).toBe(true);
+    if (reason === 'catalog miss') retireUnclaimedStudioIntent();
+    else expect(hasPendingGuestStudioAutoSubmit(key, Date.now(), 'video-b')).toBe(false);
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+    expect(readPersistedStudioDrafts()[key]?.prompt).toBe('original');
   });
 
   it('arms, verifies, expires, and cancels one-shot guest studio auto-submit intents cleanly', () => {

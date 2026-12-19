@@ -1460,7 +1460,7 @@ describe('SoundStudioWorkspace', () => {
     }
   });
 
-  it('signs in a known cloud guest directly in Sound Studio before account resolves, disarms on guest back-navigation, and auto-submits once signed in', async () => {
+  it.each([false, true])('disarms on guest back-navigation and resumes only the confirmed sound model (changed: %s)', async changed => {
     setCachedCloudDisklessMode(true);
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('guest');
@@ -1504,12 +1504,10 @@ describe('SoundStudioWorkspace', () => {
       resetAccountSummaryCacheForTest();
       setCloudAuthHint('authenticated');
       const restoredPrompt = readPersistedStudioDrafts<AssetDraft>()['sound/music']?.prompt ?? '';
-      await renderSound(studio, { assets: [], initialPrompt: restoredPrompt });
-      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        action: 'generate',
-        modality: 'audio',
-        prompt,
-        model: accountMusic.id,
+      await renderSound(changed ? makeStudio('music', sunoMusic.id) : studio, { assets: [], initialPrompt: restoredPrompt });
+      if (changed) expect(assetRequestMock).not.toHaveBeenCalled();
+      else expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        action: 'generate', modality: 'audio', prompt, model: accountMusic.id,
       }));
       expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(false);
     } finally {
@@ -1536,7 +1534,7 @@ describe('SoundStudioWorkspace', () => {
     const { armGuestStudioAutoSubmit } = await import('./authRecoveryStore');
     const pendingStudio = makeStudio('speech', elevenSpeech.id);
     pendingStudio.catalog = { catalog: undefined, failed: false, retry: vi.fn() };
-    armGuestStudioAutoSubmit('sound/speech');
+    armGuestStudioAutoSubmit('sound/speech', elevenSpeech.id);
     try {
       const rendered = await renderSound(pendingStudio, {
         assets: [],

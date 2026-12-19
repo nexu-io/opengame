@@ -199,7 +199,7 @@ export function renderLegacyHandoffPage(
       }
     } catch (e) { products = []; }
     if (!Array.isArray(products)) products = [];
-    var carried = (${hooks.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: products });
+    var carried = (${hooks.carryCollectorSource ?? DRAFT_CARRY_COLLECTOR_SOURCE})(window, { products: products, expectedScope: expected });
     var value = carried && typeof carried.value === 'string' ? carried.value : '';
     if (value && value.length <= ${LEGACY_HANDOFF_CARRY_MAX_CHARS} && /^[A-Za-z0-9_-]+$/.test(value)) fragment = '#og_carry=' + value;
   } catch (e) {

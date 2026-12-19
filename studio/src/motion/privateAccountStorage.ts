@@ -1,3 +1,4 @@
+import { STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { ACCOUNT_SCOPE_STORAGE_KEY, IMPORTED_PRODUCTS_MARKER_PREFIX } from '../../../shared/studio-products';
 
 // LocalStorage entries that contain account-owned task, project or workspace
@@ -6,6 +7,7 @@ import { ACCOUNT_SCOPE_STORAGE_KEY, IMPORTED_PRODUCTS_MARKER_PREFIX } from '../.
 export const READ_TASK_RESULT_PREFIX = 'motion.super-agent.read-result.';
 /** The verified `userId:workspaceId` scope of the signed-in account in this browser; absent for guests. */
 export const PRIVATE_SCOPE_STORAGE_KEY = ACCOUNT_SCOPE_STORAGE_KEY;
+export { STUDIO_LOGOUT_REVISION };
 /** Products carried from the legacy host; kept until imported into the product library or the account is left. */
 export const HANDOFF_PRODUCTS_STORAGE_KEY = 'om.studio.products.handoff.v1';
 
@@ -49,4 +51,6 @@ export function clearPrivateAccountStorage(storage: Storage, leavingAccount: boo
     }
   }
   for (const key of keysToRemove) storage.removeItem(key);
+  // A returning tab may have missed the entire sign-out and sign-in sequence.
+  if (leavingAccount) storage.setItem(STUDIO_LOGOUT_REVISION, crypto.randomUUID());
 }

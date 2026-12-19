@@ -7,6 +7,7 @@ import { consumeExternalCheckoutPending, subscribeEntitlementModal } from './ent
 import { I18nProvider, ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import * as tracking from './exploreTracking';
 import { StudioCommunityShowcase } from './StudioCommunityShowcase';
+import { guestMediaCatalog } from './guestMediaCatalog';
 
 let account: { state: string; authMode: string; plan?: string; appUserId?: string; activeWorkspace?: { externalWorkspaceId: string } };
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account, error: false, refresh: vi.fn() }) }));
@@ -131,4 +132,95 @@ it('sends one-based card and detail positions and carries the displayed 2:3 rati
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('2:3');
   await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
   expect(remix.mock.lastCall?.[3]).toBe('2:3');
+});
+
+it('shows the Seedance 2.6 tab after Gemini 4 Neon with deduplicated templates and remix handoff', async () => {
+  account = { state: 'signed-out', authMode: 'oidc' };
+  const onSelectHub = vi.fn();
+  const onRemix = vi.fn();
+  await act(async () => root.render(
+    <StudioCommunityShowcase modality="video" selectedHubId={null} onSelectHub={onSelectHub} onRemix={onRemix} />,
+  ));
+  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
+  expect(tabs.map(tab => tab.textContent?.trim())).toEqual([
+    'All models', 'HappyWan', 'Seedance 2.5', 'Gemini 4 Neon', 'Seedance 2.6',
+  ]);
+  expect(host.querySelector('.om-studio-community-learn')).toBeNull();
+  const allIds = [...host.querySelectorAll<HTMLElement>('[data-template-id]')].map(el => el.dataset.templateId!);
+  expect(new Set(allIds).size).toBe(allIds.length);
+  expect(allIds.some(id => id.startsWith('sd26-'))).toBe(true);
+  await act(async () => tabs[4].click());
+  expect(onSelectHub).toHaveBeenCalledWith('seedance-2-6');
+
+  await act(async () => root.render(
+    <StudioCommunityShowcase modality="video" selectedHubId="seedance-2-6" onSelectHub={onSelectHub} onRemix={onRemix} />,
+  ));
+  const learn = host.querySelector<HTMLAnchorElement>('.om-studio-community-learn')!;
+  expect(learn.textContent).toContain('Learn about Seedance 2.6');
+  expect(learn.href).toBe('https://open-design.ai/tools/seedance-2-6-video-generator/');
+  expect(learn.target).toBe('_blank');
+  expect(learn.relList.contains('noopener')).toBe(true);
+  const sd26Cards = [...host.querySelectorAll<HTMLElement>('[data-template-id]')];
+  expect(sd26Cards.length).toBe(106);
+  expect(sd26Cards[0].dataset.templateId).toBe('sd26-hfl-504');
+  await act(async () => sd26Cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  expect(onRemix.mock.lastCall?.[2]).toBe('seedance-2-6');
+});
+
+it('links to the Chinese campaign only while the Seedance 2.6 tab is selected', async () => {
+  account = { state: 'signed-out', authMode: 'oidc' };
+  await ensureLocaleNamespaces('zh-CN', ['model-hub']);
+  const renderHub = (id: 'seedance-2-6' | 'seedance-2-5') => act(async () => root.render(
+    <I18nProvider initialLocale="zh-CN">
+      <StudioCommunityShowcase modality="video" selectedHubId={id} onSelectHub={vi.fn()} onRemix={vi.fn()} />
+    </I18nProvider>,
+  ));
+  await renderHub('seedance-2-6');
+  const learn = host.querySelector<HTMLAnchorElement>('.om-studio-community-learn')!;
+  expect(learn.textContent).toContain('了解 Seedance 2.6');
+  expect(learn.href).toBe('https://open-design.ai/zh/tools/seedance-2-6-video-generator/');
+  await renderHub('seedance-2-5');
+  expect(host.querySelector('.om-studio-community-learn')).toBeNull();
+});
+
+it.each([
+  ['sd26-w1-ap-SD687', 'sd26-w1-ap-sd687'],
+  ['sd26-w1-lp--on-d581d036c3b0', 'sd26-w1-lp-on-d581d036c3b0'],
+  ['sd26-hfl-532', 'sd26-hfl-532'],
+  ['sd26-hfl-573', 'sd26-hfl-573'],
+  ['sd26-as-91adc46c8167', 'sd26-as-91adc46c8167'],
+  ['sd26-unknown', null],
+] as const)('handles the campaign remix link %s once without losing the route or history state', async (remix, expected) => {
+  const original = window.location.href;
+  const state = window.history.state;
+  const path = '/cinema/text-to-video?tab=community&hub=seedance-2-6&model=opendesign%3Adoubao-seedance-2-6';
+  window.history.replaceState({ idx: 2 }, '', path + '&remix=' + remix + '&prompt=Ignored&ratio=9%3A16&duration=5s&aspect=3%3A4#keep');
+  try {
+    account = { state: 'signed-out', authMode: 'oidc' };
+    const onRemix = vi.fn();
+    const show = (ready: boolean) => act(async () => root.render(
+      <StudioCommunityShowcase modality="video" selectedHubId="seedance-2-6"
+        onSelectHub={vi.fn()} onRemix={onRemix} catalog={ready ? guestMediaCatalog : undefined} />,
+    ));
+    await show(false);
+    expect(onRemix).not.toHaveBeenCalled();
+    await show(true);
+    await show(false);
+    await show(true);
+    if (!expected) {
+      expect(onRemix).not.toHaveBeenCalled();
+      return;
+    }
+    expect(onRemix).toHaveBeenCalledTimes(1);
+    const [item, prompt, hubId, aspect] = onRemix.mock.calls[0];
+    expect(item.id).toBe(expected);
+    expect(prompt).toBe(item.prompt.trim());
+    expect(prompt).not.toMatch(/@|seedance\s*2\.5|start image|首帧/i);
+    expect(hubId).toBe('seedance-2-6');
+    expect(aspect).toBeTruthy();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(path + '#keep');
+    expect(window.history.state).toEqual({ idx: 2 });
+  } finally {
+    window.history.replaceState(state, '', original);
+  }
 });

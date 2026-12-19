@@ -12,6 +12,7 @@ import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { MotionApp } from './MotionApp';
+import { setPrivateSwrIdentity } from './swrCache';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
@@ -35,6 +36,7 @@ let assign: ReturnType<typeof vi.spyOn>;
 beforeAll(() => preloadAllWorkspacePages());
 
 beforeEach(() => {
+  setPrivateSwrIdentity(null);
   sessionStorage.clear();
   localStorage.clear();
   resetAccountSummaryCacheForTest();
