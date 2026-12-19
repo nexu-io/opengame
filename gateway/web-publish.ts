@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { atomicJson, jsonFile } from '../phase1-versions.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
@@ -319,7 +320,7 @@ function normalizeStoredRecord(
   };
 }
 
-function fromLegacyCloudShareRecord(raw: LegacyCloudShareFile): StoredPublishFile | null {
+function fromLegacyCloudShareRecord(raw: LegacyCloudShareFile, fallbackTimestamp = Date.now()): StoredPublishFile | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.kind !== 'game-project' && raw.kind !== 'design-project') return null;
   const targetKind: WebPublishTargetKind = raw.kind === 'game-project' ? 'game' : 'design';
@@ -365,8 +366,8 @@ function fromLegacyCloudShareRecord(raw: LegacyCloudShareFile): StoredPublishFil
       versionId: raw.versionId || '',
       status: raw.status === 'stopped' ? 'stopped' : 'published',
       url: raw.url ?? null,
-      publishedAt: raw.publishedAt ?? raw.updatedAt ?? Date.now(),
-      updatedAt: raw.updatedAt ?? Date.now(),
+      publishedAt: raw.publishedAt ?? raw.updatedAt ?? fallbackTimestamp,
+      updatedAt: raw.updatedAt ?? fallbackTimestamp,
       fileCount: 1,
       totalBytes: 0,
       contentFingerprint: raw.contentFingerprint,
@@ -428,6 +429,7 @@ async function readStoredPublishState(
   dataDirectory: string,
   kind: WebPublishTargetKind,
   targetId: string,
+  legacyTimestamp = Date.now(),
 ): Promise<StoredPublishFile> {
   const primary = stateFilePath(dataDirectory, kind, targetId);
   if (!existsSync(primary)) {
@@ -441,7 +443,7 @@ async function readStoredPublishState(
     const legacyCloud = legacyCloudShareFilePath(dataDirectory, kind, targetId);
     if (legacyCloud && existsSync(legacyCloud)) {
       const raw = await jsonFile<LegacyCloudShareFile>(legacyCloud, {});
-      return fromLegacyCloudShareRecord(raw) ?? { schemaVersion: 1, reservations: {}, publications: {} };
+      return fromLegacyCloudShareRecord(raw, legacyTimestamp) ?? { schemaVersion: 1, reservations: {}, publications: {} };
     }
   }
   const raw = await jsonFile<Partial<StoredPublishFile>>(primary, {});
@@ -549,8 +551,8 @@ export class WebPublishService {
     return path.join(this.storeRoot, `${storageKey(target.kind, target.id)}-${entry}.operation.lock`);
   }
 
-  private async readState(kind: WebPublishTargetKind, targetId: string): Promise<StoredPublishFile> {
-    const state = await this.readStoredState(kind, targetId);
+  private async readState(kind: WebPublishTargetKind, targetId: string, legacyTimestamp = Date.now()): Promise<StoredPublishFile> {
+    const state = await this.readStoredState(kind, targetId, legacyTimestamp);
     if (kind !== 'game') return state;
     for (const record of Object.values(state.publications)) {
       record.url = shareViewerUrlForTarget(kind, record.url);
@@ -558,8 +560,8 @@ export class WebPublishService {
     return state;
   }
 
-  private async readStoredState(kind: WebPublishTargetKind, targetId: string): Promise<StoredPublishFile> {
-    return readStoredPublishState(this.dataDirectory, kind, targetId);
+  private async readStoredState(kind: WebPublishTargetKind, targetId: string, legacyTimestamp: number): Promise<StoredPublishFile> {
+    return readStoredPublishState(this.dataDirectory, kind, targetId, legacyTimestamp);
   }
 
   private async saveState(kind: WebPublishTargetKind, targetId: string, state: StoredPublishFile): Promise<void> {
@@ -735,7 +737,10 @@ export class WebPublishService {
       accountSummary?.state ?? (accountSignedIn ? 'signed-in' : 'signed-out');
     const accountEmail = accountSummary?.user?.email;
 
-    const state = await this.readState(target.kind, target.id);
+    // Legacy records may omit timestamps. Keep their synthesized fallback stable
+    // across this refresh while still comparing every persisted publication field.
+    const legacyTimestamp = Date.now();
+    const state = await this.readState(target.kind, target.id, legacyTimestamp);
     const targetEntry = options.filePath
       ? normalizeEntryPath(options.filePath, target.entryPath)
       : normalizeEntryPath(target.entryPath, 'index.html');
@@ -764,9 +769,10 @@ export class WebPublishService {
           );
           const refreshedStats = parseShareStatsFromRecord(remote.stats);
           await withProcessLock(this.lockFile(target.kind, target.id), async () => {
-            const latest = await this.readState(target.kind, target.id);
+            const latest = await this.readState(target.kind, target.id, legacyTimestamp);
             const entry = latest.publications[currentEntryKey] ?? latest.publications[initialActive.filePath];
-            if (entry && entry.slug === initialActive.slug) {
+            // A delayed status response must not overwrite a later publication operation.
+            if (entry && isDeepStrictEqual(entry, initialActive)) {
               entry.status = nextStatus;
               entry.url = refreshedUrl;
               if (refreshedStats) {
@@ -790,7 +796,7 @@ export class WebPublishService {
       }
     }
 
-    const updated = await this.readState(target.kind, target.id);
+    const updated = await this.readState(target.kind, target.id, legacyTimestamp);
     const { active, publications } = selectActivePublication(updated.publications, targetEntry);
 
     let bundle: PublishBundle | null = null;
