@@ -116,6 +116,16 @@ export interface GameFeedController {
   updateGameRecord: (updated: GameCard) => void;
 }
 
+export function useGameFeedPreload(preloadViewer: () => Promise<unknown>, preparePool: GameFeedController['preparePool']) {
+  return useCallback((target?: 'surprise') => {
+    void preloadViewer().catch(() => {
+      // fail-open: opening the viewer retries a failed speculative chunk load.
+    });
+    // A specific card only needs its own entry. Surprise me also needs the random queue.
+    if (target === 'surprise') void preparePool();
+  }, [preloadViewer, preparePool]);
+}
+
 export function useGameFeedController({
   enabled,
   currentGameId,

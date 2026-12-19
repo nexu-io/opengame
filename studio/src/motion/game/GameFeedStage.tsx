@@ -638,6 +638,12 @@ export function GameFeedStage({
     };
   }, [audioPref, game.id, iframeRef, useWarmFramePool]);
 
+  const clearFullscreenFallback = useCallback(() => {
+    if (fullscreenFallbackTimerRef.current === null) return;
+    window.clearTimeout(fullscreenFallbackTimerRef.current);
+    fullscreenFallbackTimerRef.current = null;
+  }, []);
+
   useEffect(() => {
     const onFullscreenChange = () => {
       const activeEl = document.fullscreenElement;
@@ -646,10 +652,7 @@ export function GameFeedStage({
         && (activeEl === viewportRef.current || activeEl === stageRootRef.current),
       );
       if (matched) {
-        if (fullscreenFallbackTimerRef.current !== null) {
-          window.clearTimeout(fullscreenFallbackTimerRef.current);
-          fullscreenFallbackTimerRef.current = null;
-        }
+        clearFullscreenFallback();
         setNativeFullscreen(true);
         setFallbackFullscreen(false);
       } else {
@@ -659,12 +662,9 @@ export function GameFeedStage({
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
-      if (fullscreenFallbackTimerRef.current !== null) {
-        window.clearTimeout(fullscreenFallbackTimerRef.current);
-        fullscreenFallbackTimerRef.current = null;
-      }
+      clearFullscreenFallback();
     };
-  }, []);
+  }, [clearFullscreenFallback]);
 
   const dismissNextTip = useCallback(() => {
     setShowNextTip(false);
@@ -976,10 +976,7 @@ export function GameFeedStage({
   );
 
   const handleToggleFullscreen = useCallback(() => {
-    if (fullscreenFallbackTimerRef.current !== null) {
-      window.clearTimeout(fullscreenFallbackTimerRef.current);
-      fullscreenFallbackTimerRef.current = null;
-    }
+    clearFullscreenFallback();
     const activeFs = document.fullscreenElement;
     if (
       nativeFullscreen
@@ -999,25 +996,26 @@ export function GameFeedStage({
       && typeof target.requestFullscreen === 'function'
       && document.fullscreenEnabled !== false
     ) {
-      try {
-        Promise.resolve(target.requestFullscreen()).catch(() => {
-          setFallbackFullscreen(true);
-        });
-      } catch {
-        setFallbackFullscreen(true);
-        return;
-      }
-      fullscreenFallbackTimerRef.current = window.setTimeout(() => {
-        fullscreenFallbackTimerRef.current = null;
+      // Only the first of rejection or timeout may activate this request's fallback.
+      const activateFallback = () => {
+        if (fullscreenFallbackTimerRef.current !== timer) return;
+        clearFullscreenFallback();
         const currentFs = document.fullscreenElement;
         if (currentFs !== target && currentFs !== stageRootRef.current) {
           setFallbackFullscreen(true);
         }
-      }, 120);
+      };
+      const timer = window.setTimeout(activateFallback, 120);
+      fullscreenFallbackTimerRef.current = timer;
+      try {
+        Promise.resolve(target.requestFullscreen()).catch(activateFallback);
+      } catch {
+        activateFallback();
+      }
       return;
     }
     setFallbackFullscreen(true);
-  }, [fallbackFullscreen, nativeFullscreen]);
+  }, [clearFullscreenFallback, fallbackFullscreen, nativeFullscreen]);
 
   const handleWheelSwitch = useCallback(
     (event: ReactWheelEvent<HTMLElement>) => {

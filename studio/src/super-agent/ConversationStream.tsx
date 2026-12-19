@@ -567,7 +567,7 @@ export function ConversationStream({
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void;
   onGameLibraryCount?: (count: number | undefined) => void;
-  onPreloadGameFeed?: () => void;
+  onPreloadGameFeed?: (target?: 'surprise') => void;
   onRetryLoad: () => void;
   onOpenSidebar: () => void;
   onToggleViewer: () => void;

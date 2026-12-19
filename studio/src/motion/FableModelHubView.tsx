@@ -704,8 +704,6 @@ export function FableModelHubView({
                         style={{ aspectRatio: coverAspectRatio }}
                         aria-label={t('Try game: {title}', { title })}
                         title={description}
-                        onPointerEnter={() => preconnectExternalGame(game)}
-                        onFocus={() => preconnectExternalGame(game)}
                         onClick={() => openGameDetail(game, 'hub_videos', index >= 0 ? index + 1 : undefined)}
                       >
                         {cover ? (

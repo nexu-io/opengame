@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { currentProductId } from '../../../../shared/product-identity';
@@ -13,6 +14,7 @@ import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
 } from '../monetization/monetizationGateBus';
+import { clearGamePreviewOriginCache } from './gameCatalogRuntime';
 import { detectGameMonetizationGate, GameStudio, isAuthRequiredError } from './GameStudio';
 
 const mocks = vi.hoisted(() => ({
@@ -258,6 +260,40 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     delete (window as unknown as { __OM_SOURCE_PRODUCT__?: string }).__OM_SOURCE_PRODUCT__;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('prefetches the same signed entry that the Studio tile opens in the iframe', async () => {
+    vi.useFakeTimers();
+    setCachedCloudDisklessMode(true);
+    const previewRequests: string[] = [];
+    customFetchHandler = url => {
+      if (!url.includes(`/games/${templateGame.id}/preview-url`)) return null;
+      previewRequests.push(url);
+      return jsonResponse({ url: apiUrl(`games/${templateGame.id}/play/~t/om_gpt_test/index.html?rev=published`) });
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+          </I18nProvider>,
+        );
+      });
+      const tile = container.querySelector<HTMLButtonElement>(`[data-game-preview-id="${templateGame.id}"] .om-game-tile-cover`)!;
+      act(() => tile.focus());
+      await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+      const link = document.head.querySelector<HTMLLinkElement>('link[rel="prefetch"]')!;
+      const href = link.href;
+      link.dispatchEvent(new Event('load'));
+      expect(document.querySelector('.om-game-project iframe')).toBeNull();
+      await act(async () => tile.click());
+      expect(document.querySelector<HTMLIFrameElement>('.om-game-project iframe')?.src).toBe(href);
+      expect(previewRequests).toHaveLength(1);
+    } finally {
+      clearGamePreviewOriginCache();
+      setCachedCloudDisklessMode(null);
+      vi.useRealTimers();
+    }
   });
 
   it('renders StudioFreeGateCard with opengame-* attribution for Free accounts and opens MonetizationGateModal from real HTTP 402 responses through motionApi', async () => {

@@ -750,8 +750,7 @@ function TrendBoardRow({
               data-action="play"
               title={t('Play {title}', { title: item.title })}
               aria-label={t('Play {title}', { title: item.title })}
-              onPointerEnter={() => matchedExternal && intent.warm(matchedExternal)}
-              onFocus={() => matchedExternal && intent.warm(matchedExternal)}
+              {...intent.bind(matchedExternal)}
               onClick={onPlayExternal}
             >
               <RemixIcon name="play-fill" size={12} />
@@ -809,10 +808,7 @@ function TrendBoardRow({
                         variant="plain"
                         type="button"
                         className="om-trend-board-related-open"
-                        onPointerEnter={() => intent.warm(template)}
-                        onPointerLeave={intent.cancel}
-                        onFocus={() => intent.warm(template)}
-                        onBlur={intent.cancel}
+                        {...intent.bind(template)}
                         onClick={() => onPlayTemplate(template)}
                       >
                         <span className="om-trend-board-related-thumb" aria-hidden="true">

@@ -63,7 +63,7 @@ import {
   openGameInteractionSignIn,
 } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
-import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
+import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, studioFrameUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
 import { GameSearchRecovery } from './GameSearchRecovery';
 import { gameStatusBadge } from './gameStatusBadge';
@@ -1118,7 +1118,7 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
+          {row.games.length ? <GameMasonry trialPlayer="studio" games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
             : searchQuery.trim() ? (
               <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
                 <GameSearchRecovery
@@ -1135,12 +1135,7 @@ export function GameStudio({
                   }}
                 />
                 {searchOutcome.fallbackGames.length > 0 && (
-                  <GameMasonry
-                    games={searchOutcome.fallbackGames}
-                    active={!opened}
-                    minColumn={280}
-                    render={renderGameTile}
-                  />
+                  <GameMasonry trialPlayer="studio" games={searchOutcome.fallbackGames} active={!opened} minColumn={280} render={renderGameTile} />
                 )}
               </div>
             ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
@@ -1722,7 +1717,7 @@ function GameProject({
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
   const iframeUrl = url && !game.external && !url.startsWith('blob:')
-    ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`
+    ? studioFrameUrl(url)
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">

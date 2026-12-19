@@ -433,7 +433,7 @@ it('preloads the viewer chunk and debounces studio template prewarm on leaderboa
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
   });
-  expect(onPreloadGameFeed).toHaveBeenCalledTimes(1);
+  expect(onPreloadGameFeed).not.toHaveBeenCalled();
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
     vi.advanceTimersByTime(150);
@@ -441,12 +441,17 @@ it('preloads the viewer chunk and debounces studio template prewarm on leaderboa
   });
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/games/${encodeURIComponent(gameId)}/preview-url?warm=1`))).toBe(false);
 
-  // Sustained hover (>100ms) dispatches a warm preview-url prefetch for that template.
+  // Sustained hover (120ms) dispatches a warm preview-url prefetch for that template.
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     vi.advanceTimersByTime(120);
     await Promise.resolve();
   });
+  expect(onPreloadGameFeed).toHaveBeenCalledTimes(1);
+  const hint = document.head.querySelector<HTMLLinkElement>('link[rel="prefetch"]')!;
+  expect(hint.href).toContain(`/games/${encodeURIComponent(gameId)}/play/index.html`);
+  hint.dispatchEvent(new Event('load'));
+  expect(openedGames).toHaveLength(0);
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/games/${encodeURIComponent(gameId)}/preview-url?warm=1`))).toBe(true);
 });
 

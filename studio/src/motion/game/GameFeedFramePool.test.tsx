@@ -7,6 +7,7 @@ import { I18nProvider } from '../../i18n/I18n';
 import { resetExternalCoverOriginHealthForTest } from './externalPlayableGames';
 import { clearGamePreviewOriginCache, prefetchPublicTrialFrame } from './gameCatalog';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { prefetchGameEntry } from './gameEntryPrefetch';
 import { GameFeedFramePool } from './GameFeedFramePool';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,6 +97,14 @@ describe('GameFeedFramePool', () => {
         vi.stubGlobal('fetch', fetcher);
         prefetchPublicTrialFrame({ ...active, source: 'mine' });
         expect(fetcher).not.toHaveBeenCalled();
+        const prefetch = prefetchGameEntry(active);
+        await vi.advanceTimersByTimeAsync(0);
+        const hint = document.head.querySelector<HTMLLinkElement>('link[rel="prefetch"]')!;
+        expect(hint).toBeTruthy();
+        expect(container.querySelector('iframe')).toBeNull();
+        hint.dispatchEvent(new Event('load'));
+        await prefetch;
+        // Click-time prewarming still shares the signed URL with the actual frame.
         prefetchPublicTrialFrame(active);
         await act(async () => {
           root.render(<I18nProvider initialLocale="en"><GameFeedFramePool
@@ -113,6 +122,7 @@ describe('GameFeedFramePool', () => {
         expect(params.has('rev')).toBe(false);
         expect(params.get('templatePublicationId')).toBe(publication ?? null);
         const frame = new URL(container.querySelector('iframe')!.src);
+        expect(frame.href).toBe(hint.href);
         expect(frame.pathname).toContain('/~t/om_gpt_public/');
         expect(frame.searchParams.get('rev')).toBe('server-revision');
         expect(frame.searchParams.get('updatedAt')).toBe(active.updatedAt);

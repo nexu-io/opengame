@@ -392,7 +392,9 @@ describe('GameFeedStage', () => {
     }
   });
 
-  it('activates embedded WebView fallback fullscreen when native requestFullscreen rejects and exits on Escape or button', async () => {
+  it('activates embedded WebView fallback fullscreen when native requestFullscreen rejects and exits on Escape or button', async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const iframeRef = createRef<HTMLIFrameElement>();
 
     await act(async () => {
@@ -418,17 +420,17 @@ describe('GameFeedStage', () => {
     const viewportEl = container.querySelector<HTMLElement>('.om-gf-viewport')!;
     viewportEl.requestFullscreen = vi.fn(() => Promise.reject(new Error('Disallowed in embedded webview')));
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
-      await Promise.resolve();
-    });
-    const fsItem = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
-      .find(item => item.textContent?.includes('Full screen'))!;
-    await act(async () => {
-      fsItem.click();
-      await Promise.resolve();
-    });
+    async function enterFullscreen() {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
+      });
+      const item = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
+        .find(item => item.textContent?.includes('Full screen'));
+      expect(item).toBeDefined();
+      await act(async () => { item!.click(); });
+    }
 
+    await enterFullscreen();
     expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBe('true');
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
     const exitBtn = container.querySelector<HTMLButtonElement>('.om-gf-fs-exit');
@@ -440,17 +442,10 @@ describe('GameFeedStage', () => {
     expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBeNull();
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBeNull();
 
-    // Re-enter via rejected requestFullscreen and exit via Exit button click
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
-      await Promise.resolve();
-    });
-    const fsItem2 = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
-      .find(item => item.textContent?.includes('Full screen'))!;
-    await act(async () => {
-      fsItem2.click();
-      await Promise.resolve();
-    });
+    // A rejected request must not re-enter fullscreen when its 120 ms timeout expires.
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBeNull();
+    await enterFullscreen();
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
 
     await act(async () => {

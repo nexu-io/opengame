@@ -674,16 +674,13 @@ function LeaderboardRow({
       data-guided-row={guided || undefined}
       data-game-id={entry.game.id}
       data-provider={externalMeta?.provider}
-      onPointerEnter={() => intent.warm(entry.game)}
-      onPointerLeave={intent.cancel}
+      {...intent.bind(entry.game)}
     >
       <Button
         variant="plain"
         type="button"
         className="om-game-board-main"
         aria-label={`${t('Rank {rank}', { rank: entry.rank })} · ${t('Play {title}', { title })} · ${metric}`}
-        onFocus={() => intent.warm(entry.game)}
-        onBlur={intent.cancel}
         onClick={onOpen}
       >
         <span className="om-game-board-rank" data-rank={entry.rank} aria-hidden="true">{entry.rank}</span>

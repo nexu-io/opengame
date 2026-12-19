@@ -330,6 +330,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
       {openItem ? (
         <GameCommunityDetail
           key={openItem.id}
+          active={!effectiveSuppressed}
           item={openItem}
           items={source}
           translations={pages?.translations}

@@ -16,6 +16,7 @@ import {
 } from './gameCommunityFeedData';
 import { CommunityLikeButton, regionLabel } from './GameCommunityFeed';
 import { GameCommunityReactions } from './GameCommunityReactions';
+import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { useCommunityText } from './gameCommunityText';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTracking';
@@ -82,7 +83,8 @@ const sourceTypeLabels: Record<CommunityFeedItem['sourceType'], string> = {
  * One post opened inside the Community tab: its pictures, our summary and the way to the original on the left;
  * games to play right away and related posts on the right. Likes and emoji reactions are OpenGame's own.
  */
-export function GameCommunityDetail({ item, items, translations, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn, footer }: {
+export function GameCommunityDetail({ active = true, item, items, translations, games, getGameTitle, liked, onBack, onOpenPost, onToggleLike, onCreate, onPlayGame, signedIn, onRequireSignIn, footer }: {
+  active?: boolean;
   signedIn?: boolean;
   onRequireSignIn?: () => void;
   item: CommunityFeedItem;
@@ -105,6 +107,7 @@ export function GameCommunityDetail({ item, items, translations, games, getGameT
   const t = useMemo<Translate>(() => (key, vars) => translate(key, vars, 'game community'), [translate]);
   const text = useCommunityText(locale, translations);
   const relatedPosts = useMemo(() => relatedCommunityPosts(item, items), [item, items]);
+  const intent = useTrialPlayIntent(undefined, active);
   const relatedGames = useMemo(() => relatedCommunityGames(item, games ?? []), [item, games]);
 
   const platform = communityGamePlatformLabels[item.gamePlatform];
@@ -198,7 +201,7 @@ export function GameCommunityDetail({ item, items, translations, games, getGameT
             <header className="om-game-community-panel-head"><h3>{t('Play a related game')}</h3></header>
             <ul className="om-game-community-games">
               {relatedGames.map((game, index) => (
-                <li key={game.id} className="om-game-community-game" data-related-game={game.id}>
+                <li key={game.id} className="om-game-community-game" data-related-game={game.id} {...intent.bind(game)}>
                   <span className="om-game-community-game-cover">
                     {coverUrl(game) && <img src={coverUrl(game)!} alt="" loading="lazy" decoding="async" />}
                   </span>
