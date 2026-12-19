@@ -6904,9 +6904,6 @@
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 2
-    },
-    "unicorn/prefer-string-starts-ends-with": {
-      "count": 1
     }
   },
   "studio/src/motion/AssetConversation.tsx": {

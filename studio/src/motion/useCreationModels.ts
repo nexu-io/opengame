@@ -1,9 +1,10 @@
+import { usesHostedStudioAccount } from '../utils/cloudFeatures';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import type { useAccountSummary } from './AccountSettings';
 import type { AssetDraft } from './AssetComposer';
 import { creationModels } from './creationModels';
 import { guestMediaCatalog, withGuestSignupGrantModels } from './guestMediaCatalog';
-import { hasIncludedMediaAccess } from './imageMenuModels';
+import { hasIncludedMediaAccess, isUnifiedCloudGateway } from './imageMenuModels';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 
 // Keep the scene guide, attachment limits and generation controls on the same model.
@@ -25,15 +26,25 @@ export function useCreationModels(
   const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
   const showPlusLocks = grant?.enabled && account?.state === 'signed-in' && !account.billingUnavailable
     && account.plan?.toLowerCase() === 'plus';
-  const gateway = catalog && (guestGrantSignup || activeGrant || showPlusLocks) ? {
-    ...catalog,
-    models: guestGrantSignup ? withGuestSignupGrantModels(catalog.models, guestOffer) : [
-      ...catalog.models,
-      ...guestMediaCatalog.models.filter(model => model.modality === 'image' && !catalog.models.some(live => live.id === model.id)),
-    ],
-  } : catalog;
+  // The status request already supplies the workspace plan. Supplement only the
+  // picker, without another billing read or writes to the executable catalog.
+  const provider = catalog?.status.providers[0];
+  const previewCatalog = usesHostedStudioAccount(cloudWeb) && !hostedGuest
+    && catalog?.mode === 'opendesign' && isUnifiedCloudGateway(catalog.status.providers)
+    && provider?.mediaEntitlement === 'not-included' && (provider.plan === 'free' || provider.plan === 'go')
+    && ((destination?.studio.id === 'design' && draft.modality === 'image')
+      || (destination?.studio.id === 'cinema' && draft.modality === 'video'));
+  let gateway = catalog;
+  if (catalog && guestGrantSignup) {
+    gateway = { ...catalog, models: withGuestSignupGrantModels(catalog.models, guestOffer) };
+  } else if (catalog && (previewCatalog || activeGrant || showPlusLocks)) {
+    const liveIds = new Set(catalog.models.map(model => model.id));
+    const modality = previewCatalog ? draft.modality : 'image';
+    const previews = guestMediaCatalog.models.filter(model => model.modality === modality && !liveIds.has(model.id));
+    if (previews.length) gateway = { ...catalog, models: [...catalog.models, ...previews] };
+  }
   const resolvedModels = creationModels(
     gateway, draft.modality, modelId, destination, draft.references.length, draft.preferredModel, activeGrant, guestOffer,
   );
-  return { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup };
+  return { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup, previewCatalog };
 }
