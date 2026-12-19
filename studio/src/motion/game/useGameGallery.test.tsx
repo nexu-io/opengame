@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameGallery } from './useGameGallery';
+import { setPrivateSwrIdentity } from '../swrCache';
 import { gameApi } from './gameCatalog';
 import { DEFAULT_READ_TIMEOUT_MS } from '../requestTimeout';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -45,6 +46,36 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
   setCachedCloudDisklessMode(null);
   vi.useRealTimers();
+});
+
+describe('Game Studio gallery ownership', () => {
+  afterEach(() => { setPrivateSwrIdentity(null); });
+
+  it.each(['anonymous', 'first binding', 'workspace switch'])('loads the first page during %s', async transition => {
+    vi.useFakeTimers();
+    setPrivateSwrIdentity(transition === 'workspace switch' ? { userId: 'user', workspaceId: 'a' } : null);
+    const first = Promise.withResolvers<Response>();
+    const fetchPage = vi.fn().mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(Response.json(sampleGalleryPage('current')));
+    globalThis.fetch = fetchPage;
+    function Probe() {
+      const gallery = useGameGallery(true, 'all', '', 'relevance', 'en');
+      return <div>{gallery.error ? 'error' : gallery.page.games[0]?.id}</div>;
+    }
+    const host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root!.render(<Probe />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    const changed = transition !== 'anonymous';
+    if (changed) {
+      await act(async () => { setPrivateSwrIdentity({ userId: 'user', workspaceId: 'b' }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    }
+    await act(async () => { first.resolve(Response.json(sampleGalleryPage('first'))); });
+    expect(host.textContent).toBe(changed ? 'current' : 'first');
+    expect(fetchPage).toHaveBeenCalledTimes(changed ? 2 : 1);
+  });
 });
 
 describe('Explore and Game Studio catalog timeouts (OPEND-6700)', () => {
