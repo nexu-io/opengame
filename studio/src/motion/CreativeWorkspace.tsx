@@ -28,10 +28,14 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { MediaShowcaseHubId } from './mediaHubTargets';
 import type { StudioRouteTab } from './workspacePageRouting';
 
+export type StudioMediaCatalog = Omit<ReturnType<typeof useMediaCatalog>, 'settled'> & {
+  settled?: boolean;
+};
+
 export type StudioCreation = {
   guestPreview?: boolean;
   destination: StudioDestination;
-  catalog: ReturnType<typeof useMediaCatalog>;
+  catalog: StudioMediaCatalog;
   initialDraft?: AssetDraft;
   draftKey?: string;
   initialTab?: StudioRouteTab | null;
@@ -75,7 +79,9 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const guestPreview = Boolean(useOptionalWorkspaceChrome()?.guestMode);
   const liveCatalog = useMediaCatalog(active && Boolean(destination) && !comingSoon && !guestPreview,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
-  const catalog = guestPreview ? { ...liveCatalog, failed: false, catalog: guestMediaCatalog } : liveCatalog;
+  const catalog: StudioMediaCatalog = guestPreview
+    ? { ...liveCatalog, failed: false, settled: true, catalog: guestMediaCatalog }
+    : liveCatalog;
   const landingSceneId = destination?.landing ? destination.scene.id : null;
   useEffect(() => {
     if (!landingSceneId) return;

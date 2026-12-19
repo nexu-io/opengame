@@ -46,6 +46,7 @@ import { useCreationModels } from './useCreationModels';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isFeatureScene, supportsScene, usesCreateVideoLayout } from './creativeStudios';
 import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTargets';
+import { resolveCommunityRemixModelSelection, useUnavailableHubModelFallback } from './hubModelFallback';
 import type { ShowcaseCaseEntry, ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
 import { isSupportedReferenceMime, OPEN_DESIGN_MAX_REFERENCE_BYTES, prepareReferenceImage, ReferenceImageError } from './compressReferenceImage';
@@ -264,6 +265,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
+  const bannerArrivalHandledRef = useRef(false);
   useEffect(() => {
     const pendingHub = pendingBannerHubRef.current;
     const observedModel = studio?.destination.model;
@@ -277,6 +279,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!hasCommunity || !communityView || !pendingHub || !studio) return;
     if (cloudWeb && pendingHub === 'nano-banana-3') {
       pendingBannerHubRef.current = null;
+      bannerArrivalHandledRef.current = true;
       const hubPreferred = `hub:${pendingHub}`;
       if (studio.destination.model || draft.model || draft.preferredModel !== hubPreferred) {
         setDraft(current => ({ ...current, preferredModel: hubPreferred, model: undefined, parameters: undefined }));
@@ -289,12 +292,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const matchedModelId = matchHubModelId(pendingHub);
     if (!matchedModelId) return;
     pendingBannerHubRef.current = null;
+    bannerArrivalHandledRef.current = true;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
       studio.chooseModel(matchedModelId, true);
     }
   }, [hasCommunity, communityView, communityHub, studio, cloudWeb, draft.model, draft.preferredModel, matchHubModelId]);
+  useUnavailableHubModelFallback({ active, studio, draft, setDraft, pendingBannerHubRef, bannerArrivalHandledRef });
   useLayoutEffect(() => {
     if (selected || !gallery.current || !browser.data || !galleryScroll.current) return;
     if (galleryScroll.current.key === browser.data.key) gallery.current.scrollTop = galleryScroll.current.top;
@@ -1116,22 +1121,15 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
-    const currentPinned = studio.destination.model
-      ? studio.catalog.catalog?.models.find(model => model.id === studio.destination.model)
-      : undefined;
-    const concreteDraftModel = draft.model && !draft.model.startsWith('hub:') ? draft.model : undefined;
-    const nextModelId = isCloudNb3Hub
-      ? undefined
-      : matchedModelId ?? (
-        sameScene
-          ? concreteDraftModel
-          : currentPinned && supportsScene(currentPinned, targetScene)
-            ? currentPinned.id
-            : undefined
-      );
-    const nextPreferredModel = isCloudNb3Hub
-      ? `hub:${sourceHubId}`
-      : nextModelId ?? (sameScene ? draft.preferredModel : undefined);
+    const { nextModelId, nextPreferredModel, clearUnavailablePinnedModel } = resolveCommunityRemixModelSelection({
+      isCloudNb3Hub,
+      sourceHubId,
+      matchedModelId,
+      sameScene,
+      targetScene,
+      studio,
+      draft,
+    });
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     const nextDraft: AssetDraft = {
       modality: nextModality,
@@ -1147,7 +1145,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setMobileView('create');
     } else {
       startDraft(nextDraft);
-      if (isCloudNb3Hub) {
+      if (isCloudNb3Hub || (!matchedModelId && clearUnavailablePinnedModel)) {
         if (studio.destination.model) studio.chooseModel(null, true);
       } else if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
         studio.chooseModel(matchedModelId, true);
