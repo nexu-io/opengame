@@ -87,6 +87,12 @@ Keep technical identifiers needed for setup, supported agent/model names and exp
 
 ## UI design system and interaction feedback
 
+Let scrollable lists reach the fixed footer divider. Keep any space after the last item inside the scrolling area. Follow the [UI craft checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist).
+
+Keep checkbox outer dimensions and alignment identical across unchecked, checked, mixed and disabled states. Use the same inset for list and bulk action checkboxes while preserving the full hit area. Follow the [UI craft checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist).
+
+Keep destination pickers compact. Lead with the destination label and group the account and space together on the right. Keep permission details in the options and destination summary. Follow the [UI craft checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist).
+
 Use an inline link for a chat reference whose only action opens a file or website. Follow the [UI craft checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist) for link sizing and preview selection feedback.
 
 Chat links to recognized application routes must navigate within the current app and preserve a return path to the conversation. Do not open Settings or other app pages in the artifact browser. Preserve the current shell presentation instead of applying embed flags from generated handoff links; keep external sites and resource files on their existing preview paths.
