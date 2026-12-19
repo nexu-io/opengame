@@ -21,7 +21,7 @@ import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
+import { WorkspaceBreadcrumb, isSeedanceFromCreate } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -595,7 +595,7 @@ export function RouteViewport({
                   : undefined
               }
               breadcrumb={
-                source && !showStudioBackToExplore ? (
+                source && !showStudioBackToExplore && !isSeedanceFromCreate(page, source) ? (
                   <WorkspaceBreadcrumb
                     source={source}
                     destination={t(page.studio.landing ? page.studio.scene.label : page.studio.studio.title)}

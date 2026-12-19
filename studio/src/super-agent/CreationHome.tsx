@@ -11,7 +11,10 @@ import designArt from './art/home-design.webp';
 import prototypeArt from './art/home-prototype.webp';
 import happyWanArt from './art/home-happywan.webp';
 import motionArt from './art/home-motion.webp';
-import launchArt from './art/home-launch.webp';
+import { SeedanceCover } from '../motion/FeaturedModelPreview';
+import seedanceWordmark from '../motion/model-hubs/seedance-2-6/wordmark.svg';
+import seedanceArt from './art/home-seedance-2-6.webp';
+import seedanceVideo from './art/home-seedance-2-6.mp4?no-inline';
 import remakeArt from './art/home-recreate.webp';
 import './creationHome.css';
 
@@ -21,38 +24,38 @@ type Starter = {
   title: string;
   designModule?: SuperAgentDesignModuleId;
   optionsPatch?: Partial<ModeComposerOptions>;
-  prompt?: string;
+  homePrompt?: string;
   hub?: string;
 };
 
 const GAME_STARTER: Starter = { key: 'game', id: 'game', title: 'Build a game' };
 
 const FEATURED_STARTERS: (Starter & { art: string; description: string })[] = [
+  {
+    key: 'video_reproduction', id: 'motion', art: remakeArt, title: 'Video reproduction', description: 'Match the reference pacing',
+    homePrompt: 'Recreate the pacing and transitions of my reference video as an editable Motion project.',
+  },
   { key: 'design', id: 'design', art: designArt, title: 'Design Studio', description: 'Websites and posters' },
-  { key: 'prototype', id: 'design', designModule: 'prototype', art: prototypeArt, title: 'Interactive Prototype', description: 'Create clickable prototypes' },
   {
     key: 'happywan', id: 'motion', art: happyWanArt, title: 'HappyWan', description: 'Text or image to video',
     hub: 'happywan', optionsPatch: { motionEngine: 'video-model' },
   },
   { key: 'motion', id: 'motion', art: motionArt, title: 'Motion Studio', description: 'Create editable videos' },
   {
-    key: 'product_launch', id: 'motion', art: launchArt, title: 'Product launch film', description: 'From a product photo',
-    optionsPatch: { motionStyle: 'product' },
-    prompt: 'Create a launch film from my product photo. Reveal the product, highlight its key features and finish with a hero shot.',
+    key: 'seedance_2_6', id: 'motion', art: seedanceArt, title: 'Seedance 2.6', description: 'Text or image to video',
+    hub: 'seedance-2-6', optionsPatch: { motionEngine: 'video-model' },
   },
-  {
-    key: 'video_reproduction', id: 'motion', art: remakeArt, title: 'Video reproduction', description: 'Match the reference pacing',
-    prompt: 'Recreate the pacing and transitions of my reference video as an editable Motion project.',
-  },
+  { key: 'prototype', id: 'design', designModule: 'prototype', art: prototypeArt, title: 'Interactive Prototype', description: 'Create clickable prototypes' },
 ];
 
-export function CreationHome({ active, composer, examples, templates, onEnterMode, onOpenModelHub }: {
+export function CreationHome({ active, composer, examples, templates, onHomePrompt, onEnterMode, onOpenModelHub }: {
   active: boolean;
   composer: ReactNode;
   examples: ReactNode;
   templates: ReactNode;
+  onHomePrompt: (prompt: string) => void;
   onOpenModelHub?: (id: string) => void;
-  onEnterMode: (mode: SuperAgentCreationModeId, designModule?: SuperAgentDesignModuleId, patch?: Partial<ModeComposerOptions>, prompt?: string) => void;
+  onEnterMode: (mode: SuperAgentCreationModeId, designModule?: SuperAgentDesignModuleId, patch?: Partial<ModeComposerOptions>) => void;
 }) {
   const { t } = useI18n();
   const [gameTitleStart, gameTitleAccent, gameTitleEnd] = t('One sentence.\n{highlightStart}One mini-game.{highlightEnd}')
@@ -73,11 +76,15 @@ export function CreationHome({ active, composer, examples, templates, onEnterMod
       option_value: sanitizeSnakeEnum(card.key) ?? 'other',
       position,
     }, { studio: mode === 'game' ? 'game' : mode === 'motion' ? 'motion' : mode === 'design' ? 'design' : 'super_agent' });
+    if (card.homePrompt) {
+      onHomePrompt(t(card.homePrompt));
+      return;
+    }
     if (card.hub && onOpenModelHub) {
       onOpenModelHub(card.hub);
       return;
     }
-    onEnterMode(mode, card.designModule, card.optionsPatch, card.prompt && t(card.prompt));
+    onEnterMode(mode, card.designModule, card.optionsPatch);
   };
   return (
     <div className="om-sa-home">
@@ -99,18 +106,25 @@ export function CreationHome({ active, composer, examples, templates, onEnterMod
             type="button"
             variant="plain"
             className="om-sa-starter-card"
+            aria-label={card.hub === 'seedance-2-6' ? card.title : undefined}
             data-starter={card.key}
             data-hub={card.hub}
             onClick={() => openStarter(card, index + 2)}
           >
-            <span className="om-sa-starter-surface">
-              <img className="om-sa-tile-art" src={card.art} alt="" draggable={false} />
-              <span className="om-sa-tile-copy">
-                <strong>{card.hub ? card.title : t(card.title)}</strong>
-                <small>{t(card.description)}</small>
+            {card.hub === 'seedance-2-6' ? (
+              <span className="om-sa-seedance-cover om-home-model-seedance">
+                <SeedanceCover compactBrand={false} active={active} poster={card.art} src={seedanceVideo} wordmark={seedanceWordmark} />
               </span>
-              <RemixIcon className="om-sa-tile-arrow" name="arrow-right-up-line" size={18} />
-            </span>
+            ) : (
+              <span className="om-sa-starter-surface">
+                <img className="om-sa-tile-art" src={card.art} alt="" draggable={false} />
+                <span className="om-sa-tile-copy">
+                  <strong>{card.hub ? card.title : t(card.title)}</strong>
+                  <small>{t(card.description)}</small>
+                </span>
+                <RemixIcon className="om-sa-tile-arrow" name="arrow-right-up-line" size={18} />
+              </span>
+            )}
           </Button>
         ))}
       </div>

@@ -2921,10 +2921,14 @@ it.each([
   await openNewTaskFromSidebar();
 });
 
-it('returns home from Image design selected inside Create and reflects module changes', async () => {
+async function openCreationStarter(starter: string) {
   history.replaceState(null, '', '/agent');
   await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-starter="${starter}"]`)!.click());
+}
+
+it('returns home from Image design selected inside Create and reflects module changes', async () => {
+  await openCreationStarter('design');
   expect(selectedDesignModule()).toBe('Image design');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
@@ -2937,13 +2941,14 @@ it('returns home from Image design selected inside Create and reflects module ch
   expect(selectedDesignModule()).toBe('Image design');
 });
 
-it('keeps Video selected in the workspace sidebar when opening HappyWan from Create', async () => {
+it.each(['happywan', 'seedance-2-6'])('keeps Video selected in the workspace sidebar when opening %s from Create', async hub => {
   history.replaceState(null, '', '/agent');
   await mount();
   const rail = container.querySelector('.om-app-sidebar');
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="happywan"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-hub="${hub}"]`)!.click());
   expect(location.pathname).toBe('/create/text-to-video');
-  expect(page()).toMatchObject({ studio: { workspaceRail: true }, studioTab: 'community', communityHub: 'happywan' });
+  expect(page()).toMatchObject({ studio: { workspaceRail: true }, studioTab: 'community', communityHub: hub });
+  expect(Boolean(container.querySelector('.om-workspace-breadcrumb'))).toBe(hub !== 'seedance-2-6');
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   expect(rail?.querySelector('[data-modality="video"]')?.getAttribute('aria-current')).toBe('page');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
@@ -3112,32 +3117,26 @@ it('keeps the sidebar when opening a community from Create search and using its 
 });
 
 it('opens the prototype editor directly from the creation home', async () => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="prototype"]')!.click());
+  await openCreationStarter('prototype');
   expect(location.pathname + location.search).toBe('/agent?mode=design&scene=prototype');
   expect(selectedDesignModule()).toBe('Prototype');
 });
 
-it.each([
-  ['motion', ''],
-  ['product_launch', 'Create a launch film from my product photo.'],
-  ['video_reproduction', 'Recreate the pacing and transitions'],
-])('opens the %s starter as an editable Motion draft', async (starter, prompt) => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-starter="${starter}"]`)!.click());
+it('fills the video reproduction prompt on the creation home without switching modes', async () => {
+  await openCreationStarter('video_reproduction');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home .om-sa-composer-editor')?.textContent).toBe('Recreate the pacing and transitions of my reference video as an editable Motion project.');
+});
+
+it('opens the Motion Studio starter with an empty draft', async () => {
+  await openCreationStarter('motion');
   expect(location.pathname + location.search).toBe('/agent?mode=motion');
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
-  const draft = container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
-  if (prompt) expect(draft.textContent).toContain(prompt);
-  else expect(draft.textContent).toBe('');
+  expect(container.querySelector('.om-sa-composer-editor')?.textContent).toBe('');
 });
 
 it('switches to AI Video inside Motion Studio without adding a history entry for the switch', async () => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="motion"]')!.click());
+  await openCreationStarter('motion');
   const index = workspaceHistoryIndex()!;
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-bar .om-sa-composer-top-pill')!.click());
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')]

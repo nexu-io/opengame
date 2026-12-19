@@ -246,7 +246,7 @@
   min-width: 0;
 }
 .om-sa-tile-copy {
-  gap: var(--motion-space-4);
+  gap: var(--motion-space-8);
   text-wrap: balance;
   line-height: var(--motion-leading-tight);
 }
@@ -258,6 +258,26 @@
   margin-top: var(--motion-space-2);
   color: light-dark(var(--motion-neutral-n8), var(--motion-neutral-n6));
   font-size: var(--motion-text-step-10);
+}
+.om-sa-seedance-cover {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--motion-neutral-n11);
+}
+.om-sa-seedance-cover .om-home-seedance-lockup {
+  padding: 0;
+  gap: var(--motion-space-4);
+}
+.om-sa-seedance-cover .om-home-seedance-brand .motion-brand-lockup {
+  color: var(--motion-neutral-n0);
+  height: clamp(10px, 6cqi, 13px);
+}
+.om-sa-seedance-cover .om-home-seedance-wordmark {
+  width: min(49%, 100px);
 }
 .om-sa-home .om-sa-starter-card[data-hub] .om-sa-starter-surface {
   --sa-tile-hover: var(--motion-neutral-n10);
@@ -356,7 +376,7 @@
   .om-sa-game-copy strong { font-size: var(--motion-text-step-22); }
 }
 @container creation-home (min-width: 1220px) {
-  .om-sa-tile-copy { gap: var(--motion-space-6); }
+  .om-sa-tile-copy { gap: var(--motion-space-10); }
   .om-sa-tile-copy small { font-size: var(--motion-text-sm); }
   /* Keep the car and portrait in frame as the cards grow wider without growing taller. */
   .om-sa-game-feature .om-sa-starter-surface {

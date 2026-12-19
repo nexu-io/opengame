@@ -88,6 +88,7 @@ test('every distribution preserves public workflow dependencies and licenses whi
       ['model-hubs/hellowan', 'explore-featured-happywan'],
       ['model-hubs/seedance-2-5', 'explore-featured-seedance-2-5'],
       ['model-hubs/seedance-2-6', 'explore-featured-seedance-2-6'],
+      ['../super-agent/art', 'home-seedance-2-6'],
     ];
     assert.equal(studioClips.length, studioClipSources.length, 'Studio ships only the registered offline video previews');
     for (const [directory, name] of studioClipSources) {

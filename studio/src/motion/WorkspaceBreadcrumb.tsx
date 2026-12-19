@@ -5,7 +5,13 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import { findScenarioRouting, modelHubLatestModel } from './routingMeta';
 import { settingsSectionLabel } from './settingsMeta';
-import { readWorkspacePage } from './workspacePageRouting';
+import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
+
+export function isSeedanceFromCreate(page: WorkspacePage, source: WorkspaceSource) {
+  if (!page.studio?.workspaceRail || page.studioTab !== 'community' || page.communityHub !== 'seedance-2-6') return false;
+  const url = new URL(source.href);
+  return Boolean(readWorkspacePage(url.search, url.hash, url.pathname).superAgent);
+}
 
 function sourceLabel(href: string, cloudDiskless: boolean): string {
   const url = new URL(href);

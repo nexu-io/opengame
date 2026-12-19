@@ -1,12 +1,11 @@
+import { FeaturedModelPreview, SeedanceCover } from './FeaturedModelPreview';
 import { Button } from 'open-design-ui/button';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useNearViewport } from '../hooks/useNearViewport';
+import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
@@ -92,31 +91,6 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
   );
 }
 
-function FeaturedModelPreview({ active, poster, src, posterClassName, videoClassName, eager }: {
-  active: boolean;
-  poster: string;
-  src: string;
-  posterClassName: string;
-  videoClassName: string;
-  eager?: boolean;
-}) {
-  const [posterElement, setPosterElement] = useState<HTMLImageElement | null>(null);
-  const inView = useNearViewport(posterElement, '0px');
-  const playing = active && inView;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!playing || !video) return;
-    video.src = src;
-    return () => releaseMediaElement(video);
-  }, [playing, src]);
-
-  return <>
-    <img ref={setPosterElement} className={posterClassName} src={poster} alt="" loading={eager ? 'eager' : 'lazy'} />
-    {playing && <video ref={videoRef} className={videoClassName} poster={poster} autoPlay loop muted playsInline preload="metadata" aria-hidden="true" />}
-  </>;
-}
-
 function NanoBananaFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: boolean; onOpen: () => void }) {
   return (
     <div
@@ -184,16 +158,10 @@ function SeedanceFeaturedCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; 
       aria-label={hub.title}
       onClick={onOpen}
     >
-      <FeaturedModelPreview active={active} eager={isSeedance26}
+      <SeedanceCover active={active} eager={isSeedance26}
         poster={isSeedance26 ? hub.poster : SEEDANCE_CARD_POSTER}
         src={isSeedance26 ? seedance26PreviewVideo : seedancePreviewVideo}
-        posterClassName="om-home-seedance-art" videoClassName="om-home-seedance-video" />
-      <span className="om-home-seedance-lockup" aria-hidden="true">
-        <span className="om-home-seedance-brand">
-          <BrandLogo variant="editor" compact />
-        </span>
-        <img className="om-home-seedance-wordmark" src={isSeedance26 ? seedance26Wordmark : seedanceWordmark} alt="" />
-      </span>
+        wordmark={isSeedance26 ? seedance26Wordmark : seedanceWordmark} />
     </Button>
   );
 }

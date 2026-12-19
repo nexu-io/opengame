@@ -1112,9 +1112,9 @@ it('renders Super Agent empty home with the Design Studio attachment menu and ad
   expect(container.querySelector('.om-sa-stream > .om-sa-composer-placement')).toBeNull();
   expect(container.querySelector('.om-sa-home canvas')).toBeNull();
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('My creations');
-  expect([...container.querySelectorAll('.om-sa-starter-card strong')].map(node => node.textContent)).toEqual([
-    'One sentence.\nOne mini-game.', 'Design Studio', 'Interactive Prototype', 'HappyWan',
-    'Motion Studio', 'Product launch film', 'Video reproduction',
+  expect([...container.querySelectorAll('.om-sa-starter-card')].map(node => node.querySelector('strong')?.textContent ?? node.getAttribute('aria-label'))).toEqual([
+    'One sentence.\nOne mini-game.', 'Video reproduction', 'Design Studio', 'HappyWan',
+    'Motion Studio', 'Seedance 2.6', 'Interactive Prototype',
   ]);
 
   // No standalone Resources entry button in the stream header
