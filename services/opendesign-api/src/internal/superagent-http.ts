@@ -32,6 +32,7 @@ import type {
   InternalDesignShareSourceResponse,
   InternalDesignSnapshotRequest,
   InternalDesignSnapshotResponse,
+  InternalDesignReviewCommentsRequest,
   InternalDesignSyncCommentsRequest,
   InternalDesignVersionDto,
   SuperAgentDesignActor,
@@ -711,9 +712,15 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           try {
-            const entries = await manifest(deps.shelf, row.shelf_project_id, String(row.head_revision));
+            let revision = String(row.head_revision);
+            if (payload.agentHead === true) {
+              assertWritable(actor);
+              const head = await deps.shelf.listFiles({ projectId: row.shelf_project_id, limit: 1 });
+              revision = head.revision;
+            }
+            const entries = await manifest(deps.shelf, row.shelf_project_id, revision);
             const response: InternalDesignSnapshotResponse = {
-              revision: String(row.head_revision),
+              revision,
               files: manifestToFiles(entries),
             };
             sendJson(res, 200, response);
@@ -787,6 +794,9 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             const shelfRevision = ver.revision && /^\d+$/.test(ver.revision)
               ? ver.revision
               : String(locked.head_revision);
+            if (ver.source === 'agent' && BigInt(shelfRevision) < BigInt(locked.head_revision)) {
+              throw new CloudError('REVISION_CONFLICT', 'A newer project revision is already saved');
+            }
             const dbSource = mapSuperAgentSourceToDb(ver.source);
             const filesManifest: ManifestFileEntry[] = Array.isArray(ver.files)
               ? ver.files.map(file => ({
@@ -894,6 +904,41 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           return true;
         }
 
+        case 'projects/comments/review': {
+          const payload = body as unknown as InternalDesignReviewCommentsRequest;
+          const actor = requireActor(payload.actor);
+          if (payload.actor.effectiveWriteAccess !== 'writable' || !payload.actor.appUserId || !payload.actor.workspaceMemberId) {
+            throw new CloudError('FORBIDDEN', 'Verified write access required');
+          }
+          const { projectId, versionId, commentIds } = payload;
+          if (!projectId || !versionId || !Array.isArray(commentIds) || !commentIds.length ||
+              !commentIds.every(id => typeof id === 'string' && id.trim())) {
+            throw new CloudError('INVALID_ARGUMENT', 'Saved version and comment IDs required');
+          }
+          await deps.db.withTransaction(async tx => {
+            // Serialize with version and workspace changes. A late delivery cannot
+            // reopen resolved comments or mark notes on another actor's revision.
+            const { rows: [project] } = await tx.query<DesignProjectRecord>(
+              'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 FOR UPDATE',
+              [projectId, actor.workspaceId],
+            );
+            if (!project || project.deleted_at || project.project_mode !== 'editable' ||
+                project.current_version_id !== versionId || !isOwnedByActor(project, actor)) {
+              throw new CloudError('FORBIDDEN', 'Saved project version unavailable');
+            }
+            await tx.query(
+              `UPDATE design_project_comments c SET status = 'pending_review', updated_at = NOW()
+                 FROM design_project_versions v
+                WHERE v.project_id = $1 AND v.version_id = $2 AND v.shelf_revision = $3
+                  AND v.source = 'agent' AND v.created_by_app_user_id = $4 AND v.created_by_member_id = $5
+                  AND c.project_id = v.project_id AND c.comment_id = ANY($6::text[]) AND c.status = 'open'`,
+              [projectId, versionId, project.head_revision, actor.appUserId, actor.memberId, commentIds],
+            );
+          });
+          sendJson(res, 200, { ok: true });
+          return true;
+        }
+
         case 'projects/comments/sync': {
           const payload = body as unknown as InternalDesignSyncCommentsRequest;
           const actor = requireActor(payload.actor);
@@ -911,16 +956,55 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
+            const change = payload.change;
+            if (change && (!change.id || !['create', 'update', 'delete'].includes(change.kind))) {
+              throw new CloudError('INVALID_ARGUMENT', 'Invalid comment change');
+            }
+            if (change?.kind === 'delete') {
+              await tx.query('DELETE FROM design_project_comments WHERE project_id = $1 AND comment_id = $2', [projectId, change.id]);
+              return;
+            }
+            if (change?.kind === 'update') {
+              if (change.status !== undefined && change.status !== 'resolved' && change.status !== 'open') {
+                throw new CloudError('INVALID_ARGUMENT', 'Invalid comment status');
+              }
+              const item = payload.comments.find(comment => comment.id === change.id);
+              if (!item) throw new CloudError('INVALID_ARGUMENT', 'Missing updated comment');
+              const revision = item.target?.commentRevision;
+              if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 2)) {
+                throw new CloudError('INVALID_ARGUMENT', 'Invalid comment revision');
+              }
+              // Match the client's default of 1 for legacy anchors. Keep server-owned anchor metadata intact.
+              const { rows: [current] } = await tx.query<{ revision: unknown }>(
+                `SELECT anchor->'commentRevision' AS revision FROM design_project_comments
+                  WHERE project_id = $1 AND comment_id = $2 FOR UPDATE`,
+                [projectId, change.id],
+              );
+              if (!current) throw new CloudError('NOT_FOUND', 'Comment not found');
+              const next = (typeof current.revision === 'number' ? current.revision : 1) + 1;
+              if (revision !== undefined && revision !== next) {
+                throw new CloudError('REVISION_CONFLICT', 'Comment changed since it was read');
+              }
+              await tx.query(
+                `UPDATE design_project_comments SET body = COALESCE($3, body),
+                        status = COALESCE($4, status), updated_at = NOW(),
+                        anchor = jsonb_set(anchor, '{commentRevision}', to_jsonb($5::bigint))
+                  WHERE project_id = $1 AND comment_id = $2`,
+                [projectId, change.id, change.text, change.status, next],
+              );
+              return;
+            }
             const incomingIds = payload.comments.map(c => c.id);
-            if (incomingIds.length === 0) {
+            if (!change && incomingIds.length === 0) {
               await tx.query('DELETE FROM design_project_comments WHERE project_id = $1', [projectId]);
-            } else {
+            } else if (!change) {
               await tx.query(
                 'DELETE FROM design_project_comments WHERE project_id = $1 AND NOT (comment_id = ANY($2::text[]))',
                 [projectId, incomingIds],
               );
             }
             for (const item of payload.comments) {
+              if (change && item.id !== change.id) continue;
               const anchor = {
                 ...(item.target && typeof item.target === 'object' ? item.target : {}),
                 __superagent: {
@@ -942,8 +1026,10 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                    SET file_path = EXCLUDED.file_path,
                        anchor = EXCLUDED.anchor,
                        body = EXCLUDED.body,
-                       status = EXCLUDED.status,
-                       updated_at = EXCLUDED.updated_at`,
+                       status = CASE WHEN design_project_comments.status = 'pending_review'
+                                          AND EXCLUDED.status = 'open' THEN 'pending_review' ELSE EXCLUDED.status END,
+                       updated_at = EXCLUDED.updated_at
+                 WHERE design_project_comments.project_id = EXCLUDED.project_id AND NOT $13::boolean`,
                 [
                   item.id,
                   projectId,
@@ -957,6 +1043,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                   locked.head_revision,
                   new Date(item.createdAt || Date.now()),
                   new Date(item.updatedAt || Date.now()),
+                  Boolean(change),
                 ],
               );
             }

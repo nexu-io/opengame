@@ -36,6 +36,6 @@ export function designAttachments(batch: DesignCommentBatchHandoff, apiPrefix: s
 }
 
 export type CompanionEvent =
-  | { type: 'prompt'; prompt: string; scenario: string; templateId?: string; designSystemId?: string }
+  | { type: 'prompt'; prompt: string; attachments?: ReturnType<typeof designAttachments>; scenario: string; templateId?: string; designSystemId?: string }
   | { type: 'layout'; fullscreen: boolean; collapseNavigation: boolean }
   | { type: 'attachments'; attachments: ReturnType<typeof designAttachments> };

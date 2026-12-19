@@ -112,13 +112,16 @@ test('empty or blank mounted hosts stay on loopback and explicit hosts are trimm
 test('fixed Test binds the internal listener to its own verifier partition', async t => {
   const options = { DESIGN_PLATFORM_HOST: '0.0.0.0', DESIGN_PLATFORM_PARTITION: 'fixed-test' };
   const fixed = await listenerConfig(t, { partition: 'fixed-test', keys: config.keys });
-  assert.equal(fixed(options).boundary.origin, 'https://apps-test.powerformer.net');
+  const fixedOrigin = new URL(fixed(options).boundary.origin);
+  assert.equal(fixedOrigin.protocol, 'https:');
+  assert.equal(fixedOrigin.host, 'apps-test.powerformer.net');
   assert.throws(() => fixed({ DESIGN_PLATFORM_HOST: options.DESIGN_PLATFORM_HOST }), /partition/);
   assert.throws(() => fixed({ DESIGN_PLATFORM_PARTITION: 'shared-test' }), /partition/);
   const shared = await listenerConfig(t, { partition: 'shared-test', keys: config.keys });
   assert.throws(() => shared(options), /partition/);
-  assert.equal(shared({ ...options, DESIGN_PLATFORM_PARTITION: 'shared-test' }).boundary.origin,
-    'https://apps.open-design.powerformer.net');
+  const sharedOrigin = new URL(shared({ ...options, DESIGN_PLATFORM_PARTITION: 'shared-test' }).boundary.origin);
+  assert.equal(sharedOrigin.protocol, 'https:');
+  assert.equal(sharedOrigin.host, 'apps.open-design.powerformer.net');
   const local = await listenerConfig(t);
   assert.throws(() => local(options), /partition/);
   assert.throws(() => local({ ...options, DESIGN_PLATFORM_PARTITION: 'local' }), /partition/);

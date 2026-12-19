@@ -28,6 +28,7 @@ import type {
   InternalDesignShareSourceResponse,
   InternalDesignSnapshotRequest,
   InternalDesignSnapshotResponse,
+  InternalDesignReviewCommentsRequest,
   InternalDesignSyncCommentsRequest,
   InternalDesignVersionDto,
   SuperAgentDesignActor,
@@ -41,6 +42,7 @@ import type {
 } from '../../shared/design-project.ts';
 import { designScenarioToV2WorkType } from '../../shared/cloud-tracking-bridge.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import { resolveCloudPilotWriteAccess } from '../auth/cloud-pilot-session.ts';
 import type { AuthStore } from '../auth/store.ts';
 import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import type {
@@ -58,6 +60,7 @@ import type { AssetLibraryService } from './asset-library-service.ts';
 import type { DesignShareSource } from './design-share-source.ts';
 
 export interface OpenDesignHttpClientOptions {
+  authMode?: 'dev' | 'oidc';
   baseUrl: string;
   serviceToken: string;
   authStore?: Pick<AuthStore, 'findMembership'>;
@@ -253,6 +256,7 @@ function mapHttpError(status: number, body: { code?: string; error?: string; mes
  * Guarantees zero cross-DB SQL and zero direct Shelf access for Design projects.
  */
 export class OpenDesignHttpClient {
+  private readonly authMode?: 'dev' | 'oidc';
   private readonly baseUrl: string;
   private readonly serviceToken: string;
   private readonly authStore?: Pick<AuthStore, 'findMembership'>;
@@ -265,6 +269,7 @@ export class OpenDesignHttpClient {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.serviceToken = options.serviceToken.trim();
     this.authStore = options.authStore;
+    this.authMode = options.authMode;
     this.amrIdentity = options.amrIdentity;
     this.getAmrIdentity = options.getAmrIdentity;
     this.fetcher = options.fetcher ?? fetch;
@@ -297,6 +302,9 @@ export class OpenDesignHttpClient {
       | (TRes & { code?: string; error?: string; message?: string })
       | null;
     if (!response.ok) {
+      if (response.status === 409 && route === 'projects/comments/sync') {
+        throw Object.assign(new Error('Comment changed since it was read'), { code: 'COMMENT_CONFLICT', status: 409 });
+      }
       throw mapHttpError(response.status, parsed);
     }
     return (parsed ?? {}) as TRes;
@@ -400,11 +408,12 @@ export class OpenDesignHttpClient {
       },
 
       addVersion: async (id, version) => {
-        await this.post<InternalDesignAddVersionRequest, { ok: true }>('projects/versions/add', {
+        const result = await this.post<InternalDesignAddVersionRequest, { ok: true; versionId: string }>('projects/versions/add', {
           actor: await actorOf(),
           projectId: id,
           version: versionToDto(version),
         });
+        return result.versionId;
       },
 
       setCurrentVersion: async (id, versionId) => {
@@ -423,11 +432,30 @@ export class OpenDesignHttpClient {
         return (res.comments ?? []).map(item => dtoToComment(id, item));
       },
 
-      setComments: async (id, comments) => {
+      reviewSavedComments: async (projectId, versionId, commentIds) => {
+        if (!this.authMode || !this.authStore || !commentIds.length) return;
+        let actor: SuperAgentDesignActor | undefined;
+        const allowed = await resolveCloudPilotWriteAccess(this.authStore, owner, {
+          authMode: this.authMode, fresh: true,
+          amrIdentity: this.getAmrIdentity?.() ?? this.amrIdentity,
+          onVerified: identity => {
+            actor = { ...identity, userId: owner.userId, effectiveWriteAccess: 'writable' };
+          },
+        });
+        if (!allowed) return;
+        if (this.authMode === 'dev') actor = await actorOf();
+        if (!actor) return;
+        await this.post<InternalDesignReviewCommentsRequest, { ok: true }>('projects/comments/review', {
+          actor, projectId, versionId, commentIds: [...new Set(commentIds)],
+        });
+      },
+
+      setComments: async (id, comments, change) => {
         await this.post<InternalDesignSyncCommentsRequest, { ok: true }>('projects/comments/sync', {
           actor: await actorOf(),
           projectId: id,
           comments: comments.map(commentToDto),
+          ...(change && { change }),
         });
       },
 
@@ -464,10 +492,11 @@ export class OpenDesignHttpClient {
     };
 
     const files: DesignFileStore = {
-      snapshot: async (project): Promise<DesignSnapshot> => {
+      snapshot: async (project, options): Promise<DesignSnapshot> => {
         const res = await this.post<InternalDesignSnapshotRequest, InternalDesignSnapshotResponse>(
           'projects/files/snapshot',
           {
+            ...(options?.agentHead && { agentHead: true }),
             actor: await actorOf(),
             projectId: project.id,
           },

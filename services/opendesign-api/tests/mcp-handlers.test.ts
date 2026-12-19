@@ -1,3 +1,4 @@
+import { deploymentOrigin } from '../src/origins.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -18,8 +19,8 @@ import { saveSnapshot } from '../src/write/index.js';
 
 const env = {
   NODE_ENV: 'test', OIDC_ISSUER: 'https://issuer.test', OIDC_CLIENT_ID: 'design', OIDC_CLIENT_SECRET: randomToken(),
-  OIDC_CALLBACK_URL: 'https://open-design-cloud.powerformer.net/auth/callback',
-  AUTH_MODE: 'oidc', APP_PUBLIC_ORIGIN: 'https://open-design-cloud.powerformer.net',
+  OIDC_CALLBACK_URL: new URL('/auth/callback', deploymentOrigin('cloud')).href,
+  AUTH_MODE: 'oidc', APP_PUBLIC_ORIGIN: deploymentOrigin('cloud'),
   DESIGN_EXTERNAL_MCP_ENABLED: 'true', DESIGN_EXTERNAL_MCP_PROJECT_IDS: 'p, q',
   DATABASE_URL: 'postgres://localhost/unused', SHELF_BASE_URL: 'https://shelf.test', SHELF_SERVICE_TOKEN: randomToken(),
   AMR_API_INTERNAL_URL: 'https://amr.test', OPENDESIGN_INTERNAL_API_TOKEN: randomToken(),

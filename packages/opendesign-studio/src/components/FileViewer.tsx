@@ -487,7 +487,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
                   ? batch => {
                       const attachments = designAttachments(batch, host.apiPrefix);
                       const handled = host.onSendToSuperAgent?.(attachments) !== false;
-                      return { handled, markPendingReview: handled };
+                      return { handled };
                     }
                   : onSendBatchToAi
               }

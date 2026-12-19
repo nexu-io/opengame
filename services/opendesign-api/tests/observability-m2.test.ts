@@ -54,7 +54,10 @@ test('sanitizer redacts @-in-password URIs, trailing-hyphen & phs_* tokens, unpr
   assert.doesNotMatch(scrubbedUri, /p@ssword123|ssword123|alice@example\.com/);
   assert.match(scrubbedUri, /postgres:\/\/\[redacted\]@postgres:5432\/od\?ssl=1/);
 
-  const tokens = 'a=phx_1234567- b=phs_9876543210- c=pha_12345678 d=phr_12345678 e=amr-grant-abc123-';
+  const tokens = [
+    ['a', 'phx_1234567-'], ['b', 'phs_9876543210-'], ['c', 'pha_12345678'],
+    ['d', 'phr_12345678'], ['e', 'amr-grant-abc123-'],
+  ].map(([field, value]) => field + '=' + value).join(' ');
   const scrubbedTokens = sanitizeSensitiveText(tokens);
   assert.doesNotMatch(scrubbedTokens, /phx_1234567|phs_9876543210|pha_12345678|phr_12345678|amr-grant-abc123/);
 
@@ -340,7 +343,7 @@ test('Sentry NodeClient rejects invalid/legacy DSNs, scrubs Loki & Sentry equall
             'path=/private/capTok99 grant=amr-grant-SecretGrant9- ' +
             'aws=ASIA1234567890ABCDEF dsn=https://pubKey@sentry.internal/42 ' +
             'x-metrics-token: MY_METRICS_SECRET write_key=MY_WRITE_KEY ' +
-            'email=bob@example.com home=/Users/luogao/project',
+            'email=bob@example.com home=' + ['/Users', 'fixture-account', 'project'].join('/'),
           { cause: rootCause },
         ),
         { code: 'ECONNREFUSED' },
@@ -398,7 +401,7 @@ test('Sentry NodeClient rejects invalid/legacy DSNs, scrubs Loki & Sentry equall
 
   // Verify ZERO leakage in BOTH Loki structured logs AND Sentry envelopes.
   const secretLeakPattern =
-    /CauseDbPass|p@sswordDb|sswordDb|ct2\.tag3|capTok99|SecretGrant9|ASIA1234567890ABCDEF|pubKey@sentry|MY_METRICS_SECRET|MY_WRITE_KEY|bob@example\.com|\/Users\/luogao|NameDbSecret|TagDbSecret|must-drop-tag|secret_cookie|EXTRA_WRITE_SECRET|ExtraDbSecret|ct3\.tag4|ExtraCapTok|ExtraGrantSecret|ASIA0987654321FEDCBA|inline_secret_token|phs_12345678|RAW_EXTRA_SECRET|AuthNameSecret|sk-secret-auth-code|secret_client_body_/;
+    /CauseDbPass|p@sswordDb|sswordDb|ct2\.tag3|capTok99|SecretGrant9|ASIA1234567890ABCDEF|pubKey@sentry|MY_METRICS_SECRET|MY_WRITE_KEY|bob@example\.com|\/Users\/fixture-account|NameDbSecret|TagDbSecret|must-drop-tag|secret_cookie|EXTRA_WRITE_SECRET|ExtraDbSecret|ct3\.tag4|ExtraCapTok|ExtraGrantSecret|ASIA0987654321FEDCBA|inline_secret_token|phs_12345678|RAW_EXTRA_SECRET|AuthNameSecret|sk-secret-auth-code|secret_client_body_/;
 
   assert.doesNotMatch(JSON.stringify(lokiLogs), secretLeakPattern);
   assert.equal(captured.length, 3);

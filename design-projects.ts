@@ -1831,8 +1831,9 @@ export class DesignProjects {
       files: snapshot.files.map(f => ({ path: f.path, sha256: f.sha256, size: f.size })),
       ...retained,
     };
-    await this.records.addVersion(stored.id, version);
-    return version;
+    // The remote store may have already created a version for this Shelf revision.
+    const savedId = await this.records.addVersion(stored.id, version);
+    return savedId ? { ...version, id: savedId } : version;
   }
 
   /** Records a new project with its first files and first version. */
@@ -1915,7 +1916,7 @@ export class DesignProjects {
   ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; contentChanged: boolean }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
-      const snapshot = await this.files.snapshot(stored);
+      const snapshot = await this.files.snapshot(stored, { agentHead: true });
       const { versions } = await this.records.versions(stored.id);
       const latest = versions.at(-1);
       if (latest && versionRevision(latest) === snapshot.revision) {
@@ -2472,6 +2473,11 @@ export class DesignProjects {
     return { ...result, changed: result.changed ?? true };
   }
 
+  async reviewSavedComments(id: string, versionId: string, commentIds: readonly string[]): Promise<void> {
+    if (!commentIds.length || !this.records.reviewSavedComments) return;
+    await this.records.reviewSavedComments(id, versionId, commentIds);
+  }
+
   async listComments(id: string): Promise<{ comments: DesignComment[]; sourceRevision: string }> {
     const detail = await this.get(id);
     return { comments: await this.records.comments(detail.id), sourceRevision: detail.revision };
@@ -2527,7 +2533,7 @@ export class DesignProjects {
         createdAt: now, updatedAt: now, commentRevision: 1,
       };
       comments.push(comment);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'create', id: comment.id });
       return { comment, comments };
     }));
   }
@@ -2552,7 +2558,17 @@ export class DesignProjects {
       }
       comment.commentRevision += 1;
       comment.updatedAt = Date.now();
-      await this.records.setComments(pid, comments);
+      try {
+        await this.records.setComments(pid, comments, {
+          kind: 'update', id: commentId,
+          text: input.text === undefined ? undefined : comment.text, status: input.status,
+        });
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'COMMENT_CONFLICT') {
+          throw new DesignError('COMMENT_CONFLICT', error.message);
+        }
+        throw error;
+      }
       return { comment };
     });
   }
@@ -2564,7 +2580,7 @@ export class DesignProjects {
       const idx = comments.findIndex(c => c.id === commentId);
       if (idx === -1) throw new DesignError('NOT_FOUND', `Comment ${commentId} not found`);
       comments.splice(idx, 1);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'delete', id: commentId });
       return { deletedId: commentId };
     });
   }

@@ -71,7 +71,6 @@ export interface DesignCommentBatchHandoff {
 
 export interface CloudCommentBatchSendResult {
   handled: boolean;
-  markPendingReview?: boolean;
 }
 
 export type CloudCommentBatchSendHandler = (

@@ -16,6 +16,10 @@ const rules = [
   { legacy: "om-game-sidebar", key: "sidebar", area: "local" },
   { legacy: "om-game-instructions", key: "instructions", area: "local" },
   { legacy: "hf-studio-ui-preferences", key: "agent.preferences", area: "local" },
+  // Embedded Design uses the host's private storage without claiming standalone keys.
+  { legacy: "od.cloud.state", key: "design.cloud-state", area: "local" },
+  { legacy: "od.cloud.state", key: "design.cloud-state", area: "session" },
+  { legacy: "open-design:migration-daemon-origin", key: "design.migration-daemon-origin", area: "local" },
 ];
 
 // Preserve the standalone user:workspace suffix when the host tuple is unambiguous.

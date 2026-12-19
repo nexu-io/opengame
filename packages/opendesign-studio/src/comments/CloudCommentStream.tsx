@@ -216,18 +216,8 @@ export function CloudCommentStream({
     try {
       if (onSendBatchToAi) {
         const result = await onSendBatchToAi(payload);
-        if (result?.markPendingReview) {
-          const updated = await comments.batchSetStatus(payload.commentIds, 'pending_review');
-          if (updated) {
-            setSelectedIds(new Set());
-            setHandoff(null);
-          } else {
-            // Preserve selection + show fallback handoff card so user can retry marking pending_review.
-            setHandoff(payload);
-          }
-          return;
-        }
         if (result?.handled) {
+          setSelectedIds(new Set());
           setHandoff(null);
           return;
         }

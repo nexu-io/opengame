@@ -716,6 +716,8 @@ export type SuperAgentMessage = {
   mode?: SuperAgentModeId;
   /** User turns only: canonical Tracking v2 turn_id when it differs from message.id (e.g. Pilot turns). */
   trackingTurnId?: string;
+  /** Project IDs with a new version recorded by this completed Pilot turn. */
+  savedDesignProjectIds?: string[];
   /** User turns only: resolved interaction track (`direct` vs `creative-align`). */
   interactionTrack?: SuperAgentInteractionTrack;
   /** User turns only: whether this client/turn supports rendering an interactive Choice Card. */

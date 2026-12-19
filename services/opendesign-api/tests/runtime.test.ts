@@ -1,3 +1,4 @@
+import { deploymentOrigin } from '../src/origins.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -33,7 +34,7 @@ async function listen(t: TestContext, server: Server) {
 test('dev requires explicit opt-in and rejects protected hosts before bootstrapping dependencies', () => {
   assert.throws(() => createRuntimeFromEnv({ AUTH_MODE: 'dev' }), /ALLOW_INSECURE/);
   for (const origin of ['https://open-design.ai', 'https://a.b.OPEN-DESIGN.ai.:1234',
-    'https://open-design-cloud.powerformer.net', 'bad']) {
+    deploymentOrigin('cloud'), 'bad']) {
     assert.throws(() => createRuntimeFromEnv({ ...dev, APP_PUBLIC_ORIGIN: origin }), /APP_PUBLIC_ORIGIN/);
   }
   assert.throws(() => createRuntimeAuthorizer({ AUTH_MODE: 'test' }), /AUTH_MODE/);
@@ -353,4 +354,11 @@ test('archive issuance requires authenticated project creation and bounds the ti
     const issuedAt = Date.parse(ticket.expiresAt) - ttl * 1000;
     assert(issuedAt >= before && issuedAt <= Date.now());
   }
+});
+
+test('the external MCP origin stays pinned to the exact cloud HTTPS host', () => {
+  const url = new URL(deploymentOrigin('cloud'));
+  assert.equal(url.protocol, 'https:');
+  assert.equal(url.host, 'open-design-cloud.powerformer.net');
+  assert.equal(url.origin, deploymentOrigin('cloud'));
 });

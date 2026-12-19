@@ -326,8 +326,8 @@ function CloudProjectSessionBody({
     onLeaveRevoked={onLeaveRevoked}
     onReload={onReload}
     onSendBatchToAi={pilot.enabled ? async payload => {
-      const dispatched = await pilot.sendPrompt(payload.prompt);
-      return dispatched ? { handled: true, markPendingReview: true } : { handled: false };
+      const dispatched = await pilot.sendPrompt(payload.prompt, payload);
+      return { handled: dispatched };
     } : undefined}
     cloud={cloud} />;
 }

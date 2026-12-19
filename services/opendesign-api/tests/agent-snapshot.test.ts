@@ -26,7 +26,9 @@ const input = {
   requestId: 'd911f2c3-2eda-4a70-849d-e77a0d05d0e2', expectedRevision: '17',
   path: 'index.html', content: '<p>chain-10</p>',
 };
-const key = 'mcp-v1-bd9a5b438caca3f2432134504aff188486c6c6d13c1393541545b669f99084cb';
+// Fixed request-ID digest vector, independent of the implementation under test.
+const expectedRequestDigest = 'bd9a5b438caca3f2432134504aff188486c6c6d13c1393541545b669f99084cb';
+const key = 'mcp-v1-' + expectedRequestDigest;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const pending = (error: unknown) => error instanceof ExternalMcpError &&
   error.failure.error.code === 'RECONCILIATION_REQUIRED' && !error.failure.error.retryable;

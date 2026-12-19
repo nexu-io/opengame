@@ -76,6 +76,21 @@ test("the manifest fragment excludes Motion claims and keeps areas and wildcard 
   assert.equal(bridgeKey(long), "encoded." + createHash("sha256").update(long).digest("hex"));
 });
 
+test("embedded Design state uses separate host areas without standalone migration claims", async t => {
+  const f = fixture(t);
+  f.data.set("local:design.migration-daemon-origin", "http://127.0.0.1:43110");
+  const first = await f.mount();
+  assert.equal(first.storage.read("local", "open-design:migration-daemon-origin"), "http://127.0.0.1:43110");
+  first.storage.write("local", "od.cloud.state", "local value");
+  first.storage.write("session", "od.cloud.state", "session value");
+  await first.storage.flush();
+  first.close();
+  const next = await f.mount();
+  assert.equal(next.storage.read("local", "od.cloud.state"), "local value");
+  assert.equal(next.storage.read("session", "od.cloud.state"), "session value");
+  assert.ok(!gameStorageConfig.legacyKeys.some(({ key }) => key.startsWith("design.")));
+});
+
 test("Super Agent preferences merge only validated Game fields and survive remounts", async t => {
   const f = fixture(t);
   f.data.set("local:agent.preferences", JSON.stringify({

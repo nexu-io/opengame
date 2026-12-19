@@ -21,6 +21,7 @@ import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
 import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
+import { completedDesignReviews } from '../opendesign/designReview';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -1403,6 +1404,9 @@ export function SuperAgentWorkspace({
       }
     }
     const prevChat = latestSnapshot.current;
+    for (const projectId of completedDesignReviews(prevChat, next).keys()) {
+      window.dispatchEvent(new CustomEvent('od:comments-updated', { detail: { projectId } }));
+    }
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);

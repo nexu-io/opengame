@@ -29,12 +29,17 @@ export interface DesignRecordStore {
   remove(id: string): Promise<void>;
   versions(id: string): Promise<DesignVersionLog>;
   /** Records a version and makes it the current one. */
-  addVersion(id: string, version: DesignVersion): Promise<void>;
+  addVersion(id: string, version: DesignVersion): Promise<string | void>;
   setCurrentVersion(id: string, versionId: string): Promise<void>;
   /** The project's review comments; empty when it has none. */
   comments(id: string): Promise<DesignComment[]>;
-  /** Replaces the project's review comments; callers hold the lock. */
-  setComments(id: string, comments: DesignComment[]): Promise<void>;
+  /** Only the cloud adapter has a pending-review state. */
+  reviewSavedComments?(projectId: string, versionId: string, commentIds: readonly string[]): Promise<void>;
+  /** Snapshot stores replace the list. Row stores can apply only the requested change. */
+  setComments(id: string, comments: DesignComment[], change?:
+    | { kind: 'create' | 'delete'; id: string }
+    | { kind: 'update'; id: string; text?: string; status?: DesignComment['status'] }
+  ): Promise<void>;
   readReceipt(key: string): Promise<DesignReceipt | null>;
   writeReceipt(key: string, receipt: DesignReceipt): Promise<void>;
   /** Runs `work` while no other request changes this person's design projects. */
@@ -43,7 +48,7 @@ export interface DesignRecordStore {
 
 /** Where design project files are kept: one folder per project on the desktop, one Shelf project in the cloud. */
 export interface DesignFileStore {
-  snapshot(project: StoredDesignProject): Promise<DesignSnapshot>;
+  snapshot(project: StoredDesignProject, options?: { agentHead?: boolean }): Promise<DesignSnapshot>;
   /** The revision of the current files, which may be cheaper to learn than the files themselves. */
   revision(project: StoredDesignProject): Promise<string>;
   /** A file of the current files, or of `version`; null when there is no such file. */

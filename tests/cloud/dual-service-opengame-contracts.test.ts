@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkServiceBoundaries } from '../../scripts/check-service-boundaries.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
 import { OpenDesignHttpClient } from '../../src/services/opendesign-http-client.ts';
 import { externalOpenDesignConfigured, cloudDesignStudioEnabled } from '../../src/entrypoints/api-origins.ts';
@@ -55,7 +57,7 @@ test('parseConfig enforces handshake contract rules for Contract 1 & Contract 2 
 });
 
 test('Contract 1 internal session routes enforce token auth and resolve/switch canonical workspaces', async () => {
-  const token = 'contract1_resolve_secret_0123456789';
+  const token = randomUUID();
   const cfg = parseConfig(baseEnv({ OPENGAME_SESSION_RESOLVE_TOKEN: token }));
 
   let updatedWorkspaceId: string | null = null;
@@ -168,7 +170,7 @@ test('Contract 1 internal session routes enforce token auth and resolve/switch c
 });
 
 test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision conflicts', async () => {
-  const token = 'contract2_client_token_0123456789';
+  const token = randomUUID();
   const receivedTokens: string[] = [];
 
   const mockOpenDesign = createServer(async (req, res) => {
@@ -187,6 +189,9 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
         revision: '1',
         versionId: 'ver_1',
       });
+    }
+    if (req.url === '/api/internal/design/projects/comments/sync') {
+      return send(409, { error: { code: 'REVISION_CONFLICT', message: 'Stale comment' } });
     }
     if (req.url === '/api/internal/design/projects/commit') {
       if (body.basis === 'stale') {
@@ -246,6 +251,10 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
       (err: Error & { code?: string; status?: number }) => err.code === 'VERSION_CONFLICT' && err.status === 409,
     );
 
+    await assert.rejects(
+      () => stores.records.setComments('proj_1', [], { kind: 'update', id: 'note', text: 'Stale' }),
+      (err: Error & { code?: string; status?: number }) => err.code === 'COMMENT_CONFLICT' && err.status === 409,
+    );
     assert.ok(receivedTokens.every(t => t === token));
   } finally {
     await new Promise<void>(resolve => mockOpenDesign.close(() => resolve()));
@@ -280,4 +289,44 @@ test('checkServiceBoundaries rejects deliberate cross-service import violations'
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test('review delivery sends only a freshly authorized actor and the saved version over Contract 2', async () => {
+  const store = new InMemoryAuthStore();
+  const { user, workspace } = store.seedWorkspace({ role: 'editor', oidcSub: 'subject' });
+  user.appUserId = 'app';
+  workspace.externalWorkspaceId = 'team';
+  const owner = { workspaceId: workspace.id, userId: user.id };
+  let revoked = false;
+  const sent: unknown[] = [];
+  const client = new OpenDesignHttpClient({
+    baseUrl: 'https://internal.test', serviceToken: 'fixture', authMode: 'oidc', authStore: store,
+    amrIdentity: {
+      lookupIdentity: async (_subject, options) => {
+        assert.equal(options?.externalWorkspaceId, 'team');
+        assert.equal(options?.bypassCache, true);
+        if (revoked) return { kind: 'workspace_not_found' };
+        return { kind: 'ok', data: {
+          active: true, status: 'active', authUserId: 'subject', appUserId: 'app',
+          email: null, name: null, image: null,
+          workspace: { workspaceId: 'team', workspaceName: 'Team', workspaceType: 'team',
+            workspaceMemberId: 'member', role: 'member', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
+        } };
+      },
+    },
+    fetcher: async (url, init) => {
+      assert.equal(String(url), 'https://internal.test/api/internal/design/projects/comments/review');
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true });
+    },
+  });
+  const { records } = client.createStoresForOwner(owner);
+  await records.reviewSavedComments!('project', 'version', ['note', 'note']);
+  revoked = true;
+  await records.reviewSavedComments!('project', 'version', ['note']);
+  assert.deepEqual(sent, [{
+    actor: { workspaceId: 'team', workspaceMemberId: 'member', appUserId: 'app',
+      userId: user.id, workspaceType: 'team', effectiveWriteAccess: 'writable' },
+    projectId: 'project', versionId: 'version', commentIds: ['note'],
+  }]);
 });

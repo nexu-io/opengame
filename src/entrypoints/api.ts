@@ -850,7 +850,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
               baseUrl: config.OPENDESIGN_INTERNAL_BASE_URL!,
               serviceToken: config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN!,
               ...(authStore ? { authStore } : {}),
-              ...(activeCloudBridgeAmrIdentity ? { amrIdentity: activeCloudBridgeAmrIdentity } : {}),
+              getAmrIdentity: () => activeCloudBridgeAmrIdentity,
+              authMode: config.AUTH_MODE,
             });
             const isolatedPreview = isolatedPreviewOrigin({
               APP_PUBLIC_ORIGIN: config.APP_PUBLIC_ORIGIN,
