@@ -425,6 +425,7 @@ import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
 import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { bindCloudBridgeMediaObserver, delegatedCloudBridgeMediaObserver, type CloudBridgeMediaObserver } from '../services/cloud-media-observer.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -614,26 +615,22 @@ interface CloudBridgeModule {
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+    observeMediaTask?: CloudBridgeMediaObserver;
     trailerServices?: CloudTrailerServices;
     rateLimiter?: RateLimitConsumer;
   }): Promise<CloudBridge>;
 }
 
-/**
- * Resolves the Cloud Tracking v2 actor for an owner from authoritative membership records so
- * background Pilot turn recovery after a process restart emits `turn_finished` with accurate identity.
- */
 export async function resolveCloudTrackingActorForOwner(
   authStore: Pick<AuthStore, 'findMembership'>,
   owner: CloudDataOwner,
 ): Promise<CloudTrackingBridgeActor | null> {
   const membership = await authStore.findMembership(owner.workspaceId, owner.userId).catch(() => null);
   if (!membership) return null;
-  const workspaceType = membership.workspace.workspaceType === 'team' ? 'team' : 'personal';
   return {
     accountId: membership.user.appUserId ?? owner.userId,
     externalWorkspaceId: membership.workspace.externalWorkspaceId ?? null,
-    workspaceType,
+    workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
     email: membership.user.email ?? null,
     caller: 'user',
   };
@@ -800,6 +797,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
       trackingHooks: delegatedCloudBridgeTrackingHooks,
+      observeMediaTask: delegatedCloudBridgeMediaObserver,
       ...(authStore
         ? {
             resolveTrackingActor: (owner: CloudDataOwner) => resolveCloudTrackingActorForOwner(authStore, owner),
@@ -4070,6 +4068,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         )
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
+  bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
 
   const authDeps: AuthMiddlewareDeps = {
     config,

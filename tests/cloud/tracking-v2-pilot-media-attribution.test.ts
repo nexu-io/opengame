@@ -408,3 +408,169 @@ test('OPEND-7446: synchronous opendesign_capability_run failures extract selecte
     assert.equal(validation.ok, true, `Expected valid Tracking v2 event, got errors: ${validation.errors.join('; ')}`);
   }
 });
+
+test('OPEND-7941: accurate duration_ms via remoteTaskId, 5s negative clock-skew fallback, upper clamp, save-failure preservation, and 3D multi-step isolation', () => {
+  const createdAt = 1_700_000_000_000;
+  const waitAllAt = createdAt + 183_000; // Agent coded for 3 minutes before calling wait_all.
+
+  const observedByTaskId = new Map([
+    ['amr-aud-1', { completedAtMs: createdAt + 3_200, observedAcceptedAtMs: createdAt + 100 }],
+    ['amr-aud-fail', { completedAtMs: createdAt + 2_400, observedAcceptedAtMs: createdAt + 50 }],
+    ['amr-aud-cancel', { completedAtMs: createdAt + 1_100, observedAcceptedAtMs: createdAt + 20 }],
+    // Small negative clock skew (BFF clock 1.5s behind Pilot clock): completedAtMs < createdAt by 1500ms,
+    // while same-clock BFF elapsed (completedAtMs - observedAcceptedAtMs) is 2600ms.
+    ['amr-skew-small', { completedAtMs: createdAt - 1_500, observedAcceptedAtMs: createdAt - 4_100 }],
+    // Large negative clock skew (> 5000ms) falls back to updatedAt - createdAt.
+    ['amr-skew-large', { completedAtMs: createdAt - 8_000, observedAcceptedAtMs: createdAt - 10_000 }],
+    // Positive clock skew past updatedAt clamps to updatedAt - createdAt.
+    ['amr-skew-high', { completedAtMs: createdAt + 250_000, observedAcceptedAtMs: createdAt }],
+    // 3D base step completed in 10s, while final retarget task has a distinct remoteTaskId.
+    ['amr-3d-base', { completedAtMs: createdAt + 10_000, observedAcceptedAtMs: createdAt }],
+  ]);
+
+  const events = extractPilotMediaGenerationEvents({
+    chatId: 'chat-7941',
+    turnId: 'turn-7941',
+    callId: 'wait-all-1',
+    tool: 'opendesign_job_read',
+    args: { action: 'wait_all' },
+    output: {
+      jobs: [
+        {
+          id: 'job-aud-1',
+          remoteTaskId: 'amr-aud-1',
+          modality: 'audio',
+          capabilityId: 'sound-effects',
+          state: 'completed',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-aud-fail',
+          remoteTaskId: 'amr-aud-fail',
+          modality: 'audio',
+          capabilityId: 'music',
+          state: 'failed',
+          errorCode: 'provider_error',
+          error: 'Upstream audio failure',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-aud-cancel',
+          remoteTaskId: 'amr-aud-cancel',
+          modality: 'audio',
+          capabilityId: 'speech',
+          state: 'cancelled',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-save-fail',
+          remoteTaskId: 'amr-aud-1',
+          modality: 'audio',
+          capabilityId: 'sound-effects',
+          state: 'failed',
+          errorCode: 'media_save_failed',
+          error: 'Disk write failed',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-skew-small',
+          remoteTaskId: 'amr-skew-small',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          state: 'completed',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-skew-large',
+          remoteTaskId: 'amr-skew-large',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          state: 'completed',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-skew-high',
+          remoteTaskId: 'amr-skew-high',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          state: 'completed',
+          createdAt,
+          updatedAt: waitAllAt,
+        },
+        {
+          id: 'job-3d-retarget',
+          remoteTaskId: 'amr-3d-retarget',
+          modality: '3d',
+          capabilityId: '3d-asset',
+          state: 'completed',
+          createdAt,
+          updatedAt: createdAt + 45_000,
+        },
+        {
+          id: 'job-direct-ts',
+          remoteTaskId: 'amr-direct-1',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          state: 'completed',
+          createdAt,
+          completedAt: createdAt + 4_500,
+          updatedAt: waitAllAt,
+        },
+      ],
+    },
+    ok: true,
+    durationMs: 500,
+    boundProjects: [],
+    activeArtifacts: [],
+    knownRemoteCompletedAtByTaskId: observedByTaskId,
+  });
+
+  const byId = new Map(events.map(ev => [ev.generationId, ev]));
+  assert.equal(byId.get('pilot:job:job-aud-1')?.durationMs, 3_200);
+  assert.equal(byId.get('pilot:job:job-aud-fail')?.durationMs, 2_400);
+  assert.equal(byId.get('pilot:job:job-aud-cancel')?.durationMs, 1_100);
+  // Save failures preserve updatedAt - createdAt rather than remote generation finish time.
+  assert.equal(byId.get('pilot:job:job-save-fail')?.failureStage, 'save');
+  assert.equal(byId.get('pilot:job:job-save-fail')?.durationMs, 183_000);
+  // Bounded <= 5s negative clock skew uses same-clock BFF elapsed (2600ms) instead of 183000ms.
+  assert.equal(byId.get('pilot:job:job-skew-small')?.durationMs, 2_600);
+  // > 5s negative skew falls back to updatedAt - createdAt.
+  assert.equal(byId.get('pilot:job:job-skew-large')?.durationMs, 183_000);
+  // Positive skew above updatedAt clamps to updatedAt - createdAt.
+  assert.equal(byId.get('pilot:job:job-skew-high')?.durationMs, 183_000);
+  // 3D retarget job is NOT contaminated by base task's completion timestamp.
+  assert.equal(byId.get('pilot:job:job-3d-retarget')?.durationMs, 45_000);
+  // Direct PR 2 completedAt on job record works cleanly.
+  assert.equal(byId.get('pilot:job:job-direct-ts')?.durationMs, 4_500);
+
+  // Outer output.taskId fallback works for single-job payload.
+  const [singleWithOuterTaskId] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-7941',
+    turnId: 'turn-7941',
+    callId: 'single-1',
+    tool: 'opendesign_job_read',
+    output: {
+      taskId: 'amr-aud-1',
+      job: {
+        id: 'job-outer-task',
+        modality: 'audio',
+        capabilityId: 'sound-effects',
+        state: 'completed',
+        createdAt,
+        updatedAt: waitAllAt,
+      },
+    },
+    ok: true,
+    durationMs: 200,
+    boundProjects: [],
+    activeArtifacts: [],
+    knownRemoteCompletedAtByTaskId: observedByTaskId,
+  });
+  assert.equal(singleWithOuterTaskId?.durationMs, 3_200);
+});

@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3D 씬 생성 중…",
   "Downloading 3D model…": "3D 모델 다운로드 중…",
   "Downloading asset…": "에셋 다운로드 중…",
+  "Generated · waiting to save…": "생성 완료 · 저장 대기 중…",
   "Saving asset…": "에셋 저장 중…",
   "Generating 3D model…": "3D 모델 생성 중…",
   "Generating video…": "동영상 생성 중…",

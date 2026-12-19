@@ -7,6 +7,7 @@ import { I18nProvider } from '../../i18n/I18n';
 import {
   ConcurrencyQueueUpgradeBar,
   hasPotentialConcurrencyQueue,
+  isConsumingConcurrencySlot,
   isPlanConcurrencyUpgradeable,
   resolveConcurrencyQueueBannerState,
   resolvePlanConcurrencySlotCap,
@@ -251,5 +252,64 @@ describe('ConcurrencyQueueUpgradeBar (unmocked useAccountSummary)', () => {
     const dialog = document.querySelector('[data-testid="concurrency-gate-dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog!.textContent).toContain('4/4');
+  });
+
+  it('excludes submitting and remote_ready jobs from concurrency slot consumption while preserving OPEND-7619 invariants', () => {
+    expect(isConsumingConcurrencySlot({ state: 'running' })).toBe(true);
+    expect(isConsumingConcurrencySlot({ state: 'running', stage: 'generating' })).toBe(true);
+    expect(isConsumingConcurrencySlot({ state: 'running', stage: 'submitting' })).toBe(false);
+    expect(isConsumingConcurrencySlot({ state: 'running', stage: 'remote_ready' })).toBe(false);
+    expect(isConsumingConcurrencySlot({ state: 'running', phase: 'submitting' })).toBe(false);
+    expect(isConsumingConcurrencySlot({ state: 'running', phase: 'remote_ready' })).toBe(false);
+    expect(isConsumingConcurrencySlot({ state: 'queued', stage: 'queued' })).toBe(false);
+
+    // 3 submitting + 1 plain queued on Free must not falsely saturate the 3-slot Free cap.
+    const submittingBatch: ConcurrencyQueueJobLike[] = [
+      { state: 'running', stage: 'submitting' },
+      { state: 'running', stage: 'submitting' },
+      { state: 'running', stage: 'submitting' },
+      { state: 'queued', stage: 'queued' },
+    ];
+    expect(hasPotentialConcurrencyQueue(submittingBatch)).toBe(false);
+    expect(resolveConcurrencyQueueBannerState(submittingBatch, 'free')).toBeNull();
+
+    // 3 remote_ready (AMR slots already released) + 1 plain queued must not falsely saturate Free.
+    const remoteReadyBatch: ConcurrencyQueueJobLike[] = [
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'queued', stage: 'queued' },
+    ];
+    expect(hasPotentialConcurrencyQueue(remoteReadyBatch)).toBe(false);
+    expect(resolveConcurrencyQueueBannerState(remoteReadyBatch, 'free')).toBeNull();
+
+    // 2 generating + 2 remote_ready + 1 plain queued on Free only holds 2 active slots (< 3).
+    const mixedUnderCap: ConcurrencyQueueJobLike[] = [
+      { state: 'running', stage: 'generating' },
+      { state: 'running', stage: 'generating' },
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'queued', stage: 'queued' },
+    ];
+    expect(hasPotentialConcurrencyQueue(mixedUnderCap)).toBe(false);
+    expect(resolveConcurrencyQueueBannerState(mixedUnderCap, 'free')).toBeNull();
+
+    // Explicit queued_concurrency alongside remote_ready still surfaces immediately for upgradeable plans
+    // (without inflating activeCount) and remains fail-closed on Pro/Max.
+    const explicitQueuedWithRemoteReady: ConcurrencyQueueJobLike[] = [
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'running', stage: 'remote_ready' },
+      { state: 'queued', stage: 'queued_concurrency', queueReason: 'concurrency_limit' },
+      { state: 'queued', stage: 'queued_concurrency', queueReason: 'concurrency_limit' },
+    ];
+    expect(hasPotentialConcurrencyQueue(explicitQueuedWithRemoteReady)).toBe(true);
+    expect(resolveConcurrencyQueueBannerState(explicitQueuedWithRemoteReady, 'free')).toEqual({
+      activeCount: 0,
+      queuedCount: 2,
+      limitCount: 3,
+      canUpgrade: true,
+    });
+    expect(resolveConcurrencyQueueBannerState(explicitQueuedWithRemoteReady, 'pro')?.canUpgrade).toBe(false);
+    expect(resolveConcurrencyQueueBannerState(explicitQueuedWithRemoteReady, 'max')?.canUpgrade).toBe(false);
   });
 });

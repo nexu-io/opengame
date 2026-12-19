@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "正在构建 3D 场景…",
   "Downloading 3D model…": "正在下载 3D 模型…",
   "Downloading asset…": "正在下载素材…",
+  "Generated · waiting to save…": "已生成，等待写入工程…",
   "Saving asset…": "正在保存素材…",
   "Generating 3D model…": "正在生成 3D 模型…",
   "Generating video…": "正在生成视频…",

@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3Dシーンを構築中…",
   "Downloading 3D model…": "3Dモデルをダウンロード中…",
   "Downloading asset…": "アセットをダウンロード中…",
+  "Generated · waiting to save…": "生成完了・保存待機中…",
   "Saving asset…": "アセットを保存中…",
   "Generating 3D model…": "3Dモデルを生成中…",
   "Generating video…": "動画を生成中…",

@@ -97,6 +97,21 @@ function isExplicitConcurrencyQueuedJob(job: ConcurrencyQueueJobLike): boolean {
   );
 }
 
+/**
+ * Only jobs actively occupying an upstream generation slot count toward slot saturation.
+ * Initial `submitting` handshakes and `remote_ready` jobs (whose AMR slot is already freed
+ * while awaiting local workspace save) do not hold an upstream concurrency slot.
+ */
+export function isConsumingConcurrencySlot(job: ConcurrencyQueueJobLike): boolean {
+  if (job.state !== 'running') return false;
+  return (
+    job.stage !== 'submitting'
+    && job.stage !== 'remote_ready'
+    && job.phase !== 'submitting'
+    && job.phase !== 'remote_ready'
+  );
+}
+
 function findReportedConcurrencyLimit(jobs: readonly ConcurrencyQueueJobLike[]): number | undefined {
   const raw = jobs.find(
     job => typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1,
@@ -119,7 +134,7 @@ export function hasPotentialConcurrencyQueue(jobs: readonly ConcurrencyQueueJobL
   if (allExplicitServerBusy && !explicitConcurrencyQueued) return false;
   if (explicitConcurrencyQueued) return true;
 
-  const runningCount = openDesignJobs.filter(job => job.state === 'running').length;
+  const runningCount = openDesignJobs.filter(isConsumingConcurrencySlot).length;
   const minLimit = findReportedConcurrencyLimit(openDesignJobs) ?? MIN_PLAN_CONCURRENCY_SLOTS;
   return runningCount >= minLimit;
 }
@@ -137,7 +152,7 @@ export function resolveConcurrencyQueueBannerState(
   const queuedJobs = openDesignJobs.filter(job => job.state === 'queued');
   if (queuedJobs.length === 0) return null;
 
-  const runningJobs = openDesignJobs.filter(job => job.state === 'running');
+  const runningJobs = openDesignJobs.filter(isConsumingConcurrencySlot);
   const explicitConcurrencyQueued = queuedJobs.some(isExplicitConcurrencyQueuedJob);
   const allExplicitServerBusy = queuedJobs.every(job => job.queueReason === 'server_busy');
   if (allExplicitServerBusy && !explicitConcurrencyQueued) {

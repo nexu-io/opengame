@@ -10,7 +10,15 @@ import type { SettledEvent, StreamUpdate, ToolProgress } from '@powerformer-inte
 import type { AgentRunEvent } from '../../../shared/agent-runtimes.ts';
 import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '../../../shared/agent-projects.ts';
 import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
-import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
+import type { SuperAgentFileOperation, SuperAgentLiveMediaModality, SuperAgentLiveMediaRemoteEndpoint } from '../../../shared/super-agent.ts';
+import {
+  normalizePilotMediaStage,
+  normalizePilotMediaState,
+  parsePilotEventTimestampMs,
+  resolvePilotRemoteMediaEndpoint,
+  type PilotMediaJobState,
+} from './media-event-metadata.ts';
+export { resolvePilotRemoteMediaEndpoint, type PilotMediaJobState };
 import { outputsRelativePath } from '../shelf/outputs.ts';
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
@@ -18,8 +26,6 @@ export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 export type PilotToolProgress = ToolProgress & {
   details?: unknown;
 };
-
-export type PilotMediaJobState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export type PilotMediaJobUpdate = {
   id: string;
@@ -31,12 +37,14 @@ export type PilotMediaJobUpdate = {
   gameSlot?: { gameId: string; path: string; mountedInTurn?: boolean };
   requestId?: string;
   remoteTaskId?: string;
+  remoteEndpoint?: SuperAgentLiveMediaRemoteEndpoint;
   callId?: string;
   state: PilotMediaJobState;
   stage?: string;
   queueReason?: 'concurrency_limit' | 'server_busy';
   concurrencyLimit?: number;
   progress?: number;
+  attemptNo?: number;
   modality: SuperAgentLiveMediaModality;
   capabilityId?: string;
   model?: string;
@@ -54,6 +62,7 @@ export type PilotMediaJobUpdate = {
   errorCode?: string;
   createdAt?: number;
   updatedAt?: number;
+  remoteCompletedAt?: number;
 };
 
 /** Upper bound for a tool card's title and summary taken from Pilot text. */
@@ -183,63 +192,15 @@ function normalizePilotMediaModality(
   return 'image';
 }
 
-function normalizePilotMediaState(rawState: unknown): PilotMediaJobState | undefined {
-  const state = typeof rawState === 'string' ? rawState.trim().toLowerCase() : '';
-  if (state === 'queued' || state === 'pending') return 'queued';
-  if (state === 'running' || state === 'processing' || state === 'in_progress' || state === 'saving' || state === 'downloading') {
-    return 'running';
-  }
-  if (state === 'completed' || state === 'succeeded' || state === 'done') return 'completed';
-  if (state === 'cancelled' || state === 'canceled') return 'cancelled';
-  if (state === 'failed' || state === 'error' || state === 'timed_out') return 'failed';
-  return undefined;
-}
-
-function normalizePilotMediaStage(
-  state: PilotMediaJobState,
-  phase: unknown,
-  modality: SuperAgentLiveMediaModality,
-  context?: { capabilityId?: string; kind?: string },
-): string {
-  if (state === 'completed') return 'completed';
-  if (state === 'cancelled') return 'cancelled';
-  if (state === 'failed') return 'failed';
-  const raw = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
-  if (raw === 'rigging') return 'rig';
-  if (raw === 'retargeting') return 'retarget';
-  if (raw === 'postprocessing') return 'postprocess';
-  if (
-    raw === 'queued'
-    || raw === 'queued_busy'
-    || raw === 'queued_concurrency'
-    || raw === 'submitting'
-    || raw === 'uploading'
-    || raw === 'generating'
-    || raw === 'downloading'
-    || raw === 'saving'
-    || raw === 'reconnecting'
-    || raw === 'base'
-    || raw === 'rig'
-    || raw === 'retarget'
-    || raw === 'postprocess'
-    || raw === 'world'
-  ) {
-    return raw;
-  }
-  if (state === 'queued') return 'queued';
-  if (modality === '3d') {
-    const cap = context?.capabilityId?.trim().toLowerCase() ?? '';
-    const kind = context?.kind?.trim().toLowerCase() ?? '';
-    if (cap === '3d-world' || kind === 'world_generations') return 'world';
-    return 'base';
-  }
-  return 'generating';
-}
-
 function jobRecordToUpdate(
   raw: unknown,
   gameId: string | undefined,
-  fallback?: { callId?: string; args?: Record<string, unknown> },
+  fallback?: {
+    callId?: string;
+    args?: Record<string, unknown>;
+    outerTaskId?: string;
+    outerCapabilityId?: string;
+  },
   outputsFileUrl?: PilotOutputsFileUrl,
 ): PilotMediaJobUpdate | undefined {
   const rec = asRecord(raw);
@@ -248,12 +209,15 @@ function jobRecordToUpdate(
   if (!state) return undefined;
   const args = fallback?.args;
   const requestId = nonEmptyString(rec.requestId) ?? nonEmptyString(args?.requestId);
-  const remoteTaskId = nonEmptyString(rec.remoteTaskId) ?? nonEmptyString(rec.taskId);
+  const remoteTaskId = nonEmptyString(rec.remoteTaskId) ?? nonEmptyString(rec.taskId) ?? nonEmptyString(fallback?.outerTaskId);
   const jobId = nonEmptyString(rec.id) ?? nonEmptyString(rec.jobId);
   const id = jobId ?? requestId ?? remoteTaskId ?? fallback?.callId;
   if (!id) return undefined;
 
-  const capabilityId = nonEmptyString(rec.capabilityId) ?? nonEmptyString(args?.capabilityId);
+  const capabilityId =
+    nonEmptyString(rec.capabilityId)
+    ?? nonEmptyString(fallback?.outerCapabilityId)
+    ?? nonEmptyString(args?.capabilityId);
   const targetFilename = nonEmptyString(rec.targetFilename) ?? nonEmptyString(args?.filename);
   const saved = generatedMediaLocation(rec.path, gameId, outputsFileUrl);
   const slot = typeof rec.path === 'string' && rec.path.startsWith(SANDBOX_PROJECTS_DIR + '/')
@@ -268,12 +232,16 @@ function jobRecordToUpdate(
     assetPath ?? targetFilename,
   );
   const rawKind = nonEmptyString(rec.kind) ?? nonEmptyString(args?.kind);
+  const remoteEndpoint = resolvePilotRemoteMediaEndpoint(modality, capabilityId, rawKind);
   const baseStage = normalizePilotMediaStage(state, rec.stage ?? rec.phase, modality, {
     capabilityId,
     kind: rawKind,
   });
   const rawProgress = finiteNumber(rec.progress);
   const progress = rawProgress !== undefined ? Math.max(0, Math.min(100, Math.round(rawProgress))) : undefined;
+  const attemptNo = typeof rec.attemptNo === 'number' && Number.isSafeInteger(rec.attemptNo) && rec.attemptNo > 0
+    ? rec.attemptNo
+    : undefined;
   const previewUrl = saved?.previewUrl;
   const bytes = finiteNumber(rec.bytes);
   const libraryAssets = Array.isArray(rec.libraryAssets) ? rec.libraryAssets : undefined;
@@ -311,8 +279,9 @@ function jobRecordToUpdate(
     rawConcurrencyLimit !== undefined && rawConcurrencyLimit >= 1
       ? Math.floor(rawConcurrencyLimit)
       : undefined;
-  const createdAt = finiteNumber(rec.createdAt);
-  const updatedAt = finiteNumber(rec.updatedAt);
+  const createdAt = parsePilotEventTimestampMs(rec.createdAt);
+  const updatedAt = parsePilotEventTimestampMs(rec.updatedAt);
+  const remoteCompletedAt = parsePilotEventTimestampMs(rec.remoteCompletedAt ?? rec.completedAt);
 
   return {
     id,
@@ -321,12 +290,14 @@ function jobRecordToUpdate(
     ...(gameSlot ? { gameSlot } : {}),
     ...(requestId ? { requestId } : {}),
     ...(remoteTaskId ? { remoteTaskId } : {}),
+    remoteEndpoint,
     ...(fallback?.callId ? { callId: fallback.callId } : {}),
     state,
     stage,
     ...(queueReason ? { queueReason } : {}),
     ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}),
     ...(progress !== undefined ? { progress } : {}),
+    ...(attemptNo !== undefined ? { attemptNo } : {}),
     modality,
     ...(capabilityId ? { capabilityId } : {}),
     ...(model ? { model } : {}),
@@ -344,6 +315,7 @@ function jobRecordToUpdate(
     ...(errorCode ? { errorCode } : {}),
     ...(createdAt !== undefined ? { createdAt } : {}),
     ...(updatedAt !== undefined ? { updatedAt } : {}),
+    ...(remoteCompletedAt !== undefined ? { remoteCompletedAt } : {}),
   };
 }
 
@@ -363,7 +335,14 @@ function extractJobsFromContainer(
     }
   }
   if (rec.job) {
-    const parsed = jobRecordToUpdate(rec.job, gameId, fallback, outputsFileUrl);
+    const outerTaskId = nonEmptyString(rec.taskId);
+    const outerCapabilityId = nonEmptyString(rec.capabilityId);
+    const singleJobFallback = {
+      ...fallback,
+      ...(outerTaskId ? { outerTaskId } : {}),
+      ...(outerCapabilityId ? { outerCapabilityId } : {}),
+    };
+    const parsed = jobRecordToUpdate(rec.job, gameId, singleJobFallback, outputsFileUrl);
     if (parsed) updates.push(parsed);
   }
   if (!updates.length && rec.state !== undefined) {
@@ -446,7 +425,9 @@ function initialMediaJobFromCallArgs(
   if (capabilityId?.toLowerCase() === 'asr-transcribe') return undefined;
   const requestId = nonEmptyString(args.requestId);
   const targetFilename = nonEmptyString(args.filename);
+  const rawKind = nonEmptyString(args.kind);
   const modality = normalizePilotMediaModality(args.modality ?? args.kind, capabilityId, targetFilename);
+  const remoteEndpoint = resolvePilotRemoteMediaEndpoint(modality, capabilityId, rawKind);
   const title = nonEmptyString(args.name)
     ?? nonEmptyString(args.title)
     ?? (targetFilename ? targetFilename.replace(/^assets\//, '') : undefined);
@@ -455,9 +436,10 @@ function initialMediaJobFromCallArgs(
   return {
     id: requestId ?? callId,
     ...(requestId ? { requestId } : {}),
+    remoteEndpoint,
     callId,
-    state: 'queued',
-    stage: modality === '3d' ? 'submitting' : 'queued',
+    state: 'running',
+    stage: 'submitting',
     modality,
     ...(capabilityId ? { capabilityId } : {}),
     ...(model ? { model } : {}),
@@ -737,6 +719,8 @@ export function createPilotEventTranslator(
       item.id,
       item.state,
       item.stage ?? '',
+      item.queueReason ?? '',
+      item.remoteTaskId ?? '',
       item.progress ?? -1,
       item.path ?? '',
       item.error ?? '',

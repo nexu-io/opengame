@@ -158,6 +158,10 @@ function localizeToolLabel(rawLabel: string, t: Translate): string {
   return direct;
 }
 
+function isActivelyGeneratingMediaJob(job: SuperAgentLiveMediaJob): boolean {
+  return (job.state === 'running' || job.state === 'queued') && job.stage !== 'remote_ready';
+}
+
 function resolveLiveTurnStatusText(
   t: Translate,
   options: { chat: SuperAgentChat | null; sending?: boolean; engineLabel?: string },
@@ -171,9 +175,7 @@ function resolveLiveTurnStatusText(
   if (phase === 'connecting') return t('Connecting to {agent}…', { agent: targetLabel });
   if (phase === 'waiting_approval') return t('Waiting for approval…');
   if (phase === 'streaming') return t('Writing response…');
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
   }
@@ -1049,9 +1051,7 @@ function resolveConsumerLiveActivity(
       text: presentProgressiveToolStatus(t, runningNonMediaSubstantive.tool, runningNonMediaSubstantive),
     };
   }
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     const stageLabel = formatLiveMediaStageLabel(t, activeMediaJob);
     const title = activeMediaJob.title?.trim();

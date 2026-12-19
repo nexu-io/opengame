@@ -53,6 +53,11 @@ import { remixStateCustomization } from '../shared/game-remix-inject.ts';
 import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
+import {
+  setPilotMediaTaskObserver,
+  type ObservedRemoteMediaTask,
+  type PilotMediaTaskObserver,
+} from './cloud/pilot/media-observer.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
 import {
   runWithMotionProjectScope,
@@ -167,6 +172,11 @@ export type CloudBridgeOptions = {
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
   resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+  /** Observes an upstream AMR media task for live Cloud Pilot progress sync (OPEND-7941). */
+  observeMediaTask?: (
+    owner: CloudDataOwner,
+    input: Parameters<PilotMediaTaskObserver>[0],
+  ) => Promise<ObservedRemoteMediaTask | null>;
   /** Shared distributed rate limiter (Redis-backed in cloud) for game logic execution quotas across replicas. */
   rateLimiter?: RateLimitConsumer;
 };
@@ -371,6 +381,10 @@ export async function createCloudBridge(
       const pilotWriteAccess = options.pilotWriteAccess;
       if (pilotWriteAccess) setPilotWriteAccess(store.directory, () => pilotWriteAccess(owner));
       if (options.cluster) superAgent.setSuperAgentCluster(store.directory, options.cluster.forOwner(owner));
+      if (options.observeMediaTask) {
+        const observe = options.observeMediaTask;
+        setPilotMediaTaskObserver(store.directory, input => observe(owner, input));
+      }
       if (pilotAuthorization && pilotSession) {
         superAgent.setSuperAgentPilotAccessResolver(
           store.directory,
@@ -757,6 +771,9 @@ export async function createCloudBridge(
       await Promise.allSettled(
         [...stores.values()].map(store => superAgent.superAgentConversations(store).close()),
       );
+      for (const store of stores.values()) {
+        setPilotMediaTaskObserver(store.directory, undefined);
+      }
       await Promise.allSettled([
         releaseSessionRevoked?.(),
         releaseTurnDetached?.(),

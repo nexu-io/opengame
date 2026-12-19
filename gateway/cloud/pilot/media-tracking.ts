@@ -42,6 +42,9 @@ export interface PilotMediaArtifactRef {
   readonly scenario?: string;
 }
 
+import { readStringField as readString, resolvePilotMediaDurationMs, type PilotObservedRemoteCompletion } from './media-timing.ts';
+export type { PilotObservedRemoteCompletion };
+
 export interface PilotMediaGenerationInput {
   readonly callId: string;
   readonly tool: string;
@@ -60,6 +63,8 @@ export interface PilotMediaGenerationInput {
   readonly touchedDesignIds?: ReadonlySet<string>;
   /** Previously observed model IDs keyed by Pilot jobId / requestId so later poll reads preserve model identity. */
   readonly knownModelsByJobId?: ReadonlyMap<string, string>;
+  /** BFF-observed upstream AMR completion timestamps keyed strictly by `remoteTaskId` (OPEND-7941). */
+  readonly knownRemoteCompletedAtByTaskId?: ReadonlyMap<string, PilotObservedRemoteCompletion>;
 }
 
 const PILOT_BUILTIN_MEDIA_TOOLS = new Set([
@@ -86,12 +91,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-function readString(obj: Record<string, unknown> | null, key: string): string | undefined {
-  if (!obj) return undefined;
-  const val = obj[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
 const THREE_D_CAPABILITY_IDS = new Set(['3d-asset', '3d-world']);
@@ -886,12 +885,10 @@ export function extractPilotMediaGenerationEvents(
         : terminalState === 'cancelled'
           ? { outcome: 'cancelled' as const }
           : classifyPilotMediaFailure(job, rawErrorText);
-    const createdAt = typeof job.createdAt === 'number' && Number.isFinite(job.createdAt) ? job.createdAt : null;
-    const updatedAt = typeof job.updatedAt === 'number' && Number.isFinite(job.updatedAt) ? job.updatedAt : null;
-    const jobDurationMs =
-      createdAt !== null && updatedAt !== null && updatedAt >= createdAt
-        ? updatedAt - createdAt
-        : input.durationMs;
+    const jobDurationMs = resolvePilotMediaDurationMs({
+      job, outputObj, jobCount: jobRecords.length, fallbackDurationMs: input.durationMs,
+      failureStage: outcomeInfo.failureStage, knownRemoteCompletedAtByTaskId: input.knownRemoteCompletedAtByTaskId,
+    });
 
     const event = buildGenerationFinishedEvent(input, {
       generationKey,
