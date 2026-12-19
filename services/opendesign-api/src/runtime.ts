@@ -1,3 +1,4 @@
+import { deploymentOrigin } from './origins.js';
 import { BlockList, isIP } from 'node:net';
 import { httpUrl } from './auth/common.js';
 import { DesignAccessError, validId } from './auth/design-authorize.js';
@@ -150,7 +151,7 @@ function authMode(env: NodeJS.ProcessEnv) {
     const host = origin?.hostname.replace(/\.+$/, '');
     if (env.ALLOW_INSECURE_DEV_AUTH !== 'true' || !host || !origin || !['https:', 'http:'].includes(origin.protocol) ||
         origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash ||
-        host === 'open-design-cloud.powerformer.net' || host === 'open-design.ai' || host.endsWith('.open-design.ai')) {
+        host === new URL(deploymentOrigin('cloud')).hostname || host === 'open-design.ai' || host.endsWith('.open-design.ai')) {
       throw new Error('AUTH_MODE=dev requires ALLOW_INSECURE_DEV_AUTH=true and an unprotected APP_PUBLIC_ORIGIN');
     }
   } else if (mode !== 'oidc') throw new Error('Invalid AUTH_MODE');
@@ -232,7 +233,7 @@ function disabled(setting: string) {
 function externalMcp(env: NodeJS.ProcessEnv, db: TransactionalDb, shelf: ShelfClient,
   integration: DesignRuntime['integration'], baseUrl: string) {
   if (env.DESIGN_EXTERNAL_MCP_ENABLED !== 'true') return;
-  if (env.APP_PUBLIC_ORIGIN !== 'https://open-design-cloud.powerformer.net') return disabled('APP_PUBLIC_ORIGIN');
+  if (env.APP_PUBLIC_ORIGIN !== deploymentOrigin('cloud')) return disabled('APP_PUBLIC_ORIGIN');
   if (env.AUTH_MODE !== 'oidc') return disabled('AUTH_MODE');
   // Match authRoutes' prerequisites without starting a second OIDC or Redis client.
   if (!env.OIDC_CLIENT_ID?.trim() || !env.OIDC_CLIENT_SECRET?.trim() ||

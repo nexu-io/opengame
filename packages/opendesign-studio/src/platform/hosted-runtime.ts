@@ -39,6 +39,7 @@ export interface WorkbenchHost {
   openSettings(): void;
   signIn(): void;
   storage: {
+    migrationDaemonOrigin?(): string | null;
     read(area: 'local' | 'session'): Promise<string | null>;
     write(area: 'local' | 'session', value: string): Promise<void>;
   };

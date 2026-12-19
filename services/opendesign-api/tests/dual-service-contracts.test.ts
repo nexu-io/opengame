@@ -775,3 +775,27 @@ test('OPEND-7961 & OPEND-7962: OpenGame resolver restricts allowPersonalRecovery
     await new Promise<void>(resolve => mockOpenGame.close(() => resolve()));
   }
 });
+
+test('only an implicit browser session read requests personal recovery', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const resolver = createOpenGameIdentityResolver({
+    baseUrl: 'https://internal.test', appPublicOrigin: 'https://studio.test', serviceToken: 'fixture',
+    fetcher: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ authenticated: false });
+    },
+  });
+  const read = (url: string, headers: Record<string, string> = {}, workspaceId?: string) =>
+    resolver.resolve({ url, method: 'GET', headers: { cookie: 'om_session=fixture', ...headers } } as import('node:http').IncomingMessage, workspaceId);
+  const path = '/api/design/session';
+  await read(path);
+  await read(path + '?workspaceId=old');
+  await read(path, {}, 'old');
+  await read('/api/design/projects');
+  for (const key of ['x-od-workspace-id', 'x-od-workspace-member-id', 'x-workspace-id', 'x-openmotion-workspace-id', 'authorization']) {
+    await read(path, { [key]: 'explicit' });
+  }
+  assert.equal(requests.length, 9);
+  assert.equal(requests[0]?.allowPersonalRecovery, true);
+  assert.ok(requests.slice(1).every(request => request.allowPersonalRecovery === undefined));
+});

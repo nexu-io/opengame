@@ -1,3 +1,4 @@
+import { deploymentOrigin } from '../src/origins.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { text as readText } from 'node:stream/consumers';
@@ -1242,7 +1243,7 @@ test('10-10 a publication waiting on the PAT lock checks wall time after the wai
 test('10-01/04/05/06/07 F runtime enforces admission and accounts once through a reconnect',
   { ...pg, skip: !hasHandlers ? 'F pending (src/mcp/handlers.ts)' : pg.skip }, async t => {
     const f = await fixture(t);
-    const appOrigin = 'https://open-design-cloud.powerformer.net';
+    const appOrigin = deploymentOrigin('cloud');
     const headers = { host: new URL(appOrigin).host, origin: appOrigin };
     const runtime = createRuntimeFromEnv({ ...f.env, APP_PUBLIC_ORIGIN: appOrigin,
       SHELF_BASE_URL: 'https://shelf.invalid', DESIGN_EXTERNAL_MCP_PROJECT_IDS: ref.projectId });

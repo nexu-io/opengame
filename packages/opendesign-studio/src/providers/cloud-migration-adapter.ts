@@ -1,3 +1,4 @@
+import { workbenchHost } from '../platform/hosted-runtime';
 import { createDesignCloudClient, DesignCloudApiError, migrationDirectory, normalizeArchiveProject, type ArchiveManifestFile, type MigrationWorkspace } from './design-cloud-client';
 
 export type MigrationBucket = 'editable' | 'archived' | 'external_dir';
@@ -122,7 +123,7 @@ function discoverBridge() {
   };
   return host.openDesignDesktop?.cloudMigration ?? host.__OPEN_DESIGN_MIGRATION_BRIDGE__ ??
     createHttpDesktopMigrationBridge(new URLSearchParams(location.search).get('migrationDaemon') ||
-      localStorage.getItem('open-design:migration-daemon-origin') || 'http://127.0.0.1:43110');
+      workbenchHost()?.storage.migrationDaemonOrigin?.() || 'http://127.0.0.1:43110');
 }
 
 async function approvedManifest(

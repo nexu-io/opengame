@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { AmrIdentityClient, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
 import { SESSION_COOKIE_NAME, sessionCacheKey } from '../../src/auth/session.ts';
@@ -6,6 +7,7 @@ import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/
 import { parseConfig } from '../../src/infra/config.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
 
+const AMR_TEST_TOKEN = randomUUID();
 const INTERNAL_TOKEN = 'contract1_recovery_secret_0123456789';
 
 function createMemoryCache(): AuthKeyValueCache & { store: Map<string, string> } {
@@ -42,7 +44,7 @@ function oidcConfig() {
     OIDC_REDIRECT_URI: 'http://127.0.0.1:4173/api/auth/callback',
     SESSION_SECRET: 'test_session_secret_minimum_32_characters_long_012345',
     OPENDESIGN_API_URL: 'http://amr.internal.test',
-    OPENDESIGN_INTERNAL_API_TOKEN: 'amr_internal_secret_0123456789',
+    OPENDESIGN_INTERNAL_API_TOKEN: AMR_TEST_TOKEN,
   });
 }
 
@@ -116,7 +118,7 @@ function createMockAmrClient(
 
   const client = new AmrIdentityClient({
     apiUrl: 'http://amr.internal.test',
-    internalToken: 'amr_internal_secret_0123456789',
+    internalToken: AMR_TEST_TOKEN,
     cache,
     fetcher,
   });

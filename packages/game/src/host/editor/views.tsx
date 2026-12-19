@@ -41,6 +41,9 @@ export function DesignProjectEditor(props: Project) {
   return <ProjectLink {...props} kind="design" />;
 }
 
+// The lazy cloud Design surface uses a default export for the same host link.
+export { DesignProjectEditor as default };
+
 export function MotionProjectArtifactView({ artifact, onNotify, ref }: Pick<Project, "onNotify"> & {
   artifact: SuperAgentArtifact;
   ref?: Ref<MotionProjectArtifactHandle>;

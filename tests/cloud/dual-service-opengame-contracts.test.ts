@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -55,7 +56,7 @@ test('parseConfig enforces handshake contract rules for Contract 1 & Contract 2 
 });
 
 test('Contract 1 internal session routes enforce token auth and resolve/switch canonical workspaces', async () => {
-  const token = 'contract1_resolve_secret_0123456789';
+  const token = randomUUID();
   const cfg = parseConfig(baseEnv({ OPENGAME_SESSION_RESOLVE_TOKEN: token }));
 
   let updatedWorkspaceId: string | null = null;
@@ -168,7 +169,7 @@ test('Contract 1 internal session routes enforce token auth and resolve/switch c
 });
 
 test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision conflicts', async () => {
-  const token = 'contract2_client_token_0123456789';
+  const token = randomUUID();
   const receivedTokens: string[] = [];
 
   const mockOpenDesign = createServer(async (req, res) => {

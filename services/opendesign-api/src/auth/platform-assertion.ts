@@ -1,3 +1,4 @@
+import { deploymentOrigin } from '../origins.js';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { IncomingMessage } from 'node:http';
 import { ARCHIVE_QUOTAS } from '../archive/policy.js';
@@ -50,8 +51,7 @@ function object(segment: string, names: string[]): Record<string, unknown> {
 }
 
 function platformOrigin(config: PlatformConfig) {
-  if (config.partition === 'fixed-test') return 'https://apps-test.powerformer.net';
-  if (config.partition === 'shared-test') return 'https://apps.open-design.powerformer.net';
+  if (config.partition === 'fixed-test' || config.partition === 'shared-test') return deploymentOrigin(config.partition);
   const url = URL.parse(config.localOrigin ?? '');
   if (config.partition !== 'local' || !url || !['http:', 'https:'].includes(url.protocol) ||
       url.origin !== config.localOrigin || !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) {

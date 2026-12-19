@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -209,16 +210,17 @@ export default function OpenDesignStudioSurface({
       onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
       onToggleFullscreen,
       storage: {
+        migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
           try {
-            return (area === 'local' ? localStorage : sessionStorage).getItem('od.cloud.state');
+            return readStorage(area, 'od.cloud.state');
           } catch {
             return null;
           }
         },
         write: async (area, value) => {
           try {
-            (area === 'local' ? localStorage : sessionStorage).setItem('od.cloud.state', value);
+            writeStorage(area, 'od.cloud.state', value);
           } catch {
             // Ignore storage errors in restricted browsing contexts.
           }

@@ -26,7 +26,9 @@ const input = {
 const result = {
   projectId: binding.projectId, requestId: input.requestId, versionId: 'v18', revision: '18', idempotentReplay: false,
 };
-const key = 'mcp-v1-bd9a5b438caca3f2432134504aff188486c6c6d13c1393541545b669f99084cb';
+// Fixed request-ID digest vector, independent of the implementation under test.
+const expectedRequestDigest = 'bd9a5b438caca3f2432134504aff188486c6c6d13c1393541545b669f99084cb';
+const key = 'mcp-v1-' + expectedRequestDigest;
 const digest = '64a93a42ec45cd3c3f5508843a8a515e7d4d92e1bd62f980b6f7e7ab13419409';
 const other = { projectId: binding.projectId, source: 'manual', requestId: 'save' } as const;
 

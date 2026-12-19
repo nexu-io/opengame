@@ -116,6 +116,20 @@ test("standalone, static and lazy imports resolve to the right files", async (t)
   await assert.rejects(build(options), /Legacy Studio/);
 });
 
+test("lazy cloud Design projects use the Game host link without bundling Studio export tools", async (t) => {
+  const entry = join(fixture(t), "entry.ts");
+  const surface = resolve("../../studio/src/opendesign/OpenDesignStudioSurface");
+  writeFileSync(entry, 'export const load = () => import("' + surface + '");');
+  const [result] = await build({
+    logLevel: "silent",
+    build: { lib: { entry, formats: ["es"] }, write: false },
+  });
+  const modules = result.output.flatMap((chunk) => Object.keys(chunk.modules ?? {}));
+  assert.ok(modules.includes(resolve("src/host/editor/views.tsx")));
+  assert.ok(!modules.includes(surface + ".tsx"));
+  assert.ok(!modules.some((file) => file.includes("/pptxgenjs/")));
+});
+
 test("mapping fragments reject duplicates, out-of-scope files and missing runtime exports", async (t) => {
   const dir = fixture(t);
   function fragment(name, from = original) {
