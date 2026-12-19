@@ -7287,7 +7287,7 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     assert.equal(createdEvents[2]?.properties.client_app, 'cursor');
   });
 
-  it('emits generation_finished on 20-job workspace concurrency cap 429 before throwing', async () => {
+  it('emits generation_finished on 100-job workspace concurrency cap 429 before throwing', async () => {
     const capture = createPosthogCapture();
     const config = parseConfig({
       NODE_ENV: 'test',
@@ -7309,7 +7309,7 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
             if (selectCallCount === 1) {
               return { limit: async () => [] };
             }
-            return Promise.resolve(Array.from({ length: 20 }, (_, i) => ({ id: `job_${i}` })));
+            return Promise.resolve(Array.from({ length: 100 }, (_, i) => ({ id: `job_${i}` })));
           },
         }),
       }),

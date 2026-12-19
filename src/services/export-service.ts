@@ -11,6 +11,7 @@ import {
 import { normalizeClientApp, normalizeWorkspaceType, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import { trackingWorks } from '../db/schema/tracking-v2.ts';
 import type { V2Caller, V2ClientApp, V2ExportFormat } from '../../tracking/v2/enums.ts';
+import { parseStoredJobCallerAttribution } from './media-job-telemetry.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, revisionConflict } from '../contracts/errors.ts';
@@ -877,19 +878,7 @@ export class ExportService {
       if (workId) {
         const rawFormat = typeof payload.format === 'string' ? payload.format : 'mp4';
         const v2Format: V2ExportFormat = rawFormat === 'webm' || rawFormat === 'gif' ? rawFormat : 'mp4';
-        const rawCaller = payload.caller;
-        const caller: V2Caller =
-          rawCaller === 'user' || rawCaller === 'own_agent' || rawCaller === 'external_client'
-            ? rawCaller
-            : 'user';
-        const clientApp =
-          caller === 'external_client' && typeof payload.clientApp === 'string'
-            ? normalizeClientApp(payload.clientApp).clientApp
-            : undefined;
-        const attemptNo =
-          typeof payload.attemptNo === 'number' && Number.isInteger(payload.attemptNo) && payload.attemptNo >= 1
-            ? payload.attemptNo
-            : 1;
+        const { caller, clientApp, attemptNo } = parseStoredJobCallerAttribution(payload);
         const chatId = sanitizeV2EntityId(typeof payload.chatId === 'string' ? payload.chatId : undefined);
         const durationMs = Math.max(0, Math.round(Date.now() - outcome.row.createdAt.getTime()));
         this.cloudTracking?.trackExportFinished(

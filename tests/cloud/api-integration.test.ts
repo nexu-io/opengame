@@ -1,3 +1,4 @@
+import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
@@ -51,13 +52,7 @@ import type {
 } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import * as schema from '../../src/db/schema/index.ts';
-import {
-  createApiApp,
-  resolveApiCorsAllowedOrigins,
-  type ApiEventBusPort,
-  type ApiQueuesPort,
-  type CreateApiAppDeps,
-} from '../../src/entrypoints/api.ts';
+import { createApiApp, resolveApiCorsAllowedOrigins, type ApiEventBusPort, type ApiQueuesPort, type CreateApiAppDeps } from '../../src/entrypoints/api.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
@@ -848,7 +843,7 @@ export function createApiFixture(overrides: {
     },
   } as unknown as WelcomeBootstrapService;
 
-  const { app, services } = createApiApp({
+  const { app, services, cloudTracking } = createApiApp({
     config,
     db,
     storage,
@@ -870,6 +865,7 @@ export function createApiFixture(overrides: {
   return {
     app,
     services,
+    cloudTracking,
     library,
     db,
     queues,
@@ -2626,6 +2622,8 @@ describe('Cloud media generation and library save', () => {
     });
     assert.equal(retry2.status, 200);
   });
+
+  registerMediaQueue100ApiCases(createApiFixture, SILENT_LOGGER);
 });
 
 it('logs registered project read/write routes without recording request paths or query strings', async () => {

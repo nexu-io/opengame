@@ -82,7 +82,6 @@ export const CONCURRENCY_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>
   'concurrency_limit',
   'concurrency_limit_exceeded',
   'video_concurrency_limit_exceeded',
-  'provider_concurrency_exceeded',
   'too_many_concurrent_tasks',
   'tier_limit_exceeded',
 ]);

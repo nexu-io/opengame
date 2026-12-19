@@ -104,13 +104,13 @@ export const jobManageTool = {
   name: 'openmotion_job_manage',
   title: 'OpenMotion · Job Manage',
   description:
-    'Unified async job lifecycle manager across Workspace Assets and project media tasks. list returns recent jobs (optionally filtered by projectId or conversationId); status reads one jobId; wait_all awaits up to 20 jobIds in a single call (waitMs default 120000, max 180000; mode "all" or "any") returning compact { done, completed, failed, pending, jobs }; cancel requests cancellation; retry_save saves retained local outputs (savePending=true) without another model call; resume rechecks an eligible interrupted Cloud or OpenDesign account media task (image, video, audio) without another paid submission.',
+    'Unified async job lifecycle manager across Workspace Assets and project media tasks. list returns recent jobs (optionally filtered by projectId or conversationId); status reads one jobId; wait_all awaits up to 100 jobIds in a single call (waitMs default 120000, max 180000; mode "all" or "any") returning compact { done, completed, failed, pending, jobs }; cancel requests cancellation; retry_save saves retained local outputs (savePending=true) without another model call; resume rechecks an eligible interrupted Cloud or OpenDesign account media task (image, video, audio) without another paid submission.',
   inputSchema: {
     ...object(
       {
         action: { enum: [...jobManageActions] },
         jobId: uuid,
-        jobIds: { type: 'array', minItems: 1, maxItems: 20, items: uuid, description: 'wait_all only: 1–20 generation job UUIDs to await in one call.' },
+        jobIds: { type: 'array', minItems: 1, maxItems: 100, items: uuid, description: 'wait_all only: 1–100 generation job UUIDs to await in one call.' },
         waitMs: { type: 'integer', minimum: 0, maximum: 180000, description: 'wait_all only: maximum wait time in ms (default 120000, max 180000).' },
         mode: { enum: ['all', 'any'], description: 'wait_all only: "all" (default) waits until every job is terminal; "any" returns once at least one job is terminal.' },
         requestId,

@@ -426,6 +426,7 @@ export class QueueService {
       }
     }
     return this.mediaGenerate.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
+      ...(name === 'retry_save_generation' || name === 'resume_generation' ? { priority: 0 } : {}),
       ...options,
       jobId,
       attempts: 1,

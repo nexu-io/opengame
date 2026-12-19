@@ -23,6 +23,7 @@ import {
 } from '../../tracking/v2/enums.ts';
 
 export const DEFAULT_TURN_LOST_TIMEOUT_MS = 90 * 60_000;
+export const DEFAULT_GENERATION_LOST_TIMEOUT_MS = 120 * 60_000;
 export const TURN_LOST_GRACE_MS = 15 * 60_000;
 export const DEFAULT_TURN_RUNS_RETENTION_DAYS = 30;
 export const DEFAULT_TURN_RUNS_RETENTION_MS = DEFAULT_TURN_RUNS_RETENTION_DAYS * 24 * 60 * 60_000;
@@ -49,7 +50,7 @@ export interface ReconcileLostTasksOptions {
   readonly cloudTracking: CloudTrackingHandle;
   /** Default 90 minutes; callers must pass `resolveTurnLostTimeoutMs(config.PILOT_TURN_TIMEOUT_MINUTES)`. */
   readonly turnLostTimeoutMs?: number;
-  /** Default 60 minutes for stuck queued/running media_generate jobs. */
+  /** Default 120 minutes for stuck queued/running media_generate jobs (above 75m Phase 1 + 30m Phase 3 video ceiling). */
   readonly generationLostTimeoutMs?: number;
   /** Default 60 minutes for stuck queued/running export_render jobs. */
   readonly exportLostTimeoutMs?: number;
@@ -117,7 +118,9 @@ export async function reconcileLostCloudTasks(
   const batchLimit = Math.max(1, Math.min(5000, Math.trunc(options.batchLimit ?? DEFAULT_RECONCILE_BATCH_LIMIT)));
   const turnCutoff = new Date(now.getTime() - (options.turnLostTimeoutMs ?? DEFAULT_TURN_LOST_TIMEOUT_MS));
   const activeLeaseCutoff = new Date(now.getTime() - PILOT_TURN_HOLD_TTL_MS);
-  const generationCutoff = new Date(now.getTime() - (options.generationLostTimeoutMs ?? 60 * 60_000));
+  const generationCutoff = new Date(
+    now.getTime() - (options.generationLostTimeoutMs ?? DEFAULT_GENERATION_LOST_TIMEOUT_MS),
+  );
   const exportCutoff = new Date(now.getTime() - (options.exportLostTimeoutMs ?? 60 * 60_000));
   const lookbackMs = Math.max(60_000, options.jobLostLookbackMs ?? DEFAULT_JOB_LOST_LOOKBACK_MS);
   const generationLookbackFloor = new Date(Math.min(now.getTime() - lookbackMs, generationCutoff.getTime() - 60_000));

@@ -148,7 +148,7 @@ export async function callTool(name: string, args: Record<string, unknown> = {},
   }
   if (name === 'motion_list_generations') {
     if (args.projectId !== undefined && typeof args.projectId !== 'string') throw new Error('Invalid projectId');
-    return { jobs: (await gateway.listJobs(args.projectId as string | undefined)).slice(0, 50) };
+    return { jobs: (await gateway.listJobs(args.projectId as string | undefined)).slice(0, 100) };
   }
   if (name === 'motion_cancel_generation') return { job: await gateway.cancel(args.jobId) };
   if (name === 'motion_get_workflow') {

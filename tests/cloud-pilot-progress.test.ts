@@ -1148,7 +1148,6 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         'concurrency_limit',
         'concurrency_limit_exceeded',
         'video_concurrency_limit_exceeded',
-        'provider_concurrency_exceeded',
         'too_many_concurrent_tasks',
         'tier_limit_exceeded',
       ]) {
@@ -1196,6 +1195,32 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
         assert.equal(nestedCauseConcurrency.canRequeue, true, `cause.upstreamCode=${concurrencyCode} must queue`);
         assert.equal(nestedCauseConcurrency.queueReason, 'concurrency_limit');
       }
+
+      // `provider_concurrency_exceeded` is an upstream supplier capacity bottleneck: it MUST still requeue,
+      // but under `server_busy` (bounded fault backoff, never user plan upgrade prompt).
+      for (const status of [429, 503, undefined] as const) {
+        const preSubmitSupplierBusy = classifyBusy(
+          Object.assign(new Error('Upstream supplier concurrency full'), {
+            ...(status !== undefined ? { status } : {}),
+            upstreamCode: 'provider_concurrency_exceeded',
+          }),
+          {},
+        );
+        assert.equal(preSubmitSupplierBusy.canRequeue, true, `pre-submit provider_concurrency_exceeded (status=${String(status)}) must queue`);
+        assert.equal(preSubmitSupplierBusy.kind, 'pre_submit_busy');
+        assert.equal(preSubmitSupplierBusy.queueReason, 'server_busy');
+      }
+      const remoteSupplierBusy = classifyBusy(
+        Object.assign(new Error('Async upstream supplier concurrency full'), {
+          status: 429,
+          upstreamCode: 'provider_concurrency_exceeded',
+          remoteTerminal: true,
+        }),
+        { remoteId: 'amr_task_supplier_1', remoteTerminal: true },
+      );
+      assert.equal(remoteSupplierBusy.canRequeue, true);
+      assert.equal(remoteSupplierBusy.kind, 'remote_terminal_busy');
+      assert.equal(remoteSupplierBusy.queueReason, 'server_busy');
 
       for (const nonQueueableCode of [
         'model_limit_exceeded',
@@ -1260,7 +1285,69 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
       assert.equal(activeStub.turnDeadlineAt, t0 + 25 * 60_000);
 
       renew(t0 + 35 * 60_000);
-      assert.equal(activeStub.turnDeadlineAt, t0 + 40 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 40 * 60_000, 'wedged queue with 0 completions caps at +20m');
+
+      // When media completions are actively landing within the last 10m, renew up to the 90m ceiling.
+      activeStub.lastMediaCompletionAt = t0 + 38 * 60_000;
+      renew(t0 + 39 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 49 * 60_000);
+
+      activeStub.lastMediaCompletionAt = t0 + 83 * 60_000;
+      renew(t0 + 85 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 90 * 60_000, 'active batch turn renewal caps at 90m total');
+
+      // Default 60m base turn limit: wedged queue caps at 80m (+20m), active completions cap at 90m;
+      // explicit 90m base turn limit: wedged queue never extends past 90m to 110m.
+      const default60Stub: Record<string, unknown> = {
+        chat: { id: 'chat-lease-60' },
+        stopped: false,
+        deleted: false,
+        turnStartedAt: t0,
+        baseTurnLimitMs: 60 * 60_000,
+        turnDeadlineAt: t0 + 60 * 60_000,
+        timer: setTimeout(() => {}, 60_000),
+      };
+      (default60Stub.timer as NodeJS.Timeout).unref?.();
+      try {
+        const renew60 = (now: number) =>
+          (sa as unknown as {
+            extendTurnDeadlineForMediaQueue: (
+              active: Record<string, unknown>,
+              allJobs: Array<{ state: string }>,
+              nowMs: number,
+            ) => void;
+          }).extendTurnDeadlineForMediaQueue(default60Stub, [{ state: 'queued' }], now);
+        renew60(t0 + 75 * 60_000);
+        assert.equal(default60Stub.turnDeadlineAt, t0 + 80 * 60_000, '60m default base caps stalled queue at 80m');
+        default60Stub.lastMediaCompletionAt = t0 + 82 * 60_000;
+        renew60(t0 + 85 * 60_000);
+        assert.equal(default60Stub.turnDeadlineAt, t0 + 90 * 60_000, '60m default base renews progressing queue to 90m');
+      } finally {
+        clearTimeout(default60Stub.timer as NodeJS.Timeout);
+      }
+
+      const explicit90Stub: Record<string, unknown> = {
+        chat: { id: 'chat-lease-90' },
+        stopped: false,
+        deleted: false,
+        turnStartedAt: t0,
+        baseTurnLimitMs: 90 * 60_000,
+        turnDeadlineAt: t0 + 90 * 60_000,
+        timer: setTimeout(() => {}, 60_000),
+      };
+      (explicit90Stub.timer as NodeJS.Timeout).unref?.();
+      try {
+        (sa as unknown as {
+          extendTurnDeadlineForMediaQueue: (
+            active: Record<string, unknown>,
+            allJobs: Array<{ state: string }>,
+            nowMs: number,
+          ) => void;
+        }).extendTurnDeadlineForMediaQueue(explicit90Stub, [{ state: 'queued' }], t0 + 88 * 60_000);
+        assert.equal(explicit90Stub.turnDeadlineAt, t0 + 90 * 60_000, '90m base never extends stalled queue to 110m');
+      } finally {
+        clearTimeout(explicit90Stub.timer as NodeJS.Timeout);
+      }
     } finally {
       clearTimeout(activeStub.timer as NodeJS.Timeout);
     }
