@@ -46,14 +46,9 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
   const num = Number(balance);
   return Number.isFinite(num) ? num : null;
 }
-
 function hasEntitlementImproved(
-  gateKind: MonetizationGateKind,
-  prevPlan: string | undefined,
-  prevBalance: number | null,
-  prevQuota: number | null,
-  updated: AccountSummary | null | undefined,
-  options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
+  gateKind: MonetizationGateKind, prevPlan: string | undefined, prevBalance: number | null, prevQuota: number | null,
+  updated: AccountSummary | null | undefined, options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
@@ -439,7 +434,8 @@ export function MonetizationGateModal() {
         hookId,
         studioId: gate.studioId ?? 'unknown',
         modality: gate.modality ?? 'all',
-        ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+        ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+        ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       });
   const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
   const primaryHref = useCloudNativeHandoff
@@ -450,7 +446,7 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       undefined,
-      { requireAuth: true, persistAuthContext: false },
+      { requireAuth: true, persistAuthContext: false, ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
     )
     : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
@@ -539,7 +535,7 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         undefined,
-        { requireAuth: true },
+        { requireAuth: true, ...(gate?.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}), ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
@@ -559,7 +555,8 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
-      ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      ...(gate?.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
     routeUpgradeClick(event, source, activeEntryId, {

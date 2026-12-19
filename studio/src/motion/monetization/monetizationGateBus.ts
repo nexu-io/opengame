@@ -38,6 +38,10 @@ export interface MonetizationGateRequest {
   resolutionLabel?: string;
   /** Minimum plan tier required when `kind === 'plan'` or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
   requiredPlan?: 'plus' | 'pro';
+  /** Optional explicit plan tier recommendation carried to Pricing/checkout links (e.g. `'plus'`, `'pro'`, `'max'`). */
+  recommendedPlan?: 'plus' | 'pro' | 'max';
+  /** Optional billing cadence recommendation carried to Pricing/checkout links (e.g. `'monthly'`). */
+  billingCycle?: 'monthly' | 'yearly';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }

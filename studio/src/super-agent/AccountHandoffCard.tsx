@@ -22,18 +22,19 @@ const autoOpenedEntries = new Set<string>();
 /** Forget which sign-ins already opened the plans dialog when the account is released. */
 export function resetAccountHandoffAutoOpen() { autoOpenedEntries.clear(); }
 
-export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings, copy }: {
+export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpenSettings, copy }: {
   card: SuperAgentActionCard;
   /** Already-translated wording for the first view, for a card shown outside the chat (e.g. drawing a game hero). */
   copy?: { title?: string; description?: string };
   /** Unique per chat + turn; gateway card ids repeat across turns and chats. */
   handoffKey?: string;
+  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'chat' });
-  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
+  const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'game');
   const billingAvailable = useGameBillingAvailable();
   const cloud = useCloudWebMode();
   useAccountLifetime(resetAccountHandoffAutoOpen);
@@ -263,7 +264,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
           trackV2ElementClicked(
             { page: 'chat', area: 'chat_action_card', element: 'dismiss', hook_id: v2HookId, entry_id: entryId },
-            { studio: 'super_agent' },
+            { studio: resolvedStudio },
           );
           void cancel();
         }}>
@@ -280,7 +281,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
               hook_id: v2HookId,
               entry_id: entryId,
             },
-            { studio: 'super_agent' },
+            { studio: resolvedStudio },
           );
           onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key');
         }}>
@@ -291,7 +292,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
           trackV2ElementClicked(
             { page: 'chat', area: 'chat_action_card', element: 'refresh_billing', hook_id: v2HookId, entry_id: entryId },
-            { studio: 'super_agent' },
+            { studio: resolvedStudio },
           );
           void refresh();
         }}>

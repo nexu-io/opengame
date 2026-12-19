@@ -74,7 +74,7 @@ const timelineCallbacks = {
 };
 
 it.each([
-  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: 'Subscription & usage' },
+  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: 'More plans' },
   { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
 ] as const)('shows $code actions only with usable billing and always hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
   const chat = { ...chatWithCards([]), state: 'failed' as const, error: 'An opaque failure message', pilotFailure };
@@ -97,14 +97,14 @@ it.each([
   } finally { billing.mockRestore(); }
   await render();
   const card = container.querySelector('.om-sa-action-card');
-  expect(card?.textContent).toContain('An opaque failure message');
+  const topUp = pilotFailure.guidance === 'top_up';
+  expect(card?.textContent).toContain(topUp ? 'Credits required to continue' : 'An opaque failure message');
   expect(container.querySelector('.om-sa-error-card')).toBeNull();
   const buttons = [...card!.querySelectorAll('button')];
   expect(buttons.map(button => button.textContent)).toEqual([secondary, primary]);
   buttons[0]!.click();
-  expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+  if (!topUp) expect(openSubscriptionSettings).toHaveBeenCalledOnce();
   buttons[1]!.click();
-  const topUp = pilotFailure.guidance === 'top_up';
   expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
   expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
   expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
@@ -243,8 +243,8 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(renderedCards).toHaveLength(3);
     expect(container.textContent).toContain('Sign in with OpenDesign');
     expect(container.textContent).toContain('Upgrade to OpenDesign Plus');
-    expect(container.textContent).toContain('Top up OpenDesign balance');
-    expect(container.textContent).toContain('Top up credits');
+    expect(container.textContent).toContain('Credits required to continue');
+    expect(container.textContent).toContain('More plans'); expect(container.textContent).toContain('Top up credits');
 
     const signInBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Sign in & continue');
     expect(signInBtn).toBeTruthy();
@@ -3460,8 +3460,8 @@ describe('failed turn recovery cards', () => {
 
     const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
     expect(card).not.toBeNull();
-    expect(card!.textContent).toContain('Top up OpenDesign balance');
-    expect(card!.textContent).toContain('Top up credits');
+    expect(card!.textContent).toContain('Credits required to continue');
+    expect(card!.textContent).toContain('More plans'); expect(card!.textContent).toContain('Top up credits');
     expect(container!.querySelector('.om-sa-error-card')).toBeNull();
   });
 

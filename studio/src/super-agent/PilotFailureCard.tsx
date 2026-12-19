@@ -11,15 +11,16 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 
-export function PilotFailureCard({ failure, message, onChooseModel }: {
+export function PilotFailureCard({ failure, message, studioId, onChooseModel }: {
   failure: SuperAgentPilotFailure;
   message?: string;
+  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onChooseModel?: () => void;
 }) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const routeCtx = useV2RouteContext({ page: 'chat' });
-  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
+  const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'super_agent');
   const topUp = failure.guidance === 'top_up';
   const hookId = topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade';
   const [entryId, setEntryId] = useState(newCampaignEntryId);

@@ -14,6 +14,7 @@ function hookFor(source: Source) {
   if (source.endsWith('header_pricing')) return 'header_pricing';
   if (source.endsWith('_publish_unlisted')) return 'game_publish_unlisted_upgrade';
   if (source.endsWith('_agent_upgrade')) return 'studio_free_gate';
+  if (source === 'balance_gate') return 'failure_card_topup';
   throw new Error('Unsupported upgrade entry');
 }
 
@@ -55,6 +56,9 @@ export function campaignPricingUrl(_locale: string, _source: Source, entryId: st
 }
 
 export const campaignPricingHref = campaignPricingUrl;
+export function campaignRechargeUrl(source: Source, entryId: string) {
+  return campaignPricingUrl('en', source, entryId);
+}
 export const pricingLinkTargetProps = () => ({});
 
 export function campaignActive() {

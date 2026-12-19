@@ -191,6 +191,7 @@ export type MonetizationShortlinkInput = {
   touchpoint?: string | null;
   studioId?: string | null;
   modality?: string | null;
+  placementId?: string | null;
 };
 
 export type DecodedMonetizationShortlink = {
@@ -360,9 +361,13 @@ export function directAttributedBillingUrl(
   url.searchParams.set('od_entry_id', attributedEntryIdFor(product, normalizedEntryId));
   url.searchParams.set('od_entry_source', sanitizeSegment(input.touchpoint, 'unknown', 64));
   url.searchParams.set('od_entry_at', nowIso);
+  const customPlacementId = input.placementId?.trim();
+  const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
+    ? customPlacementId.toLowerCase()
+    : undefined;
   url.searchParams.set(
     'od_placement_id',
-    buildPlacementId(input.channel, input.host, input.studioId, input.modality),
+    safePlacementId ?? buildPlacementId(input.channel, input.host, input.studioId, input.modality),
   );
   return url.toString();
 }

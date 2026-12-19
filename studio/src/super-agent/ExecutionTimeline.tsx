@@ -40,14 +40,15 @@ import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEnd
 import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
+import { BalanceGateActionCard, type ResolvedGateStudio } from './BalanceGateActionCard';
 import { PilotFailureCard } from './PilotFailureCard';
+import { classifyMonetizationGateError } from '../../../shared/monetization-gate';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { focusRunningTask } from '../gameHostBoundary/chrome';
-import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -2666,8 +2667,14 @@ export function ExecutionTimeline({
   }, [turns]);
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
+  const timelineRouteCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedChatStudio: ResolvedGateStudio =
+    timelineRouteCtx.studio !== 'none'
+      ? timelineRouteCtx.studio
+      : resolveLiveMediaStudioId(chat);
   const billingAvailable = useGameBillingAvailable();
   const lastTurnActionCards = (lastTurn?.actionCards ?? []).filter(card => billingAvailable || !isBillingActionCard(card));
+  const hasTopUpActionCard = lastTurnActionCards.some(card => card.kind === 'top_up');
   const blocked = chat.state === 'failed' && chat.pilotFailure?.canContinue === false;
   const pilotFailure = billingAvailable && blocked ? chat.pilotFailure : undefined;
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
@@ -2954,6 +2961,7 @@ export function ExecutionTimeline({
                           key={card.id}
                           card={card}
                           handoffKey={`${chat.id}:${turn.id}:${card.id}`}
+                          studioId={resolvedChatStudio}
                           onTrigger={onTriggerActionCard}
                           onResume={onResumeAfterAccount}
                           onOpenSettings={onOpenActionCardSettings}
@@ -3200,33 +3208,54 @@ export function ExecutionTimeline({
         />
       )}
 
-      {pilotFailure && (
+      {pilotFailure && pilotFailure.guidance === 'top_up' && !hasTopUpActionCard && (
+        <GateActionCard
+          key={`pilot-quota:${chat.id}:${chat.updatedAt}`}
+          card={{
+            id: 'pilot-quota',
+            kind: 'top_up',
+            entry: 'agent_media_balance_low',
+          }}
+          handoffKey={`pilot-quota:${chat.id}:${chat.updatedAt}`}
+          studioId={resolvedChatStudio}
+          onTrigger={onTriggerActionCard}
+          onOpenSettings={onOpenActionCardSettings}
+        />
+      )}
+
+      {pilotFailure && pilotFailure.guidance !== 'top_up' && (
         <PilotFailureCard
           key={`pilot-failure:${chat.id}:${chat.updatedAt}`}
           failure={pilotFailure}
           message={chat.error}
+          studioId={resolvedChatStudio}
           onChooseModel={onChooseModel}
         />
       )}
 
-      {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
-        const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(chat.error, chat.errorCode);
+      {(chat.error || (chat.state === 'failed' && chat.errorCode)) && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
+        const turnFailure = chat.error ?? '';
+        const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(turnFailure, chat.errorCode);
         if (billingAvailable && quotaOrRateLimited === 'quota') {
+          if (hasTopUpActionCard) return null;
           return (
             <GateActionCard
+              key={`fallback-quota:${chat.id}:${chat.updatedAt}`}
               card={{
                 id: 'fallback-quota',
                 kind: 'top_up',
                 entry: 'agent_media_balance_low',
               }}
               handoffKey={`fallback-quota:${chat.id}:${chat.updatedAt}`}
+              studioId={resolvedChatStudio}
               onTrigger={onTriggerActionCard}
               onResume={onResumeAfterAccount}
               onOpenSettings={onOpenActionCardSettings}
             />
           );
         }
-        const formattedErr = formatConsumerChatError(chat.error, t);
+        if (!turnFailure) return null;
+        const formattedErr = formatConsumerChatError(turnFailure, t);
         return (
           <div className="om-sa-error-card" role="alert">
             <span className="om-sa-error-icon" aria-hidden="true">
@@ -3244,7 +3273,7 @@ export function ExecutionTimeline({
               <Button
                 variant="plain"
                 className="om-sa-continue-btn"
-                onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup' })}
+                onClick={() => openBalanceGate({ reason: 'quota_exceeded', hookId: 'failure_card_topup', studioId: resolvedChatStudio })}
               >
                 <span>{t('Check plan & credits')}</span>
               </Button>
@@ -3306,21 +3335,18 @@ function isQuotaOrRateLimitedTurnError(
   rawError: string,
   errorCode?: string,
 ): 'quota' | 'rate_limited' | null {
-  const lower = rawError.toLowerCase();
-  if (
-    /\b402\b/.test(lower)
-    || lower.includes('quota_exceeded')
-    || lower.includes('quota exceeded')
-    || lower.includes('quota depleted')
-    || lower.includes('insufficient_balance')
-    || lower.includes('insufficient balance')
-    || lower.includes('insufficient credits')
-    || lower.includes('credits exhausted')
-    || lower.includes('out of credits')
-    || lower.includes('balance is too low')
-  ) {
+  const normalizedCode = (errorCode ?? '').trim().toLowerCase();
+  if (normalizedCode === 'payment_required' || normalizedCode === 'http_402') {
     return 'quota';
   }
+  const classified = classifyMonetizationGateError(
+    { code: errorCode, message: rawError },
+    { provider: 'opendesign' },
+  );
+  if (classified?.kind === 'balance') {
+    return 'quota';
+  }
+  const lower = rawError.toLowerCase();
   if (errorCode === 'RATE_LIMITED' || lower.includes('rate_limited') || lower.includes('rate limit')) {
     return 'rate_limited';
   }
@@ -3401,7 +3427,7 @@ function actionCardMeta(card: SuperAgentActionCard): {
       return {
         icon: 'error-warning-line',
         title: 'Top up OpenDesign balance',
-        description: "Your OpenDesign balance is too low to generate media. Top up your credits and I'll continue automatically.",
+        description: 'Your OpenDesign balance is too low to continue.',
         cta: 'Top up credits',
         tag: 'Credits required',
       };
@@ -3433,20 +3459,22 @@ function actionCardHookId(kind: SuperAgentActionCard['kind']) {
 function TurnActionCard({
   card,
   handoffKey,
+  studioId,
   onTrigger,
   onResume,
   onOpenSettings,
 }: {
   card: SuperAgentActionCard;
   handoffKey?: string;
+  studioId?: ResolvedGateStudio;
   onTrigger?: (card: SuperAgentActionCard) => void;
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   if (card.kind === 'sign_in' || card.kind === 'upgrade_free' || card.kind === 'upgrade_go' || card.kind === 'web_publish_sign_in') {
-    return <AccountHandoffCard card={card} handoffKey={handoffKey} onResume={onResume} onOpenSettings={onOpenSettings} />;
+    return <AccountHandoffCard card={card} handoffKey={handoffKey} studioId={studioId} onResume={onResume} onOpenSettings={onOpenSettings} />;
   }
-  return <GateActionCard card={card} handoffKey={handoffKey} onTrigger={onTrigger} onResume={onResume} onOpenSettings={onOpenSettings} />;
+  return <GateActionCard card={card} handoffKey={handoffKey} studioId={studioId} onTrigger={onTrigger} onResume={onResume} onOpenSettings={onOpenSettings} />;
 }
 
 export type SuperAgentAuthRecovery = {
@@ -3591,19 +3619,22 @@ export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
 export function GateActionCard({
   card,
   handoffKey,
+  studioId,
   onTrigger,
   onResume,
   onOpenSettings,
 }: {
   card: SuperAgentActionCard;
   handoffKey?: string;
+  studioId?: ResolvedGateStudio;
   onTrigger?: (card: SuperAgentActionCard) => void;
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: 'chat' });
-  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
+  const resolvedStudio: ResolvedGateStudio =
+    studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'super_agent');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const meta = actionCardMeta(card);
@@ -3632,7 +3663,7 @@ export function GateActionCard({
   }, [gateKey]);
 
   useEffect(() => {
-    if (hidden || !hookId || reportedRef.current || recovered) return;
+    if (hidden || !hookId || reportedRef.current || recovered || routeCtx.suppressed) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: resolvedStudio,
@@ -3649,7 +3680,7 @@ export function GateActionCard({
       },
       { studio: resolvedStudio },
     );
-  }, [hookId, entryId, campaign, recovered, resolvedStudio, hidden]);
+  }, [hookId, entryId, campaign, recovered, resolvedStudio, hidden, routeCtx.suppressed]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
@@ -3659,12 +3690,6 @@ export function GateActionCard({
   if (hidden) return null;
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
   const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
-  const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
-    ? formatBalance(account.balance)
-    : null;
-  const quotaPercent = isTopUp && account?.state === 'signed-in'
-    ? quotaShare(account.quota)
-    : null;
 
   const handleRecovered = onResume
     ? async () => {
@@ -3825,71 +3850,15 @@ export function GateActionCard({
 
   if (isTopUp) {
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
-        <div className="om-sa-action-card-head">
-          <div className="om-sa-action-card-title">
-            <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name={meta.icon} size={15} />
-            </span>
-            <strong>{t(meta.title)}</strong>
-          </div>
-          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
-        </div>
-
-        <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
-          <div className="om-sa-action-card-kv-list">
-            {balanceText && (
-              <div className="om-sa-action-card-kv">
-                <span>{t('Current balance')}</span>
-                <strong data-tone="warn">{balanceText}</strong>
-              </div>
-            )}
-            {quotaPercent !== null && (
-              <div className="om-sa-action-card-kv">
-                <span>{t('Weekly quota')}</span>
-                <strong>{`${Math.round(quotaPercent * 100)}%`}</strong>
-              </div>
-            )}
-            <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after top-up')}</strong>
-            </div>
-          </div>
-          {showCampaignPromo && (
-            <div className="om-sa-action-card-promo">
-              <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
-              </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
-            </div>
-          )}
-        </div>
-
-        <div className="om-sa-action-card-foot">
-          <div className="om-sa-action-card-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              onClick={handleTrigger}
-            >
-              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
-            </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{t(meta.cta)}</span>
-            </Button>
-          </div>
-        </div>
-      </div>
+      <BalanceGateActionCard
+        descriptionId={descriptionId}
+        hookId={hookId ?? 'failure_card_topup'}
+        entryId={entryId}
+        resolvedStudio={resolvedStudio}
+        account={account}
+        onRotateEntryId={() => setEntryId(newCampaignEntryId())}
+        onRecovered={handleRecovered}
+      />
     );
   }
 
@@ -4037,7 +4006,7 @@ export function GateActionCard({
                       hook_id: normalizeHookId(hookId) ?? 'other_hook',
                       entry_id: entryId,
                     },
-                    { studio: 'super_agent' },
+                    { studio: resolvedStudio },
                   );
                   onOpenSettings(card, 'api_key');
                 }}

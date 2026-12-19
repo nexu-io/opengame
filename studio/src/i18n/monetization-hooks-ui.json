@@ -119,7 +119,9 @@
     "Go to top up": "去充值",
     "Go to upgrade": "去升级",
     "Could not open billing page. Try again.": "无法打开账单页面，请重试。",
-    "Free (signup grant)": "免费"
+    "Free (signup grant)": "免费",
+    "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -241,7 +243,9 @@
     "Go to top up": "チャージへ",
     "Go to upgrade": "アップグレード",
     "Could not open billing page. Try again.": "請求ページを開けませんでした。もう一度お試しください。",
-    "Free (signup grant)": "無料"
+    "Free (signup grant)": "無料",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -363,7 +367,9 @@
     "Go to top up": "충전하기",
     "Go to upgrade": "업그레이드",
     "Could not open billing page. Try again.": "결제 페이지를 열 수 없습니다. 다시 시도해 주세요.",
-    "Free (signup grant)": "무료"
+    "Free (signup grant)": "무료",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -485,7 +491,9 @@
     "Go to top up": "Aufladen",
     "Go to upgrade": "Upgraden",
     "Could not open billing page. Try again.": "Abrechnungsseite konnte nicht geöffnet werden. Bitte erneut versuchen.",
-    "Free (signup grant)": "Kostenlos"
+    "Free (signup grant)": "Kostenlos",
+    "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -607,7 +615,9 @@
     "Go to top up": "Recharger",
     "Go to upgrade": "Mettre à niveau",
     "Could not open billing page. Try again.": "Impossible d'ouvrir la page de facturation. Réessayez.",
-    "Free (signup grant)": "Gratuit"
+    "Free (signup grant)": "Gratuit",
+    "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -729,7 +739,9 @@
     "Go to top up": "Пополнить",
     "Go to upgrade": "Обновить тариф",
     "Could not open billing page. Try again.": "Не удалось открыть страницу оплаты. Попробуйте ещё раз.",
-    "Free (signup grant)": "Бесплатно"
+    "Free (signup grant)": "Бесплатно",
+    "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -851,7 +863,9 @@
     "Go to top up": "Recargar",
     "Go to upgrade": "Mejorar plan",
     "Could not open billing page. Try again.": "No se pudo abrir la página de facturación. Inténtalo de nuevo.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -973,7 +987,9 @@
     "Go to top up": "Recarregar",
     "Go to upgrade": "Fazer upgrade",
     "Could not open billing page. Try again.": "Não foi possível abrir a página de cobrança. Tente novamente.",
-    "Free (signup grant)": "Grátis"
+    "Free (signup grant)": "Grátis",
+    "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1095,7 +1111,9 @@
     "Go to top up": "Ricarica",
     "Go to upgrade": "Effettua upgrade",
     "Could not open billing page. Try again.": "Impossibile aprire la pagina di fatturazione. Riprova.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1217,6 +1235,8 @@
     "Go to top up": "Yükleme yap",
     "Go to upgrade": "Yükselt",
     "Could not open billing page. Try again.": "Faturalandırma sayfası açılamadı. Tekrar deneyin.",
-    "Free (signup grant)": "Ücretsiz"
+    "Free (signup grant)": "Ücretsiz",
+    "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder."
   }
 }
