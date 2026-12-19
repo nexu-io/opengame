@@ -8,6 +8,11 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { currentProductId } from '../../../../shared/product-identity';
 import { I18nProvider } from '../../i18n/I18n';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../WorkspaceChromeContext';
+import {
+  clearActiveTemplateAttribution,
+  readActiveTemplateAttribution,
+  rememberActiveTemplateAttribution,
+} from '../entitlementAttribution';
 import { MonetizationGateModal } from '../monetization/MonetizationGateModal';
 import {
   closeMonetizationGate,
@@ -764,5 +769,122 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     });
 
     expect(uiClicks.some(p => p.page_name === 'settings')).toBe(false);
+  });
+
+  it('never attributes blank mine games as templates during guest sign-in, while preserving remixOf for remixed mine games', async () => {
+    const remixedMine = makeGame({
+      id: 'my-remixed-racer',
+      title: 'My Remixed Racer',
+      source: 'mine',
+      remixOf: templateGame.id,
+    });
+    currentAccount = { state: 'signed-out', consoleUrl: 'https://open-design.ai' };
+    customFetchHandler = (url, method) => {
+      if (url === '/cloud-api/games' && method === 'GET') {
+        return jsonResponse({ games: [templateGame, myGame, remixedMine] });
+      }
+      return null;
+    };
+
+    try {
+      // 1. Blank `source: 'mine'` game (no remixOf): guest sign-in must not store tpl_<blankGameId> or leak it into later upgrade URLs.
+      rememberActiveTemplateAttribution({ gameId: 'stale-catalog-template' });
+      const chrome = makeChrome();
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} initialGameId={myGame.id} />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      expect(readActiveTemplateAttribution()).toBeNull();
+
+      const blankSignInGate = document.querySelector('[data-testid="game-detail-signin-gate"]');
+      expect(blankSignInGate).not.toBeNull();
+      const blankGuestPricingUrl = new URL(blankSignInGate!.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!.href);
+      expect(blankGuestPricingUrl.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
+      expect(blankGuestPricingUrl.searchParams.has('game_id')).toBe(false);
+
+      await act(async () => {
+        blankSignInGate!.querySelector<HTMLButtonElement>('button')!.click();
+      });
+      await flushUi();
+      expect(readActiveTemplateAttribution()).toBeNull();
+
+      const blankSubmit = document.querySelector<HTMLButtonElement>('[data-testid="game-auth-submit"]')!;
+      expect(blankSubmit).not.toBeNull();
+      await act(async () => {
+        blankSubmit.click();
+      });
+      await flushUi(12);
+
+      const blankLoginCall = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).endsWith('/settings/account/login') && (init?.method ?? 'GET').toUpperCase() === 'POST',
+      );
+      expect(blankLoginCall).toBeTruthy();
+      const blankLoginBody = JSON.parse(String(blankLoginCall![1]?.body)) as Record<string, unknown>;
+      expect(blankLoginBody).toMatchObject({ hookId: 'studio_generate', studioId: 'game' });
+      expect(blankLoginBody.gameId).toBeUndefined();
+      expect(readActiveTemplateAttribution()).toBeNull();
+
+      // Post-sign-in Free gate URL stays 4-segment with no tpl_<blankGameId> contamination.
+      const blankFreeGate = document.querySelector('[data-testid="game-detail-free-gate"]');
+      expect(blankFreeGate).not.toBeNull();
+      const blankFreePricingUrl = new URL(blankFreeGate!.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!.href);
+      expect(blankFreePricingUrl.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
+      expect(blankFreePricingUrl.searchParams.has('game_id')).toBe(false);
+
+      // 2. Remixed `source: 'mine'` game (with remixOf): preserves `remixOf` template ID on sign-in and post-sign-in upgrade URLs.
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      fetchMock.mockClear();
+      currentAccount = { state: 'signed-out', consoleUrl: 'https://open-design.ai' };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} initialGameId={remixedMine.id} />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+
+      const remixSignInGate = document.querySelector('[data-testid="game-detail-signin-gate"]');
+      expect(remixSignInGate).not.toBeNull();
+      await act(async () => {
+        remixSignInGate!.querySelector<HTMLButtonElement>('button')!.click();
+      });
+      await flushUi();
+      expect(readActiveTemplateAttribution()).toEqual({ gameId: templateGame.id });
+
+      const remixSubmit = document.querySelector<HTMLButtonElement>('[data-testid="game-auth-submit"]')!;
+      expect(remixSubmit).not.toBeNull();
+      await act(async () => {
+        remixSubmit.click();
+      });
+      await flushUi(12);
+
+      const remixLoginCall = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).endsWith('/settings/account/login') && (init?.method ?? 'GET').toUpperCase() === 'POST',
+      );
+      expect(remixLoginCall).toBeTruthy();
+      expect(JSON.parse(String(remixLoginCall![1]?.body))).toMatchObject({
+        hookId: 'studio_generate',
+        studioId: 'game',
+        gameId: templateGame.id,
+      });
+
+      const remixFreeGate = document.querySelector('[data-testid="game-detail-free-gate"]');
+      expect(remixFreeGate).not.toBeNull();
+      const remixFreePricingUrl = new URL(remixFreeGate!.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!.href);
+      expect(remixFreePricingUrl.searchParams.get('od_placement_id')).toBe(`gui__studio__game__all__tpl_${templateGame.id}`);
+      expect(remixFreePricingUrl.searchParams.get('game_id')).toBe(templateGame.id);
+    } finally {
+      clearActiveTemplateAttribution();
+    }
   });
 });

@@ -1823,5 +1823,11 @@
   "Screen too small to expand this panel": "화면이 너무 작아 패널을 펼칠 수 없습니다",
   "{label} picker": "{label} 선택기",
   "Pick {value0}": "{value0} 선택",
-  "Generating video — export unlocks once the first version is ready": "영상을 생성 중입니다. 첫 번째 버전이 준비되면 내보낼 수 있습니다"
+  "Generating video — export unlocks once the first version is ready": "영상을 생성 중입니다. 첫 번째 버전이 준비되면 내보낼 수 있습니다",
+  "Top up credits to continue MCP generation": "크레딧을 충전하고 MCP 생성 계속하기",
+  "Upgrade to Go Plus or above for multimodal MCP": "멀티모달 MCP를 위해 Go Plus 이상으로 업그레이드",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "MCP 미디어 요청 중 OpenDesign 잔액 또는 플랜 할당량이 소진되었습니다. 충전하거나 업그레이드한 후 Agent에서 다시 시도하세요.",
+  "Your current plan does not include this multimodal model. Upgrade to Go Plus or above, then retry in your Agent.": "현재 플랜에는 이 멀티모달 모델이 포함되어 있지 않습니다. Go Plus 이상으로 업그레이드한 후 Agent에서 다시 시도하세요.",
+  "Sign in to top up or upgrade": "로그인하여 충전 또는 업그레이드",
+  "Sign in to upgrade": "로그인하여 업그레이드"
 }

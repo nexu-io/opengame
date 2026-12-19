@@ -5,6 +5,7 @@ import { notifyAccountChanged, useAccountLifetime } from '../gameHostBoundary/ac
 import { gatewayRequest } from '../motion/gatewayClient';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
+import { resolveTemplateAttribution, type ActiveTemplateIds } from '../motion/entitlementAttribution';
 import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { reportEntitlementRefresh } from '../motion/pageTracking';
@@ -38,7 +39,12 @@ function persisted(state: AccountHandoffState) {
   return ['starting', 'signed_in', 'authorizing', 'opening_plan', 'awaiting_upgrade', 'failed'].includes(state.status);
 }
 
-export function useAccountHandoff(card: SuperAgentActionCard, onResume?: AccountHandoffResume, handoffKey = card.id) {
+export function useAccountHandoff(
+  card: SuperAgentActionCard,
+  onResume?: AccountHandoffResume,
+  handoffKey = card.id,
+  templateContext?: ActiveTemplateIds,
+) {
   const cloud = useCloudWebMode();
   const lifetime = useAccountLifetime(resetAccountHandoffSessions);
   const { refresh: refreshAccount } = useAccountSummary({ eager: false });
@@ -67,6 +73,8 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   key.current = handoffKey;
   const resume = useRef(onResume);
   resume.current = onResume;
+  const templateContextRef = useRef(templateContext);
+  templateContextRef.current = templateContext;
   const polling = useRef<object | null>(null);
   const cancellation = useRef<Promise<unknown> | null>(null);
 
@@ -103,13 +111,33 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       if (!isCurrent(run)) return;
       let summary = await readAccount();
       if (!isCurrent(run)) return;
+      const resolvedTpl = resolveTemplateAttribution(templateContextRef.current);
       if (cloud && summary?.state !== 'signed-in') {
         transition({ status: 'idle' });
-        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId: entryId.current, returnTo: currentReturnToPath() });
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'studio_generate',
+          entryId: entryId.current,
+          returnTo: currentReturnToPath(),
+          attribution: {
+            studioId: 'game',
+            ...(resolvedTpl?.gameId ? { gameId: resolvedTpl.gameId } : {}),
+            ...(resolvedTpl?.templateId ? { templateId: resolvedTpl.templateId } : {}),
+            ...(resolvedTpl?.hubId ? { hubId: resolvedTpl.hubId } : {}),
+            ...(resolvedTpl?.skillId ? { skillId: resolvedTpl.skillId } : {}),
+          },
+        });
         return;
       }
       if (!summary || summary.state !== 'signed-in') {
-        summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', { hookId: hookId.current, entryId: entryId.current });
+        summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', {
+          hookId: hookId.current,
+          entryId: entryId.current,
+          ...(resolvedTpl?.gameId ? { gameId: resolvedTpl.gameId } : {}),
+          ...(resolvedTpl?.templateId ? { templateId: resolvedTpl.templateId } : {}),
+          ...(resolvedTpl?.hubId ? { hubId: resolvedTpl.hubId } : {}),
+          ...(resolvedTpl?.skillId ? { skillId: resolvedTpl.skillId } : {}),
+        });
       }
       if (!isCurrent(run)) return;
       summary = await withPlan(summary);

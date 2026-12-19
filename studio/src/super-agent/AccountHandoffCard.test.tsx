@@ -12,6 +12,7 @@ import { resetAccountHandoffAutoOpen } from './AccountHandoffCard';
 import { peekUpgradeIntent, saveUpgradeIntent } from '../motion/upgradeIntent';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { AccountHandoffCard } from './AccountHandoffCard';
+import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from '../motion/entitlementAttribution';
 import { GateActionCard } from './ExecutionTimeline';
 import { resetAccountHandoffSessions } from './useAccountHandoff';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
@@ -649,5 +650,41 @@ describe('cloud modelProviders gate on upgrade cards (OPEND-6553)', () => {
       );
     });
     expect(button('Use my own API key')).toBeTruthy();
+  });
+
+  it('forwards active template attribution into login, subscription, and upgrade URL placement ID and stops after clear', async () => {
+    try {
+      rememberActiveTemplateAttribution({ gameId: 'gold-miner' });
+      await render({ ...card, kind: 'sign_in' });
+      await click('Sign in & continue');
+      expect(request).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({
+        hookId: 'studio_generate',
+        gameId: 'gold-miner',
+      }));
+      account = { ...account, state: 'signed-in', plan: 'free' };
+      await tick(2_000);
+      expect(request).toHaveBeenCalledWith('settings/account/subscription', 'POST', expect.objectContaining({
+        hookId: 'studio_free_gate',
+        gameId: 'gold-miner',
+      }));
+      const href = plansLink('Continue in browser').getAttribute('href')!;
+      const parsed = new URL(href);
+      expect(parsed.searchParams.get('game_id')).toBe('gold-miner');
+      expect(parsed.searchParams.get('od_placement_id')).toBe('gui__studio__game__all__tpl_gold-miner');
+
+      // Clearing active template attribution removes tpl_ from subsequent cards.
+      clearActiveTemplateAttribution();
+      resetAccountHandoffSessions();
+      resetAccountHandoffAutoOpen();
+      request.mockClear();
+      account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
+      await render({ ...card, kind: 'upgrade_free' }, false, 'clean-turn:upgrade');
+      const cleanHref = plansLink('Upgrade to Plus').getAttribute('href')!;
+      const cleanParsed = new URL(cleanHref);
+      expect(cleanParsed.searchParams.has('game_id')).toBe(false);
+      expect(cleanParsed.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
+    } finally {
+      clearActiveTemplateAttribution();
+    }
   });
 });

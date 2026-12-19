@@ -1823,5 +1823,11 @@
   "Trim left to playhead": "向左裁剪至播放头",
   "Trim right to playhead": "向右裁剪至播放头",
   "Screen too small to expand this panel": "屏幕过小，无法展开面板",
-  "Generating video — export unlocks once the first version is ready": "正在生成视频，首个版本就绪后即可导出"
+  "Generating video — export unlocks once the first version is ready": "正在生成视频，首个版本就绪后即可导出",
+  "Top up credits to continue MCP generation": "充值额度以继续 MCP 生成",
+  "Upgrade to Go Plus or above for multimodal MCP": "升级至 Go Plus 及以上以解锁多模态 MCP",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "你的 OpenDesign 余额或套餐额度在 MCP 媒体请求期间已耗尽。充值或升级套餐后，即可在 Agent 中重试。",
+  "Your current plan does not include this multimodal model. Upgrade to Go Plus or above, then retry in your Agent.": "当前套餐不包含此多模态模型。升级至 Go Plus 及以上后，即可在 Agent 中重试。",
+  "Sign in to top up or upgrade": "登录以充值或升级",
+  "Sign in to upgrade": "登录以升级套餐"
 }

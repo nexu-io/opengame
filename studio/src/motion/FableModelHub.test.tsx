@@ -381,6 +381,8 @@ it('starts hosted web sign-in from the Fable hub without detouring through accou
     expect(mockState.startAccountLogin).toHaveBeenCalledWith({
       hookId: 'model_hub_signin',
       entryId: signInClick?.entry_id,
+      studioId: 'game',
+      hubId: FABLE_5_2_HUB_ID,
     });
     expect(onSettings).not.toHaveBeenCalled();
     expect(onBuildGame).not.toHaveBeenCalled();

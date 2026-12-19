@@ -5,7 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { designProjectsFor } from '../design-projects.ts';
 import { GameProjects } from '../game-projects.ts';
-import { OpenDesignAccount } from '../gateway/account.ts';
+import {
+  AccountRequestError,
+  MCP_BALANCE_LOW_UPGRADE_URL,
+  MCP_PLAN_UPGRADE_URL,
+  OpenDesignAccount,
+  accountTerminalTaskMessage,
+} from '../gateway/account.ts';
+import { accountPaths } from '../gateway/account-paths.ts';
 import { resetBalanceLowRecords } from '../gateway/media-use.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -64,6 +71,89 @@ test('buildPlacementId sanitizes segments, collapses underscores, enforces lengt
   const parts = capped.split('__');
   assert.equal(parts.length, 4);
   for (const part of parts) assert.ok(part.length <= 31, part);
+});
+
+test('buildPlacementId appends 5th/6th context segments, collapses double underscores, and never drops tpl_/hub_/skl_ under the 128-char cap', () => {
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'game', 'all', { gameId: 'gold__miner', subGate: 'hero__cta' }),
+    'gui__studio__game__all__tpl_gold_miner__hero_cta',
+  );
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'model_hub', 'video', { hubId: 'fable__5_2', subGate: 'hero' }),
+    'gui__studio__model_hub__video__hub_fable_5_2__hero',
+  );
+  assert.equal(
+    buildPlacementId('mcp_http', 'claude_code', 'motion', 'image', { skillId: 'kinetic__type' }),
+    'mcp_http__claude_code__motion__image__skl_kinetic_type',
+  );
+  // A subGate without any template/game/hub/skill context must stay 4-segment and never occupy the 5th slot.
+  assert.equal(
+    buildPlacementId('gui', 'studio', 'game', 'all', { subGate: 'failure_topup' }),
+    'gui__studio__game__all',
+  );
+
+  // Prefix segments are compressed before the 5th context segment when the combined length would exceed 128 chars.
+  const longChannel = 'very_long_channel_segment_name';
+  const longSurface = 'very_long_surface_host_segment';
+  const longStudio = 'very_long_studio_segment_name';
+  const tplId = 'template-alpha-1234567890-beta-9876543210';
+  const bounded = buildPlacementId(longChannel, longSurface, longStudio, 'video', {
+    templateId: tplId,
+    subGate: 'failure_topup',
+  });
+  assert.ok(bounded.length <= 128, `expected <= 128 chars, got ${bounded.length}: ${bounded}`);
+  assert.ok(bounded.includes(`__tpl_${tplId}`), `context segment must survive prefix compression: ${bounded}`);
+  assert.equal(bounded.includes('___'), false);
+
+  // Even an extreme template ID stays within 128 chars while keeping the tpl_ prefix intact.
+  const ultraLongTpl = `tpl_extreme_${'x'.repeat(160)}`;
+  const ultraBounded = buildPlacementId(longChannel, longSurface, longStudio, 'video', {
+    templateId: ultraLongTpl,
+    subGate: 'modal_cta',
+  });
+  assert.ok(ultraBounded.length <= 128, `expected <= 128 chars, got ${ultraBounded.length}`);
+  assert.ok(ultraBounded.split('__').some(segment => segment.startsWith('tpl_')), ultraBounded);
+
+  // directAttributedBillingUrl forwards 5th/6th placement segments into od_placement_id.
+  const billed = new URL(directAttributedBillingUrl({
+    target: 'r',
+    entryId: '7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11',
+    product: 'opengame',
+    channel: 'gui',
+    host: 'studio',
+    touchpoint: 'failure_card_topup',
+    studioId: 'game',
+    modality: 'all',
+    templateId: 'gold-miner',
+    subGate: 'failure_topup',
+  }, '2026-12-19T00:00:00.000Z'));
+  assert.equal(billed.searchParams.get('od_entry_source'), 'failure_card_topup');
+  assert.equal(billed.searchParams.get('od_placement_id'), 'gui__studio__game__all__tpl_gold-miner__failure_topup');
+});
+
+test('gateway account 402 and plan-entitlement errors embed clickable MCP upgrade shortlinks', () => {
+  for (const code of ['insufficient_balance', 'quota_exceeded'] as const) {
+    const reqErr = new AccountRequestError(`Request failed (${code}, HTTP 402)`, { media: true });
+    assert.equal(reqErr.status, 402);
+    assert.equal(reqErr.code, code);
+    assert.ok(reqErr.message.includes(MCP_BALANCE_LOW_UPGRADE_URL), `${code} request message missing URL: ${reqErr.message}`);
+    assert.ok(
+      accountTerminalTaskMessage(code).includes(MCP_BALANCE_LOW_UPGRADE_URL),
+      `${code} terminal task message missing URL`,
+    );
+  }
+
+  for (const code of ['tier_model_not_entitled', 'tier_request_kind_not_entitled', 'model_access_denied'] as const) {
+    const reqErr = new AccountRequestError(`Request failed (${code}, HTTP 403)`, { media: true });
+    assert.equal(reqErr.status, 403);
+    assert.equal(reqErr.code, code);
+    assert.ok(reqErr.message.includes(MCP_PLAN_UPGRADE_URL), `${code} request message missing URL: ${reqErr.message}`);
+    assert.match(reqErr.message, /Go Plus or above/i);
+    assert.ok(
+      accountTerminalTaskMessage(code).includes(MCP_PLAN_UPGRADE_URL),
+      `${code} terminal task message missing URL`,
+    );
+  }
 });
 
 test('9-segment monetization shortlink codec matches RFC 4648 Base64URL byte-for-byte with zero query string', () => {
@@ -700,3 +790,111 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
     tracking.close();
   }
 })));
+
+test('local /api/settings/account/login and subscription routes forward hubId, skillId, subGate, placementId, campaignId, and billing mode', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  const realOpenSubscription = gateway.account.openSubscription.bind(gateway.account);
+  const loginCalls: Array<Record<string, unknown> | undefined> = [];
+  t.mock.method(gateway.account, 'login', async (attribution?: Record<string, unknown>) => {
+    loginCalls.push(attribution);
+    return { state: 'authorizing', billingUnavailable: false } as any;
+  });
+  t.mock.method(gateway.account, 'openSubscription', async (_launch?: unknown, attribution?: Parameters<typeof realOpenSubscription>[1]) => (
+    realOpenSubscription(async () => {}, attribution)
+  ));
+  const http = transport(store, { runtimeRoot: pluginRoot });
+
+  try {
+    // 1. Login route forwards 5th/6th placement context and explicit placementId + campaignId.
+    const loginEntryId = randomUUID();
+    const loginRes = await http(accountPaths.settingsLogin, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'model_hub_signin',
+        entryId: loginEntryId,
+        studioId: 'game',
+        modality: 'video',
+        hubId: 'fable-5-2',
+        skillId: 'skill-a',
+        subGate: 'hero',
+        placementId: 'local_app__mcp__all__media__mcp_402',
+        campaignId: 'camp-2026',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginCalls.length, 1);
+    assert.deepEqual(loginCalls[0], {
+      hookId: 'model_hub_signin',
+      entryId: loginEntryId,
+      studioId: 'game',
+      modality: 'video',
+      entryFrom: undefined,
+      gameId: undefined,
+      templateId: undefined,
+      hubId: 'fable-5-2',
+      skillId: 'skill-a',
+      subGate: 'hero',
+      placementId: 'local_app__mcp__all__media__mcp_402',
+      campaignId: 'camp-2026',
+    });
+
+    // 2. Subscription route builds 6-segment hub_fable-5-2__hero placement and defaults to billing=plan.
+    const hubEntryId = randomUUID();
+    const hubSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'model_hub_upgrade',
+        entryId: hubEntryId,
+        studioId: 'model_hub',
+        modality: 'video',
+        hubId: 'fable-5-2',
+        subGate: 'hero',
+        campaignId: 'camp-2026',
+        billing: 'plan',
+      }),
+    });
+    assert.equal(hubSubRes.status, 200);
+    const hubSubUrl = new URL((await hubSubRes.json() as { url: string }).url);
+    assert.equal(hubSubUrl.searchParams.get('billing'), 'plan');
+    assert.equal(hubSubUrl.searchParams.get('od_entry_source'), 'model_hub_upgrade');
+    assert.equal(hubSubUrl.searchParams.get('od_placement_id'), 'gui__studio__model_hub__video__hub_fable-5-2__hero');
+    assert.equal(hubSubUrl.searchParams.get('hub_id'), 'fable-5-2');
+    assert.equal(hubSubUrl.searchParams.get('od_campaign_id'), 'camp-2026');
+
+    // 3. Subscription route preserves explicit MCP placementId and billing=recharge for balance-low recovery.
+    const mcpEntryId = randomUUID();
+    const mcpSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'mcp_balance_low',
+        entryId: mcpEntryId,
+        studioId: 'mcp',
+        modality: 'all',
+        placementId: 'local_app__mcp__all__media__mcp_402',
+        billing: 'recharge',
+      }),
+    });
+    assert.equal(mcpSubRes.status, 200);
+    const mcpSubUrl = new URL((await mcpSubRes.json() as { url: string }).url);
+    assert.equal(mcpSubUrl.searchParams.get('billing'), 'recharge');
+    assert.equal(mcpSubUrl.searchParams.get('od_entry_source'), 'mcp_balance_low');
+    assert.equal(mcpSubUrl.searchParams.get('od_placement_id'), 'local_app__mcp__all__media__mcp_402');
+
+    // 4. Invalid billing values safely fall back to billing=plan.
+    const invalidSubRes = await http(accountPaths.settingsSubscription, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        hookId: 'settings_subscription',
+        billing: 'unexpected',
+      }),
+    });
+    assert.equal(invalidSubRes.status, 200);
+    assert.equal(new URL((await invalidSubRes.json() as { url: string }).url).searchParams.get('billing'), 'plan');
+  } finally {
+    await gateway.close();
+  }
+}));

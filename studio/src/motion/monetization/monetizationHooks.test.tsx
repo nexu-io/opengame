@@ -952,4 +952,71 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('preserves specific caller hookId and 5th/6th placement segments in MonetizationGateModal without overwriting', async () => {
+    const hubEntryId = '66666666-1111-4222-8333-444444444444';
+    const failEntryId = '77777777-1111-4222-8333-444444444444';
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+
+      // 1. Model Hub hero plan gate preserves hookId='model_hub_upgrade' and hub_fable-5-2__hero.
+      await act(async () => {
+        openMonetizationGate({
+          kind: 'plan',
+          reason: 'plan_not_included',
+          pageName: 'model_hub',
+          studioId: 'model_hub',
+          modality: 'video',
+          hookId: 'model_hub_upgrade',
+          entryId: hubEntryId,
+          hubId: 'fable-5-2',
+          subGate: 'hero',
+        });
+      });
+      const hubCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      hubCta.addEventListener('click', event => event.preventDefault());
+      const hubUrl = new URL(hubCta.href);
+      expect(hubUrl.searchParams.get('od_entry_source')).toBe('model_hub_upgrade');
+      expect(hubUrl.searchParams.get('od_placement_id')).toBe('gui__studio__model_hub__video__hub_fable-5-2__hero');
+      const hubView = tracked().find(item => item.event === 'surface_view');
+      expect(hubView?.properties).toMatchObject({
+        hook_id: 'model_hub_upgrade',
+        entry_id: hubEntryId,
+        hub_id: 'fable-5-2',
+      });
+
+      // 2. Failure-card topup gate preserves hookId='failure_card_topup' and tpl_gold-miner__failure_topup.
+      vi.mocked(trackMotion).mockClear();
+      await act(async () => {
+        openBalanceGate({
+          reason: 'insufficient_balance',
+          pageName: 'creative_studio',
+          studioId: 'game',
+          modality: 'all',
+          hookId: 'failure_card_topup',
+          entryId: failEntryId,
+          gameId: 'gold-miner',
+          subGate: 'failure_topup',
+        });
+      });
+      const failCta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      failCta.addEventListener('click', event => event.preventDefault());
+      const failUrl = new URL(failCta.href);
+      expect(failUrl.searchParams.get('od_entry_source')).toBe('failure_card_topup');
+      expect(failUrl.searchParams.get('od_placement_id')).toBe('gui__studio__game__all__tpl_gold-miner__failure_topup');
+      expect(failUrl.searchParams.get('game_id')).toBe('gold-miner');
+      await act(async () => { failCta.click(); });
+      const failClick = tracked().find(item => item.event === 'ui_click' && item.properties.element === 'open_pricing');
+      expect(failClick?.properties).toMatchObject({
+        hook_id: 'failure_card_topup',
+        entry_id: failEntryId,
+        game_id: 'gold-miner',
+      });
+    } finally {
+      clearActiveTemplateAttribution();
+      closeMonetizationGate();
+    }
+  });
 });

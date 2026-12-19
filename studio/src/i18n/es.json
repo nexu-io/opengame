@@ -1859,5 +1859,11 @@
   "Screen too small to expand this panel": "La pantalla es demasiado pequeña para expandir este panel",
   "{label} picker": "Selector de {label}",
   "Pick {value0}": "Elegir {value0}",
-  "Generating video — export unlocks once the first version is ready": "Generando video: la exportación se habilitará cuando esté lista la primera versión"
+  "Generating video — export unlocks once the first version is ready": "Generando video: la exportación se habilitará cuando esté lista la primera versión",
+  "Top up credits to continue MCP generation": "Recarga créditos para continuar la generación MCP",
+  "Upgrade to Go Plus or above for multimodal MCP": "Mejora a Go Plus o superior para MCP multimodal",
+  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "Tu saldo o cuota de OpenDesign se agotó durante una solicitud multimedia de MCP. Recarga o mejora tu plan y vuelve a intentarlo en tu Agente.",
+  "Your current plan does not include this multimodal model. Upgrade to Go Plus or above, then retry in your Agent.": "Tu plan actual no incluye este modelo multimodal. Mejora a Go Plus o superior y vuelve a intentarlo en tu Agente.",
+  "Sign in to top up or upgrade": "Inicia sesión para recargar o mejorar",
+  "Sign in to upgrade": "Inicia sesión para mejorar"
 }

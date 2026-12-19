@@ -1,2 +1,8 @@
 export { readAccountPlan, useCheckoutReturnRefresh } from './upgrade.ts';
-export { rememberActiveTemplateAttribution } from './campaignAttribution.ts';
+export {
+  clearActiveTemplateAttribution,
+  rememberActiveTemplateAttribution,
+  resolveTemplateAttribution,
+  syncTemplateAttributionForProject,
+  templateTrackingIds,
+} from './campaignAttribution.ts';

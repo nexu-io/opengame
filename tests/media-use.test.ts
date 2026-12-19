@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.ts';
 import { gatewayFor } from '../gateway/service.ts';
-import { mediaUse, resetBalanceLowRecords } from '../gateway/media-use.ts';
+import { mediaUse, resetBalanceLowRecords, resolveMediaStudioContext } from '../gateway/media-use.ts';
 import { assetOperation } from '../gateway/asset-operations.ts';
 import { jobManage } from '../gateway/capability-center.ts';
 import { attributedEntryIdFor, cleanBillingUrl, PRODUCT_ID } from '../shared/product-identity.ts';
@@ -256,4 +256,81 @@ test('BALANCE_LOW job status deduplicates _upgradeLinkResult per job.id across p
   const optedOut = await mediaUse(store, { action: 'status', projectId, jobId: motionJob.id }, undefined, host, { channel: 'mcp', mcpChannel: 'mcp_http' });
   assert.equal(optedOut.topup?.url, cleanBillingUrl('r'));
   assert.equal(Object.hasOwn(optedOut, '_upgradeLinkResult'), false);
+})));
+
+test('mediaUse resolves real studioId and template/game context instead of hardcoding motion', t => withTelemetryEnvUnlocked(() => fixture(async store => {
+  resetBalanceLowRecords();
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  t.after(() => gateway.close());
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'free', billingUnavailable: false }));
+  t.mock.method(gateway.account, 'mediaModels', async () => []);
+
+  // Create a local remixed game project and a blank mine game project.
+  const remixedGameDir = path.join(store.directory, 'games', 'my-gold-remix');
+  await mkdir(remixedGameDir, { recursive: true });
+  await writeFile(path.join(remixedGameDir, 'game.json'), JSON.stringify({
+    id: 'my-gold-remix',
+    source: 'mine',
+    remixOf: 'gold-miner',
+  }));
+  const blankGameDir = path.join(store.directory, 'games', 'my-blank-game');
+  await mkdir(blankGameDir, { recursive: true });
+  await writeFile(path.join(blankGameDir, 'game.json'), JSON.stringify({
+    id: 'my-blank-game',
+    source: 'mine',
+  }));
+
+  assert.deepEqual(resolveMediaStudioContext(store, { projectId: 'my-gold-remix' }), {
+    studioId: 'game',
+    templateId: 'gold-miner',
+    gameId: 'my-gold-remix',
+  });
+  assert.deepEqual(resolveMediaStudioContext(store, { projectId: 'my-blank-game' }), {
+    studioId: 'game',
+  });
+
+  // Inspecting on a remixed game project resolves studio_id='game' and appends tpl_gold-miner to od_placement_id.
+  const remixedInspect = await mediaUse(store, { action: 'inspect', projectId: 'my-gold-remix', modality: 'image' });
+  assert.ok(remixedInspect.upgrade);
+  assert.equal(remixedInspect._upgradeLinkResult?.studio_id, 'game');
+  const remixedUrl = new URL(remixedInspect.upgrade.url);
+  assert.equal(remixedUrl.searchParams.get('od_placement_id'), 'mcp_stdio__unknown__game__image__tpl_gold-miner');
+
+  // Blank mine game without remixOf resolves studio_id='game' and keeps a clean 4-segment placement ID (no tpl_).
+  const blankInspect = await mediaUse(store, { action: 'inspect', projectId: 'my-blank-game', modality: 'video' });
+  assert.ok(blankInspect.upgrade);
+  assert.equal(blankInspect._upgradeLinkResult?.studio_id, 'game');
+  const blankUrl = new URL(blankInspect.upgrade.url);
+  assert.equal(blankUrl.searchParams.get('od_placement_id'), 'mcp_stdio__unknown__game__video');
+
+  // BALANCE_LOW status poll honors explicit gameId/studioId instead of hardcoding studio_id='motion'.
+  const motionProjectId = store.projectCatalog().activeId;
+  const gameBalanceJob = {
+    id: 'job-balance-game-remix-1',
+    state: 'failed' as const,
+    phase: 'submitting' as const,
+    projectId: motionProjectId,
+    modality: 'image' as const,
+    prompt: 'gold nugget sprite',
+    model: { id: 'account:flux', provider: 'account', modelId: 'flux', label: 'Flux', modality: 'image' as const, source: 'live' as const },
+    errorCode: 'BALANCE_LOW',
+    error: 'Your OpenDesign balance is too low for this request.',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  t.mock.method(gateway, 'getJob', async () => gameBalanceJob);
+  const statusRes = await mediaUse(
+    store,
+    { action: 'status', projectId: motionProjectId, gameId: 'my-gold-remix', jobId: gameBalanceJob.id },
+    undefined,
+    { host_agent: 'codex', host_agent_source: 'client_info', mcp_client_name: 'codex', mcp_client_version: '1.0' },
+    { channel: 'mcp', mcpChannel: 'mcp_http' },
+  );
+  assert.ok(statusRes.topup);
+  assert.equal(statusRes._upgradeLinkResult?.studio_id, 'game');
+  assert.equal(
+    new URL(statusRes.topup.url).searchParams.get('od_placement_id'),
+    'mcp_http__codex__game__image__tpl_gold-miner',
+  );
 })));

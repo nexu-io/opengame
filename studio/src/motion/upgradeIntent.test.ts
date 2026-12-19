@@ -259,3 +259,39 @@ it('keeps the cloud note while billing is unavailable or the plan is still unkno
   expect(peekUpgradeIntent()).not.toBeNull();
   expect(calls('settings/account')).toHaveLength(0);
 });
+
+it('preserves billing=recharge when resuming a saved MCP balance-low intent in local and cloud modes', async () => {
+  const rechargeAttribution = {
+    hookId: 'mcp_balance_low' as const,
+    entryId,
+    studioId: 'mcp',
+    modality: 'all' as const,
+    placementId: 'local_app__mcp__all__media__mcp_402',
+    billing: 'recharge' as const,
+  };
+
+  // 1. Local mode: resumes even when the signed-in account is already on Plus, posting billing=recharge.
+  saveUpgradeIntent(rechargeAttribution, 'upgrade_sign_in_retry');
+  expect(peekUpgradeIntent()).toMatchObject({ attribution: { billing: 'recharge', placementId: 'local_app__mcp__all__media__mcp_402' } });
+  serve({
+    'settings/account': [account('plus')],
+    'settings/account/subscription': [{ url: 'https://open-design.ai/cloud/dashboard?billing=recharge', opened: true }],
+  });
+  expect(await resumeUpgradeIntent()).toBe(true);
+  expect(request).toHaveBeenCalledWith('settings/account/subscription', 'POST', rechargeAttribution);
+  expect(peekUpgradeIntent()).toBeNull();
+
+  // 2. Cloud mode: opens /auth/upgrade-handoff with billing=recharge and explicit MCP placementId.
+  setCachedCloudDisklessMode(true);
+  saveUpgradeIntent(rechargeAttribution, 'upgrade_sign_in_retry');
+  cloudSession(true);
+  serve({ 'account/summary': [{ authenticated: true, billing: { plan: 'plus' } }] });
+  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  expect(await resumeUpgradeIntent()).toBe(true);
+  const handoff = openedCloudHandoffUrl();
+  expect(handoff.pathname).toBe('/auth/upgrade-handoff');
+  expect(handoff.searchParams.get('billing')).toBe('recharge');
+  expect(handoff.searchParams.get('od_entry_source')).toBe('mcp_balance_low');
+  expect(handoff.searchParams.get('od_placement_id')).toBe('local_app__mcp__all__media__mcp_402');
+  expect(peekUpgradeIntent()).toBeNull();
+});

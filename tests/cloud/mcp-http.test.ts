@@ -1300,7 +1300,7 @@ it('reports the scoped NB3 Lite signup gift in MCP inspect without exposing the 
   gateway.listMediaModels = async () => [lite];
   gateway.getBillingSummary = async () => ({
     plan: 'free', mediaEntitlement: 'not-included', balanceUsd: '4.25', hasBalance: true,
-    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Date.now() + 3600_000).toISOString(), allowedModels: [lite.modelId] },
+    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Math.ceil((Date.now() + 3600_000) / 60_000) * 60_000).toISOString(), allowedModels: [lite.modelId] },
   });
   const dispatcher = new McpToolDispatcher(makeMcpConfig(), { gateway });
   const auth: AuthContext = { userId: randomUUID(), workspaceId: randomUUID(), role: 'owner', scopes: [...PAT_SCOPES], authMode: 'oidc', authMethod: 'pat' };
