@@ -11,6 +11,7 @@ export type OpenDesignVideoEntry = {
   label: string;
   badge?: 'New' | 'Popular';
   tagline: string;
+  preview?: Pick<Model, 'maxInputImages' | 'nativeOptions' | 'limits' | 'recommendedCapabilities'>;
   durations: { min: number; max: number; default: number };
   resolutions: readonly string[];
   ratios: readonly string[];
@@ -23,6 +24,37 @@ export type OpenDesignVideoEntry = {
  * live `/api/v1/media/models` capabilities always take precedence in `videoFeatureParameters()`.
  */
 export const openDesignVideoModels: readonly OpenDesignVideoEntry[] = [
+  {
+    modelId: 'doubao-seedance-2-6-261215',
+    label: 'Seedance 2.6',
+    badge: 'New',
+    tagline: 'Multimodal video up to 4K with native audio.',
+    // Public AMR video task schema. These describe preview capabilities only.
+    preview: {
+      recommendedCapabilities: ['text_to_video', 'image_to_video', 'long_duration', 'high_quality'],
+      maxInputImages: 30,
+      nativeOptions: {
+        max_input_videos: 10,
+        max_input_audios: 10,
+        max_total_inputs: 50,
+        image_roles: ['first_frame', 'last_frame', 'reference', 'reference_image'],
+        omni_reference_task_type: ['auto', 'reference', 'edit', 'extend'],
+        supports_auto_duration: false,
+      },
+      limits: {
+        max_file_bytes: 31457280,
+        allowed_mime_types: ['image/webp', 'image/jpeg', 'image/png', 'image/bmp', 'video/mp4', 'video/quicktime', 'audio/wav', 'audio/mpeg'],
+        by_modality: {
+          image: { max_file_bytes: 31457280, allowed_mime_types: ['image/webp', 'image/jpeg', 'image/png', 'image/bmp'] },
+          video: { max_file_bytes: 209715200, allowed_mime_types: ['video/mp4', 'video/quicktime'] },
+          audio: { max_file_bytes: 15728640, allowed_mime_types: ['audio/wav', 'audio/mpeg'] },
+        },
+      },
+    },
+    durations: { min: 4, max: 30, default: 5 },
+    resolutions: ['720p', '1080p', '4K'],
+    ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
+  },
   {
     modelId: 'doubao-seedance-2-5-260628',
     label: 'Seedance 2.5',

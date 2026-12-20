@@ -131,11 +131,12 @@ export function getAmrImageReferenceCap(modelId: unknown): number | undefined {
  * Fallback audio behavior when a video model omits `capabilities.audio`.
  * - `wan-2.7`: AMR's first-release video adapter rejects `generate_audio=false` (locked on).
  * - `magi-2`: Sand.ai native audio rejects `generate_audio=false` (locked on).
- * - `doubao-seedance-2-5-*`: toggleable native audio defaulting to on.
+ * - Seedance 2.5 and 2.6: toggleable native audio defaulting to on.
  */
 const AMR_VIDEO_AUDIO_FALLBACKS: Readonly<Record<string, AmrVideoAudioFallback>> = Object.freeze({
   'wan-2.7': 'always_on',
   'magi-2': 'always_on',
+  'doubao-seedance-2-6-261215': 'toggle_on',
   'doubao-seedance-2-5-260628': 'toggle_on',
   'doubao-seedance-2-5-flash-261115': 'toggle_on',
 });
@@ -150,12 +151,18 @@ export function getAmrVideoAudioFallback(modelId: unknown): AmrVideoAudioFallbac
  */
 const AMR_FIRST_FRAME_RATIO_MODELS = new Set<string>([
   'wan-2.7',
+  'doubao-seedance-2-6-261215',
   'doubao-seedance-2-5-260628',
   'doubao-seedance-2-5-flash-261115',
 ]);
 
 export function isAmrFirstFrameRatioModel(modelId: unknown): boolean {
   return typeof modelId === 'string' && AMR_FIRST_FRAME_RATIO_MODELS.has(modelId);
+}
+
+// Seedance 2.6 permits fixed ratios for reference images. Only frame roles constrain geometry.
+export function amrRequiresFrameRoleForRatio(modelId: string): boolean {
+  return modelId === 'doubao-seedance-2-6-261215';
 }
 
 // ── 4. Spatial (3D & World) Contracts (ADR 0005 returns `{}`) ────────────────

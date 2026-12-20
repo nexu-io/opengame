@@ -525,7 +525,7 @@ export const opendesign: ProviderAdapter = {
     if (!remoteId) {
       let parameters: Record<string, unknown>;
       try {
-        parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
+        parameters = resolveGenerationParameters(job.model, job.parameters, ctx.references);
         assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt);
         // Validate image parameter geometry before uploading reference bytes.
         if (job.modality === 'image') cloudImageParameters(parameters);

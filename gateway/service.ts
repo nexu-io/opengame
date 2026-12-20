@@ -1702,7 +1702,7 @@ export class ModelGateway {
         const referenceCount = (input.library?.references?.length ?? 0) + (input.referenceAsset ? 1 : 0);
         let resolvedParameters: Record<string, unknown>;
         try {
-          resolvedParameters = resolveGenerationParameters(model, params, referenceCount > 0);
+          resolvedParameters = resolveGenerationParameters(model, params, input.library?.references ?? Boolean(input.referenceAsset));
           validateGenerationOptions(model, resolvedParameters, referenceCount > 0, model.generationOptions);
           assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt);
         } catch (error) {
@@ -1712,7 +1712,7 @@ export class ModelGateway {
           }
           throw error;
         }
-        // Video sends only a first frame; the project-direct referenceAsset route stays image-only as before.
+        // The project-direct referenceAsset route stays image-only.
         const referenceLimit = input.referenceAsset && input.modality !== 'image' ? 0 : modelReferenceLimit(model);
         if (referenceCount && model.provider === 'opendesign' && model.modality === 'image' && model.supportsImageReference === undefined) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'Image editing capability is unknown. Sync Cloud models before using references.');
         if (referenceCount && !referenceLimit) {

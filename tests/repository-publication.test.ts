@@ -31,6 +31,10 @@ test('the automatic workflow combines publications and keeps cleanup inside bran
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /token: \$\{\{ secrets.OPENGAME_MEDIA_MAINTAINER_TOKEN \}\}/);
   assert.match(workflow, /node scripts\/publish-repository-assets.ts/);
+  assert.match(workflow, /MOTION_R2_BUCKET: \$\{\{ vars\.OPENGAME_R2_BUCKET \}\}/);
+  assert.match(workflow, /lfs: false/);
+  const publisher = await readFile(new URL('../scripts/publish-repository-assets.ts', import.meta.url), 'utf8');
+  assert.match(publisher, /upload: async \(\) => \{\s*const previews = await publishStudioPreviews\(root, storage, \{ hydrateMissingLfs: true \}\)/);
   assert.match(workflow, /if: steps\.publication\.outputs\.source_sha == github\.sha/);
   assert.match(workflow, /name: game-templates-\$\{\{ steps\.publication\.outputs\.source_sha \}\}/);
   for (const file of ['prepare-pr-media.yml', 'publish-game-templates.yml']) {

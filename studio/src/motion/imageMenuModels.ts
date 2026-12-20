@@ -160,7 +160,9 @@ export function withOpenDesignModels(models: Model[], providers: ProviderState[]
         Object.assign(placeholder, {
           maxInputImages: 1,
           ...(video ? {
+            ...video.preview,
             nativeOptions: {
+              ...video.preview?.nativeOptions,
               resolutions: {
                 values: [...video.resolutions],
                 default: video.resolutions.includes('720p') ? '720p' : video.resolutions[0],

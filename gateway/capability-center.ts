@@ -319,6 +319,7 @@ function selectAutoModelForRequest(
     parameters?: Record<string, unknown>;
     capabilityOptions?: Record<string, unknown>;
     referenceCount?: number;
+    references?: AssetReference[];
     prompt?: string;
   } = {},
 ): Model | undefined {
@@ -360,7 +361,7 @@ function selectAutoModelForRequest(
         videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
       }
       const merged = buildCapabilityParameters(cap, capOptions, { ...videoPresetParams, ...explicitParams });
-      const resolved = resolveGenerationParameters(candidateModel, merged, hasInputImage);
+      const resolved = resolveGenerationParameters(candidateModel, merged, options.references ?? hasInputImage);
       validateGenerationOptions(candidateModel, resolved, hasInputImage, candidateModel.generationOptions);
       assertOpenDesignMediaRequestParameters(candidateModel, resolved, effectivePrompt);
       if (candidateModel.provider === 'opendesign' && hasInputImage && resolved.images !== undefined) {
@@ -2436,6 +2437,7 @@ export async function capabilityRun(
           parameters: args.parameters,
           capabilityOptions: options,
           referenceCount: references.length,
+          references,
           prompt: typeof args.prompt === 'string' ? args.prompt : '',
         });
       };
@@ -2522,7 +2524,7 @@ export async function capabilityRun(
         return replayNamedJob(submitInput);
       }
       const resolvedParameters = withOptionsInvalidCode(() => {
-        const resolved = resolveGenerationParameters(resolvedModel, mergedParameters, references.length > 0);
+        const resolved = resolveGenerationParameters(resolvedModel, mergedParameters, references);
         validateGenerationOptions(resolvedModel, resolved, references.length > 0, resolvedModel.generationOptions);
         return resolved;
       });
@@ -2634,7 +2636,7 @@ export async function capabilityRun(
         ? args.parameters as Record<string, unknown>
         : {};
       const resolvedParameters = withOptionsInvalidCode(() => {
-        const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs.length > 0);
+        const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs);
         validateGenerationOptions(resolvedModel, resolved, rawRefs.length > 0, resolvedModel.generationOptions);
         assertOpenDesignMediaRequestParameters(resolvedModel, resolved, args.prompt);
         return resolved;

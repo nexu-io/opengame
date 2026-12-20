@@ -4,7 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { modelReferenceLimit, type Model } from '../../../shared/gateway';
-import { compatibleImageResolutions, formatResolutionLabel, generationOptions, resolveGenerationParameters, resolveSpeechVoice, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
+import { compatibleImageResolutions, formatResolutionLabel, generationOptions, hasGenerationImage, type GenerationImageInput, resolveGenerationParameters, resolveSpeechVoice, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
 import type { ImageDockSettings } from './MediaModelPopover';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { cn } from '../components/ui/cn';
@@ -146,17 +146,17 @@ export function parameterDraftFromParams(
   const advanced = keepSchemalessExtra && Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '{}';
   return sanitizeParameterDraft({ values, advanced }, model, hasInputImage);
 }
-export function requestParameters(draft: ParameterDraft, model?: Model, hasInputImage = false, defaultValues?: Record<string, unknown>): Record<string, unknown> {
+export function requestParameters(draft: ParameterDraft, model?: Model, input: GenerationImageInput = false, defaultValues?: Record<string, unknown>): Record<string, unknown> {
   const extra = JSON.parse(draft.advanced);
   if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw new Error('Model parameters must be a JSON object');
   const values = { ...draft.values };
   // Retain the inactive text-to-video choice in the editor, but keep explicit JSON instructions for validation.
-  if (model && parameterInputImageRatio(model, draft, hasInputImage)) delete values.ratio;
+  if (model && parameterInputImageRatio(model, draft, input)) delete values.ratio;
   // Quick controls override advanced JSON, which in turn overrides Studio-level fallback defaults.
   const parameters = { ...defaultValues, ...extra, ...values };
   if (!model) return parameters;
-  applyImageProfileDefaults(model, parameters, hasInputImage);
-  const resolved = resolveGenerationParameters(model, parameters, hasInputImage);
+  applyImageProfileDefaults(model, parameters, hasGenerationImage(input));
+  const resolved = resolveGenerationParameters(model, parameters, input);
   if (resolved.music_length_ms !== undefined && model.modality === 'audio') validateGenerationOptions(model, resolved);
   if (model.modality === 'image' && (parameters.aspect_ratio !== undefined || parameters.resolution !== undefined)
     && resolved.aspect_ratio !== undefined && resolved.resolution !== undefined) {
@@ -164,10 +164,10 @@ export function requestParameters(draft: ParameterDraft, model?: Model, hasInput
   }
   return parameters;
 }
-export function parameterInputImageRatio(model: Model, draft: ParameterDraft, hasInputImage: boolean): boolean {
+export function parameterInputImageRatio(model: Model, draft: ParameterDraft, input: GenerationImageInput): boolean {
   let parameters = draft.values;
   try { parameters = requestParameters(draft); } catch { /* Keep the reference constraint visible while JSON is being edited. */ }
-  return modelReferenceLimit(model) > 0 && usesInputImageRatio(model, hasInputImage, parameters);
+  return modelReferenceLimit(model) > 0 && usesInputImageRatio(model, input, parameters);
 }
 
 export function DurationControl({
@@ -277,8 +277,8 @@ export function DurationControl({
 
 /** Pixel-aligned aspect-ratio glyph inside a uniform square box. */
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
-export function GenerationParameters({ isLockedParameter, onLockedParameterClick, model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, renderImagePicker, suppressCampaign = false, onChange }: {
-  model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
+export function GenerationParameters({ isLockedParameter, onLockedParameterClick, model, draft, defaultValues, references, hasInputImage = Boolean(references?.length), hidden = [], appearance = 'standard', layout = 'default', popupClassName, batchCount, onBatchCountChange, isLockedResolution, onLockedResolutionClick, renderImagePicker, suppressCampaign = false, onChange }: {
+  model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; references?: readonly { role?: string }[]; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-strip' | 'image-dock'; popupClassName?: string;
   batchCount?: number;
   onBatchCountChange?: (next: number) => void;
@@ -309,7 +309,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
   const pillClass = combined ? 'om-sa-popover-pill' : 'om-option-pill';
   let extra: Record<string, unknown> = {};
   try { extra = requestParameters({ ...draft, values: {} }); } catch { /* Submission reports invalid saved parameters. */ }
-  const inputImageRatio = parameterInputImageRatio(model, draft, hasInputImage);
+  const inputImageRatio = parameterInputImageRatio(model, draft, references ?? hasInputImage);
   const activeOptions = (hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions;
   const fields = (activeOptions?.fields ?? []).filter(field => (!inputImageRatio || field.key !== 'ratio') && !hidden.includes(field.key));
   const aspectField = fields.find(field => field.key === 'aspect_ratio');

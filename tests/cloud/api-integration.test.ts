@@ -1752,12 +1752,12 @@ describe('Cloud read ownership', () => {
 // ---------------------------------------------------------------------------
 
 describe('Cloud media generation and library save', () => {
-  async function videoFixture(t: import('node:test').TestContext) {
+  async function videoFixture(t: import('node:test').TestContext, modelId = 'dual') {
     const fixture = createApiFixture();
     const { app, config: { DEV_WORKSPACE_ID: workspaceId }, pgClient, library, gateway } = fixture;
     const models = await gateway.listMediaModels({ workspaceId });
     const single = models.find(m => m.modality === 'video')!;
-    const dual = { ...single, id: 'opendesign:dual', modelId: 'dual', maxInputImages: 2 };
+    const dual = { ...single, id: `opendesign:${modelId}`, modelId, maxInputImages: 2 };
     t.mock.method(gateway, 'listMediaModels', async () => [...models, dual]);
     function pin(filename: string) {
       const assetId = randomUUID();
@@ -1783,6 +1783,17 @@ describe('Cloud media generation and library save', () => {
     });
     return { ...fixture, workspaceId, call, start: pin('start.png'), end: pin('end.png') };
   }
+
+  it('allows a fixed Seedance 2.6 ratio for pinned references and rejects it for frames before enqueue', async t => {
+    const { call, start, enqueued } = await videoFixture(t, 'doubao-seedance-2-6-261215');
+    const parameters = { ratio: '9:16' };
+    const frame = await call([{ ...start.ref, role: 'first_frame' }], { parameters });
+    assert.equal(frame.status, 400);
+    assert.match(await frame.text(), /adaptive/);
+    const reference = await call([{ ...start.ref, role: 'reference' }], { parameters });
+    assert.equal(reference.status, 200, await reference.text());
+    assert.equal(enqueued.filter(entry => entry.queue === 'media-generate').length, 1);
+  });
 
   for (const roles of [[undefined], ['first_frame'], ['first_frame', 'last_frame'], ['reference'], ['reference', 'reference']]) {
     it(`OPEND-6828 passes pinned ${roles.join(' + ') || 'legacy'} video inputs through the cloud worker once`, async (t) => {

@@ -3,6 +3,7 @@ import { isSfxModel, isSpeechModel } from './audio-kind.ts';
 import { isGatewayProvider } from './provider-registry.ts';
 import {
   AMR_VERIFIED_SPEECH_VOICES,
+  amrRequiresFrameRoleForRatio,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
   isAmrFirstFrameRatioModel,
@@ -167,12 +168,21 @@ export function sanitizeSpeechVoiceParameters(
   return rest;
 }
 
-/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
-export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
+export type GenerationImageInput = boolean | readonly { role?: string }[];
+
+export function hasGenerationImage(input: GenerationImageInput): boolean {
+  return typeof input === 'boolean' ? input : input.length > 0;
+}
+
+/** Keep pinned roles separate from parameters.images, which contains provider asset IDs. */
+export function usesInputImageRatio(model: Model, input: GenerationImageInput, parameters: Record<string, unknown> = {}): boolean {
+  if (model.modality !== 'video' || !isOpenDesignMedia(model) || !isAmrFirstFrameRatioModel(model.modelId)) return false;
   const images = { ...model.defaults, ...parameters }.images;
-  const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
-  return (hasInputImage || frameImage) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
-    && isAmrFirstFrameRatioModel(model.modelId);
+  const isFrame = (image: unknown) => isRecord(image) && (image.role === 'first_frame' || image.role === 'last_frame');
+  if (Array.isArray(images) && images.some(isFrame)) return true;
+  if (!amrRequiresFrameRoleForRatio(model.modelId)) return hasGenerationImage(input);
+  // A single legacy pin without a role is sent as first_frame by the video adapters.
+  return typeof input !== 'boolean' && (input.some(isFrame) || (input.length === 1 && !input[0]?.role));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -562,9 +572,10 @@ function assertOpenDesignImageParameters(
 
 /** Resolve defaults without carrying a text-to-video ratio into a first-frame request,
  * and complete published OpenDesign image (aspect_ratio, resolution) output profile pairs. */
-export function resolveGenerationParameters(model: Model, parameters: Record<string, unknown>, hasInputImage = false): Record<string, unknown> {
+export function resolveGenerationParameters(model: Model, parameters: Record<string, unknown>, input: GenerationImageInput = false): Record<string, unknown> {
+  const hasInputImage = hasGenerationImage(input);
   const resolved = { ...modelDefaults(model), ...parameters };
-  if (usesInputImageRatio(model, hasInputImage, parameters)) {
+  if (usesInputImageRatio(model, input, parameters)) {
     // An explicit fixed ratio is a conflicting instruction, not a default to silently replace.
     if (parameters.ratio !== undefined && parameters.ratio !== 'adaptive') throw new Error('First-frame video follows the input image ratio. Remove parameters.ratio or set it to "adaptive".');
     if (resolved.ratio !== 'adaptive') delete resolved.ratio;

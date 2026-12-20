@@ -6,6 +6,23 @@ import test from 'node:test';
 import { mediaDigest } from '../shared/repository-media.ts';
 import { previewSources, studioPreviewAssets } from '../scripts/studio-preview-assets.ts';
 import { publishStudioPreviews } from '../scripts/publish-studio-previews.ts';
+import seedanceTemplates from '../studio/src/motion/model-hubs/seedance-2-6/catalog.json' with { type: 'json' };
+
+test('every Seedance 2.6 community template has a publishable poster and video', () => {
+  const assets = studioPreviewAssets(process.cwd());
+  assert.ok(seedanceTemplates.length >= 106);
+  const urls = new Set<string>();
+  for (const { id } of seedanceTemplates) {
+    for (const ext of ['webp', 'mp4']) {
+      const name = `hub-${id}.${ext}`;
+      const asset = assets.get(name);
+      assert.ok(asset?.source, name);
+      urls.add(asset.lock.url);
+      assert.equal(asset.lock.url, `https://releases.open-design.ai/open-game/media/sha256/${asset.lock.sha256}.${ext}`);
+    }
+  }
+  assert.ok(urls.size >= 212);
+});
 
 test('an imported preview retains its verified public URL until its content changes', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-imported-preview-'));

@@ -188,6 +188,25 @@ it.each(['wan-2.7', 'doubao-seedance-2-5-260628'])('shows first-frame geometry a
   expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ parameters: {}, references: firstFrame.map(item => item.reference) }));
 });
 
+it('keeps the selected Seedance 2.6 ratio visible and submitted for a pinned reference image', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const selected = { ...cloudVideo('doubao-seedance-2-6-261215'), maxInputImages: 30,
+    nativeOptions: { ratios: ['16:9', '9:16', 'adaptive'], durations: [5, 10], resolutions: ['720p', '1080p'] } };
+  const reference = { assetId: 'portrait', versionId: 'v1', role: 'reference' as const };
+  const catalog = { catalog: cloudState([selected]), failed: false, retry: vi.fn() };
+  generate.mockResolvedValue({ job: { id: 'reference-job' } });
+  await act(async () => root.render(<AssetComposer {...props} draft={{
+    modality: 'video', model: selected.id, prompt: 'Walk forward', parameters: { ratio: '9:16' },
+    references: [{ name: 'Portrait', reference }],
+  }} studio={{ catalog, chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-video', selected.id) }} />));
+  expect(container.querySelector('.om-video-param-strip')?.textContent).toContain('9:16');
+  expect(container.textContent).not.toContain('Aspect ratio follows the first frame.');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    parameters: expect.objectContaining({ ratio: '9:16' }), references: [reference],
+  }));
+});
+
 it('holds the text-to-video quick choice while a first frame is attached and restores it after removal', async () => {
   const selected = cloudVideo();
   loadGateway.mockResolvedValue(cloudState([selected])); generate.mockResolvedValue({ job: { id: 'i2v-job' } });
