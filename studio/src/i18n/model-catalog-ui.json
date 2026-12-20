@@ -228,5 +228,28 @@
     "Snow ground": "Kar",
     "Listen": "Dinle",
     "Could not play audio preview": "Ses önizlemesi oynatılamadı"
+  },
+  "vi": {
+    "Use in chat": "Dùng trong trò chuyện",
+    "Textures": "Kết cấu",
+    "Featured textures": "Kết cấu nổi bật",
+    "Featured audio": "Âm thanh nổi bật",
+    "Brick": "Gạch",
+    "Grass": "Cỏ",
+    "Wood": "Gỗ",
+    "Stone": "Đá",
+    "Metal": "Kim loại",
+    "Sand": "Cát",
+    "Asphalt": "Nhựa đường",
+    "UI sounds": "Âm thanh giao diện",
+    "Impacts": "Va chạm",
+    "Arcade": "Arcade",
+    "Sci-Fi": "Khoa học viễn tưởng",
+    "RPG": "RPG",
+    "Casino": "Casino",
+    "Jingles": "Nhạc hiệu",
+    "Snow ground": "Mặt đất tuyết",
+    "Listen": "Nghe thử",
+    "Could not play audio preview": "Không phát được bản nghe thử âm thanh"
   }
 }

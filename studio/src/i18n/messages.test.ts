@@ -172,8 +172,8 @@ describe('editor language resources', () => {
     }
   });
 
-  it('offers the eleven requested languages and a complete vocabulary in each dictionary', () => {
-    expect(languages.map(language => language.locale)).toEqual(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']);
+  it('offers the twelve requested languages and a complete vocabulary in each dictionary', () => {
+    expect(languages.map(language => language.locale)).toEqual(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi']);
     const keys = Object.keys(dictionaries['zh-CN']).sort();
     for (const [locale, dictionary] of Object.entries(dictionaries)) {
       expect(Object.keys(dictionary).sort(), locale).toEqual(keys);
@@ -237,7 +237,7 @@ it('keeps Chinese additions interpolated and preserves fallback for unexposed ad
   }
 });
 
-it('covers phase-one additions in all nine other languages without losing placeholders', () => {
+it('covers phase-one additions in all ten other languages without losing placeholders', () => {
   const keys = Object.keys(mvpUi.de).sort();
   expect(Object.keys(mvpUi).sort()).toEqual(languages.map(l => l.locale).filter(l => l !== 'en' && l !== 'zh-CN').sort());
   for (const [locale, messages] of Object.entries(mvpUi)) {

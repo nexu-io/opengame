@@ -78,5 +78,13 @@
     "Inspect timeline frames": "Zaman çizelgesi karelerini incele",
     "Pause playback, then hover over the ruler or clips to inspect a silent frame preview. Click the ruler to jump there. No model or export is needed. Moving away closes it; if loading fails, move away and try again.": "Oynatmayı duraklatın, sessiz kare önizlemesi için cetvelin veya kliplerin üzerine gelin. Atlamak için cetvele tıklayın. Model veya dışa aktarma gerekmez. İşaretçiyi uzaklaştırmak önizlemeyi kapatır; yükleme başarısızsa uzaklaştırıp tekrar deneyin.",
     "Open the existing project with openmotion_open_preview so I can hover over the timeline to inspect frames, then click the ruler to jump. Preserve the source and selection; do not export or generate media.": "Mevcut projeyi openmotion_open_preview ile açın; zaman çizelgesinin üzerine gelerek kareleri inceleyip cetvele tıklayarak atlayabileyim. Kaynağı ve seçimi koruyun; medya oluşturmayın veya dışa aktarmayın."
+  },
+  "vi": {
+    "Timeline frame preview": "Xem trước khung hình trên dòng thời gian",
+    "Click the ruler to jump": "Nhấp vào thước để nhảy tới",
+    "Frame preview unavailable. Move away and try again.": "Không có bản xem trước khung hình. Di chuyển ra xa và thử lại.",
+    "Inspect timeline frames": "Kiểm tra khung hình trên dòng thời gian",
+    "Pause playback, then hover over the ruler or clips to inspect a silent frame preview. Click the ruler to jump there. No model or export is needed. Moving away closes it; if loading fails, move away and try again.": "Tạm dừng phát, rồi di chuột qua thước hoặc clip để kiểm tra bản xem trước khung hình không có tiếng. Nhấp vào thước để nhảy tới đó. Không cần mô hình hay xuất tệp. Di chuyển ra xa sẽ đóng; nếu tải thất bại, di chuyển ra xa và thử lại.",
+    "Open the existing project with openmotion_open_preview so I can hover over the timeline to inspect frames, then click the ruler to jump. Preserve the source and selection; do not export or generate media.": "Mở dự án hiện có bằng openmotion_open_preview để tôi có thể di chuột qua dòng thời gian kiểm tra khung hình, rồi nhấp vào thước để nhảy tới. Giữ nguyên nguồn và vùng chọn; không xuất hay tạo media."
   }
 }

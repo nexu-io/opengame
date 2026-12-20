@@ -1,6 +1,6 @@
 // A closed public URL contract, not a catch-all locale prefix for Studio.
 // Studio's route tests verify that this list matches the supported UI locales.
-export const MODEL_HUB_LOCALES = ['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const;
+export const MODEL_HUB_LOCALES = ['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const;
 export type ModelHubLocale = typeof MODEL_HUB_LOCALES[number];
 export const LOCALIZED_MODEL_HUB_SLUGS = ['nano-banana-3'] as const;
 export type LocalizedModelHubSlug = typeof LOCALIZED_MODEL_HUB_SLUGS[number];

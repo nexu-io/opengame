@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import rawExternalFeed from '../../../../shared/external-playable-games.json';
 import leaderboardUiMessages from '../../i18n/game-leaderboard-ui.json';
-import publishUiMessages from '../../i18n/game-publish-ui.json';
+import publishUiMessages from '../../i18n/game-publish-ui';
 import { isAllowedExternalCoverUrl } from '../../../../shared/external-playable-feed';
 import {
   fetchExternalPlayableCatalog,

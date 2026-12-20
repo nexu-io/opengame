@@ -238,5 +238,29 @@
     "Create, inspect, preview, export, or import HTML Design Studio projects.": "Design Studio HTML projeleri oluşturur, inceler, önizler, dışa veya içe aktarır.",
     "Read and edit files in an HTML Design Studio project with revision checks and version history.": "Revizyon denetimi ve sürüm geçmişiyle Design Studio HTML projelerindeki dosyaları okur ve düzenler.",
     "List, create, resolve, update, and delete review annotations on an HTML Design Studio project.": "Design Studio HTML projesindeki inceleme notlarını listeler, oluşturur, çözer, günceller ve siler."
+  },
+  "vi": {
+    "Index templates from the catalog to browse IDs, summaries, and short-form metadata.": "Lập chỉ mục các mẫu từ danh mục để duyệt ID, tóm tắt và siêu dữ liệu dạng ngắn.",
+    "Read one exact template by templateId along with its TEMPLATE.md guidance.": "Đọc một mẫu cụ thể theo templateId cùng hướng dẫn TEMPLATE.md của nó.",
+    "Index library video Skills to discover reusable editing techniques by scenario.": "Lập chỉ mục các Skill video trong thư viện để khám phá kỹ thuật chỉnh sửa tái sử dụng được theo kịch bản.",
+    "Read one exact library Skill by ID and its instructions.": "Đọc một Skill trong thư viện theo ID cùng hướng dẫn của nó.",
+    "Create an independent editable OpenMotion project from a prompt, template ID, or reference video ID.": "Tạo một dự án OpenMotion độc lập, chỉnh sửa được từ một prompt, ID mẫu hoặc ID video tham chiếu.",
+    "List workspace projects or inspect a project’s files, revision, session, and current version.": "Liệt kê các dự án trong không gian làm việc hoặc kiểm tra tệp, bản sửa đổi, phiên và phiên bản hiện tại của một dự án.",
+    "Apply structured file edits to an existing OpenMotion project with optimistic revision checks.": "Áp dụng các chỉnh sửa tệp có cấu trúc lên dự án OpenMotion hiện có với kiểm tra bản sửa đổi lạc quan.",
+    "Rename, duplicate, trash, restore, delete projects, or manage project review comments.": "Đổi tên, nhân bản, đưa vào thùng rác, khôi phục, xóa dự án hoặc quản lý bình luận duyệt của dự án.",
+    "Export editable project ZIP archives or inspect archive download metadata.": "Xuất kho lưu trữ ZIP dự án chỉnh sửa được hoặc kiểm tra siêu dữ liệu tải xuống của kho lưu trữ.",
+    "Open a project preview, start a work round, or navigate the user to a workspace target.": "Mở bản xem trước dự án, bắt đầu một vòng làm việc hoặc điều hướng người dùng tới một đích trong không gian làm việc.",
+    "Import images, video, audio, or fonts into a project via upload ticket, public HTTPS URL, or workspace library asset.": "Nhập hình ảnh, video, âm thanh hoặc phông chữ vào dự án qua vé tải lên, URL HTTPS công khai hoặc tài nguyên thư viện của không gian làm việc.",
+    "Generate, track, inspect, and import reusable workspace image, video, and audio assets.": "Tạo, theo dõi, kiểm tra và nhập các tài nguyên hình ảnh, video và âm thanh tái sử dụng được trong không gian làm việc.",
+    "Discover available media providers, model IDs, entitlements, and parameter schemas.": "Khám phá các nhà cung cấp media khả dụng, ID mô hình, quyền sử dụng và lược đồ tham số.",
+    "Queue a background MP4 export from an explicit project version and immutable snapshot.": "Đưa vào hàng đợi một lượt xuất MP4 nền từ một phiên bản dự án cụ thể và ảnh chụp bất biến.",
+    "Cancel a queued or running MP4 export owned by the specified project.": "Hủy một lượt xuất MP4 đang chờ hoặc đang chạy thuộc về dự án được chỉ định.",
+    "Display a fallback player for a completed, technically verified MP4 export.": "Hiển thị trình phát dự phòng cho một lượt xuất MP4 đã hoàn tất và được xác minh kỹ thuật.",
+    "List saved project content snapshots and version history.": "Liệt kê các ảnh chụp nội dung dự án đã lưu và lịch sử phiên bản.",
+    "Restore an explicitly selected project snapshot as a new version.": "Khôi phục một ảnh chụp dự án được chọn rõ ràng thành một phiên bản mới.",
+    "Browse Design Studio HTML scenarios, starter templates, design systems, and craft rules.": "Duyệt các kịch bản HTML của Design Studio, mẫu khởi đầu, hệ thống thiết kế và quy tắc chế tác.",
+    "Create, inspect, preview, export, or import HTML Design Studio projects.": "Tạo, kiểm tra, xem trước, xuất hoặc nhập các dự án HTML của Design Studio.",
+    "Read and edit files in an HTML Design Studio project with revision checks and version history.": "Đọc và chỉnh sửa tệp trong dự án HTML của Design Studio với kiểm tra bản sửa đổi và lịch sử phiên bản.",
+    "List, create, resolve, update, and delete review annotations on an HTML Design Studio project.": "Liệt kê, tạo, giải quyết, cập nhật và xóa chú thích duyệt trên một dự án HTML của Design Studio."
   }
 }

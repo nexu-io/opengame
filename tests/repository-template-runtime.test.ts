@@ -143,7 +143,7 @@ test('HTTP gallery and guide routes use the same repository source; copied promp
   assert.doesNotMatch(prompt, /openmotion_get_template|localSource/);
   assert(!prompt.includes('releases.open-design.ai'));
   const localized = Object.keys(templatePrompts).map(locale => templatePrompt(info, 'codex', { id: firstId, title: '$& literal {name}' }, locale));
-  assert.equal(new Set(localized).size, 11);
+  assert.equal(new Set(localized).size, 12);
   for (const message of localized) assert(message.includes('$& literal {name}') && message.includes(firstId) && message.includes('https://github.com/nexu-io/openmotion'));
 });
 

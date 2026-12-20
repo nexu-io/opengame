@@ -78,7 +78,7 @@ const { reportGameCollectionBannerView } = await import('./game/gameTracking');
 const { loadReportingTransport } = await import('./reporting');
 const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
 const { I18nProvider } = await import('../i18n/I18n');
-const modelHubUi = (await import('../i18n/model-hub-ui.json')).default as Record<string, Record<string, string>>;
+const modelHubUi = (await import('../i18n/model-hub-ui')).default as Record<string, Record<string, string>>;
 const { NON_ENGLISH_LOCALES } = await import('../i18n/manifest');
 
 await loadReportingTransport();
@@ -203,7 +203,7 @@ it('curates 32 clean embeddable Fable 5.2 works and resolves Fable 5.2 model pin
   expect(resolveFableAgentSelection([])).toBeNull();
 });
 
-it('localizes all Fable 5.2 hub, model switch, and upgrade strings across all 10 non-English locales', () => {
+it('localizes all Fable 5.2 hub, model switch, and upgrade strings across all 11 non-English locales', () => {
   const requiredKeys = [
     '{count} playable games',
     'Claude Fable 5.2 Game Collection',

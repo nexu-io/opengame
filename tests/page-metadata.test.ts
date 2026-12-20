@@ -20,7 +20,7 @@ test('generated entry heads contain one complete metadata set before JavaScript 
 });
 
 test('sharing copy stays public, localized and HTML-safe', () => {
-  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']) {
+  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi']) {
     const meta = pageMetadata(locale);
     assert.equal(meta.title, 'OpenDesign — Open-Source AI Game & Video Studio');
     assert.equal(meta.property['og:site_name'], 'OpenDesign');

@@ -75,6 +75,11 @@
       "title": "Işın Bariyeri",
       "description": "Neon tarzı mobil uyumlu hayatta kalma oyunu. Başlat'a dokunun, ardından fare veya dokunmayla parlak camgöbeği bariyerler çizerek gelen sarı ışınları alttaki karaktere çarpmadan durdurun. Engellenen ışın sayısı ve hayatta kalma süresi skorunuza yansır.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Rào chắn tia",
+      "description": "Rào chắn tia là game sinh tồn vẽ đường phòng thủ phù hợp với di động. Sau khi bắt đầu, dùng chuột hoặc cảm ứng vẽ lại rào chắn năng lượng màu lam phát sáng để chặn các tia vàng trước khi chúng chạm vào nhân vật ở phía dưới. Màn hình kết thúc thống kê số tia đã chặn và số giây sinh tồn, với phong cách gradient tối và tia neon, kèm thanh trạng thái và thẻ chơi lại.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }

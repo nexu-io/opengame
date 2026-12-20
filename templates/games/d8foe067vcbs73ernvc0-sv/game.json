@@ -75,6 +75,11 @@
       "title": "Demiryolu Oyunu",
       "description": "Çiz ve takip et tarzında eğlenceli bir arcade oyunu. Sahneye bir rota çiz ve hareketli karakterin engellerden kaçıp nesneleri toplayarak çizgini izlemesini seyret.",
       "controls": "Yol çizmek için tıkla veya sürükle, oyun içi yönlendirmeleri takip et."
+    },
+    "vi": {
+      "title": "Game đường sắt",
+      "description": "Game đường sắt là một món đồ chơi arcade vẽ và đi theo. Vẽ một đường qua cảnh và xem nhân vật hoạt hình đi theo đường của bạn trong khi thu thập vật phẩm và tránh nguy hiểm.",
+      "controls": "Nhấp hoặc kéo để vẽ một đường trên màn hình và làm theo các gợi ý trong game."
     }
   }
 }

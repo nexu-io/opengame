@@ -278,6 +278,22 @@ export const YEAR_END_MODAL_COPY: Record<Locale, Magi2ModalCopy> = {
     countdownPrefix: 'Sınırlı süre',
     closeLabel: 'Yıl sonu penceresini kapat',
   },
+  vi: {
+    script: 'latin',
+    dialogLabel: 'Giảm giá cuối năm: giảm tới 60% đăng ký, 10 mô hình hàng đầu không giới hạn 365 ngày',
+    eyebrow: 'Giảm giá cuối năm · Giảm tới 60%',
+    headline: '10 mô hình hàng đầu, không giới hạn 365 ngày!',
+    description: [
+      { text: 'Bao gồm Nano Banana 3, HappyWan, Seedance 2.5, Magi-2 & nhiều hơn nữa. ' },
+      { text: 'Tiết kiệm tới 60% các gói hằng năm', strong: true },
+      { text: ' và mở khóa ' },
+      { text: '10 mô hình hàng đầu không giới hạn lên tới 365 ngày', strong: true },
+      { text: '.' },
+    ],
+    cta: 'Nhận giảm 60%',
+    countdownPrefix: 'Thời gian giới hạn',
+    closeLabel: 'Đóng cửa sổ Giảm giá cuối năm',
+  },
 };
 
 export function resolveMagi2ModalCopy(locale: Locale, _t?: Translate, _arm: Magi2ModalArm = 'magi2'): Magi2ModalCopy {

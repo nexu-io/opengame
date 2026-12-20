@@ -68,5 +68,12 @@
     "Link copied": "Bağlantı kopyalandı",
     "Link copied. Open it on your computer.": "Bağlantı kopyalandı. Bilgisayarınızda açın.",
     "Could not copy link. Copy the address from your browser bar.": "Bağlantı kopyalanamadı. Adresi tarayıcı çubuğundan kopyalayın."
+  },
+  "vi": {
+    "Edit on desktop": "Chỉnh sửa trên máy tính",
+    "The OpenMotion editor works best on a desktop browser. Copy this link to open it on your computer, or return to Explore.": "Trình chỉnh sửa OpenMotion hoạt động tốt nhất trên trình duyệt máy tính. Hãy sao chép liên kết này để mở trên máy tính của bạn, hoặc quay lại Khám phá.",
+    "Link copied": "Đã sao chép liên kết",
+    "Link copied. Open it on your computer.": "Đã sao chép liên kết. Hãy mở trên máy tính của bạn.",
+    "Could not copy link. Copy the address from your browser bar.": "Không sao chép được liên kết. Hãy sao chép địa chỉ từ thanh trình duyệt."
   }
 }

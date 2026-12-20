@@ -68,5 +68,12 @@
     "Native buttons": "Yerel düğmeler",
     "Native sliders": "Yerel kaydırıcılar",
     "Drag or use arrow keys to move": "Taşımak için sürükleyin veya ok tuşlarını kullanın"
+  },
+  "vi": {
+    "UI inspector": "Trình kiểm tra UI",
+    "Select to outline mounted controls.": "Chọn để viền quanh các điều khiển đã gắn.",
+    "Native buttons": "Nút gốc",
+    "Native sliders": "Thanh trượt gốc",
+    "Drag or use arrow keys to move": "Kéo hoặc dùng phím mũi tên để di chuyển"
   }
 }

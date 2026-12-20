@@ -10,6 +10,7 @@ export const languages = [
   { locale: 'pt-BR', label: 'Português (BR)' },
   { locale: 'it', label: 'Italiano' },
   { locale: 'tr', label: 'Türkçe' },
+  { locale: 'vi', label: 'Tiếng Việt' },
 ] as const;
 
 export type Locale = typeof languages[number]['locale'];
@@ -19,7 +20,7 @@ export type Translate = (message: string, values?: MessageValues, context?: stri
 export type Message = string | Partial<Record<Intl.LDMLPluralRule, string>>;
 
 export const NON_ENGLISH_LOCALES: readonly NonEnglishLocale[] = [
-  'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr',
+  'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi',
 ];
 
 export const I18N_NAMESPACES = [
@@ -89,7 +90,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/canvas-ui.json', namespace: 'editor' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/fullscreen-ui.json', namespace: 'editor' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/timeline-hover-ui.json', namespace: 'editor' },
-  { kind: 'multi-locale-json', path: 'studio/src/i18n/model-hub-ui.json', namespace: 'model-hub' },
+  { kind: 'per-locale-dir', dir: 'studio/src/i18n/model-hub-ui', namespace: 'model-hub' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/design-ui.json', namespace: 'design' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/design-editor-ui.json', namespace: 'design' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/sound-studio-ui.json', namespace: 'assets' },
@@ -97,7 +98,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-studio-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-feed-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-remix-ui.json', namespace: 'super-agent' },
-  { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-ui.json', namespace: 'game' },
+  { kind: 'per-locale-dir', dir: 'studio/src/i18n/game-publish-ui', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-openpaas-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-crazygames-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-xiaohongshu-ui.json', namespace: 'game' },

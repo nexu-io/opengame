@@ -14,6 +14,7 @@ const failureMessages: Record<Locale, string> = {
   "pt-BR": "Falha ao carregar · Clique para recarregar",
   "it": "Caricamento non riuscito · Clicca per ricaricare",
   "tr": "Yüklenemedi · Yeniden yüklemek için tıklayın",
+  "vi": "Tải thất bại · Nhấp để tải lại",
 };
 
 /** The first document's loading shell must remain recoverable even if React never loads. */

@@ -679,7 +679,7 @@ describe('CrazyGames /export end-to-end packaging & SDK v3 checks', () => {
     expect(cleanCssCheck.checks.find(c => c.label === 'Relative paths')?.tone).toBe('ok');
   });
 
-  it('instructs unzipping the package and uploading the unzipped folder on developer.crazygames.com/submit and keeps all 10 non-English locales synced', async () => {
+  it('instructs unzipping the package and uploading the unzipped folder on developer.crazygames.com/submit and keeps all 11 non-English locales synced', async () => {
     await preloadAllLocales();
     const cg = gamePublishPlatform('crazygames')!;
     const downloadStep = cg.steps[0];
@@ -694,7 +694,7 @@ describe('CrazyGames /export end-to-end packaging & SDK v3 checks', () => {
     expect(uploadStep.todo[1]).toContain('index.html');
 
     const locales = Object.keys(crazygamesUi) as Array<keyof typeof crazygamesUi>;
-    expect(locales.length).toBe(10);
+    expect(locales.length).toBe(11);
     const zhKeys = Object.keys(crazygamesUi['zh-CN']).sort();
     const stepStrings = [
       cg.name,

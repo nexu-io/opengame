@@ -75,6 +75,11 @@
       "title": "Car Crash",
       "description": "Üç perspektif şeritli mobil öncelikli piksel sanatlı motosiklet yarış oyunu. Kaydırma veya ok tuşlarıyla şerit değiştirin, Yukarı/W ile arabaların üzerinden teker kaldırarak zıplayın, Aşağı/S ile kamyonların altından kayın, para toplayın ve rakibinizi yakalayın.",
       "controls": "Oynamak için dokunun, tıklayın veya kaydırın ve oyun içi yönergeleri izleyin."
+    },
+    "vi": {
+      "title": "Va chạm xe",
+      "description": "Đường mô tô là một game đua arcade canvas ưu tiên di động. Người chơi lái mô tô qua ba làn phối cảnh, vuốt/dùng phím mũi tên để chuyển làn, lên/W để nhảy bốc đầu qua ô tô, và xuống/S để trượt dưới xe tải trong khi thu thập xu và thu hẹp khoảng cách với đối thủ. HUD hiển thị khoảng cách, xu và mét đối thủ; hộp thoại kết thúc game/hoàn thành cung cấp chơi lại. Đường, đường chân trời, phương tiện phong cách nghệ thuật pixel và hiệu ứng rung.",
+      "controls": "Chạm, nhấp hoặc vuốt để chơi và làm theo các gợi ý trong game."
     }
   }
 }

@@ -68,5 +68,12 @@
     "Fullscreen playback": "Tam ekran oynatma",
     "Watch the video with the player fullscreen button or F; Esc returns to editing. Position and editor zoom are preserved. Embedded hosts may block browser fullscreen.": "Oynatıcının tam ekran düğmesini veya F tuşunu kullanın; Esc düzenlemeye döndürür. Oynatma konumu ve editör yakınlaştırması korunur. Gömülü ortamlar tam ekranı engelleyebilir.",
     "Open this project with openmotion_open_preview. I will enter fullscreen from the player. Preserve the project; do not render or edit it.": "Bu projeyi openmotion_open_preview ile açın. Oynatıcıdan tam ekrana geçeceğim. Projeyi koruyun; render veya düzenleme yapmayın."
+  },
+  "vi": {
+    "Play or pause preview": "Phát hoặc tạm dừng bản xem trước",
+    "Fullscreen is unavailable in this window. Open Studio in a browser and try again.": "Toàn màn hình không khả dụng trong cửa sổ này. Mở Studio trong trình duyệt và thử lại.",
+    "Fullscreen playback": "Phát toàn màn hình",
+    "Watch the video with the player fullscreen button or F; Esc returns to editing. Position and editor zoom are preserved. Embedded hosts may block browser fullscreen.": "Xem video bằng nút toàn màn hình của trình phát hoặc phím F; Esc quay lại chỉnh sửa. Vị trí và mức thu phóng của trình chỉnh sửa được giữ nguyên. Máy chủ nhúng có thể chặn toàn màn hình của trình duyệt.",
+    "Open this project with openmotion_open_preview. I will enter fullscreen from the player. Preserve the project; do not render or edit it.": "Mở dự án này bằng openmotion_open_preview. Tôi sẽ vào toàn màn hình từ trình phát. Giữ nguyên dự án; không kết xuất hay chỉnh sửa."
   }
 }

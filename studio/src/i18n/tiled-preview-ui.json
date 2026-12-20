@@ -38,5 +38,9 @@
   "tr": {
     "Export a finite orthogonal map with JSON tile arrays and static PNG tilesets.": "JSON döşeme dizileri ve statik PNG döşeme kümeleri kullanan, sonlu boyutta bir dik açılı haritayı dışa aktarın.",
     "Check the workspace file or its relative path: {path}": "Çalışma alanındaki dosyayı ve göreli yolunu kontrol edin: {path}"
+  },
+  "vi": {
+    "Export a finite orthogonal map with JSON tile arrays and static PNG tilesets.": "Xuất bản đồ trực giao hữu hạn với mảng ô JSON và bộ ô PNG tĩnh.",
+    "Check the workspace file or its relative path: {path}": "Kiểm tra tệp trong không gian làm việc hoặc đường dẫn tương đối của nó: {path}"
   }
 }

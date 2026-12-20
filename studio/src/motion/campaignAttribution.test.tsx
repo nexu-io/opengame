@@ -298,7 +298,7 @@ it('keeps a dismissed banner hidden for the rest of the local day only', () => {
 });
 
 it('localizes the banner and the Pricing label in every supported language', () => {
-  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
+  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const) {
     const messages = campaignUi[locale];
     act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /><PricingEntry trackingPage="studio" /></I18nProvider>));
     expect(container.textContent).toContain(messages['Claim now']);
@@ -395,9 +395,9 @@ it('keeps the legacy Explore Black Friday hero window retired', () => {
   expect(blackFridayHeroActive(BLACK_FRIDAY_HERO_ENDS_AT)).toBe(false);
 });
 
-it('localizes the Explore Black Friday hero across all 10 non-English locales with script-aware layout hooks', () => {
+it('localizes the Explore Black Friday hero across all 11 non-English locales with script-aware layout hooks', () => {
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
-  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
+  for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const) {
     const messages = campaignUi[locale];
     act(() => root.render(<I18nProvider key={locale} initialLocale={locale}><ExploreBlackFridayHero /></I18nProvider>));
     const section = container.querySelector('section[data-bf-hero]')!;
