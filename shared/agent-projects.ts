@@ -14,16 +14,17 @@
  */
 
 /** A studio a cloud Agent project belongs to; the same IDs as `STUDIO_SPECS`. */
-export type StudioId = 'game' | 'design' | 'motion';
+export type StudioId = 'game' | 'design' | 'motion' | 'tv';
 
-export const AGENT_PROJECT_STUDIOS: readonly StudioId[] = Object.freeze(['game', 'design', 'motion']);
+export const AGENT_PROJECT_STUDIOS: readonly StudioId[] = Object.freeze(['game', 'design', 'motion', 'tv']);
 
 /** What kind of artifact a project is. Design projects split into slides, documents, posters and prototypes. */
-export type ProjectCategory = 'game' | 'motion' | 'slides' | 'document' | 'poster' | 'prototype';
+export type ProjectCategory = 'game' | 'motion' | 'tv' | 'slides' | 'document' | 'poster' | 'prototype';
 
 export const PROJECT_CATEGORIES: readonly ProjectCategory[] = Object.freeze([
   'game',
   'motion',
+  'tv',
   'slides',
   'document',
   'poster',

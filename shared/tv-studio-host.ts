@@ -79,6 +79,23 @@ export function tvCanvasEmbedPath(url?: string | null): string | null {
   return null;
 }
 
+export function parseTvCanvasArtifactUrl(
+  url?: string | null,
+): { projectId: string; canvasId: string } | null {
+  const embedPath = tvCanvasEmbedPath(url);
+  if (!embedPath) return null;
+  const match = TV_CANVAS_PATH_RE.exec(embedPath);
+  if (!match?.[1] || !match?.[2]) return null;
+  try {
+    return {
+      projectId: decodeURIComponent(match[1]),
+      canvasId: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function isTvCanvasArtifact(
   artifact?: Pick<SuperAgentArtifact, 'kind' | 'url'> | null,
 ): boolean {

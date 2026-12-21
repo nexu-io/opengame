@@ -45,7 +45,7 @@ const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
 const CLOUD_ATTACHMENT_KINDS = new Set([
-  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template',
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'tv-project', 'asset', 'skill', 'motion-template',
   'design-template', 'design-skill', 'brand-kit', 'workflow',
 ]);
 
@@ -314,6 +314,7 @@ type Resolved =
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
+  | { kind: 'tv-project'; projectId: string; title?: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string }
   | {
@@ -392,6 +393,12 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       const checked = await checkMotionProject(sources, projectId);
       const title = checked ?? attachment.title;
       resolved.push({ kind: 'motion-project', projectId, checked: checked !== undefined, ...(title ? { title } : {}) });
+      continue;
+    }
+    if (attachment.kind === 'tv-project') {
+      const projectId = typeof attachment.id === 'string' ? attachment.id.trim() : '';
+      if (!projectId || !/^[\w-]{1,128}$/.test(projectId)) throw unsupported();
+      resolved.push({ kind: 'tv-project', projectId, ...(attachment.title ? { title: attachment.title } : {}) });
       continue;
     }
     if (attachment.kind === 'browser-annotation') {
@@ -509,6 +516,9 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
     if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
     if (item.kind === 'motion-project') {
       return { type: 'motion-project', studio: 'motion', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
+    }
+    if (item.kind === 'tv-project') {
+      return { type: 'tv-project', studio: 'tv', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
     }
     if (item.kind === 'catalog') {
       return item.type === 'skill'
@@ -630,6 +640,13 @@ export function attachedMotionProjectIds(attachments: readonly SuperAgentResourc
       : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
         : []);
   return [...new Set(ids.filter(isUuid))];
+}
+
+/** Valid TV project IDs explicitly attached to a turn (cloud-managed in `opentv-api`, never mounted in Shelf). */
+export function attachedTvProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
+  const ids = (attachments ?? []).flatMap(attachment =>
+    attachment.kind === 'tv-project' && typeof attachment.id === 'string' ? [attachment.id.trim()] : []);
+  return [...new Set(ids.filter(value => /^[\w-]{1,128}$/.test(value)))];
 }
 
 /** The game an attachment of the turn points at: an attached game, or the game of a preview annotation. */

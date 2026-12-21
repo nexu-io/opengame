@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Hono } from 'hono';
 import {
   HOST_SESSION_RESOLVE_PATH,
@@ -9,15 +9,22 @@ import {
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import { isPatToken, verifyPat } from '../auth/pat.ts';
 import { parseCookies, readBrowserSessionToken, resolveBrowserSession } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
-import type { AuthMode } from '../contracts/auth.ts';
+import { hasScope, type AuthContext, type AuthMode } from '../contracts/auth.ts';
 
 function verifyServiceToken(actual: string | undefined, expected: string | undefined): boolean {
   if (!actual || !expected) return false;
   const left = Buffer.from(actual);
   const right = Buffer.from(expected);
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function readBearerToken(authorization: string | undefined): string | null {
+  if (!authorization) return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+  return match?.[1] ?? null;
 }
 
 export interface OpentvSessionResolveOptions {
@@ -30,8 +37,9 @@ export interface OpentvSessionResolveOptions {
 
 /**
  * Contract ① (`opentv-api` -> `opengame-api`):
- * Resolves a browser `om_session` cookie into normalized user + workspace membership metadata
- * over internal service HTTP so `opentv-api` never touches the host database directly.
+ * Resolves a browser `om_session` cookie or Personal Access Token (`Authorization: Bearer`)
+ * into normalized user + workspace membership metadata over internal service HTTP so
+ * `opentv-api` never touches the host database directly.
  */
 export function mountOpentvSessionResolve<TEnv extends { Variables: Record<string, unknown> }>(
   app: Hono<TEnv>,
@@ -52,16 +60,37 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
     }
 
     const cookies = parseCookies(c.req.header('cookie'));
-    const rawToken = readBrowserSessionToken(cookies);
-    if (!rawToken) {
-      return c.json({ authenticated: false }, 401);
-    }
+    const rawCookieToken = readBrowserSessionToken(cookies);
+    const bearerToken = rawCookieToken ? null : readBearerToken(c.req.header('authorization'));
 
-    const resolved = await resolveBrowserSession(options.authStore, rawToken, {
-      authMode: options.authMode,
-      cache: options.authCache,
-    });
-    if (!resolved) {
+    let resolvedAuth: AuthContext | null = null;
+    let sessionId: string | undefined;
+    let isPatAuth = false;
+
+    if (rawCookieToken) {
+      const resolved = await resolveBrowserSession(options.authStore, rawCookieToken, {
+        authMode: options.authMode,
+        cache: options.authCache,
+      });
+      if (!resolved) {
+        return c.json({ authenticated: false }, 401);
+      }
+      resolvedAuth = resolved.auth;
+      sessionId = resolved.auth.sessionId ?? resolved.tokenHash;
+    } else if (bearerToken && isPatToken(bearerToken)) {
+      const patAuth = await verifyPat(options.authStore, bearerToken, {
+        authMode: options.authMode,
+        cache: options.authCache,
+      });
+      if (!patAuth) {
+        return c.json({ authenticated: false }, 401);
+      }
+      resolvedAuth = patAuth;
+      isPatAuth = true;
+      sessionId = patAuth.tokenId
+        ? `pat:${patAuth.tokenId}`
+        : `pat:${createHash('sha256').update(bearerToken).digest('hex')}`;
+    } else {
       return c.json({ authenticated: false }, 401);
     }
 
@@ -74,10 +103,9 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
         ? body.workspaceId
         : undefined;
 
-    const userWorkspaces = await options.authStore.listUserWorkspaces(resolved.auth.userId);
-    const activeWorkspaceId = resolved.auth.externalWorkspaceId ?? resolved.auth.workspaceId;
-    const authUserId = resolved.auth.authUserId ?? resolved.auth.userId;
-    const appUserId = resolved.auth.appUserId ?? resolved.auth.userId;
+    const activeWorkspaceId = resolvedAuth.externalWorkspaceId ?? resolvedAuth.workspaceId;
+    const authUserId = resolvedAuth.authUserId ?? resolvedAuth.userId;
+    const appUserId = resolvedAuth.appUserId ?? resolvedAuth.userId;
 
     const workspaces: TvSessionResolveWorkspace[] = [];
     const seen = new Set<string>();
@@ -87,46 +115,66 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
       workspaces.push(entry);
     };
 
-    // Add the active session workspace first so its authoritative AMR memberId/writable state wins.
+    const baseWritable =
+      resolvedAuth.role !== 'viewer' &&
+      resolvedAuth.effectiveWriteAccess !== 'read_only' &&
+      resolvedAuth.amrWorkspaceLifecycleState !== 'locked' &&
+      (!isPatAuth || hasScope(resolvedAuth, 'projects:write'));
+
+    // Add the active session/PAT workspace first so its authoritative AMR memberId/writable state wins.
     if (activeWorkspaceId) {
       addWorkspace({
         workspaceId: activeWorkspaceId,
-        memberId: resolved.auth.amrWorkspaceMemberId ?? appUserId,
-        role: resolved.auth.role,
-        writable:
-          resolved.auth.role !== 'viewer' &&
-          resolved.auth.effectiveWriteAccess !== 'read_only' &&
-          resolved.auth.amrWorkspaceLifecycleState !== 'locked',
-        frozen: resolved.auth.amrWorkspaceLifecycleState === 'locked',
+        memberId: resolvedAuth.amrWorkspaceMemberId ?? appUserId,
+        role: resolvedAuth.role,
+        writable: baseWritable,
+        frozen: resolvedAuth.amrWorkspaceLifecycleState === 'locked',
       });
     }
-
-    for (const ws of userWorkspaces) {
-      const writable = ws.role !== 'viewer';
-      if (ws.externalWorkspaceId) {
+    // For PATs, strictly scope to the PAT's bound workspace (plus its internal ID alias when distinct) —
+    // never widen a workspace-scoped PAT to other workspaces the user belongs to.
+    if (isPatAuth) {
+      if (resolvedAuth.workspaceId && resolvedAuth.workspaceId !== activeWorkspaceId) {
         addWorkspace({
-          workspaceId: ws.externalWorkspaceId,
+          workspaceId: resolvedAuth.workspaceId,
+          memberId: resolvedAuth.amrWorkspaceMemberId ?? appUserId,
+          role: resolvedAuth.role,
+          writable: baseWritable,
+          frozen: resolvedAuth.amrWorkspaceLifecycleState === 'locked',
+        });
+      }
+      if (requestedWorkspaceId && !workspaces.some((w) => w.workspaceId === requestedWorkspaceId)) {
+        return c.json({ authenticated: false }, 403);
+      }
+    } else {
+      const userWorkspaces = await options.authStore.listUserWorkspaces(resolvedAuth.userId);
+      for (const ws of userWorkspaces) {
+        const writable = ws.role !== 'viewer';
+        if (ws.externalWorkspaceId) {
+          addWorkspace({
+            workspaceId: ws.externalWorkspaceId,
+            memberId: appUserId,
+            role: ws.role,
+            writable,
+            frozen: false,
+          });
+        }
+        addWorkspace({
+          workspaceId: ws.id,
           memberId: appUserId,
           role: ws.role,
           writable,
           frozen: false,
         });
       }
-      addWorkspace({
-        workspaceId: ws.id,
-        memberId: appUserId,
-        role: ws.role,
-        writable,
-        frozen: false,
-      });
     }
 
     // If AMR identity lookup is wired and a workspace is targeted, check live AMR revocation / write status.
     let frozen = false;
     const targetWs = requestedWorkspaceId ?? activeWorkspaceId;
-    if (options.amrIdentity && resolved.auth.authUserId && targetWs) {
+    if (options.amrIdentity && resolvedAuth.authUserId && targetWs) {
       try {
-        const lookup = await options.amrIdentity.lookupIdentity(resolved.auth.authUserId, {
+        const lookup = await options.amrIdentity.lookupIdentity(resolvedAuth.authUserId, {
           externalWorkspaceId: targetWs,
         });
         if (lookup.kind !== 'ok') {
@@ -139,14 +187,14 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
         const liveWs = amrRecord.workspace;
         if (liveWs && liveWs.workspaceId === targetWs) {
           const isLocked = liveWs.lifecycleState === 'locked';
-          const liveWritable = !isLocked && liveWs.effectiveWriteAccess === 'writable';
+          const liveWritable = !isLocked && liveWs.effectiveWriteAccess === 'writable' && (!isPatAuth || hasScope(resolvedAuth, 'projects:write'));
           const existing = workspaces.find((w) => w.workspaceId === targetWs);
           if (existing) {
             existing.memberId = liveWs.workspaceMemberId || existing.memberId;
             existing.role = liveWs.role || existing.role;
             existing.writable = existing.writable && liveWritable;
             existing.frozen = isLocked;
-          } else {
+          } else if (!isPatAuth) {
             addWorkspace({
               workspaceId: liveWs.workspaceId,
               memberId: liveWs.workspaceMemberId || appUserId,
@@ -169,7 +217,7 @@ export function mountOpentvSessionResolve<TEnv extends { Variables: Record<strin
       activeWorkspaceId,
       workspaces,
       frozen,
-      sessionId: resolved.auth.sessionId ?? resolved.tokenHash,
+      sessionId,
     };
     return c.json(identity, 200);
   });

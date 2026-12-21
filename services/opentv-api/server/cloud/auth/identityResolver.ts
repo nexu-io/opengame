@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Context } from 'hono';
 import {
   HOST_SESSION_RESOLVE_PATH,
@@ -67,7 +68,8 @@ function normalizeResolvedIdentity(payload: unknown): TvSessionResolveIdentity |
 
 /**
  * Contract ① (`opentv-api` -> `opengame-api`):
- * Resolves browser `om_session` via internal HTTP without touching the host DB.
+ * Resolves browser `om_session` cookies (with strict same-origin CSRF enforcement) or
+ * Personal Access Tokens (`Authorization: Bearer`) via internal HTTP without touching the host DB.
  */
 export function createOpengameSessionResolver(options: {
   baseUrl: string;
@@ -83,18 +85,31 @@ export function createOpengameSessionResolver(options: {
     name: 'opengame-session-resolve',
     async resolve(c, requestedWorkspaceId) {
       const cookie = c.req.header('cookie');
-      if (!cookie || !cookie.includes('om_session=')) return null;
-      if (!verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+      const hasOmCookie = Boolean(cookie && cookie.includes('om_session='));
+      const authorization = c.req.header('authorization')?.trim();
+      const bearerMatch = !hasOmCookie && authorization ? /^Bearer\s+(\S+)$/i.exec(authorization) : null;
+
+      if (hasOmCookie) {
+        if (!verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+      } else if (!bearerMatch) {
+        return null;
+      }
+
+      const forwardHeaders: Record<string, string> = {
+        'content-type': 'application/json',
+        [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+      };
+      if (hasOmCookie && cookie) {
+        forwardHeaders.cookie = cookie;
+      } else if (authorization) {
+        forwardHeaders.authorization = authorization;
+      }
 
       let response: Response;
       try {
         response = await doFetch(endpoint, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
-            cookie,
-          },
+          headers: forwardHeaders,
           body: JSON.stringify({
             ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
           }),
@@ -111,9 +126,16 @@ export function createOpengameSessionResolver(options: {
       if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
-      const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
-      const sessionSeed = identity.sessionId || omCookieMatch?.[1];
-      const sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      let sessionSecret: string | undefined;
+      if (hasOmCookie && cookie) {
+        const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
+        const sessionSeed = identity.sessionId || omCookieMatch?.[1];
+        sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      } else if (bearerMatch?.[1]) {
+        const tokenSeed = identity.sessionId || createHash('sha256').update(bearerMatch[1]).digest('hex');
+        sessionSecret = `om-pat:${tokenSeed}`;
+      }
+
       if (matched) {
         return {
           actor: {
@@ -128,7 +150,8 @@ export function createOpengameSessionResolver(options: {
         };
       }
 
-      if (!options.amr) return null;
+      // Never widen a workspace-scoped Bearer PAT to another workspace via AMR fallback.
+      if (!hasOmCookie || !options.amr) return null;
       const actor = await options.amr.membership(identity.authUserId, targetWorkspaceId);
       if (!actor || actor.workspaceId !== targetWorkspaceId) return null;
       return {

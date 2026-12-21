@@ -79,6 +79,20 @@ export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd
 /** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/pilot-game-kernel.ts` + `instructions.ts`). */
 export const CLOUD_PILOT_ENABLED_STUDIOS = ['game', 'design', 'motion'] as const;
 
+/** True when the cloud deployment has wired the independent OpenTV backend over Contract ②. */
+export function isCloudTvStudioEnabled(env: RuntimeEnv = runtimeEnv): boolean {
+  const baseUrl = env.source.OPENTV_INTERNAL_BASE_URL?.trim();
+  const serviceToken = env.source.OPENTV_SUPERAGENT_SERVICE_TOKEN?.trim();
+  return Boolean(baseUrl && serviceToken);
+}
+
+/** Studios enabled for cloud Pilot Agent turns, including `'tv'` when OpenTV Contract ② is configured. */
+export function enabledCloudPilotStudios(env: RuntimeEnv = runtimeEnv): Array<'game' | 'design' | 'motion' | 'tv'> {
+  return isCloudTvStudioEnabled(env)
+    ? [...CLOUD_PILOT_ENABLED_STUDIOS, 'tv']
+    : [...CLOUD_PILOT_ENABLED_STUDIOS];
+}
+
 export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
 
 /** True only when the deployment explicitly enables candidate Skills version overrides for strategy evaluations. */
