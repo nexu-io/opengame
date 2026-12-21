@@ -8,6 +8,7 @@ export default [
   { from: "studio/src/design/designClient.ts", to: "./design.ts", exports: ["designClient"] },
   { from: "studio/src/design/CodeViewer.tsx", to: "./views.tsx", exports: ["CodeViewer"] },
   { from: "studio/src/design/DesignProjectEditor.tsx", to: "./views.tsx", exports: ["DesignProjectEditor"] },
+  { from: "studio/src/opendesign/OpenDesignStudioSurface.tsx", to: "./views.tsx", exports: ["default"] },
   { from: "studio/src/design/ScaledPreviewThumb.tsx", to: "./views.tsx", exports: ["ScaledPreviewThumb"] },
   { from: "studio/src/motion/WebBrowser.tsx", to: "./views.tsx", exports: ["WebBrowser"] },
   { from: "studio/src/super-agent/MotionProjectArtifactView.tsx", to: "./views.tsx", exports: ["MotionProjectArtifactView"] },

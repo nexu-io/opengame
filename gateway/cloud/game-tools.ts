@@ -173,6 +173,8 @@ export type CloudGameTools = {
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
   /** Lists the games mounted in this Pilot conversation with their current metadata and mount access. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Lists the design projects mounted in this Pilot conversation with their current metadata and mount access. */
+  listDesigns(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision info for a mounted game. */
   getGameVersions(
     claims: PilotTurnClaims,

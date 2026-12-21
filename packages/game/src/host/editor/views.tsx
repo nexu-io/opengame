@@ -41,6 +41,10 @@ export function DesignProjectEditor(props: Project) {
   return <ProjectLink {...props} kind="design" />;
 }
 
+export default function OpenDesignStudioSurface(props: Project) {
+  return <ProjectLink {...props} kind="design" />;
+}
+
 export function MotionProjectArtifactView({ artifact, onNotify, ref }: Pick<Project, "onNotify"> & {
   artifact: SuperAgentArtifact;
   ref?: Ref<MotionProjectArtifactHandle>;
