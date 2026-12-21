@@ -1180,5 +1180,27 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const ambiguousBody = (await ambiguousUpdateRes.json()) as { error?: string; availableStoryIds?: string[] };
     assert.equal(ambiguousBody.error, 'STORY_ID_REQUIRED');
     assert.equal(ambiguousBody.availableStoryIds?.length, 2);
+
+    // 5. update_node accepts { id, patch: { data: { ... } } } alias cleanly
+    const graphNodes = (storedGraph.nodes as Array<{ id: string; data: Record<string, unknown> }>) ?? [];
+    const existingNodeId = graphNodes[0]!.id;
+    const patchOpRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-patch-alias-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: String(revision),
+        operations: [
+          { op: 'update_node', id: existingNodeId, patch: { data: { prompt: 'Updated via patch alias' } } },
+        ],
+      }),
+    });
+    assert.equal(patchOpRes.status, 200);
+    const updatedNodes = (storedGraph.nodes as Array<{ id: string; data: Record<string, unknown> }>) ?? [];
+    const updatedTarget = updatedNodes.find(n => n.id === existingNodeId);
+    assert.equal(updatedTarget?.data.prompt, 'Updated via patch alias');
   });
 });

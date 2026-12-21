@@ -337,6 +337,36 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (body?.model === 'bad-inexact-zero') {
+        return new Response(JSON.stringify({ exact: false, range: false, credits: 0 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (body?.model === 'minimax-h3') {
+        if (body.resolution !== '768p') {
+          return new Response(JSON.stringify({ error: { message: 'unsupported resolution for minimax-h3' } }), {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ exact: false, range: false, credits: 4000 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (body?.model === 'byteplus-tts-2') {
+        if (!body.prompt) {
+          return new Response(JSON.stringify({ message: 'prompt is required for TTS pricing' }), {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ exact: false, range: false, credits: 9 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       if (body?.model === 'google/gemini-2.5-flash-tts') {
         return new Response(JSON.stringify({ error: 'model_not_found' }), {
           status: 404,
@@ -408,10 +438,41 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.equal(textCredits, 0n);
     assert.equal(calls.length, callsBeforeText);
 
-    // Ranged price still fails closed with EXACT_PRICE_REQUIRED
+    // Ranged price and inexact 0-credit responses still fail closed with EXACT_PRICE_REQUIRED
     await assert.rejects(
       () => pm.estimate(actor, { model: 'bad-ranged', nodeType: 'image' }),
       /EXACT_PRICE_REQUIRED/,
+    );
+    await assert.rejects(
+      () => pm.estimate(actor, { model: 'bad-inexact-zero', nodeType: 'image' }),
+      /EXACT_PRICE_REQUIRED/,
+    );
+
+    // MiniMax H3 normalizes 720p -> 768p and accepts single-point positive paid estimate (exact: false, credits: 4000)
+    const h3Credits = await pm.estimate(actor, {
+      model: 'minimax/h3-developer/image-to-video',
+      nodeType: 'video',
+      resolution: '720p',
+      durationSec: 5,
+    });
+    assert.equal(h3Credits, 4000n);
+    assert.equal(calls.at(-1)?.body?.resolution, '768p');
+
+    // TTS forwards dialogueText/prompt and maps missing-prompt 422 to 422 MEDIA_REQUEST_INVALID with detail
+    const ttsCredits = await pm.estimate(actor, {
+      model: 'opendesign:byteplus-tts-2',
+      nodeType: 'audio',
+      dialogueText: '雨夜霓虹，独白测试。',
+    });
+    assert.equal(ttsCredits, 9n);
+    assert.equal(calls.at(-1)?.body?.prompt, '雨夜霓虹，独白测试。');
+    await assert.rejects(
+      () => pm.estimate(actor, { model: 'opendesign:byteplus-tts-2', nodeType: 'audio' }),
+      (err: unknown) =>
+        err instanceof Error
+        && err.message === 'MEDIA_REQUEST_INVALID'
+        && (err as { status?: number; detail?: string }).status === 422
+        && /prompt is required/i.test((err as { detail?: string }).detail ?? ''),
     );
 
     // Unsupported upstream model returns accurate 404 MEDIA_MODEL_NOT_FOUND instead of opaque 503 MEDIA_UNAVAILABLE
