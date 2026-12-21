@@ -18,7 +18,7 @@ import { saveSnapshot } from '../src/write/index.js';
 
 const env = {
   NODE_ENV: 'test', OIDC_ISSUER: 'https://issuer.test', OIDC_CLIENT_ID: 'design', OIDC_CLIENT_SECRET: randomToken(),
-  OIDC_CALLBACK_URL: 'https://open-design-cloud.powerformer.net/auth/callback',
+  OIDC_CALLBACK_URL: 'https://app.test/auth/callback',
   AUTH_MODE: 'oidc', APP_PUBLIC_ORIGIN: 'https://open-design-cloud.powerformer.net',
   DESIGN_EXTERNAL_MCP_ENABLED: 'true', DESIGN_EXTERNAL_MCP_PROJECT_IDS: 'p, q',
   DATABASE_URL: 'postgres://localhost/unused', SHELF_BASE_URL: 'https://shelf.test', SHELF_SERVICE_TOKEN: randomToken(),
