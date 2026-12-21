@@ -47,8 +47,6 @@ const CLOUD_MODEL_ALIASES: Record<string, string> = {
   'openai/gpt-image-2.6-flare/text-to-image': 'gpt-image-2.6-flare',
   'seedream-5.0-lite': 'seedream-5.0-flash',
   'doubao-seedance-2-5-flash': 'doubao-seedance-2-5-flash-261115',
-  'google/gemini-2.5-flash-tts': 'byteplus-tts-2',
-  'gemini-2.5-flash-tts': 'byteplus-tts-2',
 };
 
 export function normalizeCloudMediaModel(raw: string): string {
@@ -166,7 +164,12 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
     });
     if (response.status !== 200) {
       await response.body?.cancel();
-      throw new Denied(response.status === 403 ? 403 : 503, 'MEDIA_UNAVAILABLE');
+      if (response.status === 400) throw new Denied(400, 'MEDIA_REQUEST_INVALID');
+      if (response.status === 401) throw new Denied(401, 'MEDIA_UNAUTHORIZED');
+      if (response.status === 403) throw new Denied(403, 'MEDIA_FORBIDDEN');
+      if (response.status === 404) throw new Denied(404, 'MEDIA_MODEL_NOT_FOUND');
+      if (response.status === 409) throw new Denied(409, 'MEDIA_CONFLICT');
+      throw new Denied(503, 'MEDIA_UNAVAILABLE');
     }
     return response.json();
   }

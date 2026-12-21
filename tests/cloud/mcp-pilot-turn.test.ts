@@ -1709,4 +1709,23 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionWithDesc.result.structuredContent.error?.status, 400);
     assert.equal(motionCalls.length, 0);
   });
+
+  it('propagates verified AMR workspaceMemberId, role, lifecycleState, and appUserId onto Pilot turn AuthContext', async () => {
+    const { app, token, motionCalls } = setup({
+      amr: async () => amrWorkspace('writable'),
+    });
+    const res = await callTool(app, token, 'opendesign_project_read', {
+      studio: 'motion',
+      action: 'get',
+      projectId: 'proj-1',
+    }, null);
+    assert.notEqual(res.result.isError, true, JSON.stringify(res.result.structuredContent));
+    assert.equal(motionCalls.length, 1);
+    const turnAuth = motionCalls[0].auth;
+    assert.equal(turnAuth.amrWorkspaceMemberId, 'member-1');
+    assert.equal(turnAuth.amrWorkspaceRole, 'member');
+    assert.equal(turnAuth.amrWorkspaceLifecycleState, 'active');
+    assert.equal(turnAuth.appUserId, 'app-1');
+    assert.equal(turnAuth.externalWorkspaceId, 'amr-ws-1');
+  });
 });

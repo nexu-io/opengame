@@ -81,8 +81,9 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       setState('ready');
       return;
     }
-    const timeoutMs = isExternalAssetUrl(asset.url) ? 25_000 : 15_000;
+    const timeoutMs = isCloud() || isExternalAssetUrl(asset.url) ? 45_000 : 15_000;
     let timer = 0;
+    let videoGraceUsed = false;
     const arm = () => {
       timer = window.setTimeout(() => {
         if (isMediaAlreadyReady()) {
@@ -93,6 +94,17 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
         // VideoFrame defers attaching `src` while offscreen or waiting in the
         // metadata concurrency queue; keep waiting instead of reporting timeout.
         if (video && !video.getAttribute('src')) {
+          arm();
+          return;
+        }
+        // Grant one extra window when a cloud video is actively streaming metadata from S3.
+        if (
+          video
+          && !videoGraceUsed
+          && !video.error
+          && video.networkState === HTMLMediaElement.NETWORK_LOADING
+        ) {
+          videoGraceUsed = true;
           arm();
           return;
         }

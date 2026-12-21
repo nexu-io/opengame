@@ -337,6 +337,12 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (body?.model === 'google/gemini-2.5-flash-tts') {
+        return new Response(JSON.stringify({ error: 'model_not_found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       return new Response(JSON.stringify({ exact: true, credits: 0 }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -348,7 +354,11 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.equal(normalizeCloudMediaModel('minimax/h3-developer/image-to-video'), 'minimax-h3');
     assert.equal(normalizeCloudMediaModel('sand-ai/magi-2/image-to-video'), 'magi-2');
     assert.equal(normalizeCloudMediaModel('openai/gpt-image-2.5-flare/text-to-image'), 'gpt-image-2.6-flare');
-    assert.equal(normalizeCloudMediaModel('google/gemini-2.5-flash-tts'), 'byteplus-tts-2');
+    assert.equal(
+      normalizeCloudMediaModel('google/gemini-2.5-flash-tts'),
+      'google/gemini-2.5-flash-tts',
+      'must NOT silently swap cross-vendor TTS models',
+    );
     assert.equal(normalizeCloudMediaModel('seedream-5.0-lite'), 'seedream-5.0-flash');
     assert.equal(normalizeCloudMediaModel('doubao-seedance-2-5-flash'), 'doubao-seedance-2-5-flash-261115');
 
@@ -402,6 +412,12 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     await assert.rejects(
       () => pm.estimate(actor, { model: 'bad-ranged', nodeType: 'image' }),
       /EXACT_PRICE_REQUIRED/,
+    );
+
+    // Unsupported upstream model returns accurate 404 MEDIA_MODEL_NOT_FOUND instead of opaque 503 MEDIA_UNAVAILABLE
+    await assert.rejects(
+      () => pm.estimate(actor, { model: 'google/gemini-2.5-flash-tts', nodeType: 'audio' }),
+      (err: unknown) => err instanceof Error && err.message === 'MEDIA_MODEL_NOT_FOUND' && (err as { status?: number }).status === 404,
     );
   });
 

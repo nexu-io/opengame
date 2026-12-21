@@ -1376,52 +1376,17 @@ export function internalSuperAgentRoutes(
       throw error;
     }
 
-    // Look up project owner_member_id so Pilot turns whose JWT memberId differs from the
-    // AMR workspaceMemberId can seamlessly fall back to the project's verified AMR member for pricing.
-    let projectOwnerMemberId: string | undefined;
-    try {
-      const ownerRes = await db.query<{ owner_member_id?: string | null }>(
-        `SELECT owner_member_id FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
-        [input.workspaceId, input.projectId],
-      );
-      const candidate = ownerRes.rows?.[0]?.owner_member_id?.trim();
-      if (candidate && candidate !== input.memberId) {
-        projectOwnerMemberId = candidate;
-      }
-    } catch {
-      // fail-open in unit tests with mock DBs that omit tv_projects lookup
-    }
-
     const costs = new Map<string, bigint>();
     let baseline = 0n;
-    let pricingMemberId = input.memberId;
     try {
       for (const node of selected) {
         let cost: bigint;
         try {
-          try {
-            cost = await estimateCredits(node, {
-              workspaceId: input.workspaceId,
-              memberId: pricingMemberId,
-              role,
-            });
-          } catch (firstErr) {
-            if (
-              projectOwnerMemberId
-              && pricingMemberId !== projectOwnerMemberId
-              && firstErr instanceof Denied
-              && (firstErr.status === 403 || firstErr.message === 'MEDIA_UNAVAILABLE')
-            ) {
-              cost = await estimateCredits(node, {
-                workspaceId: input.workspaceId,
-                memberId: projectOwnerMemberId,
-                role,
-              });
-              pricingMemberId = projectOwnerMemberId;
-            } else {
-              throw firstErr;
-            }
-          }
+          cost = await estimateCredits(node, {
+            workspaceId: input.workspaceId,
+            memberId: input.memberId,
+            role,
+          });
         } catch (nodeErr) {
           if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
             return c.json(
@@ -1465,7 +1430,7 @@ export function internalSuperAgentRoutes(
     });
     const signature = signQuoteCard(
       quoteSecret,
-      { workspaceId: input.workspaceId, memberId: pricingMemberId },
+      { workspaceId: input.workspaceId, memberId: input.memberId },
       inputFingerprint,
       costs,
     );

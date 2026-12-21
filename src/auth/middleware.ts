@@ -204,6 +204,10 @@ async function resolvePilotTurnAuth(
   let role: WorkspaceRole = membership.role;
   let effectiveWriteAccess: EffectiveWriteAccess | undefined;
   let writeAccessBlockedReason: WriteAccessBlockedReason | undefined;
+  let resolvedAppUserId: string | null = membership.user.appUserId ?? null;
+  let amrWorkspaceMemberId: AuthContext['amrWorkspaceMemberId'];
+  let amrWorkspaceRole: AuthContext['amrWorkspaceRole'];
+  let amrWorkspaceLifecycleState: AuthContext['amrWorkspaceLifecycleState'];
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
     try {
       const lookup = await deps.amrIdentity.lookupIdentity(membership.user.oidcSub, {
@@ -212,8 +216,14 @@ async function resolvePilotTurnAuth(
           : {}),
       });
       if (lookup.kind !== 'ok') return 'invalid';
+      if (typeof lookup.data.appUserId === 'string' && lookup.data.appUserId.trim()) {
+        resolvedAppUserId = lookup.data.appUserId.trim();
+      }
       if (membership.workspace.externalWorkspaceId) {
         if (!lookup.data.workspace) return 'invalid';
+        amrWorkspaceMemberId = lookup.data.workspace.workspaceMemberId;
+        amrWorkspaceRole = lookup.data.workspace.role;
+        amrWorkspaceLifecycleState = lookup.data.workspace.lifecycleState;
         // AMR has no viewer role, so the lower of the two roles counts.
         const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
         if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
@@ -257,7 +267,10 @@ async function resolvePilotTurnAuth(
     externalWorkspaceId: membership.workspace.externalWorkspaceId,
     workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
     authUserId: membership.user.oidcSub,
-    appUserId: membership.user.appUserId ?? null,
+    appUserId: resolvedAppUserId,
+    ...(amrWorkspaceMemberId ? { amrWorkspaceMemberId } : {}),
+    ...(amrWorkspaceRole ? { amrWorkspaceRole } : {}),
+    ...(amrWorkspaceLifecycleState ? { amrWorkspaceLifecycleState } : {}),
     tokenId: claims.turnId,
     email: membership.user.email,
     displayName: membership.user.displayName,
