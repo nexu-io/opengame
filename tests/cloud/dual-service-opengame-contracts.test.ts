@@ -252,6 +252,73 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
   }
 });
 
+test('Contract 2 OpenDesignHttpClient binds observedCommentIds per read snapshot across interleaved reads', async () => {
+  const token = 'test-' + 'sync-'.repeat(4) + 'token';
+  let getCount = 0;
+  const syncBodies: Array<{ observedCommentIds?: string[]; comments: Array<{ id: string }> }> = [];
+
+  const mockOpenDesign = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    const send = (status: number, data: object) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+
+    if (req.url === '/api/internal/design/projects/get') {
+      getCount += 1;
+      const base = [
+        { id: 'c_1', file: 'index.html', target: {}, body: 'First', author: 'user', status: 'open', createdAt: 1, updatedAt: 1 },
+      ];
+      const comments = getCount === 1
+        ? base
+        : [
+            ...base,
+            { id: 'c_teammate_new', file: 'index.html', target: {}, body: 'Concurrent', author: 'user', status: 'open', createdAt: 2, updatedAt: 2 },
+          ];
+      return send(200, { project: null, versions: [], comments });
+    }
+    if (req.url === '/api/internal/design/projects/comments/sync') {
+      syncBodies.push(body as { observedCommentIds?: string[]; comments: Array<{ id: string }> });
+      return send(200, { ok: true });
+    }
+    return send(404, { code: 'NOT_FOUND' });
+  });
+
+  await new Promise<void>(resolve => mockOpenDesign.listen(0, '127.0.0.1', () => resolve()));
+  const addr = mockOpenDesign.address() as AddressInfo;
+
+  try {
+    const client = new OpenDesignHttpClient({
+      baseUrl: `http://127.0.0.1:${addr.port}`,
+      serviceToken: token,
+    });
+    const stores = client.createStoresForOwner({ workspaceId: 'ws_1', userId: 'u_1' });
+
+    // Mutation caller reads snapshot A (only c_1).
+    const snapshotA = await stores.records.comments('proj_1');
+    // Concurrent read-only caller reads snapshot B (sees c_1 + c_teammate_new).
+    const snapshotB = await stores.records.comments('proj_1');
+    assert.deepEqual(snapshotB.map(c => c.id), ['c_1', 'c_teammate_new']);
+
+    // Mutation caller deletes c_1 from snapshot A and saves.
+    snapshotA.splice(0, 1);
+    await stores.records.setComments('proj_1', snapshotA);
+
+    assert.equal(syncBodies.length, 1);
+    assert.deepEqual(syncBodies[0]?.observedCommentIds, ['c_1']);
+    assert.deepEqual(syncBodies[0]?.comments.map(c => c.id), []);
+
+    // Unobserved fresh array omits observedCommentIds so the server falls back safely.
+    await stores.records.setComments('proj_1', []);
+    assert.equal(syncBodies.length, 2);
+    assert.equal(syncBodies[1]?.observedCommentIds, undefined);
+  } finally {
+    await new Promise<void>(resolve => mockOpenDesign.close(() => resolve()));
+  }
+});
+
 test('checkServiceBoundaries rejects deliberate cross-service import violations', async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'boundary-test-'));
   try {
