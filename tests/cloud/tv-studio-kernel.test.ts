@@ -1244,4 +1244,92 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       (err: Error) => err.message.includes('operations.0.node: Required'),
     );
   });
+
+  it('prevents multi-step error waterfalls on canvas_author, stage_produce(dryRun), and interactive_story', async () => {
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // 1. canvas_author reports ALL missing fields + canonical example in one shot (no 3-step waterfall)
+    const missingAll = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'canvas_author', params: {} },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(missingAll.isError, true);
+    const missingMsg = String((missingAll.structuredContent?.error as { message?: string })?.message ?? '');
+    assert.match(missingMsg, /requestId/);
+    assert.match(missingMsg, /expectedRevision/);
+    assert.match(missingMsg, /params\.graph or non-empty params\.operations/);
+    assert.match(missingMsg, /Example:/);
+
+    // 2. canvas_author accepts params.requestId fallback and numeric expectedRevision
+    const ergonomicAuthor = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: {
+          requestId: 'req-inside-params',
+          expectedRevision: 3,
+          graph: sampleCanvasGraph(),
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(ergonomicAuthor.isError, true, JSON.stringify(ergonomicAuthor.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 1);
+
+    // 3. stage_produce(dryRun=true) resolves omitted canvasId & expectedRevision and coerces numeric batchId
+    const ergonomicQuote = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: {
+          dryRun: true,
+          batchId: 123,
+          batch: { nodeIds: ['img-hero', 'vid-shot1'] },
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(ergonomicQuote.isError, true, JSON.stringify(ergonomicQuote.structuredContent));
+    const qBody = ergonomicQuote.structuredContent as { queuedJobs: number; quote: TvInternalQuoteCard };
+    assert.equal(qBody.queuedJobs, 0);
+    assert.equal(qBody.quote.canvasId, 'canvas-1');
+    assert.equal(qBody.quote.batchId, '123');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 4. interactive_story accepts params.mode="create" and infers create when story/nodes supplied without subAction
+    const modeCreate = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'interactive_story',
+        params: { mode: 'create', title: 'Rainy Elevator', aspectRatio: '9:16', nodes: [{ id: 'n1', title: 'Start' }] },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(modeCreate.isError, true, JSON.stringify(modeCreate.structuredContent));
+    assert.equal((modeCreate.structuredContent as { subAction?: string }).subAction, 'create');
+    assert.equal(mock.calls.interactiveStory, 1);
+
+    const inferredCreate = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'interactive_story',
+        params: { story: { title: 'Elevator Fork', start: 'n1', nodes: [{ id: 'n1', title: 'Start' }] } },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(inferredCreate.isError, true, JSON.stringify(inferredCreate.structuredContent));
+    assert.equal((inferredCreate.structuredContent as { subAction?: string }).subAction, 'create');
+    assert.equal(mock.calls.interactiveStory, 2);
+  });
 });

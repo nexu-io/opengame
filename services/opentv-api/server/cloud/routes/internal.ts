@@ -88,6 +88,82 @@ const FLAT_NODE_DATA_FIELDS = [
   'voiceId',
 ] as const;
 
+const CANONICAL_NODE_TYPES = new Set([
+  'text',
+  'script',
+  'image',
+  'video',
+  'director',
+  'editor',
+  'audio',
+  'stage3d',
+]);
+
+const NODE_TYPE_ALIASES: Record<string, string> = {
+  shot: 'text',
+  storyboard: 'text',
+  beat: 'text',
+  scene: 'text',
+  outline: 'text',
+  dialogue: 'text',
+  prompt: 'text',
+  note: 'text',
+  narration: 'text',
+  caption: 'text',
+  character: 'image',
+  turnaround: 'image',
+  keyframe: 'image',
+  frame: 'image',
+  poster: 'image',
+  still: 'image',
+  img: 'image',
+  photo: 'image',
+  illustration: 'image',
+  ref: 'image',
+  reference: 'image',
+  clip: 'video',
+  motion: 'video',
+  vid: 'video',
+  animation: 'video',
+  movie: 'video',
+  cut: 'video',
+  film: 'video',
+  voice: 'audio',
+  voiceover: 'audio',
+  tts: 'audio',
+  bgm: 'audio',
+  sfx: 'audio',
+  music: 'audio',
+  sound: 'audio',
+  narration_audio: 'audio',
+  stitch: 'editor',
+  timeline: 'editor',
+  compose: 'editor',
+  montage: 'editor',
+  final: 'editor',
+  export: 'editor',
+  '3d': 'stage3d',
+  sculta: 'stage3d',
+  stage: 'stage3d',
+  blocking: 'stage3d',
+};
+
+function normalizeCanonicalNodeType(rawType: unknown, data: Record<string, unknown>): string | undefined {
+  const candidate =
+    typeof rawType === 'string' && rawType.trim()
+      ? rawType.trim().toLowerCase()
+      : typeof data.nodeType === 'string' && data.nodeType.trim()
+        ? data.nodeType.trim().toLowerCase()
+        : '';
+  if (!candidate) return undefined;
+  if (CANONICAL_NODE_TYPES.has(candidate)) return candidate;
+  const mapped = NODE_TYPE_ALIASES[candidate];
+  if (mapped === 'text' && Array.isArray(data.scriptShots) && data.scriptShots.length > 0) {
+    return 'script';
+  }
+  return mapped ?? 'text';
+}
+
 function normalizeNodeDataFields(rawData: Record<string, unknown>, nodeId: string, nodeType?: string): Record<string, unknown> {
   const data: Record<string, unknown> = { ...rawData };
   if (typeof data.label !== 'string' || !data.label.trim()) {
@@ -107,6 +183,17 @@ function normalizeNodeDataFields(rawData: Record<string, unknown>, nodeId: strin
       data.prompt = textAlias;
     }
   }
+  if ((typeof data.model !== 'string' || !data.model.trim()) && typeof data.modelId === 'string' && data.modelId.trim()) {
+    data.model = data.modelId.trim();
+  }
+  if (
+    typeof data.durationSec !== 'number'
+    && typeof data.duration === 'number'
+    && Number.isFinite(data.duration)
+    && data.duration > 0
+  ) {
+    data.durationSec = Math.max(1, Math.round(data.duration));
+  }
   return data;
 }
 
@@ -119,8 +206,13 @@ function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: 
       data[key] = raw[key];
     }
   }
-  const normalizedData = normalizeNodeDataFields(data, node.id, node.type);
-  const cleaned: Record<string, unknown> = { ...raw, data: normalizedData };
+  const canonicalType = normalizeCanonicalNodeType(node.type, data);
+  const normalizedData = normalizeNodeDataFields(data, node.id, canonicalType ?? node.type);
+  const cleaned: Record<string, unknown> = {
+    ...raw,
+    ...(canonicalType ? { type: canonicalType } : {}),
+    data: normalizedData,
+  };
   for (const key of FLAT_NODE_DATA_FIELDS) {
     delete cleaned[key];
   }
@@ -863,8 +955,20 @@ export function internalSuperAgentRoutes(
 
       let nextGraph: TvCanvasGraphDocument = input.graph
         ? {
+            ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
-            nodes: input.graph.nodes.map(n => ensureNodeLabel(n)),
+            nodes: input.graph.nodes.map((n, idx) => {
+              const labeled = ensureNodeLabel(n);
+              return labeled.position
+                ? labeled
+                : {
+                    ...labeled,
+                    position: {
+                      x: 120 + (idx % 4) * 420,
+                      y: 120 + Math.floor(idx / 4) * 320,
+                    },
+                  };
+            }),
             edges: [...input.graph.edges],
           }
         : {
@@ -885,8 +989,20 @@ export function internalSuperAgentRoutes(
           case 'replace_graph':
             if (!op.graph) return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
             nextGraph = {
+              ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
-              nodes: op.graph.nodes.map(n => ensureNodeLabel(n)),
+              nodes: op.graph.nodes.map((n, idx) => {
+                const labeled = ensureNodeLabel(n);
+                return labeled.position
+                  ? labeled
+                  : {
+                      ...labeled,
+                      position: {
+                        x: 120 + (idx % 4) * 420,
+                        y: 120 + Math.floor(idx / 4) * 320,
+                      },
+                    };
+              }),
               edges: [...op.graph.edges],
             };
             for (const k of Object.keys(nextPositions)) delete nextPositions[k];
@@ -1102,6 +1218,15 @@ export function internalSuperAgentRoutes(
     try {
       selected = selectQuotedNodes(nodes, effectiveNodeId);
     } catch (error) {
+      if (error instanceof Denied && error.message === 'INVALID_BATCH') {
+        const availableIds = nodes.map(n => `${n.id}(${n.type ?? 'node'}${n.data?.model ? `:${String(n.data.model)}` : ':no-model'})`);
+        const reason = effectiveNodeId
+          ? `INVALID_BATCH: nodeId "${effectiveNodeId}" was not found on canvas "${input.canvasId}". Available nodes: ${availableIds.slice(0, 12).join(', ') || 'none'}.`
+          : nodes.length === 0
+            ? `INVALID_BATCH: Canvas "${input.canvasId}" has no nodes. Author priced image/video/audio nodes with data.model first using canvas_author.`
+            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan-i2v" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
+        return c.json({ error: 'INVALID_BATCH', code: 'INVALID_BATCH', message: reason }, 400);
+      }
       const mapped = mapRouteError(error);
       if (mapped) return c.json(mapped.body, mapped.status);
       throw error;
@@ -1111,13 +1236,35 @@ export function internalSuperAgentRoutes(
     let baseline = 0n;
     try {
       for (const node of selected) {
-        const cost = await estimateCredits(node, {
-          workspaceId: input.workspaceId,
-          memberId: input.memberId,
-          role,
-        });
+        let cost: bigint;
+        try {
+          cost = await estimateCredits(node, {
+            workspaceId: input.workspaceId,
+            memberId: input.memberId,
+            role,
+          });
+        } catch (nodeErr) {
+          if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
+            return c.json(
+              {
+                error: 'EXACT_PRICE_REQUIRED',
+                code: 'EXACT_PRICE_REQUIRED',
+                message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${node.type ?? 'unknown'}", model="${String(node.data?.model ?? '')}") could not be exact-priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan-i2v" for video).`,
+              },
+              409,
+            );
+          }
+          throw nodeErr;
+        }
         if (cost <= 0n) {
-          throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+          return c.json(
+            {
+              error: 'EXACT_PRICE_REQUIRED',
+              code: 'EXACT_PRICE_REQUIRED',
+              message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned zero exact price. Configure a supported priced data.model via canvas_author.`,
+            },
+            409,
+          );
         }
         costs.set(node.id, cost);
         baseline += cost;
@@ -1769,14 +1916,29 @@ export function internalSuperAgentRoutes(
       throw new Denied(400, 'INVALID_STORY_NODE');
     }
     const n = raw as Record<string, unknown>;
-    const rawRole = typeof n.role === 'string' ? n.role.trim().toLowerCase() : 'main';
+    const rawRole =
+      typeof n.role === 'string' && n.role.trim()
+        ? n.role.trim().toLowerCase()
+        : typeof n.type === 'string' && n.type.trim()
+          ? n.type.trim().toLowerCase()
+          : 'main';
     const role: StoryNode['role'] =
-      rawRole === 'branch' || rawRole === 'converge' || rawRole === 'ending' || rawRole === 'main'
-        ? rawRole
-        : rawRole === 'start'
-          ? 'main'
-          : (rawRole as StoryNode['role']);
+      rawRole === 'branch' || rawRole === 'choice' || rawRole === 'decision'
+        ? 'branch'
+        : rawRole === 'converge' || rawRole === 'merge'
+          ? 'converge'
+          : rawRole === 'ending' || rawRole === 'end'
+            ? 'ending'
+            : rawRole === 'main' || rawRole === 'start' || rawRole === 'opening' || rawRole === 'intro' || rawRole === 'scene'
+              ? 'main'
+              : (rawRole as StoryNode['role']);
     const nodeId = typeof n.id === 'string' && n.id.trim() ? n.id.trim() : `scene-${index + 1}`;
+    const nodeTitle =
+      typeof n.title === 'string' && n.title.trim()
+        ? n.title.trim()
+        : typeof n.label === 'string' && n.label.trim()
+          ? n.label.trim()
+          : nodeId;
     const rawPos = n.position && typeof n.position === 'object' && !Array.isArray(n.position)
       ? (n.position as Record<string, unknown>)
       : undefined;
@@ -1798,11 +1960,22 @@ export function internalSuperAgentRoutes(
       ? n.choices.map((choice, cIdx) => {
           if (!choice || typeof choice !== 'object' || Array.isArray(choice)) return choice;
           const ch = choice as Record<string, unknown>;
+          const label =
+            typeof ch.label === 'string' && ch.label.trim()
+              ? ch.label
+              : typeof ch.text === 'string' && ch.text.trim()
+                ? ch.text
+                : typeof ch.title === 'string' && ch.title.trim()
+                  ? ch.title
+                  : `Choice ${cIdx + 1}`;
+          const targetCandidate = [ch.targetNodeId, ch.target, ch.next, ch.to, ch.nextNodeId].find(
+            v => typeof v === 'string' && v.trim().length > 0,
+          ) as string | undefined;
           return {
             ...ch,
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : `${nodeId}-choice-${cIdx + 1}`,
-            label: typeof ch.label === 'string' ? ch.label : `Choice ${cIdx + 1}`,
-            targetNodeId: typeof ch.targetNodeId === 'string' ? ch.targetNodeId : null,
+            label,
+            targetNodeId: targetCandidate ?? null,
           };
         })
       : [];
@@ -1815,9 +1988,7 @@ export function internalSuperAgentRoutes(
               : `${nodeId}-ending`,
             title: typeof (n.ending as Record<string, unknown>).title === 'string'
               ? String((n.ending as Record<string, unknown>).title)
-              : typeof n.title === 'string' && n.title.trim()
-                ? n.title.trim()
-                : nodeId,
+              : nodeTitle,
             kind: (typeof (n.ending as Record<string, unknown>).kind === 'string'
               ? (n.ending as Record<string, unknown>).kind
               : 'neutral') as NonNullable<StoryNode['ending']>['kind'],
@@ -1825,14 +1996,32 @@ export function internalSuperAgentRoutes(
               ? { summary: String((n.ending as Record<string, unknown>).summary) }
               : {}),
           }
-        : undefined;
+        : role === 'ending'
+          ? { id: `${nodeId}-ending`, title: nodeTitle, kind: 'neutral' as const }
+          : undefined;
+    const summary =
+      typeof n.summary === 'string'
+        ? n.summary
+        : typeof n.description === 'string'
+          ? n.description
+          : typeof n.text === 'string'
+            ? n.text
+            : undefined;
+    const visualPrompt =
+      typeof n.visualPrompt === 'string'
+        ? n.visualPrompt
+        : typeof n.prompt === 'string'
+          ? n.prompt
+          : undefined;
 
     return {
       ...n,
       id: nodeId,
       code: typeof n.code === 'string' && n.code.trim() ? n.code.trim() : String(index + 1).padStart(2, '0'),
-      title: typeof n.title === 'string' && n.title.trim() ? n.title.trim() : nodeId,
+      title: nodeTitle,
       role,
+      ...(summary !== undefined ? { summary } : {}),
+      ...(visualPrompt !== undefined ? { visualPrompt } : {}),
       position,
       media,
       choices,
@@ -1884,7 +2073,9 @@ export function internalSuperAgentRoutes(
     const startNodeId =
       typeof rawStory.startNodeId === 'string' && rawStory.startNodeId.trim()
         ? rawStory.startNodeId.trim()
-        : nodes[0]?.id ?? base.startNodeId;
+        : typeof rawStory.start === 'string' && rawStory.start.trim()
+          ? rawStory.start.trim()
+          : nodes[0]?.id ?? base.startNodeId;
     const title =
       input.title
       ?? (typeof rawStory.title === 'string' && rawStory.title.trim() ? rawStory.title.trim() : base.title);
@@ -1998,7 +2189,19 @@ export function internalSuperAgentRoutes(
       const rawStoryObj =
         params.story && typeof params.story === 'object' && !Array.isArray(params.story)
           ? (params.story as Record<string, unknown>)
-          : undefined;
+          : Array.isArray(params.nodes)
+            ? {
+                ...(title ? { title } : {}),
+                ...(aspectRatio ? { aspectRatio } : {}),
+                ...(typeof params.startNodeId === 'string'
+                  ? { startNodeId: params.startNodeId }
+                  : typeof params.start === 'string'
+                    ? { startNodeId: params.start }
+                    : {}),
+                ...(Array.isArray(params.variables) ? { variables: params.variables } : {}),
+                nodes: params.nodes,
+              }
+            : undefined;
 
       if (subAction === 'create' || subAction === 'replace') {
         const requestedStoryId =

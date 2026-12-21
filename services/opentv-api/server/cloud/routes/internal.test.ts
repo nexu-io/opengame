@@ -936,4 +936,147 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.match(invalidBody.message ?? '', /expectedRevision/);
     assert.ok(Array.isArray(invalidBody.issues) && invalidBody.issues.length > 0);
   });
+
+  it('normalizes non-canonical LLM node types, preserves aspectRatio, emits actionable INVALID_BATCH hints, and normalizes flexible interactive_story payloads', async () => {
+    const token = 't'.repeat(32);
+    let revision = 1;
+    let storedGraph: Record<string, unknown> = { aspectRatio: '16:9', nodes: [], edges: [] };
+    const stories = new Map<string, { project_id: string; story_id: string; draft: Record<string, unknown> }>();
+
+    const mockClient = {
+      async query(sql: string, params?: unknown[]) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ canvas_id: 'c1', graph: storedGraph, node_positions: {}, revision: String(revision) }],
+          };
+        }
+        if (/SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ graph: storedGraph, graph_text: JSON.stringify(storedGraph), revision: String(revision) }],
+          };
+        }
+        if (/UPDATE tv_canvases SET graph/i.test(sql)) {
+          storedGraph = JSON.parse(String(params?.[4] ?? '{}'));
+          revision += 1;
+          return { rowCount: 1, rows: [{ revision: String(revision) }] };
+        }
+        if (/SELECT project_id, story_id, draft FROM tv_interactive_stories/i.test(sql)) {
+          const row = stories.get(String(params?.[1] ?? ''));
+          return row ? { rowCount: 1, rows: [row] } : { rowCount: 0, rows: [] };
+        }
+        if (/INSERT INTO tv_interactive_stories/i.test(sql)) {
+          const sid = String(params?.[2] ?? '');
+          stories.set(sid, { project_id: String(params?.[1] ?? ''), story_id: sid, draft: params?.[3] as Record<string, unknown> });
+          return { rowCount: 1, rows: [] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = {
+      connect: async () => mockClient,
+      query: mockClient.query.bind(mockClient),
+    } as unknown as Pool;
+
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      estimateNodeCredits: async node => defaultEstimateNodeCredits(node),
+    });
+
+    // 1. Non-canonical node types (`shot`, `character`, `clip`, `voice`) map to canonical React Flow types & preserve canvas aspectRatio
+    const authorRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-norm-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        graph: {
+          nodes: [
+            { id: 'n1', type: 'shot', title: '分镜1', text: '雨夜开场' },
+            { id: 'n2', type: 'character', title: '主角设定', prompt: '赛博侦探' },
+            { id: 'n3', type: 'clip', title: '镜头视频', prompt: '慢推镜头', duration: 4.6 },
+            { id: 'n4', type: 'voice', title: '旁白', prompt: '低沉旁白' },
+          ],
+          edges: [{ source: 'n1', target: 'n2' }, { source: 'n2', target: 'n3' }],
+        },
+      }),
+    });
+    assert.equal(authorRes.status, 200);
+    const authored = (await authorRes.json()) as {
+      graph: {
+        aspectRatio?: string;
+        nodes: Array<{ id: string; type: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
+      };
+    };
+    assert.equal(authored.graph.aspectRatio, '16:9', 'must preserve existing canvas aspectRatio when omitted');
+    assert.deepEqual(
+      authored.graph.nodes.map(n => n.type),
+      ['text', 'image', 'video', 'audio'],
+    );
+    assert.equal(authored.graph.nodes[2].data.durationSec, 5);
+    assert.notDeepEqual(authored.graph.nodes[0].position, authored.graph.nodes[1].position);
+
+    // 2. Quote preview on unpriced canvas returns actionable INVALID_BATCH message explaining data.model
+    const unpricedQuoteRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '2',
+        batchId: 'b-unpriced',
+      }),
+    });
+    assert.equal(unpricedQuoteRes.status, 400);
+    const unpricedBody = (await unpricedQuoteRes.json()) as { error?: string; message?: string };
+    assert.equal(unpricedBody.error, 'INVALID_BATCH');
+    assert.match(unpricedBody.message ?? '', /data\.model/);
+
+    // 3. Flexible LLM interactive_story payload (top-level nodes, start, type->role, choice.text/next, auto ending)
+    const storyRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'create',
+        params: {
+          title: '雨夜电梯',
+          aspectRatio: '9:16',
+          start: 's1',
+          nodes: [
+            {
+              id: 's1',
+              title: '电梯停电',
+              type: 'branch',
+              prompt: '昏暗应急灯闪烁',
+              choices: [
+                { text: '按紧急呼叫', next: 'e1' },
+                { text: '撬开电梯门', target: 'e2' },
+              ],
+            },
+            { id: 'e1', title: '救援抵达', type: 'ending' },
+            { id: 'e2', title: '坠入井道', type: 'end' },
+          ],
+        },
+      }),
+    });
+    assert.equal(storyRes.status, 201);
+    const createdStory = storySchema.parse(((await storyRes.json()) as { story: unknown }).story);
+    assert.equal(createdStory.startNodeId, 's1');
+    assert.equal(createdStory.nodes[0].role, 'branch');
+    assert.equal(createdStory.nodes[0].visualPrompt, '昏暗应急灯闪烁');
+    assert.equal(createdStory.nodes[0].choices[0].label, '按紧急呼叫');
+    assert.equal(createdStory.nodes[0].choices[0].targetNodeId, 'e1');
+    assert.equal(createdStory.nodes[1].role, 'ending');
+    assert.equal(createdStory.nodes[1].ending?.title, '救援抵达');
+    assert.equal(createdStory.nodes[2].role, 'ending');
+    assert.equal(createdStory.nodes[2].ending?.title, '坠入井道');
+  });
 });
