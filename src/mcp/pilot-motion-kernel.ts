@@ -66,14 +66,19 @@ const CLOUD_TV_SKILLS = Object.freeze([
 ]);
 
 async function tvSkillDetail(skill: (typeof CLOUD_TV_SKILLS)[number], referencePath?: string) {
-  const file = referencePath ?? 'SKILL.md';
+  let file = (referencePath ?? 'SKILL.md').trim().replace(/^(?:tv|TV)\//, '');
+  if (!file || file.toUpperCase() === 'SKILL.MD') {
+    file = 'SKILL.md';
+  } else if (/^[a-z0-9-]+\.md$/i.test(file)) {
+    file = `references/${file.toLowerCase()}`;
+  }
   if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
     throw new ToolInputError('Expected a TV skill Markdown reference (e.g. references/short-and-comic-drama.md).', 'referencePath', 'invalid_format');
   }
   const url = new URL(`../../skills-v2/tv/${file}`, import.meta.url);
   try {
     const content = await readFile(url, 'utf8');
-    return { studio: 'tv', skill, ...(referencePath ? { referencePath } : {}), content };
+    return { studio: 'tv', skill, ...(referencePath ? { referencePath: file } : {}), content };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     throw new CloudError('NOT_FOUND', `TV skill file '${file}' not found`, { status: 404, applied: false });

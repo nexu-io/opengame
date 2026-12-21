@@ -15,13 +15,20 @@ const chatCompletionsPath = '/v1/chat/completions';
 
 export function amr(env: NodeJS.ProcessEnv, request = fetch) {
   const base = new URL(env.AMR_API_INTERNAL_URL ?? '');
+  const linkBase = env.AMR_LINK_INTERNAL_URL ? new URL(env.AMR_LINK_INTERNAL_URL) : base;
   const token = env.AMR_INTERNAL_TOKEN;
-  if (!['https:', 'http:'].includes(base.protocol) || base.href !== base.origin + '/' || !token?.trim()) {
+  if (
+    !['https:', 'http:'].includes(base.protocol)
+    || base.href !== base.origin + '/'
+    || !['https:', 'http:'].includes(linkBase.protocol)
+    || linkBase.href !== linkBase.origin + '/'
+    || !token?.trim()
+  ) {
     throw new Error('Invalid AMR configuration');
   }
 
-  function video(actor: Attribution, path: string, key?: string, body?: string) {
-    return request(new URL(path, base), {
+  function video(actor: Attribution, path: string, key?: string, body?: string, origin: URL = base) {
+    return request(new URL(path, origin), {
       method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(15000),
       headers: {
         'x-internal-token': token!,
@@ -81,7 +88,7 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
     },
     submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
       if (modality === 'image') return video(actor, imageGenPath, key, body);
-      if (modality === 'text') return video(actor, chatCompletionsPath, key, body);
+      if (modality === 'text') return video(actor, chatCompletionsPath, key, body, linkBase);
       if (modality === 'audio') {
         let isSpeech = true;
         try {

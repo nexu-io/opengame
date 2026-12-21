@@ -344,8 +344,32 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     };
 
     assert.equal(normalizeCloudMediaModel('opendesign:happywan-i2v'), 'happywan');
+    assert.equal(normalizeCloudMediaModel('alibaba/happywan/image-to-video'), 'happywan');
+    assert.equal(normalizeCloudMediaModel('minimax/h3-developer/image-to-video'), 'minimax-h3');
+    assert.equal(normalizeCloudMediaModel('sand-ai/magi-2/image-to-video'), 'magi-2');
+    assert.equal(normalizeCloudMediaModel('openai/gpt-image-2.5-flare/text-to-image'), 'gpt-image-2.6-flare');
+    assert.equal(normalizeCloudMediaModel('google/gemini-2.5-flash-tts'), 'byteplus-tts-2');
     assert.equal(normalizeCloudMediaModel('seedream-5.0-lite'), 'seedream-5.0-flash');
     assert.equal(normalizeCloudMediaModel('doubao-seedance-2-5-flash'), 'doubao-seedance-2-5-flash-261115');
+
+    // Text completions route to AMR_LINK_INTERNAL_URL when configured
+    const linkUrls: string[] = [];
+    const linkAmr = createAmr(
+      {
+        AMR_API_INTERNAL_URL: 'https://amr-api.internal/',
+        AMR_LINK_INTERNAL_URL: 'https://amr-link.internal/',
+        AMR_INTERNAL_TOKEN: 'tok-1234',
+      },
+      async input => {
+        linkUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        return new Response(JSON.stringify({ id: 'c1', choices: [{ message: { content: 'ok' } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    );
+    await linkAmr.submit({ workspaceId: 'ws-1', memberId: 'm-1', role: 'editor' }, 'k1', '{}', 'text');
+    assert.equal(linkUrls[0], 'https://amr-link.internal/v1/chat/completions');
 
     const pm = createPilotMedia(
       { AMR_API_INTERNAL_URL: 'https://amr.internal/', AMR_INTERNAL_TOKEN: 'test-token-1234' },

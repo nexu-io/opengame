@@ -115,8 +115,12 @@ async function persist(
   modality: AmrMediaModality = 'video',
 ) {
   if (!response.ok) {
-    // 404/409 or a gateway failure is not evidence that no money changed hands.
+    // 404/409 or a gateway failure is not evidence that no money changed hands for paid media,
+    // except permanent 4xx errors on non-billed text completions which must fail cleanly instead of hanging in submitting.
     await response.body?.cancel();
+    if (modality === 'text' && response.status >= 400 && response.status < 500) {
+      await finish(db, order, 'failed', order.task_id, services);
+    }
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();

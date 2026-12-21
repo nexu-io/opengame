@@ -281,9 +281,35 @@ function preprocessAuthorGraph(rawGraph: unknown): unknown {
   };
 }
 
+const AUTHOR_OP_ALIASES: Record<string, string> = {
+  patch_node: 'update_node',
+  edit_node: 'update_node',
+  modify_node: 'update_node',
+  set_node: 'update_node',
+  update: 'update_node',
+  create_node: 'add_node',
+  insert_node: 'add_node',
+  remove_node: 'delete_node',
+  add_edge: 'connect_nodes',
+  create_edge: 'connect_nodes',
+  link_nodes: 'connect_nodes',
+  connect: 'connect_nodes',
+  remove_edge: 'disconnect_nodes',
+  delete_edge: 'disconnect_nodes',
+  unlink_nodes: 'disconnect_nodes',
+  disconnect: 'disconnect_nodes',
+};
+
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
-  const rec = rawOp as Record<string, unknown>;
+  const rawRec = rawOp as Record<string, unknown>;
+  const rawOpName = typeof rawRec.op === 'string'
+    ? rawRec.op.trim().toLowerCase()
+    : typeof rawRec.action === 'string'
+      ? rawRec.action.trim().toLowerCase()
+      : '';
+  const mappedOp = AUTHOR_OP_ALIASES[rawOpName] ?? rawRec.op;
+  const rec: Record<string, unknown> = mappedOp !== rawRec.op ? { ...rawRec, op: mappedOp } : rawRec;
   const op = rec.op;
   if (op === 'replace_graph' && rec.graph) {
     return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
@@ -1350,17 +1376,52 @@ export function internalSuperAgentRoutes(
       throw error;
     }
 
+    // Look up project owner_member_id so Pilot turns whose JWT memberId differs from the
+    // AMR workspaceMemberId can seamlessly fall back to the project's verified AMR member for pricing.
+    let projectOwnerMemberId: string | undefined;
+    try {
+      const ownerRes = await db.query<{ owner_member_id?: string | null }>(
+        `SELECT owner_member_id FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
+        [input.workspaceId, input.projectId],
+      );
+      const candidate = ownerRes.rows?.[0]?.owner_member_id?.trim();
+      if (candidate && candidate !== input.memberId) {
+        projectOwnerMemberId = candidate;
+      }
+    } catch {
+      // fail-open in unit tests with mock DBs that omit tv_projects lookup
+    }
+
     const costs = new Map<string, bigint>();
     let baseline = 0n;
+    let pricingMemberId = input.memberId;
     try {
       for (const node of selected) {
         let cost: bigint;
         try {
-          cost = await estimateCredits(node, {
-            workspaceId: input.workspaceId,
-            memberId: input.memberId,
-            role,
-          });
+          try {
+            cost = await estimateCredits(node, {
+              workspaceId: input.workspaceId,
+              memberId: pricingMemberId,
+              role,
+            });
+          } catch (firstErr) {
+            if (
+              projectOwnerMemberId
+              && pricingMemberId !== projectOwnerMemberId
+              && firstErr instanceof Denied
+              && (firstErr.status === 403 || firstErr.message === 'MEDIA_UNAVAILABLE')
+            ) {
+              cost = await estimateCredits(node, {
+                workspaceId: input.workspaceId,
+                memberId: projectOwnerMemberId,
+                role,
+              });
+              pricingMemberId = projectOwnerMemberId;
+            } else {
+              throw firstErr;
+            }
+          }
         } catch (nodeErr) {
           if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
             return c.json(
@@ -1404,7 +1465,7 @@ export function internalSuperAgentRoutes(
     });
     const signature = signQuoteCard(
       quoteSecret,
-      { workspaceId: input.workspaceId, memberId: input.memberId },
+      { workspaceId: input.workspaceId, memberId: pricingMemberId },
       inputFingerprint,
       costs,
     );

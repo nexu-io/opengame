@@ -122,6 +122,7 @@ COPY gateway/ ./gateway/
 COPY tracking/ ./tracking/
 COPY skills/ ./skills/
 COPY skills-v2/game/ ./skills-v2/game/
+COPY skills-v2/tv/ ./skills-v2/tv/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
 COPY library/brand-kits/ ./library/brand-kits/
