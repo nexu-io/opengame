@@ -182,8 +182,8 @@ test('POST /projects/import extracts a frozen .opentv.zip archive, uploads asset
   assert.equal(multipartBody.project.title, 'Neon Rain Frozen');
   assert.ok(multipartBody.canvas.id);
 
-  // Compressed bomb: small deflated payload whose cumulative decoded size exceeds the 128 MiB budget.
-  const chunk45MiB = Buffer.alloc(45 * 1024 * 1024, 0);
+  // Compressed bomb: small deflated payload (6 x 25 MiB = 150 MiB > 128 MiB budget, each under per-entry 32 MiB cap).
+  const chunk25MiB = Buffer.alloc(25 * 1024 * 1024, 0);
   const zipBomb = buildStoredZip([
     {
       name: 'project.json',
@@ -193,9 +193,12 @@ test('POST /projects/import extracts a frozen .opentv.zip archive, uploads asset
       name: 'canvases/c1.canvas.json',
       data: Buffer.from(JSON.stringify({ name: 'C1', nodes: [], edges: [] })),
     },
-    { name: 'assets/a1.png', data: chunk45MiB, deflate: true },
-    { name: 'assets/a2.png', data: chunk45MiB, deflate: true },
-    { name: 'assets/a3.png', data: chunk45MiB, deflate: true },
+    { name: 'assets/a1.png', data: chunk25MiB, deflate: true },
+    { name: 'assets/a2.png', data: chunk25MiB, deflate: true },
+    { name: 'assets/a3.png', data: chunk25MiB, deflate: true },
+    { name: 'assets/a4.png', data: chunk25MiB, deflate: true },
+    { name: 'assets/a5.png', data: chunk25MiB, deflate: true },
+    { name: 'assets/a6.png', data: chunk25MiB, deflate: true },
   ]);
   assert.ok(zipBomb.length < 1024 * 1024, 'compressed bomb should stay well under the 64 MiB compressed cap');
   const bombRes = await app.request('http://opentv.test/projects/import', {
