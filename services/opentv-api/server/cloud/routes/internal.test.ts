@@ -827,4 +827,113 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(((await deprecatedRes.json()) as { error?: string }).error, 'LEGACY_TV_TOOLS_DEPRECATED');
     void graph;
   });
+
+  it('normalizes flat LLM canvas_author operations/fields into node.data, auto-generates edge IDs & positions, surfaces issues, and still blocks flat output slots', async () => {
+    const token = 't'.repeat(32);
+    let revision = 1;
+    let storedGraph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } = { nodes: [], edges: [] };
+
+    const mockClient = {
+      async query(sql: string, params?: unknown[]) {
+        if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ canvas_id: 'c1', graph: storedGraph, node_positions: {}, revision: String(revision) }],
+          };
+        }
+        if (/UPDATE tv_canvases SET graph/i.test(sql)) {
+          storedGraph = JSON.parse(String(params?.[4] ?? '{}'));
+          revision += 1;
+          return { rowCount: 1, rows: [{ revision: String(revision) }] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = {
+      connect: async () => mockClient,
+      query: mockClient.query.bind(mockClient),
+    } as unknown as Pool;
+
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    // 1. Flat add_node + flat node fields + flat connect_nodes without edge.id -> normalized cleanly into data.label & data.prompt!
+    const flatRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        operations: [
+          { op: 'add_node', node: { id: 'shot-01', type: 'text', label: '镜头1：雨夜开场', text: '赛博雨夜街头，霓虹倒映积水。' } },
+          { op: 'add_node', id: 'shot-02', type: 'text', title: '镜头2：对峙特写', content: '黑客苏晚递出加密芯片。' },
+          { op: 'connect_nodes', source: 'shot-01', target: 'shot-02' },
+        ],
+      }),
+    });
+    assert.equal(flatRes.status, 200);
+    const flatBody = (await flatRes.json()) as {
+      graph: {
+        nodes: Array<{ id: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
+        edges: Array<{ id?: string; source: string; target: string }>;
+      };
+    };
+    assert.equal(flatBody.graph.nodes.length, 2);
+    assert.equal(flatBody.graph.nodes[0].data.label, '镜头1：雨夜开场');
+    assert.equal(flatBody.graph.nodes[0].data.prompt, '赛博雨夜街头，霓虹倒映积水。');
+    assert.equal(flatBody.graph.nodes[1].data.label, '镜头2：对峙特写');
+    assert.equal(flatBody.graph.nodes[1].data.prompt, '黑客苏晚递出加密芯片。');
+    assert.ok(flatBody.graph.nodes[0].position && flatBody.graph.nodes[1].position);
+    assert.notDeepEqual(flatBody.graph.nodes[0].position, flatBody.graph.nodes[1].position);
+    assert.equal(flatBody.graph.edges.length, 1);
+    assert.ok(flatBody.graph.edges[0].id && flatBody.graph.edges[0].id.startsWith('e-shot-01-shot-02-'));
+
+    // 2. Flat update_node shorthand (using `id` + `text`) updates data.prompt cleanly
+    const updateRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-2',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '2',
+        operations: [{ op: 'update_node', id: 'shot-01', prompt: '更新后的镜头1分镜脚本文本' }],
+      }),
+    });
+    assert.equal(updateRes.status, 200);
+    const updatedBody = (await updateRes.json()) as { graph: { nodes: Array<{ id: string; data: Record<string, unknown> }> } };
+    assert.equal(updatedBody.graph.nodes[0].data.prompt, '更新后的镜头1分镜脚本文本');
+
+    // 3. Flat forbidden output slot write at top-level node is STILL blocked!
+    const badSlotRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-bad',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '3',
+        operations: [{ op: 'add_node', id: 'sneaky', type: 'image', outputAssets: [{ url: 'https://evil.test/x.png' }] }],
+      }),
+    });
+    assert.equal(badSlotRes.status, 400);
+    assert.equal(((await badSlotRes.json()) as { error?: string }).error, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+
+    // 4. Invalid request surfaces detailed human/LLM-readable `message` alongside `issues`
+    const invalidRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'req-bad', workspaceId: 'ws-1', projectId: 'p1', expectedRevision: 'not-a-number' }),
+    });
+    assert.equal(invalidRes.status, 400);
+    const invalidBody = (await invalidRes.json()) as { error?: string; message?: string; issues?: unknown[] };
+    assert.equal(invalidBody.error, 'invalid_input');
+    assert.match(invalidBody.message ?? '', /expectedRevision/);
+    assert.ok(Array.isArray(invalidBody.issues) && invalidBody.issues.length > 0);
+  });
 });

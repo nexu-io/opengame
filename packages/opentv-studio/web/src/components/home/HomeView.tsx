@@ -1103,6 +1103,7 @@ export function HomeView() {
                   }}
                 />
                 <IconButton
+                  type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
                   aria-expanded={mentionOpen}
@@ -1119,6 +1120,7 @@ export function HomeView() {
                   icon={<RiAtLine size={14} />}
                 />
                 <IconButton
+                  type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
                   aria-expanded={slashOpen}

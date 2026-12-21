@@ -54,22 +54,143 @@ import { transaction } from './projects/common.ts';
 import { createProject } from './projects/templates.ts';
 
 function invalidInputBody(error: z.ZodError) {
+  const issues = error.issues.slice(0, 8).map(issue => ({
+    path: issue.path.join('.'),
+    message: issue.message,
+  }));
+  const detail = issues.map(i => (i.path ? `${i.path}: ${i.message}` : i.message)).join('; ');
   return {
     error: 'invalid_input' as const,
-    issues: error.issues.slice(0, 8).map(issue => ({
-      path: issue.path.join('.'),
-      message: issue.message,
-    })),
+    message: detail ? `invalid_input: ${detail}` : 'invalid_input',
+    issues,
   };
 }
 
-function ensureNodeLabel<T extends { id: string; type?: string; data?: Record<string, unknown> }>(node: T): T {
-  const data = (node.data && typeof node.data === 'object' ? { ...node.data } : {}) as Record<string, unknown>;
+const FLAT_NODE_DATA_FIELDS = [
+  'label',
+  'title',
+  'name',
+  'prompt',
+  'text',
+  'content',
+  'script',
+  'description',
+  'mode',
+  'imageMode',
+  'videoMode',
+  'model',
+  'modelId',
+  'aspectRatio',
+  'duration',
+  'durationSec',
+  'scriptShots',
+  'characterName',
+  'voiceId',
+] as const;
+
+function normalizeNodeDataFields(rawData: Record<string, unknown>, nodeId: string, nodeType?: string): Record<string, unknown> {
+  const data: Record<string, unknown> = { ...rawData };
   if (typeof data.label !== 'string' || !data.label.trim()) {
-    const kind = typeof node.type === 'string' && node.type.trim() ? node.type.trim() : 'node';
-    data.label = `${kind} (${node.id})`;
+    const alias = [data.title, data.name].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (alias) {
+      data.label = alias.trim();
+    } else {
+      const kind = typeof nodeType === 'string' && nodeType.trim() ? nodeType.trim() : 'node';
+      data.label = `${kind} (${nodeId})`;
+    }
   }
-  return { ...node, data };
+  if (typeof data.prompt !== 'string' || !data.prompt.trim()) {
+    const textAlias = [data.text, data.content, data.script, data.description].find(
+      v => typeof v === 'string' && v.trim(),
+    ) as string | undefined;
+    if (textAlias) {
+      data.prompt = textAlias;
+    }
+  }
+  return data;
+}
+
+function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }>(node: T): T {
+  const raw = node as Record<string, unknown>;
+  const data: Record<string, unknown> =
+    node.data && typeof node.data === 'object' && !Array.isArray(node.data) ? { ...node.data } : {};
+  for (const key of FLAT_NODE_DATA_FIELDS) {
+    if (raw[key] !== undefined && data[key] === undefined) {
+      data[key] = raw[key];
+    }
+  }
+  const normalizedData = normalizeNodeDataFields(data, node.id, node.type);
+  const cleaned: Record<string, unknown> = { ...raw, data: normalizedData };
+  for (const key of FLAT_NODE_DATA_FIELDS) {
+    delete cleaned[key];
+  }
+  return cleaned as T;
+}
+
+function preprocessAuthorOperation(rawOp: unknown): unknown {
+  if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
+  const rec = rawOp as Record<string, unknown>;
+  const op = rec.op;
+  if (op === 'add_node' && !rec.node && typeof rec.id === 'string') {
+    const { op: _op, ...rest } = rec;
+    return { op: 'add_node', node: rest };
+  }
+  if (op === 'update_node') {
+    const nodeObj = rec.node && typeof rec.node === 'object' && !Array.isArray(rec.node)
+      ? (rec.node as Record<string, unknown>)
+      : undefined;
+    const nodeId = typeof rec.nodeId === 'string'
+      ? rec.nodeId
+      : typeof rec.id === 'string'
+        ? rec.id
+        : typeof nodeObj?.id === 'string'
+          ? nodeObj.id
+          : undefined;
+    const rawData = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
+      ? (rec.data as Record<string, unknown>)
+      : nodeObj?.data && typeof nodeObj.data === 'object' && !Array.isArray(nodeObj.data)
+        ? (nodeObj.data as Record<string, unknown>)
+        : undefined;
+    const patch: Record<string, unknown> = rawData ? { ...rawData } : {};
+    for (const key of FLAT_NODE_DATA_FIELDS) {
+      if (rec[key] !== undefined && patch[key] === undefined) patch[key] = rec[key];
+      if (nodeObj?.[key] !== undefined && patch[key] === undefined) patch[key] = nodeObj[key];
+    }
+    if (nodeId && Object.keys(patch).length > 0) {
+      return {
+        op: 'update_node',
+        nodeId,
+        data: patch,
+        ...(nodeObj?.position ? { node: { id: nodeId, position: nodeObj.position, data: {} } } : {}),
+      };
+    }
+  }
+  if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
+    return { op: 'delete_node', nodeId: rec.id };
+  }
+  if (op === 'connect_nodes' && !rec.edge && typeof rec.source === 'string' && typeof rec.target === 'string') {
+    const edge: Record<string, unknown> = {
+      source: rec.source,
+      target: rec.target,
+      ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
+      ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
+      ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : {}),
+      ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : {}),
+      ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+    };
+    return { op: 'connect_nodes', edge };
+  }
+  return rawOp;
+}
+
+function preprocessAuthorRequestBody(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.operations)) return raw;
+  return {
+    ...rec,
+    operations: rec.operations.map(preprocessAuthorOperation),
+  };
 }
 
 const FIRST_LAST_FRAME_MODES = new Set([
@@ -108,15 +229,19 @@ function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocume
     return { ...labeled, data };
   });
 
-  const edges = graph.edges.map(edge => {
+  const edges = graph.edges.map((edge, idx) => {
+    const withId =
+      typeof edge.id === 'string' && edge.id.trim()
+        ? edge
+        : { ...edge, id: `e-${edge.source}-${edge.target}-${idx}` };
     if (
-      firstLastFrameVideoIds.has(edge.target)
-      && typeof edge.targetHandle === 'string'
-      && edge.targetHandle.trim().toLowerCase() === 'end_frame'
+      firstLastFrameVideoIds.has(withId.target)
+      && typeof withId.targetHandle === 'string'
+      && withId.targetHandle.trim().toLowerCase() === 'end_frame'
     ) {
-      return { ...edge, targetHandle: 'last_frame' };
+      return { ...withId, targetHandle: 'last_frame' };
     }
-    return edge;
+    return withId;
   });
 
   return { ...graph, nodes, edges };
@@ -680,23 +805,31 @@ export function internalSuperAgentRoutes(
 
   // 5. Batch DAG graph authoring with CAS revision lock and AI output-slot write protection
   app.post('/projects/:projectId/canvas/author', async c => {
-    const parsed = authorRequestSchema.safeParse(await c.req.json().catch(() => null));
+    const rawBody = await c.req.json().catch(() => null);
+    // Check raw payload before any normalization so flat forbidden keys cannot bypass validation.
+    const rawBadKey =
+      rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+        ? hasForbiddenOutputWrites(rawBody as Record<string, unknown>)
+        : null;
+    if (rawBadKey) return c.json({ error: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN', field: rawBadKey }, 400);
+
+    const parsed = authorRequestSchema.safeParse(preprocessAuthorRequestBody(rawBody));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
 
     // Defense-in-depth: forbid AI media output slot writes at the OpenTV service layer too.
     if (input.graph) {
       for (const node of input.graph.nodes) {
-        const badKey = hasForbiddenOutputWrites(node.data);
+        const badKey = hasForbiddenOutputWrites(node);
         if (badKey) return c.json({ error: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN', field: badKey }, 400);
       }
     }
     for (const op of input.operations ?? []) {
-      const badKey = hasForbiddenOutputWrites(op.node?.data) ?? hasForbiddenOutputWrites(op.data);
+      const badKey = hasForbiddenOutputWrites(op.node) ?? hasForbiddenOutputWrites(op.data);
       if (badKey) return c.json({ error: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN', field: badKey }, 400);
       if (op.graph) {
         for (const node of op.graph.nodes) {
-          const nestedBad = hasForbiddenOutputWrites(node.data);
+          const nestedBad = hasForbiddenOutputWrites(node);
           if (nestedBad) return c.json({ error: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN', field: nestedBad }, 400);
         }
       }
@@ -762,25 +895,43 @@ export function internalSuperAgentRoutes(
             }
             break;
           case 'add_node': {
-            if (!op.node) return { status: 400 as const, body: { error: 'INVALID_NODE' } };
+            if (!op.node) {
+              return {
+                status: 400 as const,
+                body: {
+                  error: 'INVALID_NODE',
+                  message: 'INVALID_NODE: add_node requires node: { id, type, data: { label, prompt } }.',
+                },
+              };
+            }
             if (nextGraph.nodes.some(n => n.id === op.node!.id)) {
               return { status: 409 as const, body: { error: 'DUPLICATE_NODE', nodeId: op.node.id } };
             }
             const normalized = ensureNodeLabel(op.node);
-            nextGraph.nodes.push(normalized);
-            if (normalized.position) {
-              nextPositions[normalized.id] = { x: normalized.position.x, y: normalized.position.y };
+            if (!normalized.position) {
+              const idx = nextGraph.nodes.length;
+              normalized.position = {
+                x: 120 + (idx % 4) * 420,
+                y: 120 + Math.floor(idx / 4) * 320,
+              };
             }
+            nextGraph.nodes.push(normalized);
+            nextPositions[normalized.id] = { x: normalized.position.x, y: normalized.position.y };
             break;
           }
           case 'update_node': {
-            if (!op.nodeId || !op.data) return { status: 400 as const, body: { error: 'INVALID_UPDATE' } };
+            if (!op.nodeId || !op.data) {
+              return {
+                status: 400 as const,
+                body: {
+                  error: 'INVALID_UPDATE',
+                  message: 'INVALID_UPDATE: update_node requires nodeId and data: { label?, prompt?, ... }.',
+                },
+              };
+            }
             const target = nextGraph.nodes.find(n => n.id === op.nodeId);
             if (!target) return { status: 404 as const, body: { error: 'NODE_NOT_FOUND', nodeId: op.nodeId } };
-            target.data = { ...target.data, ...op.data };
-            if (typeof target.data.label !== 'string' || !target.data.label.trim()) {
-              target.data.label = `${target.type || 'node'} (${target.id})`;
-            }
+            target.data = normalizeNodeDataFields({ ...target.data, ...op.data }, target.id, target.type);
             if (op.node?.position) {
               target.position = op.node.position;
               nextPositions[target.id] = { x: op.node.position.x, y: op.node.position.y };

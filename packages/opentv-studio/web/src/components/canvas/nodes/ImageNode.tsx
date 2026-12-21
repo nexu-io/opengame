@@ -136,6 +136,7 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             ref={imgRef}
             src={imgUrl}
             alt={nodeData.label}
+            loading="eager"
             draggable={false}
             onLoad={(e) => syncNaturalDimensions(e.currentTarget, imgUrl)}
           />

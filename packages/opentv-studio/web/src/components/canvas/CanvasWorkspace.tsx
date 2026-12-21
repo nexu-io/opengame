@@ -77,6 +77,7 @@ import type {
   NodeType,
 } from '@shared/types';
 import { api } from '@/api/client';
+import { isCloud } from '@/api/cloud';
 import { navigateApp } from '@/router/navigation';
 import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
@@ -2248,7 +2249,9 @@ const CanvasInner: React.FC = () => {
                   type="button"
                   variant="plain"
                   className="otv-empty-card"
-                  title={isZh ? '打开侧边栏资产库并上传本地文件' : 'Open Asset Library to upload local files'}
+                  title={isCloud()
+                    ? (isZh ? '打开侧边栏资产库并上传素材' : 'Open Asset Library to upload files')
+                    : (isZh ? '打开侧边栏资产库并上传本地文件' : 'Open Asset Library to upload local files')}
                   onClick={() => {
                     trackUiClick('project_import', 'link_folder', {
                       ...(activeProjectId ? { work_id: activeProjectId } : {}),
@@ -2260,7 +2263,9 @@ const CanvasInner: React.FC = () => {
                     <RiFolderAddLine size={20} aria-hidden="true" />
                   </span>
                   <span className="otv-empty-card-title">
-                    {isZh ? '连接本地资产库' : 'Local Asset Library'}
+                    {isCloud()
+                      ? (isZh ? '云端资产库' : 'Cloud Asset Library')
+                      : (isZh ? '连接本地资产库' : 'Local Asset Library')}
                   </span>
                 </Button>
 

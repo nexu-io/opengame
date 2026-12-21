@@ -1218,4 +1218,30 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(seen[4].method, 'POST');
     assert.equal(seen[4].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects/p-new/adapt');
   });
+
+  it('surfaces structured invalid_input issues and currentRevision from opentv-api errors', async () => {
+    const httpPort = createHttpPilotTvPort({
+      baseUrl: 'http://opentv-api.internal:4173',
+      serviceToken: 'test-opentv-error-token-00000000',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            error: 'invalid_input',
+            issues: [{ path: 'operations.0.node', message: 'Required' }],
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+    const actor: PilotTvActor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', writable: true };
+    await assert.rejects(
+      () => httpPort.authorCanvas(actor, {
+        requestId: 'req-err-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        expectedRevision: '1',
+        operations: [{ op: 'add_node' }],
+      }),
+      (err: Error) => err.message.includes('operations.0.node: Required'),
+    );
+  });
 });

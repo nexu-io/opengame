@@ -1312,7 +1312,24 @@ export interface HttpPilotTvPortOptions {
 function mapInternalTvError(status: number, body: unknown): CloudError {
   const rec = isPlainRecord(body) ? body : {};
   const code = typeof rec.code === 'string' ? rec.code : typeof rec.error === 'string' ? rec.error : 'TV_INTERNAL_ERROR';
-  const message = typeof rec.message === 'string' ? rec.message : code;
+  const rawIssues = Array.isArray(rec.issues)
+    ? rec.issues
+        .filter((i): i is Record<string, unknown> => isPlainRecord(i))
+        .map(i => {
+          const p = typeof i.path === 'string' && i.path ? `${i.path}: ` : '';
+          const m = typeof i.message === 'string' ? i.message : JSON.stringify(i);
+          return `${p}${m}`;
+        })
+        .filter(Boolean)
+    : [];
+  const message =
+    typeof rec.message === 'string' && rec.message.trim()
+      ? rec.message
+      : rawIssues.length > 0
+        ? `${code}: ${rawIssues.join('; ')}`
+        : typeof rec.currentRevision === 'string'
+          ? `${code}: currentRevision is "${rec.currentRevision}"`
+          : code;
   const normalizedCode =
     status === 404 ? 'NOT_FOUND'
       : status === 403 ? 'FORBIDDEN'
@@ -1322,7 +1339,11 @@ function mapInternalTvError(status: number, body: unknown): CloudError {
   return new CloudError(normalizedCode, message, {
     status,
     applied: false,
-    details: { legacyCode: code },
+    details: {
+      legacyCode: code,
+      ...(rawIssues.length > 0 ? { issues: rec.issues } : {}),
+      ...(typeof rec.currentRevision === 'string' ? { currentRevision: rec.currentRevision } : {}),
+    },
   });
 }
 

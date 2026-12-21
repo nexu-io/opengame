@@ -115,7 +115,7 @@ export function MediaThumbnail({ src, kind = 'image', alt = '', onLoadedMetadata
   const url = thumbnail ? src.replace('/assets/file?', '/assets/thumb?')
     : kind === 'video' ? playPlaceholder : src;
   return (
-    <img {...props} src={url} alt={alt} draggable={false} loading="lazy" decoding="async"
+    <img loading="lazy" decoding="async" {...props} src={url} alt={alt} draggable={false}
       style={url === playPlaceholder && hasPlayButton ? { ...props.style, opacity: 0 } : props.style}
       data-thumbnail={thumbnail ? kind : undefined}
       data-poster-failed={fallback && kind === 'video' || undefined}

@@ -68,19 +68,48 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   useEffect(() => {
     onReady(state === 'ready' ? previewKey : '');
     if (state !== 'loading') return;
-    const timer = window.setTimeout(() => {
-      const thumb = preview.current?.querySelector<HTMLImageElement>('img[data-thumbnail]');
-      // A queued encode says nothing about the original. Give an image its
-      // own load budget, or check the video while keeping the play control.
-      if (thumb && !fallback) {
-        setFallback(true);
-        if (thumb.dataset.thumbnail === 'video') void posterUnavailable();
-      } else {
-        setState('timeout');
-      }
-    }, 15_000);
+    const isMediaAlreadyReady = () => {
+      const root = preview.current;
+      if (!root) return false;
+      const img = root.querySelector<HTMLImageElement>('img');
+      if (img && img.complete && img.naturalWidth > 0 && !img.dataset.posterFailed) return true;
+      const video = root.querySelector<HTMLVideoElement>('video');
+      if (video && video.readyState >= 1) return true;
+      return false;
+    };
+    if (isMediaAlreadyReady()) {
+      setState('ready');
+      return;
+    }
+    const timeoutMs = isExternalAssetUrl(asset.url) ? 25_000 : 15_000;
+    let timer = 0;
+    const arm = () => {
+      timer = window.setTimeout(() => {
+        if (isMediaAlreadyReady()) {
+          setState('ready');
+          return;
+        }
+        const video = preview.current?.querySelector<HTMLVideoElement>('video');
+        // VideoFrame defers attaching `src` while offscreen or waiting in the
+        // metadata concurrency queue; keep waiting instead of reporting timeout.
+        if (video && !video.getAttribute('src')) {
+          arm();
+          return;
+        }
+        const thumb = preview.current?.querySelector<HTMLImageElement>('img[data-thumbnail]');
+        // A queued encode says nothing about the original. Give an image its
+        // own load budget, or check the video while keeping the play control.
+        if (thumb && !fallback) {
+          setFallback(true);
+          if (thumb.dataset.thumbnail === 'video') void posterUnavailable();
+        } else {
+          setState('timeout');
+        }
+      }, timeoutMs);
+    };
+    arm();
     return () => window.clearTimeout(timer);
-  }, [state, previewKey, onReady, fallback]);
+  }, [state, previewKey, onReady, fallback, asset.url]);
 
   async function posterUnavailable() {
     // A missing encoder must not block playback or hash every clip on pan.
@@ -99,7 +128,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   }
 
   async function check(retry: boolean, file?: File) {
-    if (isCloud()) {
+    if (isCloud() && !isExternalAssetUrl(asset.url)) {
       if (!retry && refreshed.current === asset.id) return setState('failed');
       refreshed.current = asset.id;
       try {
@@ -112,7 +141,13 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       return;
     }
     if (!local) {
-      setState(retry ? 'loading' : 'failed');
+      if (retry) {
+        setFallback(false);
+        retryPreview();
+        setState('loading');
+      } else {
+        setState('failed');
+      }
       return;
     }
     current.current?.abort();
