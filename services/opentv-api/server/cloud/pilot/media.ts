@@ -222,16 +222,21 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
           ? '768p'
           : rawResolution;
-      const duration =
-        modality === 'video'
-          ? (spec.durationSec ?? 5)
-          : modality === 'audio' && /music/i.test(bareModel)
-            ? (spec.durationSec ?? 5)
-            : spec.durationSec;
+      const isMusicModel = modality === 'audio' && /music/i.test(bareModel);
       const audioText =
         modality === 'audio'
           ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
           : undefined;
+      const inputCharacters =
+        modality === 'audio' && !isMusicModel && audioText
+          ? Array.from(audioText).length
+          : undefined;
+      const duration =
+        modality === 'video'
+          ? (spec.durationSec ?? 5)
+          : isMusicModel
+            ? (spec.durationSec ?? 5)
+            : spec.durationSec;
       const body: Record<string, unknown> = {
         mode: 'exact',
         model: bareModel,
@@ -242,7 +247,7 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         ...(modality === 'video' && spec.generateAudio !== undefined
           ? { audio: spec.generateAudio ? 'on' : 'off' }
           : {}),
-        ...(audioText ? { prompt: audioText } : {}),
+        ...(inputCharacters ? { input_characters: inputCharacters } : {}),
       };
       const price = await call(actor, 'pricing/estimate', body);
       // 0-credit waivers strictly require exact=true; positive single-point AMR estimates

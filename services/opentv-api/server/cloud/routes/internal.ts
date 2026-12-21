@@ -2457,12 +2457,14 @@ export function internalSuperAgentRoutes(
         );
         if (rows.length === 1) return { ok: true, storyId: rows[0].story_id };
         if (rows.length === 0) return { ok: false, status: 404, body: { error: 'STORY_NOT_FOUND' } };
+        const ids = rows.map(r => r.story_id);
         return {
           ok: false,
           status: 400,
           body: {
             error: 'STORY_ID_REQUIRED',
-            availableStoryIds: rows.map(r => r.story_id),
+            availableStoryIds: ids,
+            message: `STORY_ID_REQUIRED: Multiple interactive stories exist on project "${projectId}". Specify params.storyId (available: ${ids.join(', ')}).`,
           },
         };
       };
