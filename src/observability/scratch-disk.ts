@@ -76,11 +76,18 @@ export function relocateFontCacheToDataDir(
   return { dir: resolveHyperframesFontCacheDir(env), maxBytes: FONT_CACHE_TMP_MAX_BYTES };
 }
 
-function allocatedBytes(stats: { blocks?: number; size: number }): number {
-  // Kubelet accounts emptyDir usage by allocated blocks, like `du`.
-  return typeof stats.blocks === 'number' && Number.isFinite(stats.blocks) && stats.blocks >= 0
-    ? stats.blocks * 512
-    : stats.size;
+/**
+ * Computes disk usage for a filesystem entry using allocated blocks (matching `du` and kubelet
+ * emptyDir accounting). On delayed-allocation filesystems (such as Linux ext4 `delalloc`), freshly
+ * written regular files can transiently report fewer allocated blocks than their byte length
+ * (often `blocks === 0`) before kernel writeback; floor non-directory entries at `stats.size` so
+ * just-written font subsets are never undercounted.
+ */
+export function allocatedBytes(stats: { blocks?: number; size: number; isDirectory?: () => boolean }): number {
+  const hasBlocks = typeof stats.blocks === 'number' && Number.isFinite(stats.blocks) && stats.blocks >= 0;
+  const blockBytes = hasBlocks ? stats.blocks! * 512 : stats.size;
+  if (stats.isDirectory?.()) return blockBytes;
+  return Math.max(blockBytes, stats.size);
 }
 
 /** Entries a pass could not read, reported once per pass. */
@@ -380,7 +387,10 @@ export interface ScratchDiskMonitorOptions {
 
 export interface ScratchDiskMonitor {
   readonly fontCache: FontCacheBudget;
-  /** Runs one prune-and-measure pass; a call during a pass schedules one more pass after it. */
+  /**
+   * Runs one prune-and-measure pass. If a pass is already in flight, queues at most one follow-up
+   * pass and resolves only after that follow-up pass finishes.
+   */
   tick(): Promise<void>;
   stop(): void;
 }
@@ -400,7 +410,7 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
     now,
   );
   let active: Promise<void> | null = null;
-  let rerun = false;
+  let pending: Promise<void> | null = null;
 
   const run = async () => {
     try {
@@ -429,18 +439,20 @@ export function createScratchDiskMonitor(options: ScratchDiskMonitorOptions = {}
   };
 
   const tick = (): Promise<void> => {
-    if (active) {
-      rerun = true;
-      return active;
+    if (!active) {
+      const pass = run().finally(() => {
+        if (active === pass) active = null;
+      });
+      active = pass;
+      return pass;
     }
-    active = run().finally(() => {
-      active = null;
-      if (rerun) {
-        rerun = false;
-        void tick();
-      }
-    });
-    return active;
+    if (!pending) {
+      pending = active.then(() => {
+        pending = null;
+        return tick();
+      });
+    }
+    return pending;
   };
 
   return { fontCache, tick, stop() {} };

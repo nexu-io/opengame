@@ -2626,12 +2626,23 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     });
   });
 
-  it('R5: WorkspaceFrame defers blocked /editor arrival, handles 0-project + project open + project switch, stamps SPA referrer_kind=internal, and skips disabled /brand-kit ghost arrival', async () => {
-    const { events } = stubTrackingFetch();
+  async function withDocumentReferrer(value: string, fn: () => Promise<void>): Promise<void> {
     const origReferrer = Object.getOwnPropertyDescriptor(document, 'referrer');
-    Object.defineProperty(document, 'referrer', { value: 'https://t.co/launch-post', configurable: true });
+    Object.defineProperty(document, 'referrer', { value, configurable: true });
     try {
-      // Case A: Cold /editor blocked=true -> hydrates proj-1 -> switches to proj-2.
+      await fn();
+    } finally {
+      if (origReferrer) {
+        Object.defineProperty(document, 'referrer', origReferrer);
+      } else {
+        Object.defineProperty(document, 'referrer', { value: '', configurable: true });
+      }
+    }
+  }
+
+  it('R5a: WorkspaceFrame defers blocked /editor arrival, hydrates proj-1 with external referrer, and stamps SPA referrer_kind=internal on project switch', async () => {
+    const { events } = stubTrackingFetch();
+    await withDocumentReferrer('https://t.co/launch-post', async () => {
       window.history.replaceState({}, '', '/editor');
       configureTrackingV2(v2RuntimeConfig());
       await act(async () => {
@@ -2667,14 +2678,14 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         referrer_kind: 'internal',
       });
       expect(pageViews[1]!.properties.load_ms).toBeUndefined();
+    });
+  }, 15_000);
 
-      // Case B: Cold /editor with 0 projects (blocked true -> false with undefined projectId), then open proj-1.
-      await act(async () => { root!.unmount(); });
-      resetTrackingV2ForTests();
-      configureTrackingV2(v2RuntimeConfig());
-      events.length = 0;
+  it('R5b: WorkspaceFrame handles cold /editor with 0 projects before opening a project with referrer_kind=internal', async () => {
+    const { events } = stubTrackingFetch();
+    await withDocumentReferrer('https://t.co/launch-post', async () => {
       window.history.replaceState({}, '', '/editor');
-      root = createRoot(host!);
+      configureTrackingV2(v2RuntimeConfig());
       await act(async () => {
         root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: true, projectId: undefined }, createElement('div')));
       });
@@ -2685,7 +2696,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: false, projectId: undefined }, createElement('div')));
       });
       await flushTrackingV2();
-      pageViews = events.filter(e => e.event_name === 'page_viewed');
+      let pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(1);
       expect(pageViews[0]!.properties).toMatchObject({
         page: 'studio',
@@ -2706,22 +2717,22 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         work_id: 'proj-1',
         referrer_kind: 'internal',
       });
+    });
+  }, 15_000);
 
-      // Case C: Disabled /brand-kit redirects to /explore with 0 ghost settings/design page_viewed and preserves external referrer.
+  it('R5c: WorkspaceFrame skips disabled /brand-kit ghost arrival while preserving external referrer on redirect to /explore', async () => {
+    const { events } = stubTrackingFetch();
+    await withDocumentReferrer('https://t.co/launch-post', async () => {
       await preloadAllWorkspaceSurfaces();
-      await act(async () => { root!.unmount(); });
-      resetTrackingV2ForTests();
       configureTrackingV2(v2RuntimeConfig());
-      events.length = 0;
       setCloudFeatureOverridesForTest({ brandKit: false });
       window.history.replaceState({}, '', '/brand-kit');
-      root = createRoot(host!);
       await act(async () => {
         root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {} }, createElement('div')));
       });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
       await flushTrackingV2();
-      pageViews = events.filter(e => e.event_name === 'page_viewed');
+      const pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(1);
       expect(pageViews[0]!.properties).toMatchObject({
         page: 'explore',
@@ -2729,13 +2740,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         referrer_kind: 'x',
       });
       expect(pageViews.some(pv => pv.properties.page === 'settings')).toBe(false);
-    } finally {
-      if (origReferrer) {
-        Object.defineProperty(document, 'referrer', origReferrer);
-      } else {
-        Object.defineProperty(document, 'referrer', { value: '', configurable: true });
-      }
-    }
+    });
   }, 15_000);
 
   it('R7: queues live-URL work_detail page_viewed during identity pending for signed-in and guest hydration, keeps click/load blocked, and never poisons arrival dedup when queue is full', async () => {
