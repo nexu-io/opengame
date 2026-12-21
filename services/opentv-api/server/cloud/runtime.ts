@@ -1,7 +1,7 @@
 // Only executable entry points read the runtime. Library code takes explicit configuration.
 export function runtime({ env }: Pick<NodeJS.Process, 'env'>) {
-  if (!env.DATABASE_URL || new URL(env.DATABASE_URL).pathname !== '/opentv') {
-    throw new Error('DATABASE_URL must select opentv');
+  if (!env.DATABASE_URL || !URL.canParse(env.DATABASE_URL)) {
+    throw new Error('DATABASE_URL must be a valid URL');
   }
   return { env, connectionString: env.DATABASE_URL };
 }

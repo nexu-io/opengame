@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CopyObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { CopyObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { validUpload } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
@@ -51,17 +50,14 @@ export function uploads(db: Pool, store: Storage) {
     }
     const uploadId = randomUUID();
     const Key = temporaryKey(workspaceId, uploadId);
-    const Bucket = await bucketOf(store);
     const UploadId = await store.begin(Key);
     try {
       // Bind each URL to its expected length, including the short last part.
       const expiresAt = new Date(Date.now() + 900000).toISOString();
       const parts = await Promise.all(Array.from({ length: Math.ceil(sizeBytes / partSizeBytes) }, async (_, i) => {
         const partNumber = i + 1;
-        const ContentLength = Math.min(sizeBytes - i * partSizeBytes, partSizeBytes);
-        const putUrl = await getSignedUrl(store.client, new UploadPartCommand({
-          Bucket, Key, UploadId, PartNumber: partNumber, ContentLength,
-        }), { expiresIn: 900, signableHeaders: new Set(['content-length']) });
+        const contentLength = Math.min(sizeBytes - i * partSizeBytes, partSizeBytes);
+        const putUrl = await store.signPart(Key, UploadId, partNumber, contentLength);
         return { partNumber, putUrl, expiresAt };
       }));
       await db.query(`INSERT INTO tv_upload_sessions(workspace_id, upload_id, project_id, member_id,

@@ -56,6 +56,7 @@ RUN node -e "import('node:fs').then(({ existsSync }) => { \
   for (const p of [ \
     'services/opentv-api/dist/db/migrate.js', \
     'services/opentv-api/dist/services/opentv-api/server/cloud/index.js', \
+    'services/opentv-api/dist/services/opentv-api/server/cloud/workers/gen/index.js', \
     'services/opentv-api/dist/services/opentv-api/server/db/migrations/0001_core.sql', \
   ]) if (!existsSync(p)) throw new Error('Missing artifact: ' + p); \
 });"
@@ -67,8 +68,12 @@ CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/index.js
 
 FROM prod-base AS worker-media
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-noto-cjk \
-  && rm -rf /var/lib/apt/lists/* \
-  && npm install -g --no-audit --no-fund sculta-3d@0.4.7 && npm cache clean --force
+  && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=secret,id=npm_registry,required=false \
+  if [ -s /run/secrets/npm_registry ]; then \
+    export npm_config_registry="$(cat /run/secrets/npm_registry)"; \
+  fi && \
+  npm install -g --no-audit --no-fund sculta-3d@0.4.7 && npm cache clean --force
 ENV npm_config_offline=true XDG_CACHE_HOME=/tmp/.cache
 COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services/opentv-api/dist
 USER 1000:1000

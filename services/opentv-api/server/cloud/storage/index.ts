@@ -48,8 +48,10 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
       if (!result.UploadId) throw new Error('Missing upload ID');
       return result.UploadId;
     },
-    signPart(Key: string, UploadId: string, PartNumber: number) {
-      return getSignedUrl(signer, new UploadPartCommand({ Bucket, Key, UploadId, PartNumber }), { expiresIn: 900 });
+    signPart(Key: string, UploadId: string, PartNumber: number, ContentLength: number) {
+      return getSignedUrl(signer, new UploadPartCommand({ Bucket, Key, UploadId, PartNumber, ContentLength }), {
+        expiresIn: 900, signableHeaders: new Set(['content-length']),
+      });
     },
     complete(Key: string, UploadId: string, Parts: CompletedPart[]) {
       return client.send(new CompleteMultipartUploadCommand({ Bucket, Key, UploadId, MultipartUpload: { Parts } }));

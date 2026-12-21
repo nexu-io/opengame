@@ -4,7 +4,7 @@ Aligned 1:1 with the monorepo multi-service architecture (`opengame-api` + indep
 
 ## 1. Directory & Build Isolation
 
-- `services/opentv-api/` — independent TV backend sub-project (standalone dependencies, DB migrations `0001..0008`, migrate job, Hono HTTP API, media worker). Never imports `src/`, `gateway/`, `studio/`, or `packages/opentv-studio/`.
+- `services/opentv-api/` — independent TV backend sub-project (standalone dependencies, DB migrations `0001..0010`, migrate job, Hono HTTP API, generation and media workers). Never imports `src/`, `gateway/`, `studio/`, or `packages/opentv-studio/`.
 - `packages/opentv-contracts/` — pure TypeScript cross-service contracts only (no DB schemas, no ORM, no business logic).
 - `packages/opentv-shared/` — pure OpenTV domain helpers/types shared only between `services/opentv-api/` and `packages/opentv-studio/`.
 - `packages/opentv-studio/` — independent TV frontend SPA built to `/opentv-app/` and hosted alongside `studio/` by `opengame-api`. Never imports `studio/`, `src/`, `gateway/`, or `services/opentv-api/`.
@@ -13,13 +13,19 @@ Aligned 1:1 with the monorepo multi-service architecture (`opengame-api` + indep
   ```bash
   node services/opentv-api/dist/db/migrate.js
   ```
-  Idempotent, exits `0` on success, requires dedicated `opentv` database (`DATABASE_URL` pathname `/opentv`). Lazy runtime migration is prohibited.
+  The idempotent job exits `0` on success. Set `DATABASE_URL` to the dedicated PostgreSQL database for the environment (`open_design_tv` in Fixed Test, `opentv` in Lane and Prod). The runtime validates URL syntax only. Lazy runtime migration is prohibited.
+- `opentv-worker-gen` reuses the `opentv-api` image (Docker target `api`) with the following command override.
+  ```bash
+  node services/opentv-api/dist/services/opentv-api/server/cloud/workers/gen/index.js
+  ```
+- For browser uploads and downloads, set `S3_PUBLIC_ENDPOINT` to the browser-accessible origin. Presigned multipart PUT and GET URLs default to `S3_ENDPOINT`. Server-side S3 operations always use the internal client.
 
 ## 2. Ports, Probes & Ingress Routing
 
 - HTTP listener: `BIND_HOST=0.0.0.0`, `PORT=4173`
 - Prometheus metrics listener: `METRICS_HOST=0.0.0.0`, `METRICS_PORT=9090` (`GET /metrics`)
-- Health probes: `GET /api/health/live` (`200`), `GET /api/health/ready` (`200`, verifies PG connectivity)
+- `GET /api/health/live` returns `200` independently of PostgreSQL and Redis.
+- `GET /api/health/ready` returns `200` after a successful PostgreSQL query and, when `REDIS_URL` is configured, a Redis `PING`. Either failure returns `503`.
 - Main host path split:
   - `/api/opentv/*` -> `opentv-api`
   - `/opentv-app/*` and all other SPA/platform paths -> `opengame-api`

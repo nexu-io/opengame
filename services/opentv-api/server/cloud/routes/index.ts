@@ -41,6 +41,7 @@ export function cloudApp(
   storage: Storage,
   env: NodeJS.ProcessEnv,
   oidcOptions?: oidc.DiscoveryRequestOptions,
+  redisProbe?: { ping(): Promise<string> },
 ) {
   const app = new Hono<CloudEnv>();
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
@@ -89,6 +90,9 @@ export function cloudApp(
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
   const readyHandler = async (c: { text: (s: string) => Response }) => {
     await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
+    if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
+      throw new Error('Redis not ready');
+    }
     return c.text('ok');
   };
   app.get('/api/health/live', liveHandler);

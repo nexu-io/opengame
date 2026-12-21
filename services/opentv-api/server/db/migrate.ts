@@ -21,9 +21,6 @@ export function orderedMigrations(names: string[]) {
 
 export async function migrate(client: Client) {
   const files = orderedMigrations(await readdir(directory));
-  if ((await client.query('SELECT current_database() AS db')).rows[0].db !== 'opentv') {
-    throw new Error('Expected the dedicated opentv database');
-  }
   await client.query('BEGIN');
   try {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('opentv.migrations'))");
