@@ -401,18 +401,45 @@ describe('scratch disk guard', () => {
   it('awaits the queued follow-up pass when tick() is called during an active pass', async () => {
     const dir = path.join(root, 'fonts');
     await mkdir(path.join(dir, 'late-family'), { recursive: true });
-    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 32 * 1024 });
-    let release!: () => void;
-    const reader = trackFontCacheWrites(() => new Promise<void>(resolve => { release = resolve; }));
-    await writeFile(path.join(dir, 'late-family', '0.woff2'), Buffer.alloc(64 * 1024, 1));
-    const firstPass = guard.tick();
-    // Queue a follow-up pass while the first pass is running under an active preview, then release the preview.
-    const followUp = guard.tick();
-    release();
-    await reader;
-    await firstPass;
-    // followUp must not resolve until the queued post-preview pass has actually evicted late-family.
-    await followUp;
-    assert.equal(await exists(path.join(dir, 'late-family')), false);
+    // Budget 64 KiB -> hard cap 96 KiB; 80 KiB sits between them so an active preview blocks eviction.
+    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 64 * 1024 });
+    await writeFile(path.join(dir, 'late-family', '0.woff2'), Buffer.alloc(80 * 1024, 1));
+    let releasePreview!: () => void;
+    const reader = trackFontCacheWrites(() => new Promise<void>(resolve => { releasePreview = resolve; }));
+    let firstPruneDone!: () => void;
+    const onFirstPruneDone = new Promise<void>(resolve => { firstPruneDone = resolve; });
+    let releaseFirstPass!: () => void;
+    const holdFirstPass = new Promise<void>(resolve => { releaseFirstPass = resolve; });
+    const originalPrune = guard.fontCache.prune.bind(guard.fontCache);
+    let pruneCalls = 0;
+    guard.fontCache.prune = async (options) => {
+      pruneCalls += 1;
+      const result = await originalPrune(options);
+      if (pruneCalls === 1) {
+        firstPruneDone();
+        await holdFirstPass;
+      }
+      return result;
+    };
+
+    try {
+      const firstPass = guard.tick();
+      await onFirstPruneDone;
+      assert.equal(await exists(path.join(dir, 'late-family')), true);
+      // Preview ends while firstPass is still active, queuing a follow-up pass that must evict late-family.
+      releasePreview();
+      await reader;
+      const followUp = guard.tick();
+      assert.notEqual(followUp, firstPass);
+      releaseFirstPass();
+      await firstPass;
+      await followUp;
+      assert.equal(pruneCalls, 2);
+      assert.equal(await exists(path.join(dir, 'late-family')), false);
+    } finally {
+      releasePreview();
+      releaseFirstPass();
+      await reader;
+    }
   });
 });
