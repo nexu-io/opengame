@@ -3757,6 +3757,33 @@ function createAppStore(
 
   refreshModels: async (opts) => {
     if (isCloud() && !host) {
+      const request = ++modelRequest;
+      try {
+        const { models: liveModels, warnings } = await api.listModelsWithWarnings({
+          modality: opts?.modality,
+          providerId: opts?.providerId,
+          q: opts?.q,
+          refresh: opts?.refresh,
+        });
+        if (request !== modelRequest) return false;
+        if (liveModels.length > 0) {
+          const normalized = liveModels.map(m => ({
+            ...m,
+            providerKind: 'opendesign-account' as const,
+            providerId: m.providerId || 'opendesign-account',
+          }));
+          set({
+            models: normalized,
+            modelsLoaded: true,
+            modelsStatus: 'ready',
+            modelDefaults: modelDefaults(normalized, {}),
+            modelWarnings: warnings ?? [],
+          });
+          return true;
+        }
+      } catch {
+        if (request !== modelRequest) return false;
+      }
       const models = initialModels.filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
         .map(m => ({ ...m, providerKind: 'opendesign-account' as const, providerId: 'opendesign' }));
       set({ models, modelsLoaded: true, modelsStatus: 'ready', modelDefaults: modelDefaults(models, {}) });

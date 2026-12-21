@@ -122,7 +122,10 @@ export function cloudApp(
                     appUserId: actor.memberId,
                     writable: true,
                   },
-                  node.data,
+                  {
+                    ...node.data,
+                    ...(node.type ? { nodeType: node.type } : {}),
+                  },
                 ),
             }
           : {}),

@@ -3,7 +3,7 @@ import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-p
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { Denied, id } from './access.ts';
 
-export const node = z.looseObject({ id, data: z.record(z.string(), z.unknown()) });
+export const node = z.looseObject({ id, type: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export const edge = z.looseObject({ source: id, target: id });
 export const graphSchema = z.looseObject({
   nodes: z.array(node).default([]),
@@ -22,14 +22,37 @@ const mediaInput = z.object({
 
 const VIDEO_MODEL_RE = /happywan|seedance|kling|minimax-h3|magi|pixverse|wan\d|wan-/i;
 const AUDIO_MODEL_RE = /tts|elevenlabs|music|speech|sfx|audio/i;
+const TEXT_MODEL_RE = /gemini|deepseek|gpt-4|gpt-5|claude|qwen/i;
+
+const CLOUD_MODEL_ALIASES: Record<string, string> = {
+  'happywan-i2v': 'happywan',
+  'happywan-t2v': 'happywan',
+  'happywan-flf': 'happywan',
+  'happywan-ref2v': 'happywan',
+  'happywan-lite': 'happywan',
+  'nano-banana-3-t2i': 'nano-banana-3',
+  'nano-banana-3-edit': 'nano-banana-3',
+  'google/nano-banana-3/text-to-image': 'nano-banana-3',
+  'google/nano-banana-3/edit': 'nano-banana-3',
+  'seedream-5.0-lite': 'seedream-5.0-flash',
+  'doubao-seedance-2-5-flash': 'doubao-seedance-2-5-flash-261115',
+};
+
+export function normalizeCloudMediaModel(raw: string): string {
+  const bare = raw.trim().replace(/^opendesign:/, '');
+  return CLOUD_MODEL_ALIASES[bare.toLowerCase()] ?? bare;
+}
 
 function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'image' | 'video' | 'audio' | 'text' {
   const nt = (spec.nodeType ?? '').trim().toLowerCase();
   if (nt === 'video' || nt === 'image' || nt === 'audio' || nt === 'text') return nt;
+  if (nt === 'script') return 'text';
   const mode = (spec.mode ?? '').trim().toLowerCase();
   if (mode.includes('video')) return 'video';
   if (mode.includes('speech') || mode.includes('music') || mode.includes('sfx') || mode.includes('audio')) return 'audio';
   if (mode.includes('image')) return 'image';
+  if (mode === 'chat' || mode === 'director') return 'text';
+  if (TEXT_MODEL_RE.test(bareModel) && !/gpt-image/i.test(bareModel)) return 'text';
   if (spec.durationSec !== undefined && !AUDIO_MODEL_RE.test(bareModel)) return 'video';
   if (AUDIO_MODEL_RE.test(bareModel)) return 'audio';
   if (VIDEO_MODEL_RE.test(bareModel)) return 'video';
@@ -65,7 +88,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>) {
     name: String(row.display_name ?? row.name ?? bare),
     displayName: String(row.display_name ?? row.name ?? bare),
     providerId: 'opendesign-account',
-    providerKind: 'opendesign',
+    providerKind: 'opendesign-account' as const,
     modality,
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
@@ -85,7 +108,7 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
     name: 'Gemini 3.8 Flash',
     displayName: 'Gemini 3.8 Flash',
     providerId: 'opendesign-account',
-    providerKind: 'opendesign',
+    providerKind: 'opendesign-account' as const,
     modality: 'text' as const,
     categories: ['LLM', 'FAST'],
     description: 'Fast cloud multimodal reasoning and script generation.',
@@ -97,7 +120,7 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
     name: 'DeepSeek V4.1 Flash',
     displayName: 'DeepSeek V4.1 Flash',
     providerId: 'opendesign-account',
-    providerKind: 'opendesign',
+    providerKind: 'opendesign-account' as const,
     modality: 'text' as const,
     categories: ['LLM', 'FAST', 'CHINESE'],
     description: 'Fast Chinese & English storyboard and dialogue LLM.',
@@ -147,24 +170,32 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
     },
     async estimate(actor: WorkspaceActor, data: unknown) {
       const spec = mediaInput.parse(data);
-      const bareModel = spec.model.replace(/^opendesign:/, '');
+      const bareModel = normalizeCloudMediaModel(spec.model);
       const modality = inferModality(spec, bareModel);
+      if (modality === 'text') {
+        return 0n;
+      }
       const resolution =
         spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
-      const duration = modality === 'video' ? (spec.durationSec ?? 5) : spec.durationSec;
+      const duration =
+        modality === 'video'
+          ? (spec.durationSec ?? 5)
+          : modality === 'audio' && /music/i.test(bareModel)
+            ? (spec.durationSec ?? 5)
+            : spec.durationSec;
       const body: Record<string, unknown> = {
         mode: 'exact',
         model: bareModel,
         ...(resolution ? { resolution } : {}),
         ...(spec.aspectRatio ? { ratio: spec.aspectRatio } : {}),
-        ...(modality === 'video' && duration ? { duration } : {}),
+        ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
         ...(modality === 'image' && resolution ? { size: resolution } : {}),
         ...(modality === 'video' && spec.generateAudio !== undefined
           ? { audio: spec.generateAudio ? 'on' : 'off' }
           : {}),
       };
       const price = await call(actor, 'pricing/estimate', body);
-      if (price?.exact !== true || price.range || !Number.isSafeInteger(price.credits) || price.credits <= 0) {
+      if (price?.exact !== true || price.range || !Number.isSafeInteger(price.credits) || price.credits < 0) {
         throw new Denied(409, 'EXACT_PRICE_REQUIRED');
       }
       return BigInt(price.credits);

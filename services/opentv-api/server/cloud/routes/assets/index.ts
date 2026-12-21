@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
 import { body, digest, name, router } from '../projects/common.ts';
-import { assetFile, listAssets, signed, stores, type Media } from './media.ts';
+import { assetFile, listAssets, normalizeGeneratedAssetId, signed, stores, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
 import { uploads } from './uploads.ts';
 
@@ -24,12 +24,19 @@ export function assets(db: Pool, storage: Storage) {
       projectId: name, assetIds: z.array(name).min(1).max(100),
     }));
     if (projectId === 'adapt-studio') return c.notFound();
+    const uniqueIds = [...new Set(assetIds)];
+    const lookupIds = [...new Set(uniqueIds.flatMap(id => {
+      const normalized = normalizeGeneratedAssetId(id);
+      return normalized !== id ? [id, normalized] : [id];
+    }))];
     const { rows } = await db.query<Media & { asset_id: string }>(`SELECT asset_id, blob_sha256, remote_cdn_url
       FROM tv_project_assets WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
-      [workspaceId, projectId, assetIds]);
-    if (rows.length !== new Set(assetIds).size) return c.notFound();
-    const entries = await Promise.all(rows.map(async row =>
-      [row.asset_id, await signed(storage, workspaceId, row)] as const));
+      [workspaceId, projectId, lookupIds]);
+    const byId = new Map(rows.map(row => [row.asset_id, row]));
+    const resolved = uniqueIds.map(id => [id, byId.get(id) ?? byId.get(normalizeGeneratedAssetId(id))] as const);
+    if (resolved.some(([, row]) => !row)) return c.notFound();
+    const entries = await Promise.all(resolved.map(async ([id, row]) =>
+      [id, await signed(storage, workspaceId, row!)] as const));
     if (entries.some(([, value]) => !value)) return c.notFound();
     return c.json({ urls: Object.fromEntries(entries) });
   });

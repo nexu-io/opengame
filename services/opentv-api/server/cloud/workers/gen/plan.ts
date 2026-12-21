@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
+import { normalizeCloudMediaModel } from '../../pilot/media.ts';
 
 export type StepModality = AmrMediaModality;
 
@@ -102,7 +103,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     }
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
-    const bareModel = hasModel ? String(data.model).trim().replace(/^opendesign:/, '') : 'google/gemini-3.8-flash';
+    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'google/gemini-3.8-flash';
 
     if (rawKind === 'image') {
       const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : '9:16';

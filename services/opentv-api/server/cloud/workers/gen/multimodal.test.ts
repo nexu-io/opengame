@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
-import { media as createPilotMedia } from '../../pilot/media.ts';
+import { media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
+import { normalizeGeneratedAssetId } from '../../routes/assets/media.ts';
+import { assets as createAssetsRoutes } from '../../routes/assets/index.ts';
+import { Hono } from 'hono';
+import type { CloudEnv } from '../../auth/session.ts';
+import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest } from '../../auth/amr.ts';
 import { dispatch, type Services } from './orders.ts';
 import { orderKey, planSteps, type Plan } from './plan.ts';
@@ -307,5 +312,121 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.ok(amrCalls.some(c => c.url.includes('/v1/media/audio/speech')));
     assert.ok(amrCalls.some(c => c.url.includes('/v1/chat/completions')));
     assert.ok(publishedEvents.some(e => e.payload.type === 'canvas:updated'));
+  });
+
+  it('accepts exact 0-credit waiver quotes, normalizes legacy model aliases, handles text LLM nodes, and emits opendesign-account providerKind', async () => {
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      calls.push({ url, body });
+      if (url.includes('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { model: 'nano-banana-3', kind: 'image', display_name: 'Nano Banana 3' },
+              { model: 'happywan', kind: 'video', display_name: 'HappyWan' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (body?.model === 'bad-ranged') {
+        return new Response(JSON.stringify({ exact: true, range: true, credits: 0 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ exact: true, credits: 0 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    assert.equal(normalizeCloudMediaModel('opendesign:happywan-i2v'), 'happywan');
+    assert.equal(normalizeCloudMediaModel('seedream-5.0-lite'), 'seedream-5.0-flash');
+    assert.equal(normalizeCloudMediaModel('doubao-seedance-2-5-flash'), 'doubao-seedance-2-5-flash-261115');
+
+    const pm = createPilotMedia(
+      { AMR_API_INTERNAL_URL: 'https://amr.internal/', AMR_INTERNAL_TOKEN: 'test-token-1234' },
+      mockFetch,
+    );
+    const actor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', appUserId: 'u-1', writable: true };
+
+    const catalog = await pm.catalog(actor);
+    assert.ok(catalog.every(m => m.providerKind === 'opendesign-account'));
+
+    // 0-credit membership waiver for happywan via legacy happywan-i2v alias
+    const waiverCredits = await pm.estimate(actor, {
+      model: 'happywan-i2v',
+      nodeType: 'video',
+      durationSec: 5,
+    });
+    assert.equal(waiverCredits, 0n);
+    assert.equal(calls.at(-1)?.body?.model, 'happywan');
+
+    // Text LLM node resolves to 0n without calling AMR /pricing/estimate
+    const callsBeforeText = calls.length;
+    const textCredits = await pm.estimate(actor, {
+      model: 'google/gemini-3.8-flash',
+      nodeType: 'text',
+    });
+    assert.equal(textCredits, 0n);
+    assert.equal(calls.length, callsBeforeText);
+
+    // Ranged price still fails closed with EXACT_PRICE_REQUIRED
+    await assert.rejects(
+      () => pm.estimate(actor, { model: 'bad-ranged', nodeType: 'image' }),
+      /EXACT_PRICE_REQUIRED/,
+    );
+  });
+
+  it('signs generated image/audio/video asset paths (<uuid>.png/.mp3/.mp4) against bare UUID tv_project_assets rows', async () => {
+    const uuidImg = 'de6df3aa-42d7-4ea6-9f51-044d04032b7a';
+    const uuidAud = '11111111-2222-3333-4444-555555555555';
+    assert.equal(normalizeGeneratedAssetId(`${uuidImg}.png`), uuidImg);
+    assert.equal(normalizeGeneratedAssetId(`${uuidAud}.mp3`), uuidAud);
+    assert.equal(normalizeGeneratedAssetId('custom/hero.png'), 'custom/hero.png');
+
+    const db = {
+      async query(_sql: string, params: unknown[]) {
+        const lookup = params[2] as string[];
+        const rows = [];
+        if (lookup.includes(uuidImg)) {
+          rows.push({ asset_id: uuidImg, blob_sha256: 'a'.repeat(64), remote_cdn_url: null });
+        }
+        if (lookup.includes(uuidAud)) {
+          rows.push({ asset_id: uuidAud, blob_sha256: 'b'.repeat(64), remote_cdn_url: null });
+        }
+        return { rows, rowCount: rows.length };
+      },
+    } as unknown as Pool;
+
+    const storage = {
+      async signGet(key: string) {
+        return `https://s3.example.test/${key}?X-Amz-Expires=900`;
+      },
+      async exists() {
+        return true;
+      },
+    } as unknown as Storage;
+
+    const app = new Hono<CloudEnv>();
+    app.use('*', async (c, next) => {
+      c.set('actor', { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', appUserId: 'u-1', writable: true });
+      await next();
+    });
+    app.route('/assets', createAssetsRoutes(db, storage));
+
+    const res = await app.request('/assets/sign', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: 'p1', assetIds: [`${uuidImg}.png`, `${uuidAud}.mp3`, uuidImg] }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { urls: Record<string, { url: string }> };
+    assert.ok(body.urls[`${uuidImg}.png`]?.url.includes('a'.repeat(64)));
+    assert.ok(body.urls[`${uuidAud}.mp3`]?.url.includes('b'.repeat(64)));
+    assert.ok(body.urls[uuidImg]?.url.includes('a'.repeat(64)));
   });
 });

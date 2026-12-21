@@ -70,9 +70,12 @@ type Signed = { url: string; expiresAt: string };
 const caches = new WeakMap<AbortSignal, Map<string, Signed>>();
 const key = (project: string, id: string) => JSON.stringify([project, id]);
 
-// Generated videos have a job UUID as the asset key and a .mp4 display path.
+// Generated media (video/image/audio) have a job UUID as the asset key and an extension display path.
 export function cloudAssetId(path: string) {
-  return path.replace(/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.mp4$/i, '$1');
+  return path.replace(
+    /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i,
+    '$1',
+  );
 }
 
 export function signedUrl(project: string, id: string) {

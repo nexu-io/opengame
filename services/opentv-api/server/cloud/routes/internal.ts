@@ -1342,7 +1342,7 @@ export function internalSuperAgentRoutes(
           ? `INVALID_BATCH: nodeId "${effectiveNodeId}" was not found on canvas "${input.canvasId}". Available nodes: ${availableIds.slice(0, 12).join(', ') || 'none'}.`
           : nodes.length === 0
             ? `INVALID_BATCH: Canvas "${input.canvasId}" has no nodes. Author priced image/video/audio nodes with data.model first using canvas_author.`
-            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan-i2v" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
+            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
         return c.json({ error: 'INVALID_BATCH', code: 'INVALID_BATCH', message: reason }, 400);
       }
       const mapped = mapRouteError(error);
@@ -1367,19 +1367,19 @@ export function internalSuperAgentRoutes(
               {
                 error: 'EXACT_PRICE_REQUIRED',
                 code: 'EXACT_PRICE_REQUIRED',
-                message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${node.type ?? 'unknown'}", model="${String(node.data?.model ?? '')}") could not be exact-priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan-i2v" for video).`,
+                message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${node.type ?? 'unknown'}", model="${String(node.data?.model ?? '')}") could not be exact-priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan" for video).`,
               },
               409,
             );
           }
           throw nodeErr;
         }
-        if (cost <= 0n) {
+        if (cost < 0n) {
           return c.json(
             {
               error: 'EXACT_PRICE_REQUIRED',
               code: 'EXACT_PRICE_REQUIRED',
-              message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned zero exact price. Configure a supported priced data.model via canvas_author.`,
+              message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned negative exact price. Configure a supported priced data.model via canvas_author.`,
             },
             409,
           );
@@ -1515,7 +1515,7 @@ export function internalSuperAgentRoutes(
           memberId: input.memberId,
           role: input.role ?? 'editor',
         });
-        if (serverRetakeCost <= 0n) {
+        if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
       } catch (error) {
@@ -1637,7 +1637,7 @@ export function internalSuperAgentRoutes(
             `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
              WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
                AND revoked_at IS NULL AND expires_at > clock_timestamp()
-               AND $5::bigint > 0 AND $5 <= baseline_cost / 5 - reserved_cost`,
+               AND $5::bigint >= 0 AND ($5::bigint = 0 OR $5 <= baseline_cost / 5 - reserved_cost)`,
             [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
           );
           if (!reserved.rowCount) {
