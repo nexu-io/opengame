@@ -1009,17 +1009,23 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(authorRes.status, 200);
     const authored = (await authorRes.json()) as {
       graph: {
+        name?: string;
         aspectRatio?: string;
         nodes: Array<{ id: string; type: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
       };
     };
+    assert.equal(authored.graph.name, 'Canvas 1', 'must preserve default canvas tab name instead of exposing raw UUID');
     assert.equal(authored.graph.aspectRatio, '16:9', 'must preserve existing canvas aspectRatio when omitted');
     assert.deepEqual(
       authored.graph.nodes.map(n => n.type),
       ['text', 'image', 'video', 'audio'],
     );
     assert.equal(authored.graph.nodes[2].data.durationSec, 5);
-    assert.notDeepEqual(authored.graph.nodes[0].position, authored.graph.nodes[1].position);
+    assert.ok(
+      authored.graph.nodes[0].position!.x < authored.graph.nodes[1].position!.x
+      && authored.graph.nodes[1].position!.x < authored.graph.nodes[2].position!.x,
+      'DAG auto-layout must arrange connected nodes cleanly left-to-right by topological depth',
+    );
 
     // 1b. Edge `from`/`to`, node `nodeId`, numeric `type`, and `visual`/`videoShot` aliases all normalize cleanly
     const aliasEdgeRes = await app.request('/projects/p1/canvas/author', {

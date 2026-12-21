@@ -376,6 +376,51 @@ const FIRST_LAST_FRAME_MODES = new Set([
  * - Normalizes legacy image mode `image-edit` -> canonical `image-to-image` on image nodes.
  * - Normalizes legacy edge target handle `end_frame` -> canonical `last_frame` on `first-last-frame` video nodes.
  */
+function assignDefaultDagPositions<
+  N extends { id: string; position?: { x: number; y: number } },
+  E extends { source: string; target: string },
+>(nodes: N[], edges: E[]): N[] {
+  if (!nodes.some(n => !n.position)) return nodes;
+  const idSet = new Set(nodes.map(n => n.id));
+  const parents = new Map<string, string[]>();
+  for (const n of nodes) parents.set(n.id, []);
+  for (const e of edges) {
+    if (idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target) {
+      parents.get(e.target)!.push(e.source);
+    }
+  }
+  const depthMemo = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (id: string): number => {
+    const cached = depthMemo.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let maxParent = -1;
+    for (const p of parents.get(id) ?? []) {
+      maxParent = Math.max(maxParent, depthOf(p));
+    }
+    visiting.delete(id);
+    const d = maxParent + 1;
+    depthMemo.set(id, d);
+    return d;
+  };
+  const colRows = new Map<number, number>();
+  return nodes.map(n => {
+    if (n.position) return n;
+    const col = depthOf(n.id);
+    const row = colRows.get(col) ?? 0;
+    colRows.set(col, row + 1);
+    return {
+      ...n,
+      position: {
+        x: 120 + col * 440,
+        y: 120 + row * 380,
+      },
+    };
+  });
+}
+
 function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocument {
   const firstLastFrameVideoIds = new Set<string>();
   const nodes = graph.nodes.map(node => {
@@ -1030,22 +1075,20 @@ export function internalSuperAgentRoutes(
           ? { ...current.node_positions }
           : {};
 
+      const preservedCanvasName =
+        typeof current.graph?.name === 'string' && current.graph.name.trim()
+          ? current.graph.name.trim()
+          : 'Canvas 1';
+
       let nextGraph: TvCanvasGraphDocument = input.graph
         ? {
+            name: preservedCanvasName,
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
-            nodes: input.graph.nodes.map((n, idx) => {
-              const labeled = ensureNodeLabel(n);
-              return labeled.position
-                ? labeled
-                : {
-                    ...labeled,
-                    position: {
-                      x: 120 + (idx % 4) * 420,
-                      y: 120 + Math.floor(idx / 4) * 320,
-                    },
-                  };
-            }),
+            nodes: assignDefaultDagPositions(
+              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              input.graph.edges,
+            ),
             edges: [...input.graph.edges],
           }
         : {
@@ -1063,23 +1106,20 @@ export function internalSuperAgentRoutes(
 
       for (const op of input.operations ?? []) {
         switch (op.op) {
-          case 'replace_graph':
+          case 'replace_graph': {
             if (!op.graph) return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+            const prevName =
+              typeof nextGraph.name === 'string' && nextGraph.name.trim()
+                ? nextGraph.name.trim()
+                : preservedCanvasName;
             nextGraph = {
+              name: prevName,
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
-              nodes: op.graph.nodes.map((n, idx) => {
-                const labeled = ensureNodeLabel(n);
-                return labeled.position
-                  ? labeled
-                  : {
-                      ...labeled,
-                      position: {
-                        x: 120 + (idx % 4) * 420,
-                        y: 120 + Math.floor(idx / 4) * 320,
-                      },
-                    };
-              }),
+              nodes: assignDefaultDagPositions(
+                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                op.graph.edges,
+              ),
               edges: [...op.graph.edges],
             };
             for (const k of Object.keys(nextPositions)) delete nextPositions[k];
@@ -1087,6 +1127,7 @@ export function internalSuperAgentRoutes(
               if (n.position) nextPositions[n.id] = { x: n.position.x, y: n.position.y };
             }
             break;
+          }
           case 'add_node': {
             if (!op.node) {
               return {
