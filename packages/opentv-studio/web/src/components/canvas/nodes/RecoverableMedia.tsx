@@ -84,10 +84,23 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
     const timeoutMs = isCloud() || isExternalAssetUrl(asset.url) ? 45_000 : 15_000;
     let timer = 0;
     let videoGraceUsed = false;
+    let waitingForVisibility = false;
     const arm = () => {
+      window.clearTimeout(timer);
+      if (typeof document !== 'undefined' && document.hidden) {
+        // Browsers suspend <video preload="metadata"> in background tabs; do not
+        // count hidden-tab suspension against the load timeout.
+        waitingForVisibility = true;
+        return;
+      }
+      waitingForVisibility = false;
       timer = window.setTimeout(() => {
         if (isMediaAlreadyReady()) {
           setState('ready');
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) {
+          waitingForVisibility = true;
           return;
         }
         const video = preview.current?.querySelector<HTMLVideoElement>('video');
@@ -119,8 +132,30 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
         }
       }, timeoutMs);
     };
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.hidden) return;
+      if (isMediaAlreadyReady()) {
+        setState('ready');
+        return;
+      }
+      const video = preview.current?.querySelector<HTMLVideoElement>('video');
+      if (
+        video
+        && video.readyState === 0
+        && !video.error
+        && video.getAttribute('src')
+        && video.networkState === HTMLMediaElement.NETWORK_IDLE
+      ) {
+        video.load();
+      }
+      if (waitingForVisibility) arm();
+    };
     arm();
-    return () => window.clearTimeout(timer);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [state, previewKey, onReady, fallback, asset.url]);
 
   async function posterUnavailable() {

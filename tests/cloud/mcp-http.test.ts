@@ -469,6 +469,63 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
     assert.deepEqual(costs, [2, 2, 1, 1]);
   });
 
+  it('isolates pilot_turn MCP handshake/discovery from tool calls with higher workspace concurrency budgets', async (t) => {
+    const config = makeMcpConfig();
+    const auth: AuthContext = {
+      userId: randomUUID(),
+      workspaceId: randomUUID(),
+      role: 'editor',
+      scopes: ['mcp:tools', 'projects:read'],
+      authMode: 'oidc',
+      authMethod: 'pilot_turn',
+      pilotTurn: { chatId: 'chat-1', turnId: 'turn-1' },
+    };
+    const dispatcher = new McpToolDispatcher(config, { gateway: new MockModelGateway() });
+    t.mock.method(dispatcher, 'dispatch', async () => ({ content: [] }));
+    const seen: Array<{ key: string; limit: number; window: number; cost: number }> = [];
+    const handler = new McpStreamableHttpHandler({
+      config,
+      dispatcher,
+      sessionStore: new InMemoryMcpSessionStore(),
+      rateLimiter: {
+        async consume(key, limit, window, cost = 1) {
+          seen.push({ key, limit, window, cost });
+          return { allowed: true, remaining: limit - cost, limit, resetAtMs: 0, retryAfterSec: 0 };
+        },
+      },
+    });
+    const url = 'https://motion.example.test/mcp';
+    const post = (body: unknown) =>
+      handler.handle(
+        new Request(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        auth,
+      );
+
+    await post({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pilot', version: '1' } },
+    });
+    await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    await post({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'opendesign_project_read', arguments: { studio: 'tv', action: 'list' } },
+    });
+
+    assert.deepEqual(seen, [
+      { key: `mcp:pilot-handshake:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+      { key: `mcp:pilot-handshake:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+      { key: `mcp:pilot:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+    ]);
+  });
+
   it('consumes publication approval once across Redis clients without extending its expiry', { skip: !process.env.OPENMOTION_TEST_REDIS_URL }, async () => {
     const first = new Redis(process.env.OPENMOTION_TEST_REDIS_URL!);
     const second = first.duplicate();

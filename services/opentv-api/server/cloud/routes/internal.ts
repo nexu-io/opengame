@@ -2392,17 +2392,41 @@ export function internalSuperAgentRoutes(
         return c.json({ projectId, storyId: saved.id, saved: true, story: saved }, subAction === 'create' ? 201 : 200);
       }
 
+      const resolveRequestedStoryId = async (explicitStoryId: string): Promise<
+        | { ok: true; storyId: string }
+        | { ok: false; status: 400 | 404; body: Record<string, unknown> }
+      > => {
+        if (explicitStoryId) return { ok: true, storyId: explicitStoryId };
+        const { rows } = await db.query<{ story_id: string }>(
+          `SELECT story_id FROM tv_interactive_stories
+           WHERE workspace_id = $1 AND project_id = $2
+           ORDER BY story_id LIMIT 10`,
+          [workspaceId, projectId],
+        );
+        if (rows.length === 1) return { ok: true, storyId: rows[0].story_id };
+        if (rows.length === 0) return { ok: false, status: 404, body: { error: 'STORY_NOT_FOUND' } };
+        return {
+          ok: false,
+          status: 400,
+          body: {
+            error: 'STORY_ID_REQUIRED',
+            availableStoryIds: rows.map(r => r.story_id),
+          },
+        };
+      };
+
       if (subAction === 'update') {
-        const requestedStoryId =
+        const explicitStoryId =
           typeof params.storyId === 'string' && params.storyId.trim()
             ? params.storyId.trim()
             : typeof rawStoryObj?.id === 'string' && rawStoryObj.id.trim()
               ? rawStoryObj.id.trim()
               : '';
-        if (!requestedStoryId) {
-          return c.json({ error: 'STORY_ID_REQUIRED' }, 400);
+        const resolved = await resolveRequestedStoryId(explicitStoryId);
+        if (!resolved.ok) {
+          return c.json(resolved.body, resolved.status);
         }
-        const storyId = storyIdSchema.parse(requestedStoryId);
+        const storyId = storyIdSchema.parse(resolved.storyId);
 
         const saved = await transaction(db, async tx => {
           const existingRow = await lockInteractiveStoryRow(tx, workspaceId, storyId);
@@ -2458,9 +2482,10 @@ export function internalSuperAgentRoutes(
       }
 
       if (subAction === 'link_node') {
-        const requestedStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : '';
-        if (!requestedStoryId) return c.json({ error: 'STORY_ID_REQUIRED' }, 400);
-        const storyId = storyIdSchema.parse(requestedStoryId);
+        const explicitStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : '';
+        const resolved = await resolveRequestedStoryId(explicitStoryId);
+        if (!resolved.ok) return c.json(resolved.body, resolved.status);
+        const storyId = storyIdSchema.parse(resolved.storyId);
         const linkOptions = canvasLinkSchema.parse({
           nodeId: params.nodeId,
           ...(canvasId ? { canvasId } : {}),

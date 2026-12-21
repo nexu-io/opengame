@@ -963,9 +963,25 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           revision += 1;
           return { rowCount: 1, rows: [{ revision: String(revision) }] };
         }
+        if (/SELECT story_id FROM tv_interactive_stories/i.test(sql)) {
+          const rows = [...stories.values()]
+            .filter(r => r.project_id === String(params?.[1] ?? ''))
+            .map(r => ({ story_id: r.story_id }));
+          return { rowCount: rows.length, rows };
+        }
         if (/SELECT project_id, story_id, draft FROM tv_interactive_stories/i.test(sql)) {
           const row = stories.get(String(params?.[1] ?? ''));
           return row ? { rowCount: 1, rows: [row] } : { rowCount: 0, rows: [] };
+        }
+        if (/UPDATE tv_interactive_stories SET draft=\$4/i.test(sql)) {
+          const proj = String(params?.[1] ?? '');
+          const sid = String(params?.[2] ?? '');
+          const prev = stories.get(sid);
+          if (prev && prev.project_id === proj) {
+            stories.set(sid, { ...prev, draft: params?.[3] as Record<string, unknown> });
+            return { rowCount: 1, rows: [{ story_id: sid }] };
+          }
+          return { rowCount: 0, rows: [] };
         }
         if (/INSERT INTO tv_interactive_stories/i.test(sql)) {
           const sid = String(params?.[2] ?? '');
@@ -1124,5 +1140,45 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(createdStory.nodes[1].ending?.title, '救援抵达');
     assert.equal(createdStory.nodes[2].role, 'ending');
     assert.equal(createdStory.nodes[2].ending?.title, '坠入井道');
+
+    // 4. interactive_story update auto-resolves single story when storyId is omitted, and lists choices when >1 stories exist
+    const singleUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'update',
+        params: { title: '雨夜电梯·修订版' },
+      }),
+    });
+    assert.equal(singleUpdateRes.status, 200);
+    const updatedStory = storySchema.parse(((await singleUpdateRes.json()) as { story: unknown }).story);
+    assert.equal(updatedStory.id, createdStory.id);
+    assert.equal(updatedStory.title, '雨夜电梯·修订版');
+
+    // Creating a second story makes storyId ambiguous again -> 400 STORY_ID_REQUIRED with availableStoryIds
+    const secondStoryRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'create',
+        params: { title: '第二分支', start: 's1', nodes: [{ id: 's1', title: '结局', type: 'ending' }] },
+      }),
+    });
+    assert.equal(secondStoryRes.status, 201);
+    const ambiguousUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'update',
+        params: { title: '歧义更新' },
+      }),
+    });
+    assert.equal(ambiguousUpdateRes.status, 400);
+    const ambiguousBody = (await ambiguousUpdateRes.json()) as { error?: string; availableStoryIds?: string[] };
+    assert.equal(ambiguousBody.error, 'STORY_ID_REQUIRED');
+    assert.equal(ambiguousBody.availableStoryIds?.length, 2);
   });
 });

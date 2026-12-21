@@ -39,6 +39,7 @@ import {
   computeTvQuoteFingerprint,
   createHttpPilotTvPort,
   dispatchPilotTvTool,
+  tvActorFromAuth,
   type PilotTvActor,
   type PilotTvPort,
 } from '../../src/mcp/pilot-tv-kernel.ts';
@@ -1372,5 +1373,39 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.notEqual(aliasStageQuote.isError, true, JSON.stringify(aliasStageQuote.structuredContent));
     assert.equal((aliasStageQuote.structuredContent as { queuedJobs?: number }).queuedJobs, 0);
+  });
+
+  it('propagates verified AMR workspace role and memberId in tvActorFromAuth while preserving writable caps', () => {
+    const ownerPilot = tvActorFromAuth(
+      makePilotAuth({
+        externalWorkspaceId: 'amr-ws-99',
+        amrWorkspaceMemberId: 'amr-mem-42',
+        amrWorkspaceRole: 'owner',
+        role: 'editor',
+        effectiveWriteAccess: 'writable',
+      }),
+    );
+    assert.deepEqual(ownerPilot, {
+      workspaceId: 'amr-ws-99',
+      memberId: 'amr-mem-42',
+      role: 'owner',
+      writable: true,
+    });
+
+    const readOnlyMember = tvActorFromAuth(
+      makePilotAuth({
+        externalWorkspaceId: 'amr-ws-99',
+        amrWorkspaceMemberId: 'amr-mem-77',
+        amrWorkspaceRole: 'member',
+        role: 'editor',
+        effectiveWriteAccess: 'read_only',
+      }),
+    );
+    assert.deepEqual(readOnlyMember, {
+      workspaceId: 'amr-ws-99',
+      memberId: 'amr-mem-77',
+      role: 'member',
+      writable: false,
+    });
   });
 });

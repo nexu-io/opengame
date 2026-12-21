@@ -301,6 +301,32 @@ export function isAllowedMcpOrigin(
   return false;
 }
 
+const PILOT_MCP_HANDSHAKE_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+  'resources/list',
+  'prompts/list',
+]);
+const EXTERNAL_MCP_RATE_LIMIT_PER_MIN = 120;
+const PILOT_MCP_RATE_LIMIT_PER_MIN = 600;
+const PILOT_MCP_HANDSHAKE_LIMIT_PER_MIN = 600;
+
+function isPilotLifecycleEnvelope(parsedBody: unknown): boolean {
+  const messages = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+  return (
+    messages.length > 0
+    && messages.every(
+      (msg) =>
+        Boolean(msg)
+        && typeof msg === 'object'
+        && typeof (msg as { method?: unknown }).method === 'string'
+        && PILOT_MCP_HANDSHAKE_METHODS.has((msg as { method: string }).method),
+    )
+  );
+}
+
 export class McpStreamableHttpHandler {
   private readonly deps: McpHttpTransportDeps;
   private readonly allowedHosts: string[];
@@ -364,7 +390,19 @@ export class McpStreamableHttpHandler {
     if (this.deps.rateLimiter) {
       // A JSON-RPC envelope can carry multiple messages. A single tool call may itself edit several files.
       const cost = Array.isArray(parsedBody) ? Math.max(1, parsedBody.length) : 1;
-      const rl = await this.deps.rateLimiter.consume(`mcp:${auth.workspaceId}`, 120, 60_000, cost);
+      const isPilotTurn = auth.authMethod === 'pilot_turn';
+      const isPilotHandshake = isPilotTurn && !(parsedBody instanceof Response) && isPilotLifecycleEnvelope(parsedBody);
+      const bucketKey = isPilotHandshake
+        ? `mcp:pilot-handshake:${auth.workspaceId}`
+        : isPilotTurn
+          ? `mcp:pilot:${auth.workspaceId}`
+          : `mcp:${auth.workspaceId}`;
+      const limit = isPilotHandshake
+        ? PILOT_MCP_HANDSHAKE_LIMIT_PER_MIN
+        : isPilotTurn
+          ? PILOT_MCP_RATE_LIMIT_PER_MIN
+          : EXTERNAL_MCP_RATE_LIMIT_PER_MIN;
+      const rl = await this.deps.rateLimiter.consume(bucketKey, limit, 60_000, cost);
       if (!rl.allowed) {
         const res = jsonRpcErrorResponse(429, -32000, 'MCP rate limit exceeded');
         res.headers.set('Retry-After', String(rl.retryAfterSec));

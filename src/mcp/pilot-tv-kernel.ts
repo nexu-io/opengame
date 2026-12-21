@@ -391,7 +391,9 @@ export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
   return {
     workspaceId: auth.externalWorkspaceId?.trim() || auth.workspaceId,
     memberId: auth.amrWorkspaceMemberId?.trim() || auth.appUserId?.trim() || auth.userId,
-    role: auth.role,
+    // AMR internal pricing/media APIs validate `x-workspace-role` against AMR workspace roles
+    // (`owner` | `admin` | `member`), not OpenGame's capped internal role (`editor`).
+    role: auth.amrWorkspaceRole?.trim() || auth.role,
     writable,
   };
 }
