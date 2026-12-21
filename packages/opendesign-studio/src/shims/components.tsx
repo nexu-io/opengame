@@ -1,3 +1,4 @@
+import { useWorkbenchTheme } from '../platform/hosted-runtime';
 import {
   forwardRef,
   useEffect,
@@ -130,7 +131,8 @@ export function Dialog({
 
   const backdrop = (
     <div
-      data-theme="dark"
+      data-od-cloud-theme="true"
+      data-theme={useWorkbenchTheme()}
       className="od-cloud-surface od-cloud-dialog-backdrop"
       onClick={() => onClose?.()}
     >

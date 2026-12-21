@@ -52,7 +52,7 @@ export type SettingsSection = typeof settingsSections[number];
 export type ExploreFilters = { community: ExploreCommunity['id'] | null; medium: StudioScene['modality'] | null };
 export { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 export const defaultDesignScene = 'prototype';
-export type DesignSceneTarget = DesignScenarioId | 'projects';
+export type DesignSceneTarget = DesignScenarioId | 'projects' | 'systems';
 export type ScenarioWorkspaceMode = 'studio' | 'manual' | 'agent';
 const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'audio', 'media', 'deck', 'document', 'website'] as const;
 export type SuperAgentRouteMode = typeof superAgentModes[number];
@@ -130,9 +130,12 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ? settingsSections.find(value => value === section) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
-  const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || Boolean(rawDesignProject));
+  const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || sceneId === 'design-systems' || sceneId === 'systems' || Boolean(rawDesignProject));
   const designScene: DesignSceneTarget | null = !isDesignHtmlScene ? null
-    : isDesignScenario(sceneId) ? sceneId : sceneId === 'projects' || rawDesignProject ? 'projects' : defaultDesignScene;
+    : isDesignScenario(sceneId) ? sceneId
+      : sceneId === 'projects' || rawDesignProject ? 'projects'
+        : sceneId === 'design-systems' || sceneId === 'systems' ? 'systems'
+          : defaultDesignScene;
   const designProject = isDesignHtmlScene ? rawDesignProject : null;
   const matchedScenario = page === 'scenario' ? findScenarioRouting(query.get('scenario')) : undefined;
   const scenario: ScenarioId | null = matchedScenario?.id ?? null;
@@ -412,9 +415,9 @@ export function workspacePageHref(
   } else if (page.designScene) {
     if (page.designProject) {
       url.pathname = `/design/projects/${encodeURIComponent(page.designProject)}`;
-      if (page.designScene !== 'projects') url.searchParams.set('scene', page.designScene);
+      if (page.designScene !== 'projects' && page.designScene !== 'systems') url.searchParams.set('scene', page.designScene);
     } else {
-      url.pathname = `/design/${encodeURIComponent(page.designScene)}`;
+      url.pathname = `/design/${page.designScene === 'systems' ? 'design-systems' : encodeURIComponent(page.designScene)}`;
     }
   } else if (page.modelOverview) {
     url.pathname = `/models/${encodeURIComponent(page.modelOverview)}`;

@@ -3000,7 +3000,7 @@ export function ArtifactBrowserPane({
     attachment: SuperAgentResourceAttachment,
     sendImmediately?: boolean,
     sourceChatId?: string | null,
-  ) => void;
+  ) => 'sent' | 'attached' | 'ignored' | void | Promise<'sent' | 'attached' | 'ignored' | void>;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInDesignStudio: (projectId: string) => void;
   onOpenInMotionStudio: (projectId: string) => void;
@@ -5617,11 +5617,14 @@ export function ArtifactBrowserPane({
                 }}
                 onAttachAnnotations={
                   onAttachBrowserAnnotation
-                    ? items => {
-                        for (const item of items) {
-                          onAttachBrowserAnnotation(item, false, chatId);
+                    ? async items => {
+                        let attached = false;
+                        for (const [index, item] of items.entries()) {
+                          const result = await onAttachBrowserAnnotation(item, index === items.length - 1, chatId);
+                          if (result === 'sent') return 'sent';
+                          if (result === 'attached') attached = true;
                         }
-                        return true;
+                        return attached ? 'attached' : false;
                       }
                     : undefined
                 }

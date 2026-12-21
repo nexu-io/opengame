@@ -663,10 +663,11 @@ export function CloudFileViewer(props: CloudEditorProps) {
               }}
               onSendBatchToAi={
                 host?.onSendToSuperAgent
-                  ? batch => {
+                  ? async batch => {
                       const attachments = designAttachments(batch, host.apiPrefix);
-                      const handled = host.onSendToSuperAgent?.(attachments) !== false;
-                      return { handled, markPendingReview: handled };
+                      const result = await host.onSendToSuperAgent?.(attachments);
+                      const sent = result === 'sent' || result === true;
+                      return { handled: sent || result === 'attached', markPendingReview: sent };
                     }
                   : onSendBatchToAi
               }

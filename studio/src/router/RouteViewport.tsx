@@ -1,4 +1,5 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
+import { DesignCatalogSceneContext } from '../opendesign/DesignCatalogScene';
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
@@ -295,6 +296,7 @@ export function RouteViewport({
   const adsDraft = useMemo<AdsStudioDraft>(() => ({
     brief: { current: null }, template: { current: null },
   }), [accountEpoch]);
+  const catalogScene = !designStudioCloudActive || page.designProject ? null : page.designScene ?? null;
   const designProjectCompanionActive = Boolean(designStudioCloudActive && page.designProject);
   const unifiedSuperAgentActive = superAgentActive || gameStudioActive || designStudioCloudActive;
   const designWorkflowEntry = page.scenarioEntry === 'design';
@@ -654,7 +656,7 @@ export function RouteViewport({
               />
             ) : (
               <LazyDesignScenePage
-                scene={page.designScene}
+                scene={page.designScene === 'systems' ? 'prototype' : page.designScene}
                 onSelectDesignScene={designScene =>
                   navigatePage({ designScene, designProject: null, templates: false })
                 }
@@ -697,8 +699,8 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-super-agent-host"
       >
-        <RouteSurface>
-          <LazySuperAgentWorkspace
+        <DesignCatalogSceneContext.Provider value={catalogScene}>
+          <RouteSurface><LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
             chatId={gameStudioActive || designStudioCloudActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
@@ -708,13 +710,13 @@ export function RouteViewport({
               gameStudioActive
                 ? null
                 : designStudioCloudActive
-                  ? (page.designScene && page.designScene !== 'projects' ? page.designScene : 'prototype')
+                  ? (page.designScene && page.designScene !== 'projects' && page.designScene !== 'systems' ? page.designScene : 'prototype')
                   : (page.superAgentDesignModule ?? null)
             }
             requestedDesignProjectId={designProjectCompanionActive ? (page.designProject ?? null) : null}
             onCloseDesignProject={
               designProjectCompanionActive
-                ? () => navigatePage({ designScene: page.designScene && page.designScene !== 'projects' ? page.designScene : 'prototype', designProject: null, templates: false })
+                ? () => navigatePage({ designScene: page.designScene && page.designScene !== 'projects' && page.designScene !== 'systems' ? page.designScene : 'prototype', designProject: null, templates: false })
                 : undefined
             }
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
@@ -787,8 +789,8 @@ export function RouteViewport({
                 onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
               />
             }
-          />
-        </RouteSurface>
+          /></RouteSurface>
+        </DesignCatalogSceneContext.Provider>
       </KeepAliveSlot>
 
       {(skillsOpen || page.specialty) &&

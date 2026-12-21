@@ -3,6 +3,7 @@ import type { Locale } from './types';
 
 export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
   "en": {
+    "fileViewer.sketchUnavailableInCloud": "Interactive Excalidraw preview is unavailable in Cloud. Open Code to inspect the JSON or export the project.",
     "fileViewer.copyingLink": "Copying…",
     "preview.shareCopied": "Copied",
     "fileViewer.copyShareLink": "Copy share link",
@@ -115,6 +116,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "This file has new changes. Visitors still see the previous version."
   },
   "zh-CN": {
+    "fileViewer.sketchUnavailableInCloud": "云端暂不支持 Excalidraw 交互预览，请切换到代码视图查看 JSON 或导出项目。",
     "fileViewer.copyingLink": "复制中…",
     "preview.shareCopied": "已复制",
     "fileViewer.copyShareLink": "复制链接",
@@ -227,6 +229,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "文件有新改动，访问者看到的还是上一版。"
   },
   "zh-TW": {
+    "fileViewer.sketchUnavailableInCloud": "雲端暫不支援 Excalidraw 互動預覽，請切換至程式碼檢視查看 JSON 或匯出專案。",
     "fileViewer.copyingLink": "複製中…",
     "preview.shareCopied": "已複製",
     "fileViewer.copyShareLink": "複製連結",
@@ -339,6 +342,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "檔案有新變更，訪客看到的仍是上一版。"
   },
   "ja": {
+    "fileViewer.sketchUnavailableInCloud": "クラウドでは Excalidraw のインタラクティブプレビューは利用できません。コード表示で JSON を確認するか、プロジェクトをエクスポートしてください。",
     "fileViewer.copyingLink": "コピー中…",
     "preview.shareCopied": "コピーしました",
     "fileViewer.copyShareLink": "共有リンクをコピー",
@@ -451,6 +455,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "ファイルに新しい変更があります。閲覧者にはまだ前のバージョンが表示されています。"
   },
   "ko": {
+    "fileViewer.sketchUnavailableInCloud": "클라우드에서는 Excalidraw 대화형 미리보기를 사용할 수 없습니다. 코드 보기를 열어 JSON을 확인하거나 프로젝트를 내보내세요.",
     "fileViewer.copyingLink": "복사 중…",
     "preview.shareCopied": "복사됨",
     "fileViewer.copyShareLink": "공유 링크 복사",
@@ -563,6 +568,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "파일에 새 변경 사항이 있습니다. 방문자에게는 아직 이전 버전이 보입니다."
   },
   "de": {
+    "fileViewer.sketchUnavailableInCloud": "Die interaktive Excalidraw-Vorschau ist in der Cloud nicht verfügbar. Öffne den Code, um das JSON anzusehen oder das Projekt zu exportieren.",
     "fileViewer.copyingLink": "Link wird kopiert…",
     "preview.shareCopied": "Kopiert",
     "fileViewer.copyShareLink": "Teillink kopieren",
@@ -675,6 +681,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "Die Datei hat neue Änderungen. Besucher sehen noch die vorherige Version."
   },
   "es-ES": {
+    "fileViewer.sketchUnavailableInCloud": "La vista previa interactiva de Excalidraw no está disponible en la nube. Abre Código para inspeccionar el JSON o exportar el proyecto.",
     "fileViewer.copyingLink": "Copiando…",
     "preview.shareCopied": "Copiado",
     "fileViewer.copyShareLink": "Copiar enlace compartido",
@@ -787,6 +794,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "El archivo tiene cambios nuevos. Los visitantes siguen viendo la versión anterior."
   },
   "fr": {
+    "fileViewer.sketchUnavailableInCloud": "L’aperçu interactif Excalidraw n’est pas disponible dans le cloud. Ouvrez Code pour inspecter le JSON ou exporter le projet.",
     "fileViewer.copyingLink": "Copie en cours…",
     "preview.shareCopied": "Copié",
     "fileViewer.copyShareLink": "Copier le lien de partage",
@@ -899,6 +907,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "Le fichier contient de nouvelles modifications. Les visiteurs voient encore la version précédente."
   },
   "pt-BR": {
+    "fileViewer.sketchUnavailableInCloud": "A visualização interativa do Excalidraw não está disponível na nuvem. Abra Código para inspecionar o JSON ou exportar o projeto.",
     "fileViewer.copyingLink": "Copiando…",
     "preview.shareCopied": "Copiado",
     "fileViewer.copyShareLink": "Copiar link de compartilhamento",
@@ -1011,6 +1020,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "O arquivo tem novas alterações. Os visitantes ainda veem a versão anterior."
   },
   "ru": {
+    "fileViewer.sketchUnavailableInCloud": "Интерактивный предпросмотр Excalidraw недоступен в облаке. Откройте Код, чтобы просмотреть JSON или экспортировать проект.",
     "fileViewer.copyingLink": "Копирование…",
     "preview.shareCopied": "Скопировано",
     "fileViewer.copyShareLink": "Скопировать ссылку для доступа",
@@ -1123,6 +1133,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "В файле есть новые изменения. Посетители пока видят предыдущую версию."
   },
   "ar": {
+    "fileViewer.sketchUnavailableInCloud": "المعاينة التفاعلية لـ Excalidraw غير متوفرة في السحابة. افتح «الكود» لفحص JSON أو تصدير المشروع.",
     "fileViewer.copyingLink": "جارٍ نسخ الرابط…",
     "preview.shareCopied": "تم النسخ",
     "fileViewer.copyShareLink": "نسخ رابط المشاركة",
@@ -1235,6 +1246,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "يحتوي الملف على تغييرات جديدة. لا يزال الزوار يرون الإصدار السابق."
   },
   "fa": {
+    "fileViewer.sketchUnavailableInCloud": "پیش‌نمایش تعاملی Excalidraw در فضای ابری در دسترس نیست. برای بررسی JSON یا خروجی گرفتن پروژه، نمای کد را باز کنید.",
     "fileViewer.copyingLink": "در حال کپی پیوند…",
     "preview.shareCopied": "کپی شد",
     "fileViewer.copyShareLink": "کپی لینک اشتراک‌گذاری",
@@ -1347,6 +1359,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "فایل تغییرات جدیدی دارد. بازدیدکنندگان هنوز نسخهٔ قبلی را می‌بینند."
   },
   "hu": {
+    "fileViewer.sketchUnavailableInCloud": "Az interaktív Excalidraw előnézet nem érhető el a felhőben. Nyisd meg a Kód nézetet a JSON megtekintéséhez vagy a projekt exportálásához.",
     "fileViewer.copyingLink": "Másolás…",
     "preview.shareCopied": "Másolva",
     "fileViewer.copyShareLink": "Megosztási link másolása",
@@ -1459,6 +1472,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "A fájlban új módosítások vannak. A látogatók még az előző verziót látják."
   },
   "id": {
+    "fileViewer.sketchUnavailableInCloud": "Pratinjau interaktif Excalidraw tidak tersedia di Cloud. Buka Kode untuk memeriksa JSON atau mengekspor proyek.",
     "fileViewer.copyingLink": "Menyalin…",
     "preview.shareCopied": "Copied",
     "fileViewer.copyShareLink": "Salin tautan berbagi",
@@ -1571,6 +1585,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "File memiliki perubahan baru. Pengunjung masih melihat versi sebelumnya."
   },
   "it": {
+    "fileViewer.sketchUnavailableInCloud": "L’anteprima interattiva di Excalidraw non è disponibile nel cloud. Apri Codice per ispezionare il JSON o esportare il progetto.",
     "fileViewer.copyingLink": "Copia in corso…",
     "preview.shareCopied": "Copiato",
     "fileViewer.copyShareLink": "Copia link di condivisione",
@@ -1683,6 +1698,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "Il file ha nuove modifiche. I visitatori vedono ancora la versione precedente."
   },
   "pl": {
+    "fileViewer.sketchUnavailableInCloud": "Interaktywny podgląd Excalidraw nie jest dostępny w chmurze. Otwórz Kod, aby sprawdzić JSON lub wyeksportować projekt.",
     "fileViewer.copyingLink": "Kopiowanie…",
     "preview.shareCopied": "Skopiowano",
     "fileViewer.copyShareLink": "Kopiuj link udostępniania",
@@ -1795,6 +1811,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "Plik ma nowe zmiany. Odwiedzający nadal widzą poprzednią wersję."
   },
   "th": {
+    "fileViewer.sketchUnavailableInCloud": "ไม่รองรับตัวอย่างแบบโต้ตอบของ Excalidraw บนคลาวด์ เปิดมุมมองโค้ดเพื่อตรวจสอบ JSON หรือส่งออกโปรเจกต์",
     "fileViewer.copyingLink": "กำลังคัดลอก…",
     "preview.shareCopied": "คัดลอกแล้ว",
     "fileViewer.copyShareLink": "คัดลอกลิงก์แชร์",
@@ -1907,6 +1924,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "ไฟล์มีการเปลี่ยนแปลงใหม่ ผู้เข้าชมยังเห็นเวอร์ชันก่อนหน้า"
   },
   "tr": {
+    "fileViewer.sketchUnavailableInCloud": "Etkileşimli Excalidraw önizlemesi bulutta kullanılamıyor. JSON dosyasını incelemek veya projeyi dışa aktarmak için Kod görünümünü açın.",
     "fileViewer.copyingLink": "Kopyalanıyor…",
     "preview.shareCopied": "Kopyalandı",
     "fileViewer.copyShareLink": "Paylaşım bağlantısını kopyala",
@@ -2019,6 +2037,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "fileViewer.shareUpdateHint": "Dosyada yeni değişiklikler var. Ziyaretçiler hâlâ önceki sürümü görüyor."
   },
   "uk": {
+    "fileViewer.sketchUnavailableInCloud": "Інтерактивний попередній перегляд Excalidraw недоступний у хмарі. Відкрийте Код, щоб переглянути JSON або експортувати проєкт.",
     "fileViewer.copyingLink": "Копіювання…",
     "preview.shareCopied": "Скопійовано",
     "fileViewer.copyShareLink": "Скопіювати посилання для доступу",
