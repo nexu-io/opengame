@@ -58,6 +58,7 @@ export function cloudApp(
         baseUrl: env.OPENGAME_INTERNAL_BASE_URL,
         serviceToken: sessionResolveToken,
         allowedOrigins: [publicUrl.origin],
+        sessionSecretKey: env.SESSION_SECRET,
         amr,
       }),
     );

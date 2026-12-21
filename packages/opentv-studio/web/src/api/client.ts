@@ -302,6 +302,15 @@ export const api = {
   ): Promise<{ project: ProjectMetadata; blockedNodes?: ImportedBlockedNode[]; missingAssets?: MissingArchiveAsset[] }> {
     const form = new FormData();
     form.append('file', file);
+    if (isCloud()) {
+      const created = createdProject(
+        await request('/projects/import', {
+          method: 'POST',
+          body: form,
+        }),
+      );
+      return { project: created.project };
+    }
     const data = await requestJob<Record<string, unknown>>('/projects/import', {
       method: 'POST',
       body: form,

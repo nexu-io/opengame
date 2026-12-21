@@ -17,7 +17,16 @@ export const projectFields = 'project_id AS id, title, title AS name, created_at
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_IMPORT_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_IMPORT_ENTRIES = 500;
 const MAX_BUNDLE_ASSET_BYTES = 64 * 1024 * 1024;
+
+class ArchiveSizeLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ArchiveSizeLimitError';
+  }
+}
 
 const assetMimeByExt: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -98,12 +107,34 @@ async function downloadBundle(
   return bytes;
 }
 
-async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Promise<ExtractedBundle> {
+async function extractTemplateBundle(
+  zipBytes: Buffer,
+  fallbackName: string,
+  limits: { maxUncompressedBytes?: number; maxEntries?: number } = {},
+): Promise<ExtractedBundle> {
+  const maxUncompressed = limits.maxUncompressedBytes ?? MAX_IMPORT_UNCOMPRESSED_BYTES;
+  const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
   return withArchive(zipBytes, async zip => {
     const fileMap = await archiveEntries(zip);
+    if (fileMap.size > maxEntries) {
+      throw new ArchiveSizeLimitError(`Archive exceeds maximum entry count (${maxEntries})`);
+    }
+    let decodedBytes = 0;
+    const readBoundedEntry = async (entry: Parameters<typeof readDocument>[1]): Promise<Buffer> => {
+      if (entry.uncompressedSize > maxUncompressed || decodedBytes + entry.uncompressedSize > maxUncompressed) {
+        throw new ArchiveSizeLimitError(`Archive decoded size exceeds ${maxUncompressed} bytes`);
+      }
+      const bytes = await readDocument(zip, entry);
+      decodedBytes += bytes.length;
+      if (decodedBytes > maxUncompressed) {
+        throw new ArchiveSizeLimitError(`Archive decoded size exceeds ${maxUncompressed} bytes`);
+      }
+      return bytes;
+    };
+
     const metaEntry = fileMap.get('project.json');
     if (!metaEntry) throw new Error('Invalid template archive: missing project.json');
-    const meta = JSON.parse((await readDocument(zip, metaEntry)).toString('utf8')) as {
+    const meta = JSON.parse((await readBoundedEntry(metaEntry)).toString('utf8')) as {
       name?: string;
       canvases?: Array<{ file?: string; name?: string }>;
     };
@@ -125,7 +156,7 @@ async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Pr
     for (const canvasPath of orderedCanvasPaths) {
       const entry = fileMap.get(canvasPath);
       if (!entry) continue;
-      const doc = JSON.parse((await readDocument(zip, entry)).toString('utf8')) as Partial<CanvasDocument>;
+      const doc = JSON.parse((await readBoundedEntry(entry)).toString('utf8')) as Partial<CanvasDocument>;
       canvases.push({
         name: (typeof doc.name === 'string' && doc.name.trim()) ? doc.name.trim() : fallbackName,
         nodes: Array.isArray(doc.nodes) ? doc.nodes : [],
@@ -140,7 +171,7 @@ async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Pr
     for (const [relPath, entry] of fileMap) {
       if (!relPath.startsWith('assets/') || !isSafeArchiveRelativePath(relPath)) continue;
       if (entry.uncompressedSize > MAX_BUNDLE_ASSET_BYTES) continue;
-      const bytes = await readDocument(zip, entry);
+      const bytes = await readBoundedEntry(entry);
       if (!bytes.length) continue;
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       bundledPaths.add(relPath);
@@ -317,34 +348,55 @@ export function templates(db: Pool, request = fetch) {
     if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_ARCHIVE_BYTES) {
       return c.json({ error: 'archive_too_large' }, 413);
     }
-    const rawStream = c.req.raw.body;
+    const contentType = (c.req.header('content-type') ?? '').toLowerCase();
     let zipBytes: Buffer;
-    if (rawStream) {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      for await (const chunk of rawStream) {
-        total += chunk.byteLength;
-        if (total > MAX_IMPORT_ARCHIVE_BYTES) {
+    let formName: string | undefined;
+    if (contentType.includes('multipart/form-data')) {
+      const form = await c.req.formData().catch(() => null);
+      const uploaded = form?.get('file');
+      if (!uploaded || typeof uploaded === 'string') {
+        return c.json({ error: 'empty_archive', message: 'Missing multipart file field' }, 400);
+      }
+      if (uploaded.size > MAX_IMPORT_ARCHIVE_BYTES) {
+        return c.json({ error: 'archive_too_large' }, 413);
+      }
+      zipBytes = Buffer.from(await uploaded.arrayBuffer());
+      const rawFormName = form?.get('name');
+      if (typeof rawFormName === 'string' && rawFormName.trim()) {
+        formName = rawFormName.trim();
+      }
+    } else {
+      const rawStream = c.req.raw.body;
+      if (rawStream) {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of rawStream) {
+          total += chunk.byteLength;
+          if (total > MAX_IMPORT_ARCHIVE_BYTES) {
+            return c.json({ error: 'archive_too_large' }, 413);
+          }
+          chunks.push(Buffer.from(chunk));
+        }
+        zipBytes = Buffer.concat(chunks);
+      } else {
+        zipBytes = Buffer.from(await c.req.arrayBuffer());
+        if (zipBytes.length > MAX_IMPORT_ARCHIVE_BYTES) {
           return c.json({ error: 'archive_too_large' }, 413);
         }
-        chunks.push(Buffer.from(chunk));
-      }
-      zipBytes = Buffer.concat(chunks);
-    } else {
-      zipBytes = Buffer.from(await c.req.arrayBuffer());
-      if (zipBytes.length > MAX_IMPORT_ARCHIVE_BYTES) {
-        return c.json({ error: 'archive_too_large' }, 413);
       }
     }
     if (!zipBytes.length) {
       return c.json({ error: 'empty_archive' }, 400);
     }
-    const queryName = c.req.query('name')?.trim();
+    const queryName = c.req.query('name')?.trim() || formName;
     const parsedName = queryName ? name.parse(queryName) : undefined;
     let extracted: ExtractedBundle;
     try {
       extracted = await extractTemplateBundle(zipBytes, parsedName ?? 'Imported TV Project');
     } catch (err) {
+      if (err instanceof ArchiveSizeLimitError) {
+        return c.json({ error: 'archive_too_large', message: err.message }, 413);
+      }
       const message = err instanceof Error ? err.message : 'invalid_archive';
       return c.json({ error: 'invalid_archive', message }, 400);
     }

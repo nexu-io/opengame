@@ -18,6 +18,7 @@ import {
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
 import { enabledCloudPilotStudios, isCloudTvStudioEnabled } from '../gateway/cloud/pilot/sessions.ts';
+import { buildPilotInput } from '../gateway/cloud/pilot/input.ts';
 import { parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
 import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { mountOpentvSessionResolve } from '../src/opentv/session-resolve.ts';
@@ -218,10 +219,14 @@ describe('Cloud TV Evaluation Contract (Capabilities, PAT Session Resolve, TV At
       ['tv-proj-123'],
     );
 
-    assert.deepEqual(
-      parseTvCanvasArtifactUrl('/opentv-app/projects/tv-proj-123/canvas/c-1?cloud=1&embed=studio'),
-      { projectId: 'tv-proj-123', canvasId: 'c-1' },
-    );
+    const secondaryTarget = parseTvCanvasArtifactUrl('/opentv-app/projects/tv-proj-123/canvas/canvas-2?cloud=1&embed=studio');
+    assert.deepEqual(secondaryTarget, { projectId: 'tv-proj-123', canvasId: 'canvas-2' });
+    const promptWithCanvas = buildPilotInput({
+      text: 'Tighten shot 2 lighting',
+      tvCanvas: { projectId: secondaryTarget!.projectId, canvasId: secondaryTarget!.canvasId },
+    });
+    assert.ok(promptWithCanvas.includes('<opendesign_tv_canvas>'));
+    assert.ok(promptWithCanvas.includes('TV project=tv-proj-123 canvas=canvas-2'));
     assert.equal(parseTvCanvasArtifactUrl('https://example.com/other'), null);
   });
 });

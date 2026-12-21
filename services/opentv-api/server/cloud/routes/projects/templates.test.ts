@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import type { CloudEnv } from '../../auth/session.ts';
@@ -8,38 +8,40 @@ import type { Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
 import { templates } from './templates.ts';
 
-function buildStoredZip(entries: Array<{ name: string; data: Buffer }>): Buffer {
+function buildStoredZip(entries: Array<{ name: string; data: Buffer; deflate?: boolean }>): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
   for (const entry of entries) {
     const nameBuf = Buffer.from(entry.name, 'utf8');
     const crc = crc32(entry.data) >>> 0;
+    const method = entry.deflate ? 8 : 0;
+    const payload = entry.deflate ? deflateRawSync(entry.data) : entry.data;
     const local = Buffer.alloc(30 + nameBuf.length);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0, 6);
-    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(method, 8);
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(0, 12);
     local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(entry.data.length, 18);
+    local.writeUInt32LE(payload.length, 18);
     local.writeUInt32LE(entry.data.length, 22);
     local.writeUInt16LE(nameBuf.length, 26);
     local.writeUInt16LE(0, 28);
     nameBuf.copy(local, 30);
-    localParts.push(local, entry.data);
+    localParts.push(local, payload);
 
     const central = Buffer.alloc(46 + nameBuf.length);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0, 8);
-    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(method, 10);
     central.writeUInt16LE(0, 12);
     central.writeUInt16LE(0, 14);
     central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(entry.data.length, 20);
+    central.writeUInt32LE(payload.length, 20);
     central.writeUInt32LE(entry.data.length, 24);
     central.writeUInt16LE(nameBuf.length, 28);
     central.writeUInt16LE(0, 30);
@@ -50,7 +52,7 @@ function buildStoredZip(entries: Array<{ name: string; data: Buffer }>): Buffer 
     central.writeUInt32LE(offset, 42);
     nameBuf.copy(central, 46);
     centralParts.push(central);
-    offset += local.length + entry.data.length;
+    offset += local.length + payload.length;
   }
   const centralBuf = Buffer.concat(centralParts);
   const eocd = Buffer.alloc(22);
@@ -164,6 +166,45 @@ test('POST /projects/import extracts a frozen .opentv.zip archive, uploads asset
   assert.equal(insertedAssets.length, 1);
   assert.equal(insertedAssets[0]?.assetId, 'assets/images/frame-1.png');
   assert.equal(storedObjects.size, 1);
+
+  // Multipart/form-data upload matching Studio web client's FormData(`file`) contract.
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(archive)], { type: 'application/zip' }), 'neon-rain.opentv.zip');
+  const multipartRes = await app.request('http://opentv.test/projects/import', {
+    method: 'POST',
+    body: form,
+  });
+  assert.equal(multipartRes.status, 201);
+  const multipartBody = (await multipartRes.json()) as {
+    project: { id: string; title: string };
+    canvas: { id: string; revision: string };
+  };
+  assert.equal(multipartBody.project.title, 'Neon Rain Frozen');
+  assert.ok(multipartBody.canvas.id);
+
+  // Compressed bomb: small deflated payload whose cumulative decoded size exceeds the 128 MiB budget.
+  const chunk45MiB = Buffer.alloc(45 * 1024 * 1024, 0);
+  const zipBomb = buildStoredZip([
+    {
+      name: 'project.json',
+      data: Buffer.from(JSON.stringify({ name: 'Bomb', canvases: [{ file: 'canvases/c1.canvas.json' }] })),
+    },
+    {
+      name: 'canvases/c1.canvas.json',
+      data: Buffer.from(JSON.stringify({ name: 'C1', nodes: [], edges: [] })),
+    },
+    { name: 'assets/a1.png', data: chunk45MiB, deflate: true },
+    { name: 'assets/a2.png', data: chunk45MiB, deflate: true },
+    { name: 'assets/a3.png', data: chunk45MiB, deflate: true },
+  ]);
+  assert.ok(zipBomb.length < 1024 * 1024, 'compressed bomb should stay well under the 64 MiB compressed cap');
+  const bombRes = await app.request('http://opentv.test/projects/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/zip' },
+    body: new Uint8Array(zipBomb),
+  });
+  assert.equal(bombRes.status, 413);
+  assert.equal(((await bombRes.json()) as { error: string }).error, 'archive_too_large');
 
   // Empty archive rejected with 400
   const emptyRes = await app.request('http://opentv.test/projects/import', {

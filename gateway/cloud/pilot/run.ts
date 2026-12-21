@@ -64,6 +64,7 @@ import {
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import { parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
+import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
@@ -1165,19 +1166,34 @@ export async function runPilotTurn(
     const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
+      let activeTvCanvas: TvCanvasSummaryInput | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
       const explicitProjectAttachment = turnAttachments?.findLast(
         item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'tv-project',
       );
       if (explicitProjectAttachment) {
         if (explicitProjectAttachment.kind === 'tv-project' && /^[\w-]{1,128}$/.test(explicitProjectAttachment.id.trim())) {
+          const tvProjectId = explicitProjectAttachment.id.trim();
           // TV Studio projects are cloud-managed in `opentv-api` (never persisted in `agent_chat_projects` or Shelf);
           // write access is enforced by `opentv-api` via the caller's resolved workspace actor.
           activeRecord = {
             studio: 'tv',
-            projectId: explicitProjectAttachment.id.trim(),
+            projectId: tvProjectId,
             access: 'rw',
             addedAt: 0,
+          };
+          const activeArtifact = chat.activeArtifactId
+            ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+            : undefined;
+          const activeTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+          const matchedCanvasId =
+            (activeTarget?.projectId === tvProjectId ? activeTarget.canvasId : undefined)
+            ?? chat.artifacts
+              .map(item => (item.kind === 'web' ? parseTvCanvasArtifactUrl(item.url) : null))
+              .findLast(target => target?.projectId === tvProjectId)?.canvasId;
+          activeTvCanvas = {
+            projectId: tvProjectId,
+            ...(matchedCanvasId ? { canvasId: matchedCanvasId } : {}),
           };
         } else {
           const attachedStudio = explicitProjectAttachment.kind === 'game-project'
@@ -1199,6 +1215,10 @@ export async function runPilotTurn(
             projectId: tvTarget.projectId,
             access: 'rw',
             addedAt: 0,
+          };
+          activeTvCanvas = {
+            projectId: tvTarget.projectId,
+            canvasId: tvTarget.canvasId,
           };
         } else {
           const activeStudio = activeArtifact?.kind === 'game-project'
@@ -1245,7 +1265,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
-      return { text, workId: activeRecord?.projectId };
+      return { text, workId: activeRecord?.projectId, tvCanvas: activeTvCanvas };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1275,6 +1295,7 @@ export async function runPilotTurn(
         attachments: handed?.text,
         publishInstructions,
         turnContext: context.text,
+        tvCanvas: context.tvCanvas,
         summary,
       });
       return { text, attachments: handed?.attachments ?? [], workId: context.workId };

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import type { Context } from 'hono';
 import {
   HOST_SESSION_RESOLVE_PATH,
@@ -75,11 +75,14 @@ export function createOpengameSessionResolver(options: {
   baseUrl: string;
   serviceToken: string;
   allowedOrigins: readonly string[];
+  sessionSecretKey?: string;
   amr?: Pick<Amr, 'membership'>;
   fetchImpl?: typeof fetch;
 }): IdentityResolver {
   const endpoint = options.baseUrl.replace(/\/+$/, '') + HOST_SESSION_RESOLVE_PATH;
   const doFetch = options.fetchImpl ?? fetch;
+  // Server-only HMAC key so PAT-backed session secrets are never derivable from public PatSummary.id.
+  const patSessionHmacKey = options.sessionSecretKey?.trim() || randomBytes(32).toString('hex');
 
   return {
     name: 'opengame-session-resolve',
@@ -126,27 +129,33 @@ export function createOpengameSessionResolver(options: {
       if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
-      let sessionSecret: string | undefined;
-      if (hasOmCookie && cookie) {
+      const deriveCookieSessionSecret = (): string | undefined => {
+        if (!hasOmCookie || !cookie) return undefined;
         const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
         const sessionSeed = identity.sessionId || omCookieMatch?.[1];
-        sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
-      } else if (bearerMatch?.[1]) {
-        const tokenSeed = identity.sessionId || createHash('sha256').update(bearerMatch[1]).digest('hex');
-        sessionSecret = `om-pat:${tokenSeed}`;
-      }
+        return sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      };
 
       if (matched) {
+        const writable = matched.writable && !identity.frozen && !matched.frozen;
+        // Read-only PATs never receive a sessionSecret so they cannot seed a fallback cookie row in tv_auth_sessions.
+        const sessionSecret = hasOmCookie
+          ? deriveCookieSessionSecret()
+          : writable && bearerMatch?.[1]
+            ? `om-pat:${createHmac('sha256', patSessionHmacKey)
+                .update(JSON.stringify(['om-pat-v1', matched.workspaceId, bearerMatch[1]]))
+                .digest('hex')}`
+            : undefined;
         return {
           actor: {
             appUserId: identity.appUserId,
             workspaceId: matched.workspaceId,
             memberId: matched.memberId ?? identity.appUserId,
             role: matched.role ?? 'member',
-            writable: matched.writable && !identity.frozen && !matched.frozen,
+            writable,
           },
           authUserId: identity.authUserId,
-          sessionSecret,
+          ...(sessionSecret ? { sessionSecret } : {}),
         };
       }
 
@@ -154,13 +163,14 @@ export function createOpengameSessionResolver(options: {
       if (!hasOmCookie || !options.amr) return null;
       const actor = await options.amr.membership(identity.authUserId, targetWorkspaceId);
       if (!actor || actor.workspaceId !== targetWorkspaceId) return null;
+      const sessionSecret = deriveCookieSessionSecret();
       return {
         actor: {
           ...actor,
           writable: actor.writable && !identity.frozen,
         },
         authUserId: identity.authUserId,
-        sessionSecret,
+        ...(sessionSecret ? { sessionSecret } : {}),
       };
     },
   };
