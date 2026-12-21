@@ -111,6 +111,7 @@ async function main() {
   const targetArg = readArgValue(argv, '--target') ?? settings.get('remoteStudioOrigin');
   const portRaw = readArgValue(argv, '--port') ?? String(settings.number('devVitePort', 5173));
   const opentvPortRaw = readArgValue(argv, '--opentv-port') ?? '5174';
+  const opentvApiArg = readArgValue(argv, '--opentv-api') ?? settings.get('devOpentvApiOrigin');
   const cookieArg = readArgValue(argv, '--cookie') ?? settings.get('remoteStudioCookie');
   const tokenArg = readArgValue(argv, '--token') ?? settings.get('remoteStudioToken');
 
@@ -226,6 +227,7 @@ async function main() {
         remoteStudioCookie: cookieArg,
         remoteStudioToken: tokenArg,
         ...(opentvWebOrigin ? { devOpentvWebOrigin: opentvWebOrigin } : {}),
+        ...(opentvApiArg ? { devOpentvApiOrigin: opentvApiArg } : {}),
       }),
     },
   );

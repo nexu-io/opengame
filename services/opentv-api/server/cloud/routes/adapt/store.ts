@@ -75,8 +75,20 @@ export function initial(id: string, ref: Reference): Document {
   const createdAt = new Date().toISOString();
   return {
     version: 1, storyText: ref.storyText, updatedAt: createdAt, media: {}, runs: {},
-    analysis: { id, sourceKind: ref.kind === 'story_text' ? 'story' : ref.kind === 'direct_url' ? 'url' : ref.kind,
-      sourceTitle: ref.title, aspectRatio: ref.aspectRatio, createdAt, suggestions: [] },
+    analysis: {
+      id,
+      sourceKind: ref.kind === 'story_text' ? 'story' : ref.kind === 'direct_url' ? 'url' : ref.kind,
+      sourceTitle: ref.title,
+      aspectRatio: ref.aspectRatio,
+      createdAt,
+      modelUsed: '',
+      logline: '',
+      viralFormula: { openingHook: '', coreConflict: '', turningPoint: '', pacingNote: '' },
+      characters: [],
+      relationships: [],
+      beats: [],
+      suggestions: [],
+    },
   };
 }
 

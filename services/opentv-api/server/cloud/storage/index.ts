@@ -21,9 +21,25 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
   if (!Bucket) throw new Error('S3_BUCKET required');
   const ttl = Number(env.S3_PRESIGN_GET_TTL_SEC);
   const expiresIn = Number.isInteger(ttl) && ttl >= 900 && ttl <= 604800 ? ttl : 900;
-  const client = new S3Client({ region: env.S3_REGION, requestChecksumCalculation: 'WHEN_REQUIRED', ...config });
-  const signer = publicConfig
-    ? new S3Client({ region: env.S3_REGION, requestChecksumCalculation: 'WHEN_REQUIRED', ...publicConfig })
+  const region = env.S3_REGION || env.AWS_REGION || 'us-east-1';
+  const endpoint = env.S3_ENDPOINT?.trim() || undefined;
+  const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim() || undefined;
+  const forcePathStyle = endpoint ? env.S3_FORCE_PATH_STYLE !== 'false' : env.S3_FORCE_PATH_STYLE === 'true';
+  const credentials =
+    env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY
+      ? { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY }
+      : undefined;
+  const baseConfig: S3ClientConfig = {
+    region,
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    ...(endpoint ? { endpoint } : {}),
+    ...(forcePathStyle ? { forcePathStyle: true } : {}),
+    ...(credentials ? { credentials } : {}),
+  };
+  const client = new S3Client({ ...baseConfig, ...config });
+  const resolvedPublicConfig = publicConfig ?? (publicEndpoint ? { endpoint: publicEndpoint } : undefined);
+  const signer = resolvedPublicConfig
+    ? new S3Client({ ...baseConfig, ...resolvedPublicConfig })
     : client;
   return {
     client,

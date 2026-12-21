@@ -53,6 +53,7 @@ export default defineConfig({
       '@/components/canvas/nodes/Stage3DEntry': path.resolve(rootDir, 'src/components/canvas/nodes/Stage3DNode.tsx'),
       '@shared': sharedDir,
       '@': path.resolve(rootDir, 'src'),
+      zod: path.resolve(__dirname, '../node_modules/zod'),
     },
   },
   optimizeDeps: {

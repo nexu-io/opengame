@@ -1171,10 +1171,12 @@ export function AdaptStudio() {
   const characterPortraits = useMemo(() => {
     const map = new Map<string, string>();
     if (!analysis) return map;
+    const characters = Array.isArray(analysis.characters) ? analysis.characters : [];
+    const beats = Array.isArray(analysis.beats) ? analysis.beats : [];
     const usedFrames = new Set<string>();
-    for (const c of analysis.characters) {
+    for (const c of characters) {
       if (typeof c.portraitFrameIndex === 'number' && c.portraitFrameIndex >= 1) {
-        const frameUrl = analysis.beats[c.portraitFrameIndex - 1]?.frameUrl;
+        const frameUrl = beats[c.portraitFrameIndex - 1]?.frameUrl;
         if (frameUrl) {
           map.set(c.id, frameUrl);
           usedFrames.add(frameUrl);
@@ -1183,7 +1185,7 @@ export function AdaptStudio() {
       }
       const name = c.name.trim();
       if (name.length >= 2) {
-        const matchedBeat = analysis.beats.find(
+        const matchedBeat = beats.find(
           (b) => b.frameUrl && !usedFrames.has(b.frameUrl) && b.summary.includes(name),
         );
         if (matchedBeat?.frameUrl) {
@@ -2153,10 +2155,10 @@ export function AdaptStudio() {
             <dl className="adp-formula">
               {(
                 [
-                  { label: '开场钩子', value: analysis.viralFormula.openingHook },
-                  { label: '核心冲突', value: analysis.viralFormula.coreConflict },
-                  { label: '反转高潮', value: analysis.viralFormula.turningPoint },
-                  { label: '节奏密度', value: analysis.viralFormula.pacingNote },
+                  { label: '开场钩子', value: analysis.viralFormula?.openingHook ?? '' },
+                  { label: '核心冲突', value: analysis.viralFormula?.coreConflict ?? '' },
+                  { label: '反转高潮', value: analysis.viralFormula?.turningPoint ?? '' },
+                  { label: '节奏密度', value: analysis.viralFormula?.pacingNote ?? '' },
                 ] as const
               ).map((item, idx) => (
                 <div key={item.label} className="adp-formula-item">
@@ -2175,30 +2177,30 @@ export function AdaptStudio() {
               <div className="adp-heading">
                 <h2 className="adp-section-title">人物关系</h2>
                 <span className="adp-note">
-                  {analysis.characters.length} 位人物 · {analysis.relationships.length} 组关系
+                  {(analysis.characters ?? []).length} 位人物 · {(analysis.relationships ?? []).length} 组关系
                 </span>
               </div>
             </div>
             <RelationshipGraph
               key={analysis.id}
-              characters={analysis.characters}
-              relationships={analysis.relationships}
+              characters={analysis.characters ?? []}
+              relationships={analysis.relationships ?? []}
               selectedCharId={selectedCharId}
               onSelectChar={setSelectedCharId}
               characterPortraits={characterPortraits}
             />
           </section>
 
-          {analysis.beats.length > 0 && (
+          {(analysis.beats ?? []).length > 0 && (
             <section className="adp-block">
               <div className="adp-block-head">
                 <div className="adp-heading">
                   <h2 className="adp-section-title">{evidence ? '剧情节奏' : '原片节奏'}</h2>
-                  <span className="adp-note">{analysis.beats.length} 拍{evidence && ' · 时间从分析区间起点计算'}</span>
+                  <span className="adp-note">{(analysis.beats ?? []).length} 拍{evidence && ' · 时间从分析区间起点计算'}</span>
                 </div>
               </div>
               <div className="adp-beats">
-                {analysis.beats.map((b) => (
+                {(analysis.beats ?? []).map((b) => (
                   <article key={b.index} className="adp-beat" data-frameless={!b.frameUrl}>
                     {b.frameUrl && (
                       <img className="adp-beat-frame" src={b.frameUrl} alt={`第 ${b.index} 拍画面`} loading="lazy" />

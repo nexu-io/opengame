@@ -171,3 +171,52 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
     sessionSecret: 'om-session:sess-canonical-1',
   });
 });
+
+test('createOpengameSessionResolver supports silent SSO (om_sso_session) and cookie-less dev sessions', async () => {
+  const seenPayloads: Array<Record<string, unknown>> = [];
+
+  const resolver = createOpengameSessionResolver({
+    baseUrl: 'http://opengame-api.internal:4173',
+    serviceToken: 'tok_test_resolve_123',
+    allowedOrigins: ['https://apps.example.test'],
+    fetchImpl: async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenPayloads.push(parsed);
+      return new Response(
+        JSON.stringify({
+          authenticated: true,
+          mode: parsed.cookie ? 'oidc' : 'dev',
+          sessionId: parsed.cookie ? 'sso-sess-1' : 'dev-session',
+          user: { authUserId: 'auth-sso', appUserId: 'app-sso' },
+          activeWorkspaceId: 'ws-default',
+          workspaces: [
+            {
+              workspaceId: 'ws-default',
+              workspaceMemberId: 'mem-default',
+              role: 'owner',
+              lifecycleState: 'active',
+              effectiveWriteAccess: 'writable',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  const app = new Hono();
+  app.get('/probe', async c => c.json(await resolver.resolve(c)));
+
+  const ssoRes = await app.request('https://apps.example.test/probe', {
+    headers: { cookie: 'om_sso_session=binding.intent.secret' },
+  });
+  assert.equal((await ssoRes.json()).sessionSecret, 'om-session:sso-sess-1');
+
+  const devRes = await app.request('https://apps.example.test/probe');
+  assert.equal((await devRes.json()).sessionSecret, 'om-session:dev-session');
+
+  assert.deepEqual(seenPayloads, [
+    { cookie: 'om_sso_session=binding.intent.secret' },
+    {},
+  ]);
+});

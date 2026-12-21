@@ -15,7 +15,7 @@ RUN --mount=type=secret,id=npm_registry,required=false \
   if [ -s /run/secrets/npm_registry ]; then \
     export npm_config_registry="$(cat /run/secrets/npm_registry)"; \
   fi && \
-  npm ci --no-fund --no-audit --ignore-scripts
+  npm ci --omit-lockfile-registry-resolved --no-fund --no-audit --ignore-scripts
 
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
@@ -26,7 +26,8 @@ COPY services/opentv-api/server services/opentv-api/server
 COPY services/opentv-api/assets services/opentv-api/assets
 
 WORKDIR /workspace/services/opentv-api
-RUN ./node_modules/.bin/tsc -p deploy/tsconfig.json && \
+RUN ln -s /workspace/services/opentv-api/node_modules /workspace/node_modules && \
+  ./node_modules/.bin/tsc -p deploy/tsconfig.json && \
   cp -r server/db/migrations dist/services/opentv-api/server/db/ && \
   cp -r assets dist/services/opentv-api/ && \
   mkdir -p dist/db && \
@@ -34,6 +35,9 @@ RUN ./node_modules/.bin/tsc -p deploy/tsconfig.json && \
   npm prune --omit=dev --no-audit --no-fund --ignore-scripts
 
 FROM node:24-bookworm-slim AS prod-base
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates tini \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
 ENV NODE_ENV=production \
     HOME=/tmp \
@@ -42,13 +46,23 @@ ENV NODE_ENV=production \
     PORT=4173 \
     METRICS_HOST=0.0.0.0 \
     METRICS_PORT=9090
-COPY --from=build --chmod=644 /workspace/services/opentv-api/package.json services/opentv-api/
-COPY --from=build /workspace/services/opentv-api/node_modules services/opentv-api/node_modules
+COPY --from=build --chown=node:node /workspace/services/opentv-api/package.json services/opentv-api/package.json
+COPY --from=build --chown=node:node /workspace/services/opentv-api/node_modules services/opentv-api/node_modules
 
 FROM prod-base AS api
-COPY --from=build --chmod=u=rwX,go=rX /workspace/services/opentv-api/dist services/opentv-api/dist
+COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services/opentv-api/dist
 USER 1000:1000
+RUN node -e "import('node:fs').then(({ existsSync }) => { \
+  for (const p of [ \
+    'services/opentv-api/dist/db/migrate.js', \
+    'services/opentv-api/dist/services/opentv-api/server/cloud/index.js', \
+    'services/opentv-api/dist/services/opentv-api/server/db/migrations/0001_core.sql', \
+  ]) if (!existsSync(p)) throw new Error('Missing artifact: ' + p); \
+});"
 EXPOSE 4173 9090
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||'4173')+'/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/index.js"]
 
 FROM prod-base AS worker-media
@@ -56,6 +70,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconf
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g --no-audit --no-fund sculta-3d@0.4.7 && npm cache clean --force
 ENV npm_config_offline=true XDG_CACHE_HOME=/tmp/.cache
-COPY --from=build --chmod=u=rwX,go=rX /workspace/services/opentv-api/dist services/opentv-api/dist
+COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services/opentv-api/dist
 USER 1000:1000
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/workers/media/index.js"]

@@ -51,11 +51,15 @@ export function cloudApp(
   }
 
   const resolvers: IdentityResolver[] = [];
-  const sessionResolveToken = env.APP_SESSION_RESOLVE_TOKEN || env.OPENGAME_SESSION_RESOLVE_TOKEN;
-  if (env.OPENGAME_INTERNAL_BASE_URL && sessionResolveToken) {
+  const opengameInternalBaseUrl = env.OPENGAME_INTERNAL_BASE_URL?.trim();
+  const sessionResolveToken = (env.APP_SESSION_RESOLVE_TOKEN || env.OPENGAME_SESSION_RESOLVE_TOKEN)?.trim();
+  if (Boolean(opengameInternalBaseUrl) !== Boolean(sessionResolveToken)) {
+    throw new Error('OPENGAME_INTERNAL_BASE_URL and OPENGAME_SESSION_RESOLVE_TOKEN must be configured together');
+  }
+  if (opengameInternalBaseUrl && sessionResolveToken) {
     resolvers.push(
       createOpengameSessionResolver({
-        baseUrl: env.OPENGAME_INTERNAL_BASE_URL,
+        baseUrl: opengameInternalBaseUrl,
         serviceToken: sessionResolveToken,
         allowedOrigins: [publicUrl.origin],
         amr,
@@ -119,7 +123,10 @@ export function cloudApp(
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
   app.get(cloudPrefix + '/health/live', liveHandler);
   app.get(cloudPrefix + '/health/ready', readyHandler);
-  registerOidc(app, db, amr, env, publicUrl.origin, oidcOptions);
+  const standaloneOidcConfigured = Boolean(env.OIDC_ISSUER || env.OIDC_CLIENT_ID || env.OIDC_CALLBACK_URL);
+  if (standaloneOidcConfigured || resolvers.length === 0) {
+    registerOidc(app, db, amr, env, publicUrl.origin, oidcOptions);
+  }
   app.get(cloudPrefix + '/:dir{stills|covers}/:file', async c => {
     const dir = c.req.param('dir');
     const file = c.req.param('file');

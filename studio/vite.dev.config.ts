@@ -342,6 +342,18 @@ function openmotionStudioDevBackendPlugin(): Plugin {
               ws: true,
               configure(proxy) {
                 const attachDevAuth = (proxyReq: ClientRequest, req: IncomingMessage) => {
+                  if (!isLocalStudioRequest(req.headers, req.socket.localPort)) return;
+                  if (req.headers.origin) {
+                    proxyReq.setHeader('origin', target.origin);
+                  }
+                  if (req.headers.referer) {
+                    try {
+                      const ref = new URL(req.headers.referer);
+                      proxyReq.setHeader('referer', `${target.origin}${ref.pathname}${ref.search}`);
+                    } catch {
+                      proxyReq.setHeader('referer', `${target.origin}/`);
+                    }
+                  }
                   if (runtimeToken && !req.headers.authorization) {
                     const headerVal = /^Bearer\s+/i.test(runtimeToken) ? runtimeToken : `Bearer ${runtimeToken}`;
                     proxyReq.setHeader('authorization', headerVal);

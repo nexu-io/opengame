@@ -108,9 +108,9 @@ export function createOpengameSessionResolver(options: {
   return {
     name: 'opengame-session-resolve',
     async resolve(c, requestedWorkspaceId) {
-      const cookie = c.req.header('cookie');
-      if (!cookie || !cookie.includes('om_session=')) return null;
-      if (!verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+      const cookie = c.req.header('cookie')?.trim() || undefined;
+      const authorization = c.req.header('authorization')?.trim() || undefined;
+      if (!authorization && !verifySameOriginCsrf(c, options.allowedOrigins)) return null;
 
       let response: Response;
       try {
@@ -119,10 +119,11 @@ export function createOpengameSessionResolver(options: {
           headers: {
             'content-type': 'application/json',
             [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
-            cookie,
+            ...(cookie ? { cookie } : {}),
           },
           body: JSON.stringify({
-            cookie,
+            ...(cookie ? { cookie } : {}),
+            ...(authorization ? { authorization } : {}),
             ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
           }),
         });
@@ -138,7 +139,7 @@ export function createOpengameSessionResolver(options: {
       if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
-      const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
+      const omCookieMatch = cookie ? /(?:^|;\s*)(?:om_session|om_sso_session(?:_[a-f0-9]{32})?)=([^;]+)/.exec(cookie) : null;
       const sessionSeed = identity.sessionId || omCookieMatch?.[1];
       const sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
       if (matched) {

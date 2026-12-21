@@ -55,7 +55,8 @@ COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
 COPY packages/opentv-studio packages/opentv-studio
 WORKDIR /workspace/packages/opentv-studio
-RUN OPENTV_WEB_BASE=/opentv-app/ ./node_modules/.bin/vite build --config web/vite.config.ts
+RUN ln -s /workspace/packages/opentv-studio/node_modules /workspace/node_modules && \
+  OPENTV_WEB_BASE=/opentv-app/ ./node_modules/.bin/vite build --config web/vite.config.ts
 
 # -----------------------------------------------------------------------------
 # Stage 2: fonts-catalog — deterministic font catalog baked identically into
