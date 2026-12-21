@@ -1,9 +1,10 @@
 ---
 name: media
 description: >-
-  Generate and atomically edit standalone images (text-to-image, image-edit, transparent cutout, studio relight),
-  standalone raw video clips (text-to-video, image-to-video), audio (music, SFX, speech/voiceover), and 3D assets
-  (GLB props, 3D worlds). Do NOT trigger for editable motion films (video), games (game), decks (ppt), or prototypes.
+  Generate and atomically edit standalone single media assets—images (text-to-image, image-edit, cutout, relight),
+  raw single video clips (text-to-video, image-to-video), audio (music, SFX, speech/voiceover), and 3D assets
+  (GLB props, 3D worlds). Do NOT trigger for multi-shot narrative AI video canvases (tv), code-rendered motion
+  videos (video), games (game), decks (ppt), or prototypes.
 ---
 
 # Standalone Multimodal Asset Generation & Atomic Editing
@@ -22,7 +23,7 @@ Produce verified, independently saved image, video, audio, and 3D assets with st
    - Cap parallel 3D / 3D-world tasks to at most 2 concurrent runs per turn.
 4. **Modality accuracy:**
    - Match the exact requested modality: `sound-effects` for SFX, `speech` for spoken voiceover/dialogue (with distinct speaker voices when multi-character), `music` for BGM/loops—never substitute background music when SFX or speech was requested.
-   - Standalone cinematic clips (`text-to-video` / `image-to-video`) belong here as independent MP4 files—do not create a Motion project unless an editable multi-scene motion film was requested.
+   - Standalone single clips (`text-to-video` / `image-to-video`) belong here as independent MP4 files—do not create a Motion project unless a code-rendered motion video was requested, and do not create a TV Studio canvas unless a multi-shot narrative AI video production was requested.
 
 ## 2. Core workflow (80% path)
 

@@ -117,7 +117,7 @@ test('the packaged prototype entry covers imagery even when no specialist guide 
   assert.match(sourcing, /code-only/i);
 });
 
-test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
+test('dry run writes the 9 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const out = path.join(dir, 'package.json');
@@ -131,7 +131,7 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   assert.deepEqual(validatePrismSchema(skillPackage, SKILL_PACKAGE_SCHEMA), []);
   assert.deepEqual(
     skillPackage.skills.map(skill => skill.name),
-    ['brand', 'game', 'media', 'poster', 'ppt', 'prototype', 'publish', 'video'],
+    ['brand', 'game', 'media', 'poster', 'ppt', 'prototype', 'publish', 'tv', 'video'],
   );
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
   assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
@@ -415,6 +415,9 @@ test('FORBIDDEN_SKILL_PATTERNS catches cloud-incompatible leaks with zero false 
   const forbiddenSamples: ReadonlyArray<[string, string]> = [
     ['Use openmotion_* or opendesign_* tools', 'legacy openmotion_* tool'],
     ['Use opendesign_* tools', 'hardcoded opendesign_* tool'],
+    ['Call tv_get_canvas or tv_run_workflow directly', 'legacy tv_* tool'],
+    ['Invoke opentv_batch_build_workflow or opentv_stitch_video', 'legacy opentv_* tool'],
+    ['Inspect opentv://skills/director resource', 'legacy opentv:// URI'],
     ['Read openmotion-director and openmotion-template-to-video and openmotion-recreate', 'legacy skill name'],
     ['Route via (api|motion-api) host', 'host API route leak'],
     ['Fetch <host-served-asset-url> or <host-served-path> or <runtimeRoot>', 'broken replacement placeholder'],

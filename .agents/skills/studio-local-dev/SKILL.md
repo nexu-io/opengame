@@ -12,7 +12,7 @@ Follow this workflow whenever starting Studio locally or guiding UI edits destin
 - **Default (frontend UI / copy / style / asset edits — zero Docker):**
   1. Check if gitignored `.env.local` defines `APP_REMOTE_STUDIO_ORIGIN`.
   2. If missing, ask the user for their staging/test cloud origin (`https://<host>`) and write `APP_REMOTE_STUDIO_ORIGIN=https://<host>` into `.env.local` (never into tracked files).
-  3. Run `npm run dev` (starts Vite HMR on `http://127.0.0.1:5173/explore` proxied to the staging cloud backend with automatic cloud shell `<meta>` sync).
+  3. Run `npm run dev` (starts Vite HMR on `http://127.0.0.1:5173/explore` proxied to the staging cloud backend with automatic cloud shell `<meta>` sync). When editing OpenTV pages under `packages/opentv-studio/web/src/` or backend under `services/opentv-api/`, follow `docs/opentv-local-dev.md`: ensure `packages/opentv-studio/node_modules` is installed (`npm --prefix packages/opentv-studio install --ignore-scripts`) and run `npm run dev:tv` (dual HMR for Studio + OpenTV at `http://127.0.0.1:5173/studios/tv`, zero Docker, with `/api/opentv/*`, SuperAgent, and AMR proxied to the target cloud/lane backend).
   4. If the user needs signed-in views or write actions, direct them to `http://127.0.0.1:5173/__dev-auth` to apply their staging `om_session` cookie or Bearer token.
 - **Full-stack backend edits (`src/` routes, services, DB migrations):**
   - Follow the host environment and backing service setup in `docs/local-studio-dev.md`, then run `npm run dev -- --local-backend`.
@@ -21,7 +21,7 @@ Follow this workflow whenever starting Studio locally or guiding UI edits destin
 ## 2. Enforce Cloud Safety & Load Guardrails Before Editing
 
 1. **Check the change zone first:**
-   - **Green** (`studio/src/` UI/CSS/i18n/art, `templates/games/`): safe for direct UI iteration.
+   - **Green** (`studio/src/` UI/CSS/i18n/art, `packages/opentv-studio/web/src/`, `templates/games/`): safe for direct UI iteration.
    - **Yellow** (`studio/vite*.ts`, `studio/src/router/`, `studio/src/utils/cloudRuntime.ts`, `shared/`): check route bundle weight and perf budget tests.
    - **Red** (`src/`, `src/db/migrations/`, `gateway/`, `server.ts`, `deploy/`, `package.json`): flag clearly to the user that backend owner review and full cloud tests are required before proceeding.
 2. **Prevent frontend load amplification & regressions:**

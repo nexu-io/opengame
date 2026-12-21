@@ -1,0 +1,131 @@
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
+import type { Pool } from 'pg';
+import type { JobStatus } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { redis } from '../../runtime.ts';
+import { digest } from '../../auth/amr.ts';
+import { transaction, type Plan } from './plan.ts';
+
+export interface Ticket {
+  workspaceId: string;
+  jobId: string;
+}
+
+export const queueName = 'tv-worker-gen';
+export const channel = (ws: string) => 'tv:events:ws:' + ws + ':';
+const planKey = (ws: string, run: string) => 'tv:gen:plan:' + ws + ':' + run;
+const slots = (ws: string) => 'tv:video-slots:' + ws;
+const ticketKey = (ws: string, id: string) => digest(JSON.stringify([ws, id]));
+
+export function transport(env: NodeJS.ProcessEnv, prefix = 'bull') {
+  const connection = redis(env);
+  const client = new Redis(connection.url, { password: connection.password, maxRetriesPerRequest: 1 });
+  const queue = new Queue<Ticket>(queueName, { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } });
+  const limit = Number(env.OPENTV_VIDEO_CONCURRENCY || 4);
+  return {
+    client, queue,
+    async close() {
+      await queue.close();
+      client.disconnect();
+    },
+    async save(ws: string, run: string, plan: Plan) {
+      await client.set(planKey(ws, run), JSON.stringify(plan), 'EX', 7 * 86400);
+    },
+    async load(ws: string, run: string): Promise<Plan | null> {
+      const raw = await client.get(planKey(ws, run));
+      return raw && JSON.parse(raw);
+    },
+    async reserve(ws: string, job: string) {
+      return await client.eval(`
+        local now = tonumber(redis.call('TIME')[1])
+        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+        if not redis.call('ZSCORE', KEYS[1], ARGV[1]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2])
+          then return 0 end
+        redis.call('ZADD', KEYS[1], now + 65, ARGV[1])
+        redis.call('EXPIRE', KEYS[1], 90)
+        return 1`, 1, slots(ws), job, limit) === 1;
+    },
+    release(ws: string, job: string) {
+      return client.zrem(slots(ws), job);
+    },
+    async enqueue(workspaceId: string, jobId: string, delay = 0) {
+      await queue.add('video', { workspaceId, jobId }, {
+        jobId: ticketKey(workspaceId, jobId), delay, removeOnComplete: true, removeOnFail: true,
+      });
+    },
+  };
+}
+export type Transport = ReturnType<typeof transport>;
+
+export interface JobView {
+  id: string;
+  runId: string;
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  status: JobStatus;
+}
+
+export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
+  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status
+  FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
+
+const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);
+
+// A run lock serializes fan-in. Replaying this after a queue outage is safe:
+// BullMQ coalesces pending tickets and only a queued -> submitting CAS can authorize a POST.
+export async function advance(db: Pool, bus: Transport, ws: string, run: string, cancelId?: string) {
+  const plan = await bus.load(ws, run);
+  // A lost/expired snapshot must never cause a paid retry with newly edited inputs.
+  // Orders already dispatched still reconcile using their durable PG receipts.
+  const ready = new Set<string>();
+  const jobs = await transaction(db, async cx => {
+    await cx.query('SELECT 1 FROM tv_dag_runs WHERE workspace_id=$1 AND run_id=$2 FOR UPDATE', [ws, run]);
+    const { rows } = await cx.query<JobView>(jobView + ' AND j.run_id=$2 FOR UPDATE OF j', [ws, run]);
+    // Record the cancel intent and skip every dependent in the same transaction.
+    // A late paid result may promote the parent to succeeded but cannot restart its children.
+    const cancel = rows.find(j => j.id === cancelId);
+    if (cancel && ['queued','submitting','running'].includes(cancel.status)) {
+      cancel.status = cancel.status === 'queued' ? 'cancelled' : 'cancelling';
+      await cx.query('UPDATE tv_jobs SET status=$3 WHERE workspace_id=$1 AND job_id=$2', [ws, cancel.id, cancel.status]);
+      await cx.query(`UPDATE tv_video_orders SET status=$3,
+        inspect_at=CASE WHEN inspect_at>now()+interval '30 seconds' THEN inspect_at ELSE now() END
+        WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','submitting','running')`, [ws, cancel.id, cancel.status]);
+    }
+    const nodes = new Map(rows.map(j => [j.nodeId, j]));
+    if (!plan) {
+      await cx.query(`UPDATE tv_video_orders o SET status='failed' FROM tv_jobs j
+        WHERE j.workspace_id=$1 AND j.run_id=$2 AND j.status='queued' AND o.workspace_id=j.workspace_id
+        AND o.job_id=j.job_id AND o.status='queued' AND o.task_id IS NULL`, [ws, run]);
+      await cx.query(`UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run]);
+      for (const job of rows) if (job.status === 'queued') job.status = 'failed';
+    }
+    for (const step of plan?.steps ?? []) {
+      const job = nodes.get(step.nodeId)!;
+      if (job.status !== 'queued') continue;
+      const parents = step.parents.map(id => nodes.get(id)!.status);
+      if (parents.some(status => blocked.has(status))) {
+        job.status = 'skipped_upstream_failed';
+        await cx.query(`UPDATE tv_jobs SET status='skipped_upstream_failed' WHERE workspace_id=$1 AND job_id=$2`, [ws, job.id]);
+        await cx.query(`UPDATE tv_video_orders SET status='cancelled' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'`, [ws, job.id]);
+      } else if (parents.every(status => status === 'succeeded')) ready.add(job.id);
+    }
+    const states = new Set(rows.map(j => j.status));
+    const status = states.has('cancelling') ? 'cancelling'
+      : (states.has('queued') || states.has('running') || states.has('submitting')) ? 'running'
+      : states.has('failed') ? 'failed' : states.size === 1 && states.has('succeeded') ? 'succeeded' : 'cancelled';
+    await cx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, run, status]);
+    return rows;
+  });
+  for (const job of jobs) {
+    if (ready.has(job.id)) await bus.enqueue(ws, job.id);
+    if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
+      await bus.queue.remove(ticketKey(ws, job.id));
+    }
+    await bus.client.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
+      type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
+      jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
+    }));
+  }
+  return jobs;
+}

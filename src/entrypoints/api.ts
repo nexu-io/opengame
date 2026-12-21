@@ -13,11 +13,8 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import {
-  renderRoutePreloadHints,
-  routePreloadKeyForPath,
-  type RoutePreloadManifest,
-} from './route-preloads.ts';
+import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -399,6 +396,7 @@ import {
   InMemoryMcpSessionStore,
   McpToolDispatcher,
   RedisMcpSessionStore,
+  createHttpPilotTvPort,
   createMcpHttpRoutes,
   createPgImportAssetsStore,
   type McpDomainPorts,
@@ -3986,6 +3984,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? {
+          pilotTv: createHttpPilotTvPort({
+            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          }),
+        }
+      : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4882,6 +4888,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 

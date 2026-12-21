@@ -134,6 +134,7 @@ export function HomeTopNav({
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
+    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
     if (studio.id === 'cinema') return Boolean(cinemaActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };

@@ -79,6 +79,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
             caseSensitive: true,
           })),
         ),
+        leaf('studios/tv', 'tv'),
+        leaf('studios/tv/*', 'tv'),
         leaf('studios/:studioId', 'skills'),
         leaf('studios/:studioId/:scene', 'studio'),
         leaf('scenarios', 'scenarios'),

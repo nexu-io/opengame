@@ -22,6 +22,7 @@ import {
 } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
+import { buildTvEmbedPath, summarizeTvCanvasRecord, tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
@@ -226,9 +227,70 @@ export async function handlePilotPresent(
 
   const studio = typeof input.studio === 'string' ? input.studio : sessionId && !projectId ? 'motion' : undefined;
   if (!studio) {
-    throw new ToolInputError('Explicit studio ("game" | "design" | "motion") is required with projectId.', 'studio', 'missing');
+    throw new ToolInputError('Explicit studio ("game" | "design" | "motion" | "tv") is required with projectId.', 'studio', 'missing');
   }
   requireScopes(ctx.auth, ['projects:read']);
+
+  if (studio === 'tv') {
+    if (!projectId) {
+      throw new ToolInputError('projectId is required for opendesign_present(target="artifact", studio="tv").', 'projectId', 'missing');
+    }
+    const requestedCanvasId = typeof input.canvasId === 'string' && input.canvasId.trim() ? input.canvasId.trim() : undefined;
+    let resolvedCanvasId = requestedCanvasId;
+    let title = projectId;
+    let revision: string | undefined;
+    let compactSummary: string | undefined;
+    let embedPath: string | undefined;
+
+    if (ports.pilotTv) {
+      const record = await ports.pilotTv.getCanvas(tvActorFromAuth(ctx.auth), {
+        projectId,
+        ...(requestedCanvasId ? { canvasId: requestedCanvasId } : {}),
+      });
+      resolvedCanvasId = record.canvasId;
+      title = record.name || projectId;
+      revision = record.revision;
+      embedPath = record.embedPath || buildTvEmbedPath(record.projectId, record.canvasId);
+      compactSummary = summarizeTvCanvasRecord(record).compactSummary;
+    } else if (requestedCanvasId) {
+      embedPath = buildTvEmbedPath(projectId, requestedCanvasId);
+    } else {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'TV Studio service bridge is not configured.', { status: 503, applied: false });
+    }
+
+    const finalCanvasId = resolvedCanvasId!;
+    const finalEmbedPath = embedPath || buildTvEmbedPath(projectId, finalCanvasId);
+    const previewUrl = `${origin}${finalEmbedPath}`;
+    // Matches `isTvCanvasArtifact` (`kind === 'web'` + `/opentv-app/projects/.../canvas/...`) in Studio's TV canvas tab.
+    const artifact: Args = {
+      id: `tv:${projectId}:${finalCanvasId}`,
+      kind: 'web',
+      title,
+      subtitle: 'TV Studio',
+      projectId,
+      canvasId: finalCanvasId,
+      ...(revision ? { revision } : {}),
+      url: previewUrl,
+      embedPath: finalEmbedPath,
+      createdAt: now,
+      updatedAt: now,
+    };
+    return {
+      workId: projectId,
+      result: {
+        presented: true,
+        target: 'artifact',
+        studio: 'tv',
+        projectId,
+        canvasId: finalCanvasId,
+        ...(revision ? { revision } : {}),
+        ...(compactSummary ? { compactSummary } : {}),
+        embedPath: finalEmbedPath,
+        previewUrl,
+        artifact,
+      },
+    };
+  }
 
   if (studio === 'game') {
     if (!projectId) {

@@ -66,7 +66,7 @@ export function supportsStudioCommunity(studio: StudioDestination | null | undef
   );
 }
 
-export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; studioTab?: StudioRouteTab | null; communityHub?: MediaShowcaseHubId | null; specialty: TechniqueStudio | null; gameId?: string | null; gamePublicationId?: string; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; workspaceRail?: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; plugins: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
+export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; studioTab?: StudioRouteTab | null; communityHub?: MediaShowcaseHubId | null; specialty: TechniqueStudio | null; tvPath?: string | null; gameId?: string | null; gamePublicationId?: string; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; workspaceRail?: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; plugins: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
 
 export function changesWorkspaceDestination(patch: Partial<WorkspacePage>): boolean {
   return ['notFound', 'superAgent', 'explore', 'motion', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'plugins', 'settings'].some(key => key in patch);
@@ -190,6 +190,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
   const isGameRoute = specialty?.id === 'game' || (page === 'agent' && superAgentMode === 'game');
+  const tvPath = specialty?.id === 'tv' ? query.get('tvPath') || null : null;
   const gameId = isGameRoute
     ? query.get('game') || query.get('id') || null
     : null;
@@ -213,7 +214,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ...(designScene ? { designScene } : {}), ...(designProject ? { designProject } : {}), ...(extendedSoundTab ? { soundTab: extendedSoundTab.id } : {}),
     ...(studioTab ? { studioTab } : {}), ...(communityHub ? { communityHub } : {}),
     ...(workspaceRail ? { workspaceRail: true } : {}),
-    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(gameId ? { gameId } : {}), ...(gamePublicationId ? { gamePublicationId } : {}), ...(gameTemplates ? { gameTemplates } : {}), ...(gameNews ? { gameNews } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
+    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(tvPath ? { tvPath } : {}), ...(gameId ? { gameId } : {}), ...(gamePublicationId ? { gamePublicationId } : {}), ...(gameTemplates ? { gameTemplates } : {}), ...(gameNews ? { gameNews } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
     assetVersion: page === 'assets' && query.get('asset') ? query.get('version') || null : null, explore: page === 'explore' || modelHubIndex, scenarioHub, scenarioCategory, scenario, ...(designEntry && { scenarioEntry: 'design' as const }), scenarioRun, scenarioStep, scenarioMode, studio, settings, brandKit: settings === 'brand-kit' ? query.get('kit') || null : null, assets: page === 'assets', skills: page === 'skills', plugins: page === 'plugins', skillCategory: page === 'skills' ? skillCategories.find(value => value === (query.get('category') ?? query.get('skillCategory'))) ?? null : null, skill: selectedSkill, templates, templateCollection,
     ...(templateIndustry && { templateIndustry }), mcpInSettings: page === 'settings' && settings === 'mcp',
     mcpExample: settings === 'mcp' ? query.get('example') : null,
@@ -321,6 +322,7 @@ export function workspacePageHref(
     page.modelOverview = patch.modelOverview ?? null;
     page.modelHub = patch.modelHub ?? null;
     page.specialty = patch.specialty ?? null;
+    page.tvPath = page.specialty?.id === 'tv' ? (patch.tvPath ?? null) : null;
     page.gameId = (page.specialty?.id === 'game' || (page.superAgent && page.superAgentMode === 'game'))
       ? (patch.gameId ?? null)
       : null;
@@ -423,7 +425,13 @@ export function workspacePageHref(
       ? localizedModelHubPath(parseLocalizedModelHubPath(originalPathname)?.locale ?? readLocale(), page.modelHub)
       : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
-    url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
+    if (page.specialty.id === 'tv') {
+      const sub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
+      url.pathname = `/studios/tv${sub}`;
+      url.searchParams.delete('tvPath');
+    } else {
+      url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
+    }
     if (page.specialty.techniques.some(id => id === page.skill)) url.searchParams.set('skill', page.skill!);
     if (page.specialty.id === 'game') {
       if (page.gameId) url.searchParams.set('game', page.gameId);

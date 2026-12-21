@@ -21,6 +21,7 @@ export const RESERVED_BACKEND_PREFIXES = [
   '/guide-assets',
   '/design-system',
   '/web',
+  '/opentv-app',
   '/.well-known',
   '/__hyperframes_config',
 ] as const;
@@ -203,6 +204,7 @@ export function isStandaloneSpaPath(
     const scene = /^\/studios\/game\/([^/]+)$/.exec(normalized)?.[1];
     return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
   }
+  if (normalized === '/studios/tv' || normalized.startsWith('/studios/tv/')) return true;
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
   if (normalized === '/templates') return true;
   if (normalized.startsWith('/templates/')) return false;
@@ -322,7 +324,11 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
           if (!query.get('game') && legacyGameId) query.set('game', legacyGameId);
           query.delete('id');
         }
-        if (second && third && !query.has('scene')) query.set('scene', third);
+        if (second === 'tv') {
+          const isTvScene = parts.length === 3 && Boolean(third && findTechniqueStudio('tv')?.scenes.some(id => id === third));
+          if (isTvScene && !query.has('scene')) query.set('scene', third);
+          else if (parts.length > 2 && !query.has('tvPath')) query.set('tvPath', '/' + parts.slice(2).join('/'));
+        } else if (second && third && !query.has('scene')) query.set('scene', third);
         else if (second === 'sound' && !third && !query.has('scene') && !query.has('home')) query.set('home', '1');
         break;
       case 'scenarios':

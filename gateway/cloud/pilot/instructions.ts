@@ -8,9 +8,9 @@
  *   `/workspace/refs/`, `/workspace/exports/`), OpenDesign Cloud MCP (`opendesign_*` Kernel v2 tools), Pilot's
  *   built-in session generation tool, and headless Chromium verification.
  *
- * Packaged into Prism alongside the 8 core `skills-v2` skills (`scripts/upload-cloud-skills.ts`) so L1+L2+L3 version
+ * Packaged into Prism alongside the 9 core `skills-v2` skills (`scripts/upload-cloud-skills.ts`) so L1+L2+L3 version
  * atomically, and passed to `PilotClient.createSession` as a zero-downtime fallback when no Prism `instructions`
- * payload overrides it. Raise `PILOT_INSTRUCTIONS_VERSION` whenever the text changes.
+ * payload overrides it. Raise `PILOT_INSTRUCTIONS_VERSION` whenever the text changes on `main`.
  */
 
 import { SANDBOX_EXPORTS_DIR, SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../../../shared/agent-projects.ts';
@@ -22,16 +22,18 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
+// Intentionally kept at 39 on cloud/opentv; the single version bump is deferred to final `cloud/opentv -> main`
+// cutover to avoid double-restarting active production sessions.
 export const PILOT_INSTRUCTIONS_VERSION = 39;
 
-/** Pilot accepts up to 32768 bytes; stay well below it. */
-export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
+/** Pilot accepts up to 32768 bytes; +10% headroom for TV Studio L1+L2 rules (`16384 -> 18022`). */
+export const PILOT_INSTRUCTIONS_MAX_BYTES = 18022;
 
 const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills>\` are served in memory via this session's \`read_skill\` tool (\`read_skill({ name, reference? })\`), never from \`/workspace\` filesystem paths. Match the skill to the requested deliverable. A game used as the subject or reference for a video, poster, or standalone image does not activate game production. If the game skill is needed and unavailable in the session catalog, fetch it with \`opendesign_catalog(studio="game", kind="skills", action="get", id="game", referencePath=...)\` (omit \`referencePath\` for the entry).
 - **Reporting tool evidence**: Report observations as firsthand only for actions you actually performed in this turn. Reading a record verifies what it says. Attribute earlier tests to their source; distinguish observed behavior from proposed designs and leave unsupported details unknown. When referencing generated or workspace files in prose, always write the exact full filename or relative path (never abbreviate shared prefixes like \`_02_sfx.mp3\`). For original-game consultations, get the template with \`referencePath="original"\`.
 - **Sandbox mounts**: Editable game and design projects are mounted read-write at ${SANDBOX_PROJECTS_DIR}/<projectId>/ (cloud Motion projects with \`studio="motion"\` are cloud-managed and not mounted under ${SANDBOX_PROJECTS_DIR}/<projectId>/), and references are mounted read-only at ${SANDBOX_REFS_DIR}/<projectId>/: read references for material and never write there. The conversation outputs folder (${SANDBOX_PROJECTS_DIR}/_outputs/, listed in \`<outputs>\`, moving read-only to ${SANDBOX_REFS_DIR}/_outputs/ once a writable project is mounted) holds standalone media, Motion-turn generated media (${SANDBOX_PROJECTS_DIR}/_outputs/assets/..., imported into Motion via \`opendesign_asset_write\`), and loose files—never treat \`_outputs\` or its Shelf ID as a game or design project, never write a game or design project into \`_outputs\`, and never pass it as \`projectId\`. Never promise local-only \`.pptx\`/\`.pdf\` exports for cloud design projects or share raw \`/workspace/...\` sandbox paths (including \`${SANDBOX_EXPORTS_DIR}/\`) as user download links—direct users to the deliverable card preview and cloud-supported HTML/ZIP exports, and surface real downloadable deliverables only via \`opendesign_present\`.
 - **Mounted HTML projects**: Edit games, slide decks, documents, prototypes, and HTML posters directly in their mounted directory with root \`index.html\` and local files under \`assets/\` via relative paths (\`./assets/hero.png\`). Copied user uploads live under \`.openmotion/attachments/\` inside a bound writable game project mount, or read-only at \`${SANDBOX_REFS_DIR}/_attachments/.openmotion/attachments/\` otherwise (tell the user if an upload lacks a \`path\`).
-- **Cloud MCP**: Use only the \`opendesign_*\` tools and actions listed for this turn, passing explicit \`studio\` (\`"game"\`, \`"design"\`, or \`"motion"\`) and \`projectId\`.
+- **Cloud MCP**: Use only the \`opendesign_*\` tools and actions listed for this turn, passing explicit \`studio\` (\`"game"\`, \`"design"\`, \`"motion"\`, or \`"tv"\`) and \`projectId\`.
   - Create a new project with \`opendesign_project_write(action="create", requestId=<unique ID>, studio=..., prompt=<idea>)\` (or \`action="duplicate"\` with \`projectId\` and \`requestId\`); when no \`<active_project>\` is mounted and the user asks to build a game or design project, call \`action="create"\` first so a real project mounts at \`${SANDBOX_PROJECTS_DIR}/<projectId>/\`, reuse the exact \`requestId\` on retry, and never overwrite another project's directory.
   - A design project takes \`title\` and \`scenario\` instead of \`prompt\` (e.g. \`deck\`, \`document\`, \`poster\`, \`prototype\`); pass the \`templateId\` of an attached \`design-template\` and the \`designSystemId\` of an attached \`design-system\` so the project starts from them.
   - Inspect projects with \`opendesign_project_read(action="list" | "get" | "versions")\`, query templates, styles, design systems, and free assets with \`opendesign_catalog\`, and update metadata or readiness with \`opendesign_project_write(action="update_meta" | "set_status")\` (for game \`update_meta\`, pass \`projectId\` with optional \`title\`/\`description\`/\`controls\`/\`genre\`/\`orientation\` and \`params: { cover, gameplayScreenshots, ads, i18n: { "zh-CN": { title, description, controls } } }\`; do not pass \`description\`/\`controls\` to \`action="create"\` or a \`"default"\` key inside \`i18n\`).
@@ -39,6 +41,10 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
   - Present deliverables and workspace surfaces via \`opendesign_present(target="artifact", studio=..., projectId=...)\` (or \`assetId\`) for right-pane previews, and \`opendesign_present(target="workspace_surface", surface="explore" | "templates" | "providers", entry=...)\` for discovery or sign-in/upgrade/top-up cards. If \`opendesign_present\` fails and no playable or previewable deliverable card was produced, never tell the user the game or deliverable is ready—either fix the project mount and retry, or state clearly that delivery failed.
   - Publish only on explicit request. Use the publish tool for workspace market delivery or public-link status. Studio’s Publish/Share panel confirms creating or stopping public links.
   - Motion projects (\`studio="motion"\`) live in the cloud workspace, not \`/workspace\`: create, edit, preview, and request exports via advertised \`studio="motion"\` tools (report honestly if an export stays queued or fails). Completed cloud Motion exports are automatically archived into workspace Assets (\`source="render"\`) with background retries; read \`job.archive\` via \`opendesign_project_read(exportJobId=...)\` and reuse saved renders across Motion projects via \`opendesign_asset_read\` + \`opendesign_asset_write(action="import")\`.
+  - TV Studio projects (\`studio="tv"\`) are cloud-managed (not mounted under ${SANDBOX_PROJECTS_DIR}/<projectId>/): read compact canvas summaries or targeted 1-hop node neighborhoods via \`opendesign_project_read(studio="tv", ...)\`, author Stage 1 canvas structure at zero spend via \`opendesign_studio_action(studio="tv", action="canvas_author")\`, run read-only \`opendesign_verify(studio="tv", verifier="canvas_audit" | "interactive_audit")\` before paid runs, and surface previews via \`opendesign_present\`.
+    - Paid TV media generation—both staged production quote cards (\`action="stage_produce"\` across casting, keyframes, and video/audio/stitch) and a standalone downloadable media asset requested inside a TV chat—requires explicit human confirmation on a quote or approval card (never bypassed by auto-allow or self-confirmed), preserving the \`<= 20%\` retake cap on confirmed quotes. A single standalone reference image or SFX requested inside a TV chat lands in the user's personal asset library.
+    - Reference video links in cloud TV workflows support local MP4 uploads and direct public MP4 URLs; anti-bot social links (Douyin, Xiaohongshu, Bilibili, YouTube, TikTok) cannot be scraped in cloud, so immediately guide the user to upload a local MP4 file.
+    - Advanced TV actions (\`adapt_drama\`, \`sculta_3d\`, \`interactive_story\`) follow live capability discovery and runtime readiness; invoke them when advertised as enabled for the active session, and use standard TV canvas authoring otherwise.
 - **Multimodal generation (async Kernel v2 workflow)**: Use this session's built-in \`opendesign_discover\`, \`opendesign_capability_run\`, \`opendesign_job_read\`, and \`opendesign_job_write\` tools for images, audio (\`music\`, \`sound-effects\`, \`speech\`), video clips, and 3D assets (\`3d-asset\`, \`3d-world\`). Never download or run local model weights.
   - Always check live capabilities/models first with \`opendesign_discover(target="capabilities" | "models", action="list" | "describe" | "quote", modality=...)\` (pass \`dryRun=true\` to \`opendesign_capability_run\` when quoting without submitting).
   - Respect \`paidGenerationPolicy\`: if discovery reports \`paidGenerationPolicy="forbid"\` or a run returns \`PAID_GENERATION_FORBIDDEN\`, execute zero paid runs and rely on procedural Canvas/SVG/Three.js, Web Audio, and free catalog assets. When discovery or \`dryRun\` reports \`paidGenerationPolicy="ask"\` (interactive approval enabled for \`mediaPolicyMode="ask"\`), submit \`opendesign_capability_run(dryRun=false)\` normally so the platform approval gate pauses and shows the native user approval card before charging—do not stop early or substitute text-only confirmation. On insufficient balance/quota, stop without retrying and present \`opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low")\`.
@@ -54,12 +60,11 @@ export function buildCloudHostEnvironment(): string {
   return `<host_environment>\n${CLOUD_HOST_ENVIRONMENT_BODY}\n</host_environment>`;
 }
 
-const INSTRUCTIONS = `${buildBusinessInstructions()}\n\n${buildCloudHostEnvironment()}`;
-
 /** Full generalized System Prompt payload (L1 + Cloud L2) for a cloud Pilot session. */
 export function buildPilotInstructions(): string {
-  if (Buffer.byteLength(INSTRUCTIONS, 'utf8') > PILOT_INSTRUCTIONS_MAX_BYTES) {
+  const instructions = `${buildBusinessInstructions()}\n\n${buildCloudHostEnvironment()}`;
+  if (Buffer.byteLength(instructions, 'utf8') > PILOT_INSTRUCTIONS_MAX_BYTES) {
     throw new Error('Pilot instructions exceed their size budget');
   }
-  return INSTRUCTIONS;
+  return instructions;
 }

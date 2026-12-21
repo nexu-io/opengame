@@ -150,13 +150,14 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
 const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
-  ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
+  ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line', tv: 'clapperboard-line',
 };
 
 /** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
 const SIDEBAR_STUDIO_ORDER: readonly string[] = [
   'game',
   'motion',
+  'tv',
   'cinema',
   'shorts',
   'marketing',
@@ -564,7 +565,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
   ) : controls;
 }
 
-export type ActiveStudioContext = 'game' | 'motion' | 'design' | 'ads' | null;
+export type ActiveStudioContext = 'game' | 'motion' | 'design' | 'tv' | 'ads' | null;
 
 let rememberedStudioContext: ActiveStudioContext = null;
 const studioContextListeners = new Set<() => void>();
@@ -603,6 +604,7 @@ export function resolveActiveStudioContext({
   activeChatIntent?: string | null;
 }): ActiveStudioContext {
   if (specialty?.id === 'game') return 'game';
+  if (specialty?.id === 'tv') return 'tv';
   if (specialty?.id === 'ads') return 'ads';
   if (motionActive) return 'motion';
   if (designActive) return 'design';
@@ -664,7 +666,7 @@ export function useEffectiveStudioContext({
     || currentPage === 'mcp'
     || currentPage === 'plugins'
     || Boolean(cinemaActive)
-    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'ads')
+    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'tv' && specialty.id !== 'ads')
     || Boolean(soundTab)
     || Boolean(destination)
     || (currentPage === 'agent' && !activeChatId && !designActive)
@@ -1022,12 +1024,12 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'motion', 'design'] as const)
+  const workspacePrimaryStudios = (['game', 'motion', 'design', 'tv'] as const)
     .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
-  const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive && !motionActive && specialty?.id !== 'game' && specialty?.id !== 'ads' && !scenarioActive;
+  const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive && !motionActive && specialty?.id !== 'game' && specialty?.id !== 'tv' && specialty?.id !== 'ads' && !scenarioActive;
   const isExploreActive = currentPage === 'explore' && !settings && !assetsOpen;
   const createLabel = t('Create', undefined, 'sidebar');
   const createMenuLabel = `${createLabel} · ${t('Features')}`;
@@ -1047,6 +1049,7 @@ export function AppSidebar({
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
+    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
     return isStudioActive(studio);
   };
 
@@ -1536,7 +1539,7 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Studios')}</h2>
               {workspacePrimaryStudios.map(studio => {
                 const active = isWorkspaceStudioActive(studio);
-                const preloadTarget = studio.id === 'game' ? 'game' : studio.surface === 'techniques' ? 'skills' : studio.id;
+                const preloadTarget = studio.id === 'game' ? 'game' : studio.id === 'tv' ? 'tv' : studio.surface === 'techniques' ? 'skills' : studio.id;
                 return (
                   <Button
                     key={studio.id}
@@ -2011,16 +2014,11 @@ export function AppCollapsedTopBar({
     soundTab,
     activeChatIntent,
   });
+  const studioTitles: Record<string, string> = {
+    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'TV Studio', ads: 'OpenAds',
+  };
   const effectiveTitle = pageTitle ?? (underTopNav
-    ? activeStudioContext === 'game'
-      ? t('Game Studio')
-      : activeStudioContext === 'motion'
-        ? t('Motion Studio')
-        : activeStudioContext === 'design'
-          ? t('Design Studio')
-          : activeStudioContext === 'ads'
-            ? t('OpenAds')
-            : t('Workspace')
+    ? t((activeStudioContext && studioTitles[activeStudioContext]) || 'Workspace')
     : undefined);
 
   const expandButton = (

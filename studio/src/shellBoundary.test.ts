@@ -444,9 +444,9 @@ describe("Studio entry shell dependency boundary", () => {
 });
 
 describe("workspace route registry", () => {
-  it("marks only agent, editor, explore, and assets as keepAlive", () => {
+  it("marks only agent, editor, explore, assets, and tv as keepAlive", () => {
     const keepAliveIds = workspaceRouteRegistry.filter((r) => r.keepAlive).map((r) => r.id);
-    expect(keepAliveIds.sort()).toEqual(["agent", "assets", "editor", "explore"]);
+    expect(keepAliveIds.sort()).toEqual(["agent", "assets", "editor", "explore", "tv"]);
   });
 
   it("resolves active routes, tracking pages, and arrival views consistently", () => {

@@ -73,6 +73,7 @@ export const ENV = {
   pilotSkillsVersion: 'APP_PILOT_SKILLS_VERSION',
   pilotAllowEvalSkillOverride: 'APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE',
   gameArchiveImportEnabled: 'APP_GAME_ARCHIVE_IMPORT_ENABLED',
+  tvAdvancedActions: 'APP_TV_ADVANCED_ACTIONS',
 
   // Optional service-to-service storage for cloud Remix projects.
   shelfUrl: 'APP_SHELF_URL',
@@ -138,6 +139,9 @@ export const ENV = {
 
   // Local development
   desktopDevUrl: 'APP_DESKTOP_DEV_URL',
+  devOpentvApiOrigin: 'APP_DEV_OPENTV_API_ORIGIN',
+  devOpentvWebOrigin: 'APP_DEV_OPENTV_WEB_ORIGIN',
+  sessionResolveToken: 'APP_SESSION_RESOLVE_TOKEN',
   desktopApiUrl: 'APP_DESKTOP_API_URL',
   devBackendPort: 'APP_DEV_BACKEND_PORT',
   devBackendProxy: 'APP_DEV_BACKEND_PROXY',

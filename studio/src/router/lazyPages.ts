@@ -22,6 +22,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'scenario/ScenarioHub.tsx',
   'scenario/ScenarioWorkspace.tsx',
   'motion/game/GameStudio.tsx',
+  'motion/TvStudioPage.tsx',
   'motion/AssetsPage.tsx',
   'motion/SkillsPage.tsx',
   'motion/PluginsPage.tsx',
@@ -48,6 +49,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'scenario/ScenarioHub.tsx': ['scenario'],
   'scenario/ScenarioWorkspace.tsx': ['scenario', 'assets'],
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
+  'motion/TvStudioPage.tsx': [],
   'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
   'motion/SkillsPage.tsx': ['skills', 'assets'],
   'motion/PluginsPage.tsx': ['mcp', 'skills', 'settings', 'assets'],
@@ -74,6 +76,7 @@ export type LazyPageKey =
   | 'scenarioHub'
   | 'scenario'
   | 'game'
+  | 'tv'
   | 'assets'
   | 'skills'
   | 'plugins'
@@ -148,6 +151,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'game':
       // RouteViewport mounts LazySuperAgentWorkspace for both agent and game routes.
       return 'agent';
+    case 'tv': return 'tv';
     case 'assets': return 'assets';
     case 'skills':
       // RouteViewport renders LazyScenarioHub for the ads specialty and LazySkillsPage otherwise.
@@ -261,6 +265,10 @@ LAZY_PAGE_I18N_MANIFEST['scenario/ScenarioWorkspace.tsx']);
 export const LazyGameStudio = lazyPage('game', () =>
   import('../motion/game/GameStudio').then(module => ({ default: module.GameStudio })),
 LAZY_PAGE_I18N_MANIFEST['motion/game/GameStudio.tsx']);
+
+export const LazyTvStudioPage = lazyPage('tv', () =>
+  import('../motion/TvStudioPage').then(module => ({ default: module.TvStudioPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/TvStudioPage.tsx']);
 
 export const LazyAssetsPage = lazyPage('assets', () =>
   import('../motion/AssetsPage').then(module => ({ default: module.AssetsPage })),

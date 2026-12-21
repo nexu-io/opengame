@@ -147,10 +147,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=get only, with projectId, returns the conversation mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
-    ['sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=get only, with projectId, returns the conversation mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId.',
+    ['canvasId', 'nodeId', 'sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions'] },
-    { studios: ['game', 'design', 'motion'], projectIdRequired: false },
+    { studios: ['game', 'design', 'motion', 'tv'], projectIdRequired: false },
   ),
   buildScopedKernelTool(
     'opendesign_file_read',
@@ -168,15 +168,16 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_verify',
-    'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks.',
-    ['params'],
-    { verifier: ['validate', 'compliance', 'lint', 'info'] },
-    { studios: ['game', 'motion'], projectIdRequired: true },
+    'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks. TV: verifier=canvas_audit|interactive_audit runs read-only deterministic wiring or branching audits.',
+    ['canvasId', 'params'],
+    { verifier: ['validate', 'compliance', 'lint', 'info', 'canvas_audit', 'interactive_audit'] },
+    { studios: ['game', 'motion', 'tv'], projectIdRequired: true },
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html by default), duplicate (requestId, projectId), update_meta (projectId, title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (projectId, status). Design: create (requestId, title, scenario, templateId, designSystemId); edit files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design, Motion, or TV project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html default), duplicate, update_meta (title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status. Design: create (requestId, title, scenario, templateId, designSystemId); edit files in mount. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version. TV: create (requestId, title, prompt?, aspectRatio?), update_meta.',
     [
+      'canvasId',
       'requestId',
       'expectedRevision',
       'expectedVersionId',
@@ -190,6 +191,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'style',
       'setting',
       'orientation',
+      'aspectRatio',
       'playableAd',
       'runtimeKits',
       'projectType',
@@ -204,7 +206,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       'params',
     ],
     { action: ['create', 'duplicate', 'update_meta', 'set_status', 'archive', 'restore', 'restore_version'] },
-    { studios: ['game', 'design', 'motion'], projectIdRequired: false },
+    { studios: ['game', 'design', 'motion', 'tv'], projectIdRequired: false },
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
@@ -226,8 +228,8 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette); trailer (params.subAction: start|status, optional params.mode; start runs in the background, poll status). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
-    ['requestId'],
+    'Run studio actions. Game: capture_cover; tune (subAction: get|apply_draft|propose_presets|commit|reset); customize (subAction: get|save—write <=4 MiB PNG/JPEG/WebP under assets/remix/, get new shelfRevision, save relative paths); search_game_props; import_game_prop (catalogId, palette?); trailer (subAction: start|status, mode?). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open). TV: canvas_author, stage_produce (dryRun quote or confirmed quoteId), adapt_drama, sculta_3d, interactive_story.',
+    ['canvasId', 'requestId'],
     {
       action: [
         'capture_cover',
@@ -239,9 +241,14 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         'export',
         'canvas',
         'work_round',
+        'canvas_author',
+        'stage_produce',
+        'adapt_drama',
+        'sculta_3d',
+        'interactive_story',
       ],
     },
-    { studios: ['game', 'motion'], projectIdRequired: false, compactParams: true },
+    { studios: ['game', 'motion', 'tv'], projectIdRequired: false, compactParams: true },
   ),
   buildScopedKernelTool(
     'opendesign_publish',
@@ -252,11 +259,11 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_present',
-    'Read-only host presentation adapter for Studio right-pane previews and workspace surfaces. target=artifact with studio+projectId (game, design, or motion) or assetId(+versionId) returns a live preview handoff and artifact payload; target=workspace_surface with surface=explore|templates|providers opens workspace discovery or sign-in/upgrade cards (pass entry with surface=providers).',
-    ['sessionId', 'assetId', 'versionId', 'animation', 'surface', 'entry', 'presentation', 'embedded', 'expectedRevision', 'expectedVersionId'],
+    'Read-only host presentation adapter for Studio right-pane previews and workspace surfaces. target=artifact with studio+projectId (game, design, motion, or tv; optional canvasId for tv) or assetId(+versionId) returns a live preview handoff and artifact payload; target=workspace_surface with surface=explore|templates|providers opens workspace discovery or sign-in/upgrade cards (pass entry with surface=providers).',
+    ['canvasId', 'sessionId', 'assetId', 'versionId', 'animation', 'surface', 'entry', 'presentation', 'embedded', 'expectedRevision', 'expectedVersionId'],
     { target: ['artifact', 'workspace_surface'] },
     {
-      studios: ['game', 'design', 'motion'],
+      studios: ['game', 'design', 'motion', 'tv'],
       includeProjectId: true,
       projectIdRequired: false,
       requiredExtra: ['studio_optional'],

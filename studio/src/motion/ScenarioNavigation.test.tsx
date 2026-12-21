@@ -158,7 +158,7 @@ it('opens Super Agent creation modes and launches game creation from the navigat
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });
 
-const SIDEBAR_STUDIOS_EN = ['Game Studio', 'Motion Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
+const SIDEBAR_STUDIOS_EN = ['Game Studio', 'Motion Studio', 'TV Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
 
 it('keeps Workflows, OpenAds and Design Studio out of the Studios list', async () => {
   await renderNav();
@@ -222,7 +222,7 @@ it('deduplicates recent runs per sub-workflow and caps the mega-menu recent stri
   expect(hiddenCount).toBe(2);
 });
 
-it('lists exactly the cloud studios in order: Game, Motion, Cinema, Shorts, Marketing, Explainer', async () => {
+it('lists exactly the cloud studios in order: Game, Motion, TV, Cinema, Shorts, Marketing, Explainer', async () => {
   await renderNav();
   const labels = [...container.querySelectorAll<HTMLElement>('.om-app-sidebar-sublist .om-app-sidebar-item-label')].map(el => el.textContent?.trim());
   expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
@@ -244,12 +244,12 @@ it('localizes the sidebar studios and never lists OpenAds or Design Studio acros
       await Promise.resolve();
     });
     const labels = [...container.querySelectorAll<HTMLElement>('.om-app-sidebar-sublist .om-app-sidebar-item-label')].map(el => el.textContent?.trim());
-    expect(labels, locale).toHaveLength(6);
+    expect(labels, locale).toHaveLength(7);
     expect(labels, locale).not.toContain('OpenAds');
     expect(labels, locale).not.toContain('广告工作室');
     expect(labels, locale).not.toContain('Design Studio');
     if (locale === 'zh-CN') {
-      expect(labels).toEqual(['游戏工作室', 'Motion 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
+      expect(labels).toEqual(['游戏工作室', 'Motion 工作室', 'TV 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
     }
     if (locale === 'en') expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
   }

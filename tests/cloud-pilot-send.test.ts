@@ -253,6 +253,24 @@ test('pilot input: user text first, then the turn context; local-only instructio
     /<opendesign_publish_context>\nUse the publish Skill reference references\/crazygames\.md\.\n<\/opendesign_publish_context>$/,
   );
   assert.equal(buildPilotInput({ text: 'a\0b' }), 'ab');
+  assert.equal(buildPilotInput({ text: 'Hi', tvCanvas: null }), 'Hi');
+  assert.match(
+    buildPilotInput({
+      text: 'Polish shot 3 pacing',
+      turnContext: '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>',
+      tvCanvas: {
+        projectId: 'tv-proj-42',
+        canvasId: 'canvas-ep1',
+        revision: 7,
+        aspectRatio: '9:16',
+        stage: 'keyframes',
+        nodeCount: 14,
+        readyCount: 6,
+        edgeCount: 18,
+      },
+    }),
+    /<opendesign_turn_context>.*<\/opendesign_turn_context>\n\n<opendesign_tv_canvas>TV project=tv-proj-42 canvas=canvas-ep1 rev=7 9:16 stage=keyframes nodes=14\(ready=6\) edges=18<\/opendesign_tv_canvas>$/,
+  );
 });
 
 test('pilot input: feeds selfTest, cover + gameplayScreenshots (capped at 3), real design categories, and reference ownership', async () => {

@@ -827,9 +827,19 @@ export interface PreparedPilotMotionCall {
  * Validates and prepares a `studio="motion"` Kernel v2 operation for a cloud Pilot turn,
  * returning its exact read/write boundary, required scopes, and execution closure.
  */
+const HEX64_REVISION_RE = /^[a-f0-9]{64}$/;
+
 export function preparePilotMotionOperation(name: string, input: Args): PreparedPilotMotionCall {
   const motionSpec = getStudioSpec('motion')!;
   const params = isPlainRecord(input.params) ? input.params : {};
+  const revCandidate = input.expectedRevision ?? params.expectedRevision;
+  if (typeof revCandidate === 'string' && revCandidate.trim() && !HEX64_REVISION_RE.test(revCandidate.trim())) {
+    throw new ToolInputError(
+      'expectedRevision for studio="motion" must be a 64-character lowercase hex revision.',
+      'expectedRevision',
+      'invalid_format',
+    );
+  }
 
   switch (name) {
     case 'opendesign_project_read': {

@@ -280,8 +280,14 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       return c.json({ active: rows.length > 0 });
     }
 
-    // Mode B: Full session + canonical workspace resolution for `/api/design/*`.
-    const body = rawBody as OpenGameSessionResolveRequest;
+    // Mode B: Full session + canonical workspace resolution for `/api/design/*` and `/api/opentv/*`.
+    const body: OpenGameSessionResolveRequest = {
+      ...(rawBody as OpenGameSessionResolveRequest),
+      cookie:
+        typeof rawBody.cookie === 'string' && rawBody.cookie.trim()
+          ? rawBody.cookie
+          : c.req.header('cookie'),
+    };
     try {
       const resolved = await resolveRequestAuth(body, { bootstrap: body.allowPersonalRecovery === true });
       if (!resolved) {

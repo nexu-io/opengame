@@ -37,6 +37,27 @@ RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
   && npm run build:observability
 
 # -----------------------------------------------------------------------------
+# Stage 1b: opentv-studio-build — static /opentv-app/* SPA assets only
+# (physically isolated from services/opentv-api; backend runs as its own service)
+# -----------------------------------------------------------------------------
+FROM node:24-bookworm-slim AS opentv-studio-build
+WORKDIR /workspace
+COPY packages/opentv-contracts/package.json packages/opentv-contracts/
+COPY packages/opentv-shared/package.json packages/opentv-shared/
+COPY packages/opentv-studio/package.json packages/opentv-studio/package-lock.json packages/opentv-studio/
+WORKDIR /workspace/packages/opentv-studio
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true \
+    --mount=type=cache,target=/root/.npm \
+    --mount=type=bind,source=scripts/cloud-npm-ci.sh,target=/cloud-npm-ci.sh \
+    sh /cloud-npm-ci.sh
+WORKDIR /workspace
+COPY packages/opentv-contracts packages/opentv-contracts
+COPY packages/opentv-shared packages/opentv-shared
+COPY packages/opentv-studio packages/opentv-studio
+WORKDIR /workspace/packages/opentv-studio
+RUN OPENTV_WEB_BASE=/opentv-app/ ./node_modules/.bin/vite build --config web/vite.config.ts
+
+# -----------------------------------------------------------------------------
 # Stage 2: fonts-catalog — deterministic font catalog baked identically into
 # BOTH `api` and `worker-render` so preview and export typography match 100%,
 # while keeping `api` strictly free of Chromium and FFmpeg binaries.
@@ -173,6 +194,7 @@ COPY --from=deps-build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=deps-build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build
 COPY --from=deps-build /app/tracking/dist ./tracking/dist
 COPY --from=deps-build /app/packages/observability/dist ./packages/observability/dist
+COPY --from=opentv-studio-build /workspace/packages/opentv-studio/web/dist ./packages/opentv-studio/web/dist
 
 ARG APP_PRODUCT
 ARG APP_COMMIT=

@@ -382,6 +382,12 @@ spec:
                   name: openmotion-config
                   key: APP_GAME_ARCHIVE_IMPORT_ENABLED
                   optional: true
+            - name: APP_TV_ADVANCED_ACTIONS
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_TV_ADVANCED_ACTIONS
+                  optional: true
             - name: HISTORY_COALESCE_WINDOW_MS
               valueFrom:
                 configMapKeyRef:

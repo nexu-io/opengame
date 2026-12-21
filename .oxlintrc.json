@@ -11,14 +11,24 @@
     "studio/src/i18n/**",
     "library/**",
     "templates/**",
-    "template-library/**"
+    "template-library/**",
+    "services/opentv-api/**",
+    "packages/opentv-studio/**",
+    "packages/opentv-shared/**"
   ],
   "rules": {
     "od/no-shell-imports-product": [
       "error",
       {
         "shell": ["studio/src/"],
-        "product": ["studio/src/motion/game/", "studio/src/super-agent/", "packages/game/"],
+        "product": [
+          "studio/src/motion/game/",
+          "studio/src/super-agent/",
+          "packages/game/",
+          "packages/opentv-studio/",
+          "packages/opentv-shared/",
+          "services/opentv-api/"
+        ],
         "aliases": { "@/": "studio/src/" }
       }
     ],
@@ -27,7 +37,7 @@
   "overrides": [
     { "files": ["studio/src/utils/safeStorage.ts"], "rules": { "od/no-raw-storage": "off" } },
     {
-      "files": ["gateway/**", "server.ts"],
+      "files": ["gateway/**", "server.ts", "packages/opentv-contracts/**"],
       "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
     },
     {
@@ -40,6 +50,10 @@
               {
                 "group": ["*services/opendesign-api*"],
                 "message": "opengame backend (src/, gateway/) must communicate with opendesign-api strictly via HTTP contracts, never direct imports."
+              },
+              {
+                "group": ["**/services/opentv-api/**", "**/packages/opentv-studio/**", "**/packages/opentv-shared/**"],
+                "message": "opengame-api must not import independent services/opentv-api or packages/opentv-studio code; use HTTP contracts and packages/opentv-contracts only."
               }
             ]
           }

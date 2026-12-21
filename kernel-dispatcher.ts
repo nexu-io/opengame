@@ -48,6 +48,13 @@ import { resolveAcquireGameKitRequest } from './shared/game-runtime-kit.ts';
 import { gameTools, normalizePlaytestScripts } from './shared/game-tools.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
 import { ToolInputError, parseDryRunFlag } from './shared/tool-input-error.ts';
+import type { AuthContext } from './src/contracts/auth.ts';
+import {
+  buildTvEmbedPath,
+  dispatchPilotTvTool,
+  summarizeTvCanvasRecord,
+  type PilotTvPort,
+} from './src/mcp/pilot-tv-kernel.ts';
 
 export type KernelDispatchOptions = {
   host?: HostContext;
@@ -76,9 +83,15 @@ export type KernelDispatchOptions = {
   preReserved3dSlot?: boolean;
   /** Server-owned launch authorization; unattended automation must not escalate it. */
   automationPaidRunApproved?: boolean;
+  /** Optional TV Studio bridge port for `studio === 'tv'` calls. */
+  tvPort?: PilotTvPort;
+  /** Optional synthetic auth context override for `studio === 'tv'` calls. */
+  tvAuth?: AuthContext;
+  /** Optional environment map override for coupled TV feature-flag evaluation. */
+  tvEnv?: Record<string, string | undefined>;
 };
 
-type StudioId = 'game' | 'design' | 'motion';
+type StudioId = 'game' | 'design' | 'motion' | 'tv';
 
 const AUTOMATION_SCHEMAS = Object.freeze({
   batch: {
@@ -108,9 +121,9 @@ function schemaRecoveryError(
 }
 
 function requireExplicitStudio(studio: unknown, toolName: string): StudioId {
-  if (studio === 'game' || studio === 'design' || studio === 'motion') return studio;
+  if (studio === 'game' || studio === 'design' || studio === 'motion' || studio === 'tv') return studio;
   throw new ToolInputError(
-    `Explicit studio ("game" | "design" | "motion") is required for ${toolName}; cross-studio reverse lookup by projectId is disabled.`,
+    `Explicit studio ("game" | "design" | "motion" | "tv") is required for ${toolName}; cross-studio reverse lookup by projectId is disabled.`,
     'studio',
     'missing',
   );
@@ -120,7 +133,22 @@ const FLAT_CREATE_FIELDS_BY_STUDIO: Readonly<Record<StudioId, readonly string[]>
   game: ['prompt', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'multiplayer', 'runtimeKits'],
   design: ['scenario', 'title', 'templateId', 'designSystemId'],
   motion: ['projectType', 'title', 'requirements', 'namingLanguage', 'sessionId', 'templateId', 'referenceVideoId', 'referenceUrl'],
+  tv: ['title', 'prompt', 'aspectRatio', 'scenario', 'referenceUrl'],
 };
+
+function defaultKernelTvAuth(readOnly = false): AuthContext {
+  return {
+    workspaceId: 'local-workspace',
+    userId: 'local-user',
+    role: readOnly ? 'viewer' : 'owner',
+    authMode: 'dev',
+    authMethod: 'dev_bypass',
+    effectiveWriteAccess: readOnly ? 'read_only' : 'writable',
+    scopes: readOnly
+      ? ['mcp:tools', 'projects:read', 'assets:read']
+      : ['mcp:tools', 'projects:read', 'projects:write', 'assets:read', 'assets:write', 'media:generate', 'exports:write'],
+  };
+}
 
 const FLAT_VERIFY_FIELDS = [
   'clients',
@@ -306,6 +334,16 @@ export async function dispatchKernelTool(
     throw error;
   }
   const args = (normalized && typeof normalized === 'object' ? normalized : {}) as Record<string, any>;
+  if (args.studio === 'design' || args.studio === 'motion' || args.studio === 'game') {
+    const revCandidate = args.expectedRevision ?? (args.params && typeof args.params === 'object' ? args.params.expectedRevision : undefined);
+    if (typeof revCandidate === 'string' && revCandidate.trim() && !/^[a-f0-9]{64}$/.test(revCandidate.trim())) {
+      throw new ToolInputError(
+        `expectedRevision for studio="${args.studio}" must be a 64-character lowercase hex revision.`,
+        'expectedRevision',
+        'invalid_format',
+      );
+    }
+  }
 
   const store = phase1.store;
   const origin = phase1.context.origin();
@@ -322,11 +360,11 @@ export async function dispatchKernelTool(
       if (target === 'studios') {
         if (action === 'describe' || args.id) {
           if (!args.id) {
-            throw schemaRecoveryError('Provide id ("game" | "design" | "motion") for studios describe', 'INVALID_ARGUMENT', {
-              expectedSchema: { id: { enum: ['game', 'design', 'motion'] }, operation: { type: 'string' } },
+            throw schemaRecoveryError('Provide id ("game" | "design" | "motion" | "tv") for studios describe', 'INVALID_ARGUMENT', {
+              expectedSchema: { id: { enum: ['game', 'design', 'motion', 'tv'] }, operation: { type: 'string' } },
             });
           }
-          const detail = describeStudio(args.id);
+          const detail = describeStudio(args.id, options.tvEnv);
           if (!detail) throw schemaRecoveryError(`Unknown studio "${args.id}"`, 'NOT_FOUND');
           if (args.operation) {
             const op = detail.actions.find(a => a.id === args.operation) ?? detail.verifiers.find(v => v.id === args.operation);
@@ -339,7 +377,7 @@ export async function dispatchKernelTool(
           }
           return detail;
         }
-        return { target: 'studios', studios: summarizeStudioSpecs() };
+        return { target: 'studios', studios: summarizeStudioSpecs(options.tvEnv) };
       }
       if (target === 'capabilities') {
         return capabilityDiscover(
@@ -462,6 +500,16 @@ export async function dispatchKernelTool(
           }
           return res;
         }
+        if (args.studio === 'tv') {
+          const { result } = await dispatchPilotTvTool(
+            'opendesign_project_read',
+            args,
+            options.tvAuth ?? defaultKernelTvAuth(options.readOnly),
+            options.tvPort,
+            { env: options.tvEnv },
+          );
+          return result;
+        }
         const [gameCat, designProjects, motionProjects] = await Promise.all([
           gameProjectsFor(store.directory).catalog(),
           dispatchDesignTool('motion_design_project', { action: 'list', trashed: args.trashed }, store.directory, origin) as Promise<Record<string, any>>,
@@ -486,6 +534,17 @@ export async function dispatchKernelTool(
       }
       const studio = requireExplicitStudio(args.studio, `opendesign_project_read(action=${action})`);
       const spec = getStudioSpec(studio)!;
+
+      if (studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_project_read',
+          args,
+          options.tvAuth ?? defaultKernelTvAuth(options.readOnly),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
 
       if (action === 'versions') {
         if (!spec.versioning.supported) {
@@ -657,6 +716,16 @@ export async function dispatchKernelTool(
       if (studio === 'motion') {
         return phase1.motion.verifyProject(args.projectId, verifier as 'lint' | 'info');
       }
+      if (studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_verify',
+          { ...args, params },
+          options.tvAuth ?? defaultKernelTvAuth(true),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
       // studio === 'design': verifier="verify" (or verifier="check" with headless/PPTX options) runs full headless verification.
       const hasDesignVerifyOptions =
         params.viewports !== undefined
@@ -698,6 +767,17 @@ export async function dispatchKernelTool(
       }
       assertProjectWriteMetaFieldScope(args);
       const params = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, any>;
+
+      if (args.studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_project_write',
+          args,
+          options.tvAuth ?? defaultKernelTvAuth(options.readOnly),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
 
       if (action === 'create') {
         const studio = requireExplicitStudio(args.studio, 'opendesign_project_write(action=create)');
@@ -1339,6 +1419,17 @@ export async function dispatchKernelTool(
         }
       }
 
+      if (studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_studio_action',
+          args,
+          options.tvAuth ?? defaultKernelTvAuth(options.readOnly),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
+
       throw schemaRecoveryError(`Unhandled studio action "${studio}.${action}"`, 'UNKNOWN_STUDIO_ACTION');
     }
 
@@ -1441,6 +1532,16 @@ export async function dispatchKernelTool(
     }
 
     case 'opendesign_job_read': {
+      if (args.studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_job_read',
+          args,
+          options.tvAuth ?? defaultKernelTvAuth(true),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
       if (args.action === 'list' && args.studio === 'motion') {
         return phase1.motion.listExports({
           projectId: args.projectId,
@@ -1501,6 +1602,16 @@ export async function dispatchKernelTool(
     }
 
     case 'opendesign_job_write': {
+      if (args.studio === 'tv') {
+        const { result } = await dispatchPilotTvTool(
+          'opendesign_job_write',
+          args,
+          options.tvAuth ?? defaultKernelTvAuth(options.readOnly),
+          options.tvPort,
+          { env: options.tvEnv },
+        );
+        return result;
+      }
       if (args.action === 'cancel' && args.jobId) {
         const rawExport = await store.job(args.jobId).catch(() => null);
         if (rawExport) {
@@ -1736,6 +1847,55 @@ export async function dispatchKernelTool(
                 visualVerificationHint: DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
               }
             : {}),
+        };
+      }
+      if (studio === 'tv') {
+        const projectId = String(args.projectId);
+        const requestedCanvasId = typeof args.canvasId === 'string' && args.canvasId.trim() ? args.canvasId.trim() : undefined;
+        let canvasId = requestedCanvasId;
+        let title = projectId;
+        let revision: string | undefined;
+        let compactSummary: string | undefined;
+        let embedPath: string | undefined;
+        if (options.tvPort) {
+          const auth = options.tvAuth ?? defaultKernelTvAuth(true);
+          const record = await options.tvPort.getCanvas(
+            { workspaceId: auth.workspaceId, memberId: auth.userId, role: auth.role, writable: false },
+            { projectId, ...(requestedCanvasId ? { canvasId: requestedCanvasId } : {}) },
+          );
+          canvasId = record.canvasId;
+          title = record.name || projectId;
+          revision = record.revision;
+          embedPath = record.embedPath || buildTvEmbedPath(projectId, record.canvasId);
+          compactSummary = summarizeTvCanvasRecord(record).compactSummary;
+        } else if (requestedCanvasId) {
+          embedPath = buildTvEmbedPath(projectId, requestedCanvasId);
+        } else {
+          throw schemaRecoveryError('TV Studio service bridge is not configured.', 'TV_SERVICE_UNAVAILABLE');
+        }
+        const finalEmbedPath = embedPath || buildTvEmbedPath(projectId, canvasId!);
+        const previewUrl = `${origin.replace(/\/+$/, '')}${finalEmbedPath}`;
+        return {
+          presented: true,
+          target: 'artifact',
+          studio: 'tv',
+          projectId,
+          canvasId,
+          ...(revision ? { revision } : {}),
+          ...(compactSummary ? { compactSummary } : {}),
+          embedPath: finalEmbedPath,
+          previewUrl,
+          artifact: {
+            id: `tv:${projectId}:${canvasId}`,
+            kind: 'web',
+            title,
+            subtitle: 'TV Studio',
+            projectId,
+            canvasId,
+            ...(revision ? { revision } : {}),
+            url: previewUrl,
+            embedPath: finalEmbedPath,
+          },
         };
       }
       return phase1.runSerialized(() => phase1.motion.openPreviewOrWorkRound({

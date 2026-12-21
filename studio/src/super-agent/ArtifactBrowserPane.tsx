@@ -129,10 +129,9 @@ import {
   uploadSuperAgentAnnotationImage,
   tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
-import {
-  MotionProjectArtifactView,
-  type MotionProjectArtifactHandle,
-} from './MotionProjectArtifactView';
+import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './MotionProjectArtifactView';
+import { TvCanvasArtifactView } from './TvCanvasArtifactView';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLinkContext } from './PreviewLink';
 
@@ -3168,9 +3167,9 @@ export function ArtifactBrowserPane({
   const deliveryCard = useGamePreviewDelivery(openedOwnedGame, active && viewMode === 'preview' && !publishPanelOpen);
   const tuningSession = useGameTuningSession(activeGameProjectId);
 
-  const webState = activeArtifact?.kind === 'web' && webStateEntry?.artifactId === activeArtifact.id
-    ? webStateEntry.state
-    : null;
+  const isTvCanvas = isTvCanvasArtifact(activeArtifact);
+  const isRemoteWeb = activeArtifact?.kind === 'web' && !isTvCanvas;
+  const webState = isRemoteWeb && webStateEntry?.artifactId === activeArtifact.id ? webStateEntry.state : null;
   const handleWebState = useCallback((state: WebPageState) => {
     if (!activeArtifact?.id) return;
     setWebStateEntry({ artifactId: activeArtifact.id, state });
@@ -3359,7 +3358,7 @@ export function ArtifactBrowserPane({
   }, [isGameTrial, viewMode]);
   const supportsAnnotate = Boolean(
     activeArtifact && (
-      activeArtifact.kind === 'web'
+      isRemoteWeb
       || (activeArtifact.kind === 'design-project' && (viewMode === 'preview' || !activeArtifact.projectId))
       || (Boolean(activeGameProjectId) && !isGameTrial && viewMode === 'preview')
     ),
@@ -3681,18 +3680,11 @@ export function ArtifactBrowserPane({
     }
   }, [activeArtifact?.kind, webState?.url, addressEditing]);
 
-  const handleBack = () => {
-    if (activeArtifact?.kind === 'web') void webRef.current?.command('back');
-  };
-  const handleForward = () => {
-    if (activeArtifact?.kind === 'web') void webRef.current?.command('forward');
-  };
+  const handleBack = () => { if (isRemoteWeb) void webRef.current?.command('back'); };
+  const handleForward = () => { if (isRemoteWeb) void webRef.current?.command('forward'); };
   const handleReload = () => {
-    if (activeArtifact?.kind === 'web') void webRef.current?.command('reload');
-    else {
-      handleClearConsole();
-      setReloadKey(v => v + 1);
-    }
+    if (isRemoteWeb) void webRef.current?.command('reload');
+    else { handleClearConsole(); setReloadKey(v => v + 1); }
   };
 
   const normalizedNewTabQuery = newTabQuery.trim();
@@ -4506,7 +4498,7 @@ export function ArtifactBrowserPane({
             <span>{t('Reload')}</span>
           </Button>
         )}
-        {activeArtifact.kind === 'web' && (
+        {isRemoteWeb && (
           <Button
             variant="plain"
             type="button"
@@ -4777,7 +4769,7 @@ export function ArtifactBrowserPane({
           </>
         )}
 
-        {activeArtifact.kind === 'web' && (
+        {isRemoteWeb && (
           <>
             <div role="separator" />
 
@@ -4900,27 +4892,13 @@ export function ArtifactBrowserPane({
           />
         </Tooltip>
       )}
-      {(activeArtifact?.kind === 'web' || showNewTab) && (
+      {(isRemoteWeb || showNewTab) && (
         <>
           <Tooltip label={t('Back')}>
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button"
-              aria-label={t('Back')}
-              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
-              onClick={handleBack}
-              icon={<RemixIcon name="arrow-left-line" size={15} />}
-            />
+            <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Back')} disabled={!isRemoteWeb || !webState?.canGoBack} onClick={handleBack} icon={<RemixIcon name="arrow-left-line" size={15} />} />
           </Tooltip>
           <Tooltip label={t('Forward')}>
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button"
-              aria-label={t('Forward')}
-              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
-              onClick={handleForward}
-              icon={<RemixIcon name="arrow-right-line" size={15} />}
-            />
+            <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Forward')} disabled={!isRemoteWeb || !webState?.canGoForward} onClick={handleForward} icon={<RemixIcon name="arrow-right-line" size={15} />} />
           </Tooltip>
         </>
       )}
@@ -5064,11 +5042,14 @@ export function ArtifactBrowserPane({
               <div ref={tabStripRef} className="om-sa-viewer-tabs" role="tablist" aria-label={t('Viewer tabs')}>
                 {openTabs.map(tab => {
                   const isActive = !showNewTab && activeArtifact?.id === tab.id;
+                  const isTvTab = isTvCanvasArtifact(tab);
                   const tabTitle = tab.kind === 'model-catalog'
                     ? t('Game asset catalog')
-                    : tab.kind === 'web'
-                      ? (webTabTitles[tab.id] || tab.title)
-                      : [tab.title, tab.animation].filter(Boolean).join(' · ');
+                    : isTvTab
+                      ? tab.title
+                      : tab.kind === 'web'
+                        ? (webTabTitles[tab.id] || tab.title)
+                        : [tab.title, tab.animation].filter(Boolean).join(' · ');
                   return (
                     <div key={tab.id} className="om-sa-viewer-tab" data-active={isActive || undefined}>
                       <Button
@@ -5080,7 +5061,7 @@ export function ArtifactBrowserPane({
                         className="om-sa-viewer-tab-btn"
                         onClick={() => onSelectTab(tab.id)}
                       >
-                        <RemixIcon name={artifactTabIcon(tab.kind, tab.filePath || tab.title, tab.mimeType)} size={13} />
+                        <RemixIcon name={isTvTab ? 'clapperboard-line' : artifactTabIcon(tab.kind, tab.filePath || tab.title, tab.mimeType)} size={13} />
                         <span>{tabTitle}</span>
                       </Button>
                       <IconButton
@@ -5181,7 +5162,7 @@ export function ArtifactBrowserPane({
             {mergeDesignTools && <div ref={setDesignPanelHost} className="om-sa-design-panel-slot" />}
             {viewerNavigation}
             {motionToolsNode}
-            {!motionToolsNode && !mergeDesignTools && (
+            {!motionToolsNode && !mergeDesignTools && !isTvCanvas && (
               <div className="om-sa-address-wrap">
                 <form
                   className="om-sa-address-form"
@@ -5806,6 +5787,8 @@ export function ArtifactBrowserPane({
             onChangeAudioPref={applyGameAudioPref}
           />
           </GameRemixHost>
+        ) : activeArtifact.kind === 'web' && activeArtifact.url && isTvCanvas ? (
+          <TvCanvasArtifactView url={activeArtifact.url} title={activeArtifact.title} reloadKey={reloadKey} />
         ) : activeArtifact.kind === 'web' && activeArtifact.url ? (
           (() => {
             const activeWebChatId = localPreviewArtifactIds?.has(activeArtifact.id) ? null : chatId;

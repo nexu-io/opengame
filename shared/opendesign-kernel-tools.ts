@@ -61,7 +61,7 @@ const studioEnum = { enum: STUDIO_SPECS.map(s => s.id) };
 const idStr = { type: 'string', minLength: 1, maxLength: 128 };
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
 const reqId = { type: 'string', pattern: '^[\\w-]{1,100}$' };
-const rev = { type: 'string', pattern: '^[a-f0-9]{64}$' };
+const rev = { type: 'string', pattern: '^(?:[a-f0-9]{64}|[0-9]{1,19})$' };
 const relPath = { type: 'string', minLength: 1, maxLength: 240 };
 
 const compactGameInput = obj({
@@ -146,12 +146,14 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_read',
     title: 'OpenDesign · Project Read',
     description:
-      'List projects. For get or versions, supply studio and projectId. Game get accepts includeAssetManifest=true.',
+      'List projects. For get/versions, pass studio and projectId. Game get accepts includeAssetManifest=true. TV get returns summary or 1-hop neighborhood (nodeId).',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'versions'] },
         studio: studioEnum,
         projectId: idStr,
+        canvasId: idStr,
+        nodeId: idStr,
         sessionId: idStr,
         trashed: { type: 'boolean' },
         cursor: { type: 'string', maxLength: 2000 },
@@ -214,12 +216,13 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_verify',
     title: 'OpenDesign · Verify',
     description:
-      'Verify a project. Game: validate/playtest/simulate/compliance. Strict playtest fails invalid self-tests. Studio authoring also gates ready. Motion: lint/info. Design: check or Chromium verify with steps and PPTX audit.',
+      'Verify a project. Game: validate/playtest/simulate/compliance. Strict playtest fails invalid self-tests. Motion: lint/info. Design: check/verify + PPTX audit. TV: canvas_audit/interactive_audit.',
     inputSchema: obj(
       {
         studio: studioEnum,
         projectId: idStr,
-        verifier: { enum: ['validate', 'playtest', 'simulate', 'compliance', 'lint', 'info', 'check', 'verify'] },
+        canvasId: idStr,
+        verifier: { enum: ['validate', 'playtest', 'simulate', 'compliance', 'lint', 'info', 'check', 'verify', 'canvas_audit', 'interactive_audit'] },
         clients: { type: 'integer', minimum: 1, maximum: 4 },
         players: { type: 'integer', minimum: 1, maximum: 4 },
         durationMs: { type: 'integer', minimum: 0, maximum: 60000 },
@@ -274,12 +277,13 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Explicit studio required: create (Game: prompt, title, style, orientation, runtimeKits; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta (Game: title, description, controls + params: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status (game), duplicate, archive, restore, restore_version. No hard delete.',
+      'Explicit studio required: create (Game: prompt/title/style/orientation/runtimeKits; Design: scenario/title/templateId/designSystemId; Motion: projectType/title/requirements/templateId/requestId; TV: title/prompt/aspectRatio/requestId), update_meta (Game: title/description/controls + params {cover, gameplayScreenshots, ads, i18n}), set_status (game), duplicate, archive, restore, restore_version. No hard delete.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
         studio: studioEnum,
         projectId: idStr,
+        canvasId: idStr,
         requestId: reqId,
         expectedRevision: rev,
         expectedVersionId: idStr,
@@ -294,10 +298,11 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         style: { enum: [...gameStyles] },
         setting: { enum: [...gameSettings] },
         orientation: { enum: ['landscape', 'portrait'] },
+        aspectRatio: { enum: ['9:16', '16:9', '1:1', '3:4', '4:3', '2:3', '3:2', '21:9'] },
         playableAd: { type: 'boolean' },
         multiplayer: { type: 'boolean' },
         runtimeKits: { type: 'array', maxItems: 10, items: { enum: [...GAME_RUNTIME_KIT_IDS] } },
-        scenario: { enum: designScenarios.map(s => s.id) },
+        scenario: { enum: [...designScenarios.map(s => s.id), 'short-drama', 'comic-drama', 'commercial-film', 'music-mv', 'interactive-drama'] },
         templateId: { type: 'string', minLength: 1, maxLength: 100 },
         designSystemId: { type: 'string', minLength: 1, maxLength: 100 },
         projectType: { enum: ['natural_language', 'template', 'reference_video'] },
@@ -371,12 +376,13 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_studio_action',
     title: 'OpenDesign · Studio Action',
     description:
-      'In-workspace studio actions (explicit studio required): Game (capture_cover, trailer, tune, customize, export), Design (comments, export, import, open_in), Motion (export, canvas, captions, work_round, archive). External/WeChat releases use opendesign_publish. Errors return expectedSchema.',
+      'In-workspace actions (explicit studio): Game (capture_cover/trailer/tune/customize/export), Design (comments/export/import/open_in), Motion (export/canvas/captions/work_round/archive), TV (canvas_author/stage_produce/adapt_drama/sculta_3d/interactive_story). External releases use opendesign_publish.',
     inputSchema: obj(
       {
         studio: studioEnum,
         projectId: idStr,
-        action: { enum: ['capture_cover', 'trailer', 'tune', 'customize', 'comments', 'export', 'import', 'open_in', 'canvas', 'captions', 'work_round', 'archive'] },
+        canvasId: idStr,
+        action: { enum: ['capture_cover', 'trailer', 'tune', 'customize', 'comments', 'export', 'import', 'open_in', 'canvas', 'captions', 'work_round', 'archive', 'canvas_author', 'stage_produce', 'adapt_drama', 'sculta_3d', 'interactive_story'] },
         requestId: reqId,
         params: {
           type: 'object',
@@ -409,7 +415,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_capability_run',
     title: 'OpenDesign · Capability Run',
     description:
-      'Execute a registered multimodal capability (remove-background, relight, character, camera-control, multi-shot, native-audio, text-to-image, image-edit, text-to-video, image-to-video, music, sound-effects, speech, asr-transcribe, 3d-asset, 3d-world) or configured provider model directly. BILLING & IDEMPOTENCY REDLINE: paid runs require a stable requestId—use a fresh unique requestId for every distinct prompt, edit, or variant, and reuse a requestId only on an identical retry. NEVER resubmit a paid task with a new requestId on timeout or uncertain outcome. Poll status with opendesign_job_read(status) and recover with opendesign_job_write(resume|retry_save); for script capabilities (3d-asset, 3d-world) re-invoke with the exact same requestId and inputs to resume without re-billing. Pass dryRun=true (requestId optional) to inspect executor/model and quote without submitting a paid job. Errors carry retrySafe:false when resubmission risks double-billing.',
+      'Execute a multimodal capability (remove-background, relight, character, camera-control, multi-shot, native-audio, text-to-image, image-edit, text-to-video, image-to-video, music, sound-effects, speech, asr-transcribe, 3d-asset, 3d-world) or model directly. BILLING & IDEMPOTENCY REDLINE: paid runs require a stable requestId (unique per distinct prompt/variant; reuse only on identical retry). NEVER resubmit a paid task with a new requestId on timeout—poll via opendesign_job_read(status) and recover via opendesign_job_write(resume|retry_save); for 3d-asset/3d-world re-invoke with identical requestId/inputs to resume without re-billing. dryRun=true quotes without submitting. Errors mark retrySafe:false when retry risks double-billing.',
     inputSchema: obj(
       {
         requestId: reqId,
@@ -440,7 +446,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only async job listing and status polling across multimodal and Motion export jobs, plus batch wait_all for multimodal generation jobs only (<=20 jobIds, waitMs default 120000 max 180000, mode all|any; use status for Motion exports). readOnlyHint=true; use opendesign_job_write for cancel/retry_save/resume.',
+      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal generation jobs only (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion exports/TV). readOnlyHint=true; mutate via opendesign_job_write.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
@@ -470,7 +476,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_publish',
     title: 'OpenDesign · Publish',
     description:
-      'Publish or share deliverables online. REDLINE: never auto-publish during drafting; validate first. target=cloud_web publishes/updates/checks/unpublishes/lists live HTTPS OpenDesign Cloud links (studio+projectId, or html via params.targetKind/sourcePath) — call whenever asked to share with teammates/friends or get an online play link (if approval is required, surface approvalUrl and retry with params.approvalId after Studio approval; if signed out, surface settingsHandoff; never tell users to self-host). target=local_market publishes locally when asked. target=wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio\'s Publish → WeChat Mini Game panel—NEVER ask for key text/paths; set_appid for AppID; confirm only for account/testers/category/review/filing/release; on uncertain upload call confirm_upload(present), blocked unless confirmMissing=true).',
+      'Publish/share deliverables. REDLINE: never auto-publish; validate first. cloud_web publishes/updates/checks/unpublishes/lists HTTPS OpenDesign Cloud links (studio+projectId or html via params.targetKind/sourcePath); on approval surface approvalUrl & retry with params.approvalId; if signed out surface settingsHandoff; never suggest self-hosting. local_market publishes locally. wechat_minigame manages WeChat Mini Game (check status first; .key stays in Studio Publish panel—never ask for key text/paths; set_appid for AppID; confirm only account/testers/category/review/filing/release; uncertain upload calls confirm_upload(present), blocked unless confirmMissing=true).',
     inputSchema: obj(
       {
         target: { enum: ['cloud_web', 'local_market', 'wechat_minigame'] },
@@ -499,12 +505,13 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_present',
     title: 'OpenDesign · Present',
     description:
-      'Read-only host presentation adapter for Studio previews or workspace surfaces. target=artifact with studio+projectId (or assetId+versionId) returns previewUrl/handoff; target=workspace_surface with surface=explore|templates|providers opens onboarding or sign-in/upgrade cards.',
+      'Read-only host presentation adapter. target=artifact (studio+projectId, optional canvasId for TV, or assetId+versionId) returns previewUrl/handoff; target=workspace_surface (explore|templates|providers) opens onboarding or sign-in/upgrade cards.',
     inputSchema: obj(
       {
         target: { enum: ['artifact', 'workspace_surface'] },
         studio: studioEnum,
         projectId: idStr,
+        canvasId: idStr,
         sessionId: idStr,
         assetId: uuid,
         versionId: uuid,
@@ -526,7 +533,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_write',
     title: 'OpenDesign · Job Write',
     description:
-      'Mutate async multimodal generation or Motion export jobs: cancel requests cancellation; retry_save saves retained local outputs without another model call; resume rechecks an eligible interrupted Cloud/account task without re-billing. Use opendesign_job_read for polling.',
+      'Mutate async multimodal, Motion export, or TV jobs: cancel; retry_save (saves retained outputs without new model call); resume (rechecks interrupted Cloud/account task without re-billing). Poll via opendesign_job_read.',
     inputSchema: obj(
       {
         action: { enum: ['cancel', 'retry_save', 'resume'] },
@@ -904,6 +911,11 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
     if (op.readOnly) {
       return hasConflictingControlParams(params, []) ? writeLocal : readLocal;
     }
+    if (studio === 'tv' && action === 'stage_produce' && params.dryRun === true) {
+      if (!hasConflictingControlParams(params, ['subAction', 'action'], typeof params.subAction === 'string' ? params.subAction : typeof params.action === 'string' ? params.action : undefined)) {
+        return readLocal;
+      }
+    }
     if (op.readOnlySubActions?.length) {
       if (action === 'captions') {
         const cmd = typeof params.command === 'string' ? params.command : '';
@@ -947,9 +959,9 @@ export function resolveKernelEnvelope(name: string, args: unknown): ResponseEnve
 
 export function kernelInstructions(): string {
   return [
-    'You are connected to OpenDesign (Game, Design, Motion, and Media workspace) via 15 base opendesign_* tools.',
-    'Before authoring in any studio, read opendesign://workflow/<domain>/start (domain=game|design|motion|media) via resources/read or opendesign_catalog(kind=workflows, action=get, id="<domain>/start").',
-    'Always pass explicit studio ("game"|"design"|"motion") on project/file/verify/studio_action calls.',
+    'You are connected to OpenDesign (Game, Design, Motion, TV, and Media workspace) via 15 base opendesign_* tools.',
+    'Before authoring in any studio, read opendesign://workflow/<domain>/start (domain=game|design|motion|tv|media) via resources/read or opendesign_catalog(kind=workflows, action=get, id="<domain>/start").',
+    'Always pass explicit studio ("game"|"design"|"motion"|"tv") on project/file/verify/studio_action calls.',
     'Use opendesign_job_read for approval-free polling, opendesign_job_write for cancel/resume/retry_save, and opendesign_publish for local_market/cloud_web/wechat_minigame releases. When a user asks for a public shareable link (e.g. to send a game or page to teammates), call opendesign_publish(target="cloud_web", action="publish", studio, projectId, requestId) after validation instead of telling them to host locally.',
     'Respect StudioSpec.filePolicy locks, reuse stable requestId on retries, never ask for WeChat private key text/paths, and never hard-delete projects.',
   ].join(' ');

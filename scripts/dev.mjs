@@ -49,7 +49,7 @@ function readArgValue(argv, flag) {
 
 function spawnChild(command, commandArgs, options = {}) {
   const child = spawn(command, commandArgs, {
-    cwd: repoRoot,
+    cwd: options.cwd || repoRoot,
     env: { ...process.env, ...options.env },
     stdio: 'inherit',
     shell: process.platform === 'win32' && command.endsWith('.cmd'),
@@ -107,14 +107,21 @@ async function main() {
   const settings = new RuntimeEnv(env);
 
   const localBackend = argv.includes('--local-backend') || settings.get('devLocalBackend') === '1';
+  const withOpentv = argv.includes('--opentv');
   const targetArg = readArgValue(argv, '--target') ?? settings.get('remoteStudioOrigin');
   const portRaw = readArgValue(argv, '--port') ?? String(settings.number('devVitePort', 5173));
+  const opentvPortRaw = readArgValue(argv, '--opentv-port') ?? '5174';
   const cookieArg = readArgValue(argv, '--cookie') ?? settings.get('remoteStudioCookie');
   const tokenArg = readArgValue(argv, '--token') ?? settings.get('remoteStudioToken');
 
   const port = Number.parseInt(portRaw, 10);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error(`[dev] Invalid port: ${portRaw}`);
+    process.exit(1);
+  }
+  const opentvPort = Number.parseInt(opentvPortRaw, 10);
+  if (withOpentv && (!Number.isInteger(opentvPort) || opentvPort < 1 || opentvPort > 65535 || opentvPort === port)) {
+    console.error(`[dev] Invalid OpenTV port: ${opentvPortRaw}`);
     process.exit(1);
   }
 
@@ -172,7 +179,38 @@ async function main() {
     backendOrigin = parseRemoteOrigin(targetArg).origin;
   }
 
-  console.log(`[dev] Studio HMR:   http://127.0.0.1:${port}/`);
+  let opentvWebOrigin;
+  if (withOpentv) {
+    const opentvRoot = path.join(repoRoot, 'packages', 'opentv-studio');
+    const opentvViteBin = path.join(
+      opentvRoot,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'vite.cmd' : 'vite',
+    );
+    if (!existsSync(opentvViteBin)) {
+      console.error('[dev] OpenTV Studio dependencies not found. Run `npm --prefix packages/opentv-studio install --ignore-scripts` first.');
+      process.exit(1);
+    }
+    opentvWebOrigin = `http://127.0.0.1:${opentvPort}`;
+    spawnChild(
+      opentvViteBin,
+      ['--config', 'web/vite.config.ts', '--host', '127.0.0.1', '--port', String(opentvPort), '--strictPort'],
+      {
+        name: 'vite-opentv',
+        cwd: opentvRoot,
+        env: {
+          OPENTV_WEB_BASE: '/opentv-app/',
+          OPENTV_WEB_PORT: String(opentvPort),
+        },
+      },
+    );
+  }
+
+  console.log(`[dev] Studio HMR:   http://127.0.0.1:${port}/${withOpentv ? 'studios/tv' : ''}`);
+  if (opentvWebOrigin) {
+    console.log(`[dev] OpenTV HMR:   ${opentvWebOrigin}/opentv-app/`);
+  }
   console.log(`[dev] Cloud API:    ${backendOrigin}`);
   if (!localBackend) {
     console.log(`[dev] Auth helper:  http://127.0.0.1:${port}/__dev-auth`);
@@ -183,7 +221,12 @@ async function main() {
     ['--config', 'studio/vite.dev.config.ts', '--host', '127.0.0.1', '--port', String(port)],
     {
       name: 'vite-studio',
-      env: RuntimeEnv.childEnv({ remoteStudioOrigin: backendOrigin, remoteStudioCookie: cookieArg, remoteStudioToken: tokenArg }),
+      env: RuntimeEnv.childEnv({
+        remoteStudioOrigin: backendOrigin,
+        remoteStudioCookie: cookieArg,
+        remoteStudioToken: tokenArg,
+        ...(opentvWebOrigin ? { devOpentvWebOrigin: opentvWebOrigin } : {}),
+      }),
     },
   );
 }

@@ -1,0 +1,61 @@
+# syntax=docker/dockerfile:1.7
+# Independent OpenTV backend image (`services/opentv-api`), physically isolated from
+# `src/`, `gateway/`, `studio/`, and Game/Motion assets.
+# Aligned with `infra-handshake-contract.md` (linux/amd64, non-root 1000:1000, read-only rootfs).
+
+FROM node:24-bookworm-slim AS build
+WORKDIR /workspace
+
+COPY packages/opentv-contracts/package.json packages/opentv-contracts/
+COPY packages/opentv-shared/package.json packages/opentv-shared/
+COPY services/opentv-api/package.json services/opentv-api/package-lock.json services/opentv-api/
+
+WORKDIR /workspace/services/opentv-api
+RUN --mount=type=secret,id=npm_registry,required=false \
+  if [ -s /run/secrets/npm_registry ]; then \
+    export npm_config_registry="$(cat /run/secrets/npm_registry)"; \
+  fi && \
+  npm ci --no-fund --no-audit --ignore-scripts
+
+WORKDIR /workspace
+COPY packages/opentv-contracts packages/opentv-contracts
+COPY packages/opentv-shared packages/opentv-shared
+COPY services/opentv-api/tsconfig.server.json services/opentv-api/
+COPY services/opentv-api/deploy/tsconfig.json services/opentv-api/deploy/
+COPY services/opentv-api/server services/opentv-api/server
+COPY services/opentv-api/assets services/opentv-api/assets
+
+WORKDIR /workspace/services/opentv-api
+RUN ./node_modules/.bin/tsc -p deploy/tsconfig.json && \
+  cp -r server/db/migrations dist/services/opentv-api/server/db/ && \
+  cp -r assets dist/services/opentv-api/ && \
+  mkdir -p dist/db && \
+  printf "import { runMigrateCli } from '../services/opentv-api/server/db/migrate.js';\nawait runMigrateCli();\n" > dist/db/migrate.js && \
+  npm prune --omit=dev --no-audit --no-fund --ignore-scripts
+
+FROM node:24-bookworm-slim AS prod-base
+WORKDIR /workspace
+ENV NODE_ENV=production \
+    HOME=/tmp \
+    TMPDIR=/tmp \
+    BIND_HOST=0.0.0.0 \
+    PORT=4173 \
+    METRICS_HOST=0.0.0.0 \
+    METRICS_PORT=9090
+COPY --from=build --chmod=644 /workspace/services/opentv-api/package.json services/opentv-api/
+COPY --from=build /workspace/services/opentv-api/node_modules services/opentv-api/node_modules
+
+FROM prod-base AS api
+COPY --from=build --chmod=u=rwX,go=rX /workspace/services/opentv-api/dist services/opentv-api/dist
+USER 1000:1000
+EXPOSE 4173 9090
+CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/index.js"]
+
+FROM prod-base AS worker-media
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-noto-cjk \
+  && rm -rf /var/lib/apt/lists/* \
+  && npm install -g --no-audit --no-fund sculta-3d@0.4.7 && npm cache clean --force
+ENV npm_config_offline=true XDG_CACHE_HOME=/tmp/.cache
+COPY --from=build --chmod=u=rwX,go=rX /workspace/services/opentv-api/dist services/opentv-api/dist
+USER 1000:1000
+CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/workers/media/index.js"]

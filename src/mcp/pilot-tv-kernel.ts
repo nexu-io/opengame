@@ -1,0 +1,1501 @@
+/**
+ * Cloud TV Studio Kernel v2 Bridge (`studio === 'tv'`).
+ *
+ * Bridges the unified 15-core `opendesign_*` tool surface to the independent
+ * in-repo OpenTV service (`services/opentv-api`) over Contract ②
+ * (`/api/internal/opentv/*`, header `x-internal-service-token`).
+ *
+ * Strictly honors `tests/opentv-architecture-boundary.test.ts` (imports pure
+ * contracts from `packages/opentv-contracts` only — never imports
+ * `services/opentv-api`, `packages/opentv-studio`, or `packages/opentv-shared`).
+ */
+import { createHash } from 'node:crypto';
+import {
+  INTERNAL_SERVICE_TOKEN_HEADER,
+  OPENTV_APP_PREFIX,
+  OPENTV_INTERNAL_PREFIX,
+  type TvCanvasGraphDocument,
+  type TvCanvasGraphEdge,
+  type TvCanvasGraphNode,
+  type TvInternalAuthorOperation,
+  type TvInternalAuthorRequest,
+  type TvInternalAuthorResponse,
+  type TvInternalInteractiveStoryGraph,
+  type TvInternalJobRecord,
+  type TvInternalProduceRequest,
+  type TvInternalProduceResponse,
+  type TvInternalProjectListItem,
+  type TvInternalQuoteCard,
+  type TvInternalQuotePreviewRequest,
+  type TvInternalCanvasRecord,
+  type TvSuperAgentCanvasSummary,
+} from '../../packages/opentv-contracts/index.ts';
+import {
+  buildCompactTvCanvasSummary,
+  findForbiddenTvOutputSlotWrites,
+  inspectTvReferenceUrl,
+  isTvAdvancedActionEnabled,
+  isTvAdvancedActionId,
+  TV_ADVANCED_ACTIONS_ENV,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  TV_RETAKE_CAP_DIVISOR,
+  type TvCanvasStage,
+  type TvCanvasSummaryFields,
+} from '../../shared/tv-capabilities.ts';
+import { ToolInputError } from '../../shared/tool-input-error.ts';
+import {
+  assertWorkspaceWritable,
+  hasMinRole,
+  hasScope,
+  isWriteScope,
+  type AuthContext,
+  type PatScope,
+} from '../contracts/auth.ts';
+import { CloudError } from '../contracts/errors.ts';
+import { runTvCanvasAudit, runTvInteractiveAudit } from './pilot-tv-verifiers.ts';
+
+type Args = Record<string, unknown>;
+
+/**
+ * Legacy 12 chatty OpenTV MCP tool names.
+ * MUST NEVER be exposed to SuperAgent sessions (replaced by the 15-core `opendesign_*` surface).
+ */
+export const LEGACY_CHATTY_TV_TOOL_NAMES: readonly string[] = Object.freeze([
+  'tv_get_canvas',
+  'tv_get_node',
+  'tv_list_assets',
+  'tv_list_models',
+  'tv_batch_build_workflow',
+  'tv_add_node',
+  'tv_update_node',
+  'tv_delete_node',
+  'tv_connect_nodes',
+  'tv_run_node',
+  'tv_run_workflow',
+  'tv_get_job',
+]);
+
+const CONFIRMATION_BYPASS_KEYS = [
+  'autoConfirm',
+  'autoAllow',
+  'skipConfirmation',
+  'bypassConfirmation',
+  'confirmQuote',
+  'forceConfirm',
+  'selfConfirm',
+] as const;
+
+const URL_CANDIDATE_KEYS = ['videoUrl', 'referenceUrl', 'sourceUrl', 'url', 'mediaUrl'] as const;
+
+export interface PilotTvActor {
+  readonly workspaceId: string;
+  readonly memberId: string;
+  readonly role: string;
+  readonly writable: boolean;
+}
+
+export interface PilotTvPort {
+  listProjects(actor: PilotTvActor, options?: { limit?: number; cursor?: string }): Promise<{ projects: TvInternalProjectListItem[]; nextCursor?: string | null }>;
+  getCanvas(actor: PilotTvActor, input: { projectId: string; canvasId?: string }): Promise<TvInternalCanvasRecord>;
+  createProject(
+    actor: PilotTvActor,
+    input: {
+      requestId: string;
+      name: string;
+      initialPrompt?: string;
+      aspectRatio?: string;
+      scenario?: string;
+      referenceUrl?: string;
+    },
+  ): Promise<TvSuperAgentCanvasSummary>;
+  updateProjectMeta?(
+    actor: PilotTvActor,
+    input: { projectId: string; title?: string; requestId?: string },
+  ): Promise<{ projectId: string; name: string }>;
+  authorCanvas(actor: PilotTvActor, input: TvInternalAuthorRequest): Promise<TvInternalAuthorResponse>;
+  /** Read-only staged quote preview (NEVER queues jobs or spends credits). */
+  previewQuote(actor: PilotTvActor, input: TvInternalQuotePreviewRequest): Promise<TvInternalQuoteCard>;
+  /** Read-only lookup of a quote's human confirmation status and reserved retake budget. */
+  getQuoteStatus(actor: PilotTvActor, input: { projectId: string; quoteId: string }): Promise<TvInternalQuoteCard | null>;
+  /** Paid production dispatch (ONLY callable after human confirmation + fingerprint + retake cap verification). */
+  executeStageProduce(actor: PilotTvActor, input: TvInternalProduceRequest): Promise<TvInternalProduceResponse>;
+  adaptDrama?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
+  sculta3d?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
+  interactiveStory?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
+  getInteractiveStory?(actor: PilotTvActor, input: { projectId: string; storyId?: string }): Promise<TvInternalInteractiveStoryGraph | null>;
+  listInteractiveStories?(actor: PilotTvActor, input: { projectId: string }): Promise<{ stories: TvInternalInteractiveStoryGraph[] }>;
+  listJobs?(actor: PilotTvActor, input: { projectId?: string; runId?: string; limit?: number }): Promise<{ jobs: TvInternalJobRecord[] }>;
+  getJob?(actor: PilotTvActor, input: { projectId?: string; canvasId?: string; jobId: string }): Promise<TvInternalJobRecord | null>;
+  cancelJob?(actor: PilotTvActor, input: { projectId?: string; canvasId?: string; jobId: string; requestId?: string }): Promise<TvInternalJobRecord>;
+}
+
+function isPlainRecord(value: unknown): value is Args {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function canonicalJsonReplacer(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/**
+ * Deterministic canonical JSON string for TV canvas graphs.
+ * Used for quote input fingerprinting so any canvas edit after human confirmation
+ * invalidates stale quotes.
+ */
+export function canonicalTvGraphJson(graph: TvCanvasGraphDocument): string {
+  return JSON.stringify(graph ?? { nodes: [], edges: [] }, canonicalJsonReplacer);
+}
+
+/**
+ * Computes the deterministic SHA-256 fingerprint binding a quote to an exact
+ * `(projectId, canvasId, expectedRevision, batchId, nodeId, graphText)` tuple.
+ * Uses PostgreSQL's `rawGraphText` (`graph::text`) when available for byte-exact
+ * parity with OpenTV's `pilot/quotes.ts`, falling back to `canonicalTvGraphJson`.
+ */
+export function computeTvQuoteFingerprint(input: {
+  projectId: string;
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  nodeId?: string;
+  graph: TvCanvasGraphDocument;
+  rawGraphText?: string;
+}): string {
+  const graphText = typeof input.rawGraphText === 'string'
+    ? input.rawGraphText
+    : canonicalTvGraphJson(input.graph);
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        input.projectId,
+        input.canvasId,
+        input.expectedRevision,
+        input.batchId,
+        input.nodeId ?? null,
+        graphText,
+      ]),
+    )
+    .digest('hex');
+}
+
+export function buildTvEmbedPath(projectId: string, canvasId: string): string {
+  return `${OPENTV_APP_PREFIX}/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}?cloud=1&embed=studio`;
+}
+
+function nodeType(node: TvCanvasGraphNode): string {
+  const raw = typeof node.type === 'string' && node.type.trim()
+    ? node.type
+    : typeof node.data?.nodeType === 'string'
+      ? node.data.nodeType
+      : 'unknown';
+  return raw.trim().toLowerCase();
+}
+
+function isNodeReady(node: TvCanvasGraphNode): boolean {
+  const data = node.data ?? {};
+  if (typeof data.status === 'string' && ['completed', 'succeeded', 'ready'].includes(data.status.toLowerCase())) {
+    return true;
+  }
+  if (Array.isArray(data.outputAssets) && data.outputAssets.length > 0) return true;
+  if (Array.isArray(data.takeHistory) && data.takeHistory.length > 0) return true;
+  if (typeof data.outputUrl === 'string' && data.outputUrl.trim().length > 0) return true;
+  return false;
+}
+
+export function inferTvCanvasStage(graph: TvCanvasGraphDocument): TvCanvasStage {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  if (nodes.length === 0) return 'script';
+  const hasReadyEditor = nodes.some(n => ['editor', 'stitch'].includes(nodeType(n)) && isNodeReady(n));
+  if (hasReadyEditor) return 'stitched';
+  const hasReadyVideo = nodes.some(n => nodeType(n) === 'video' && isNodeReady(n));
+  if (hasReadyVideo) return 'production';
+  const hasReadyImage = nodes.some(n => nodeType(n) === 'image' && isNodeReady(n));
+  if (hasReadyImage) return 'keyframes';
+  const hasCastOrVisual = nodes.some(n => ['image', 'stage3d'].includes(nodeType(n)));
+  if (hasCastOrVisual) return 'cast';
+  return 'script';
+}
+
+function inferCanvasAspectRatio(record: TvInternalCanvasRecord): string {
+  if (typeof record.aspectRatio === 'string' && record.aspectRatio.trim()) return record.aspectRatio.trim();
+  if (typeof record.graph?.aspectRatio === 'string' && record.graph.aspectRatio.trim()) return record.graph.aspectRatio.trim();
+  for (const node of record.graph?.nodes ?? []) {
+    const ar = node.data?.aspectRatio;
+    if (typeof ar === 'string' && ar.trim() && ar.trim().toLowerCase() !== 'auto') {
+      return ar.trim();
+    }
+  }
+  return '9:16';
+}
+
+export function summarizeTvCanvasRecord(record: TvInternalCanvasRecord): {
+  compactSummary: string;
+  compactSummaryBytes: number;
+  summary: TvCanvasSummaryFields;
+} {
+  const nodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+  const edges = Array.isArray(record.graph?.edges) ? record.graph.edges : [];
+  const readyCount = nodes.filter(isNodeReady).length;
+  const built = buildCompactTvCanvasSummary(
+    {
+      projectId: record.projectId,
+      canvasId: record.canvasId,
+      revision: record.revision,
+      aspectRatio: inferCanvasAspectRatio(record),
+      stage: inferTvCanvasStage(record.graph),
+      nodeCount: nodes.length,
+      edgeCount: edges.length,
+      readyCount,
+      ...(record.pendingQuoteId ? { pendingQuoteId: record.pendingQuoteId } : {}),
+      ...(typeof record.activeJobs === 'number' && record.activeJobs > 0 ? { activeJobs: record.activeJobs } : {}),
+    },
+    TV_CANVAS_SUMMARY_MAX_BYTES,
+  );
+  return {
+    compactSummary: built.summaryText,
+    compactSummaryBytes: built.byteLength,
+    summary: built.fields,
+  };
+}
+
+function compactNodePreview(node: TvCanvasGraphNode) {
+  const data = node.data ?? {};
+  const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
+  return {
+    id: node.id,
+    type: nodeType(node),
+    ...(typeof data.label === 'string' && data.label.trim() ? { label: data.label.trim() } : {}),
+    ...(typeof data.mode === 'string' && data.mode.trim() ? { mode: data.mode.trim() } : {}),
+    ...(typeof data.model === 'string' && data.model.trim() ? { model: data.model.trim() } : {}),
+    ...(typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? { aspectRatio: data.aspectRatio.trim() } : {}),
+    ...(typeof data.durationSec === 'number' ? { durationSec: data.durationSec } : {}),
+    ...(typeof data.status === 'string' && data.status.trim() ? { status: data.status.trim() } : {}),
+    ...(prompt ? { promptPreview: prompt.length > 160 ? `${prompt.slice(0, 157)}...` : prompt } : {}),
+  };
+}
+
+/**
+ * Builds a bounded 1-hop neighborhood view around `nodeId` so SuperAgent inspects
+ * only the target node, its direct upstream/downstream edges, and its 1-hop neighbors
+ * instead of pulling full canvas JSON into context.
+ */
+export function buildTvOneHopNeighborhood(record: TvInternalCanvasRecord, nodeId: string): Args {
+  const nodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+  const edges = Array.isArray(record.graph?.edges) ? record.graph.edges : [];
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const targetNode = byId.get(nodeId);
+  if (!targetNode) {
+    throw new CloudError('NOT_FOUND', `Node "${nodeId}" not found on TV canvas "${record.canvasId}".`, {
+      status: 404,
+      applied: false,
+      details: { legacyCode: 'NODE_NOT_FOUND', projectId: record.projectId, canvasId: record.canvasId, nodeId },
+    });
+  }
+
+  const upstreamEdges: TvCanvasGraphEdge[] = [];
+  const downstreamEdges: TvCanvasGraphEdge[] = [];
+  const neighborDirection = new Map<string, 'upstream' | 'downstream' | 'both'>();
+
+  for (const edge of edges) {
+    if (edge.target === nodeId) {
+      upstreamEdges.push(edge);
+      const prev = neighborDirection.get(edge.source);
+      neighborDirection.set(edge.source, prev === 'downstream' || prev === 'both' ? 'both' : 'upstream');
+    }
+    if (edge.source === nodeId) {
+      downstreamEdges.push(edge);
+      const prev = neighborDirection.get(edge.target);
+      neighborDirection.set(edge.target, prev === 'upstream' || prev === 'both' ? 'both' : 'downstream');
+    }
+  }
+
+  const neighbors = [...neighborDirection.entries()]
+    .filter(([id]) => id !== nodeId && byId.has(id))
+    .map(([id, direction]) => ({
+      direction,
+      ...compactNodePreview(byId.get(id)!),
+    }));
+
+  const { compactSummary, compactSummaryBytes, summary } = summarizeTvCanvasRecord(record);
+  return {
+    studio: 'tv',
+    view: 'one_hop',
+    projectId: record.projectId,
+    canvasId: record.canvasId,
+    name: record.name,
+    revision: record.revision,
+    embedPath: record.embedPath || buildTvEmbedPath(record.projectId, record.canvasId),
+    compactSummary,
+    compactSummaryBytes,
+    summary,
+    targetNode,
+    upstreamEdges,
+    downstreamEdges,
+    neighbors,
+  };
+}
+
+function buildTvSummaryView(record: TvInternalCanvasRecord): Args {
+  const nodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+  const edges = Array.isArray(record.graph?.edges) ? record.graph.edges : [];
+  const { compactSummary, compactSummaryBytes, summary } = summarizeTvCanvasRecord(record);
+  return {
+    studio: 'tv',
+    view: 'summary',
+    projectId: record.projectId,
+    canvasId: record.canvasId,
+    name: record.name,
+    revision: record.revision,
+    embedPath: record.embedPath || buildTvEmbedPath(record.projectId, record.canvasId),
+    compactSummary,
+    compactSummaryBytes,
+    summary,
+    nodeIndex: nodes.map(compactNodePreview),
+    edgeCount: edges.length,
+  };
+}
+
+function requireTvScopes(auth: AuthContext, scopes: readonly PatScope[]): void {
+  if (scopes.some(isWriteScope)) {
+    assertWorkspaceWritable(auth);
+    if (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable')) {
+      throw new CloudError('FORBIDDEN', 'This workspace is read-only and does not permit TV Studio write operations.', {
+        status: 403,
+        applied: false,
+      });
+    }
+  }
+  if (!hasScope(auth, 'mcp:tools')) {
+    throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'mcp:tools'", {
+      status: 403,
+      applied: false,
+      details: { requiredScope: 'mcp:tools' },
+    });
+  }
+  for (const scope of scopes) {
+    if (!hasScope(auth, scope)) {
+      throw new CloudError('INSUFFICIENT_SCOPE', `Missing required scope '${scope}'`, {
+        status: 403,
+        applied: false,
+        details: { requiredScope: scope },
+      });
+    }
+  }
+}
+
+export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
+  const writable =
+    hasMinRole(auth, 'editor')
+    && (auth.effectiveWriteAccess === undefined || auth.effectiveWriteAccess === 'writable');
+  return {
+    workspaceId: auth.externalWorkspaceId?.trim() || auth.workspaceId,
+    memberId: auth.amrWorkspaceMemberId?.trim() || auth.appUserId?.trim() || auth.userId,
+    role: auth.role,
+    writable,
+  };
+}
+
+function assertValidTvUrlFields(record: Args, options: { videoOnly?: boolean } = {}): void {
+  for (const key of URL_CANDIDATE_KEYS) {
+    const val = record[key];
+    if (typeof val !== 'string' || !val.trim()) continue;
+    const check = inspectTvReferenceUrl(val, options);
+    if ('code' in check) {
+      throw new CloudError('INVALID_ARGUMENT', check.message, {
+        status: check.code === 'SOCIAL_VIDEO_URL_UNSUPPORTED' ? 422 : 400,
+        applied: false,
+        details: {
+          legacyCode: check.code,
+          field: key,
+          ...(check.platform ? { platform: check.platform } : {}),
+          actionRequired: check.actionRequired,
+          supportedInputs: check.supportedInputs,
+        },
+      });
+    }
+  }
+}
+
+function collectNestedUrlStrings(payload: unknown, out: Array<{ field: string; url: string }>): void {
+  if (!payload || typeof payload !== 'object') return;
+  if (Array.isArray(payload)) {
+    for (const item of payload) collectNestedUrlStrings(item, out);
+    return;
+  }
+  for (const [key, value] of Object.entries(payload as Record<string, unknown>)) {
+    if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) {
+      out.push({ field: key, url: value.trim() });
+    } else if (value && typeof value === 'object') {
+      collectNestedUrlStrings(value, out);
+    }
+  }
+}
+
+function assertNoSocialUrlsInPayload(payload: unknown): void {
+  const found: Array<{ field: string; url: string }> = [];
+  collectNestedUrlStrings(payload, found);
+  for (const entry of found) {
+    const check = inspectTvReferenceUrl(entry.url);
+    if ('code' in check && check.code === 'SOCIAL_VIDEO_URL_UNSUPPORTED') {
+      throw new CloudError('INVALID_ARGUMENT', check.message, {
+        status: 422,
+        applied: false,
+        details: {
+          legacyCode: check.code,
+          field: entry.field,
+          platform: check.platform,
+          actionRequired: check.actionRequired,
+          supportedInputs: check.supportedInputs,
+        },
+      });
+    }
+  }
+}
+
+function assertNoConfirmationBypass(params: Args): void {
+  for (const key of CONFIRMATION_BYPASS_KEYS) {
+    if (Object.hasOwn(params, key) && params[key] !== undefined && params[key] !== false) {
+      throw new CloudError(
+        'FORBIDDEN',
+        `TV_CONFIRMATION_BYPASS_FORBIDDEN: Parameter "${key}" is forbidden. Paid TV production requires explicit human confirmation on the staged quote card and can never be self-confirmed or bypassed.`,
+        {
+          status: 403,
+          applied: false,
+          details: { legacyCode: 'TV_CONFIRMATION_BYPASS_FORBIDDEN', field: key },
+        },
+      );
+    }
+  }
+}
+
+const TV_REVISION_RE = /^[0-9]{1,19}$/;
+const TV_INTERACTIVE_SUB_ACTIONS = new Set(['get', 'list', 'create', 'replace', 'update', 'link_node', 'import_canvas']);
+const TV_INTERACTIVE_ASPECT_RATIOS = new Set(['9:16', '16:9']);
+
+function assertTvRevision(raw: unknown, field = 'expectedRevision'): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) {
+    throw new ToolInputError(`params.${field} is required for TV Studio mutations.`, field, 'missing');
+  }
+  if (!TV_REVISION_RE.test(trimmed)) {
+    throw new ToolInputError(
+      `params.${field} must be a numeric TV canvas revision (1-19 digits).`,
+      field,
+      'invalid_format',
+    );
+  }
+  return trimmed;
+}
+
+function parseNonNegativeBigInt(raw: string | number | undefined, field: string): bigint {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return BigInt(raw);
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) return BigInt(raw.trim());
+  throw new ToolInputError(`Expected non-negative integer for ${field}.`, field, 'invalid_format');
+}
+
+function requireTvPort(port: PilotTvPort | undefined): PilotTvPort {
+  if (!port) {
+    throw new CloudError(
+      'SERVICE_UNAVAILABLE',
+      'TV Studio tools are available in Cloud SuperAgent sessions only (configure OPENTV_INTERNAL_BASE_URL and OPENTV_SUPERAGENT_SERVICE_TOKEN).',
+      { status: 503, applied: false, details: { legacyCode: 'TV_SERVICE_UNAVAILABLE' } },
+    );
+  }
+  return port;
+}
+
+export interface DispatchPilotTvOptions {
+  readonly env?: Record<string, string | undefined>;
+}
+
+/**
+ * Dispatches any `studio === 'tv'` Kernel v2 tool call with full safety,
+ * billing, read-projection, and feature-flag enforcement.
+ */
+export async function dispatchPilotTvTool(
+  name: string,
+  rawArgs: Args,
+  auth: AuthContext,
+  tvPort: PilotTvPort | undefined,
+  options: DispatchPilotTvOptions = {},
+): Promise<{ result: Args; workId?: string }> {
+  const actor = tvActorFromAuth(auth);
+  const env = options.env;
+
+  switch (name) {
+    case 'opendesign_project_read': {
+      requireTvScopes(auth, ['projects:read']);
+      const port = requireTvPort(tvPort);
+      const action = String(rawArgs.action ?? '');
+      if (action === 'list') {
+        const listed = await port.listProjects(actor, {
+          ...(typeof rawArgs.limit === 'number' ? { limit: rawArgs.limit } : {}),
+          ...(typeof rawArgs.cursor === 'string' ? { cursor: rawArgs.cursor } : {}),
+        });
+        return {
+          result: {
+            studio: 'tv',
+            projects: listed.projects,
+            nextCursor: listed.nextCursor ?? null,
+          },
+        };
+      }
+      const projectId = typeof rawArgs.projectId === 'string' ? rawArgs.projectId.trim() : '';
+      if (!projectId) {
+        throw new ToolInputError('projectId is required for opendesign_project_read(studio="tv").', 'projectId', 'missing');
+      }
+      const canvasId = typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim() ? rawArgs.canvasId.trim() : undefined;
+      const nodeId = typeof rawArgs.nodeId === 'string' && rawArgs.nodeId.trim() ? rawArgs.nodeId.trim() : undefined;
+      const record = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+      if (action === 'versions') {
+        const { compactSummary, compactSummaryBytes, summary } = summarizeTvCanvasRecord(record);
+        return {
+          workId: record.projectId,
+          result: {
+            studio: 'tv',
+            projectId: record.projectId,
+            canvasId: record.canvasId,
+            revision: record.revision,
+            versioningSupported: false,
+            compactSummary,
+            compactSummaryBytes,
+            summary,
+          },
+        };
+      }
+      if (action !== 'get') {
+        throw new ToolInputError(`Unsupported action "${action}" for opendesign_project_read(studio="tv").`, 'action', 'invalid_enum');
+      }
+      const result = nodeId ? buildTvOneHopNeighborhood(record, nodeId) : buildTvSummaryView(record);
+      return { workId: record.projectId, result };
+    }
+
+    case 'opendesign_project_write': {
+      requireTvScopes(auth, ['projects:write']);
+      // 0ms URL check before touching backend services.
+      assertValidTvUrlFields(rawArgs, { videoOnly: false });
+      if (isPlainRecord(rawArgs.params)) {
+        assertValidTvUrlFields(rawArgs.params, { videoOnly: false });
+      }
+      const port = requireTvPort(tvPort);
+      const action = String(rawArgs.action ?? '');
+      const requestId = typeof rawArgs.requestId === 'string' ? rawArgs.requestId.trim() : '';
+
+      if (action === 'create') {
+        if (!requestId) {
+          throw new ToolInputError('requestId is required to create a TV Studio project.', 'requestId', 'missing');
+        }
+        if (rawArgs.templateId !== undefined || (isPlainRecord(rawArgs.params) && rawArgs.params.templateId !== undefined)) {
+          throw new ToolInputError(
+            'templateId is not supported when creating TV Studio projects; author the canvas graph directly with canvas_author.',
+            'templateId',
+            'invalid_combination',
+          );
+        }
+        const title =
+          (typeof rawArgs.title === 'string' && rawArgs.title.trim())
+          || (typeof rawArgs.prompt === 'string' && rawArgs.prompt.trim().slice(0, 80))
+          || '';
+        if (!title) {
+          throw new ToolInputError('title or prompt is required to create a TV Studio project.', 'title', 'missing');
+        }
+        const created = await port.createProject(actor, {
+          requestId,
+          name: title,
+          ...(typeof rawArgs.prompt === 'string' ? { initialPrompt: rawArgs.prompt } : {}),
+          ...(typeof rawArgs.aspectRatio === 'string' ? { aspectRatio: rawArgs.aspectRatio } : {}),
+          ...(typeof rawArgs.scenario === 'string' ? { scenario: rawArgs.scenario } : {}),
+          ...(typeof rawArgs.referenceUrl === 'string' ? { referenceUrl: rawArgs.referenceUrl } : {}),
+        });
+        const compact = buildCompactTvCanvasSummary({
+          projectId: created.projectId,
+          canvasId: created.canvasId,
+          revision: created.revision ?? '1',
+          aspectRatio: typeof rawArgs.aspectRatio === 'string' ? rawArgs.aspectRatio : '9:16',
+          stage: 'script',
+          nodeCount: 0,
+          edgeCount: 0,
+          readyCount: 0,
+        });
+        return {
+          workId: created.projectId,
+          result: {
+            studio: 'tv',
+            projectId: created.projectId,
+            canvasId: created.canvasId,
+            name: created.name,
+            revision: created.revision ?? '1',
+            embedPath: created.embedPath || buildTvEmbedPath(created.projectId, created.canvasId),
+            compactSummary: compact.summaryText,
+            compactSummaryBytes: compact.byteLength,
+          },
+        };
+      }
+
+      if (action !== 'update_meta') {
+        throw new CloudError(
+          'INVALID_ARGUMENT',
+          `UNSUPPORTED_ACTION: Action "${action}" is not supported for opendesign_project_write(studio="tv"). Supported actions: create, update_meta.`,
+          {
+            status: 400,
+            applied: false,
+            details: {
+              legacyCode: 'UNSUPPORTED_ACTION',
+              studio: 'tv',
+              action,
+              supportedActions: ['create', 'update_meta'],
+            },
+          },
+        );
+      }
+
+      const projectId = typeof rawArgs.projectId === 'string' ? rawArgs.projectId.trim() : '';
+      if (!projectId) {
+        throw new ToolInputError(`projectId is required for opendesign_project_write(studio="tv", action="${action}").`, 'projectId', 'missing');
+      }
+      if (!port.updateProjectMeta) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'TV project metadata updates are unavailable.', { status: 503, applied: false });
+      }
+      const updated = await port.updateProjectMeta(actor, {
+        projectId,
+        ...(typeof rawArgs.title === 'string' ? { title: rawArgs.title } : {}),
+        ...(requestId ? { requestId } : {}),
+      });
+      return { workId: projectId, result: { studio: 'tv', ...updated } };
+    }
+
+    case 'opendesign_verify': {
+      requireTvScopes(auth, ['projects:read']);
+      const projectId = typeof rawArgs.projectId === 'string' ? rawArgs.projectId.trim() : '';
+      if (!projectId) {
+        throw new ToolInputError('projectId is required for opendesign_verify(studio="tv").', 'projectId', 'missing');
+      }
+      const verifier = String(rawArgs.verifier ?? '');
+      const params = isPlainRecord(rawArgs.params) ? rawArgs.params : {};
+
+      if (verifier === 'canvas_audit') {
+        let graph: TvCanvasGraphDocument;
+        let canvasId =
+          (typeof params.canvasId === 'string' && params.canvasId.trim())
+          || (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
+          || '';
+        if (isPlainRecord(params.graph)) {
+          graph = params.graph as unknown as TvCanvasGraphDocument;
+        } else {
+          const port = requireTvPort(tvPort);
+          const record = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+          graph = record.graph;
+          canvasId = record.canvasId;
+        }
+        const report = runTvCanvasAudit(graph, {
+          ...(typeof params.targetAspectRatio === 'string' ? { targetAspectRatio: params.targetAspectRatio } : {}),
+          ...(typeof params.maxDurationSec === 'number' ? { maxDurationSec: params.maxDurationSec } : {}),
+          ...(typeof params.maxShotDurationSec === 'number' ? { maxShotDurationSec: params.maxShotDurationSec } : {}),
+        });
+        return {
+          workId: projectId,
+          result: {
+            projectId,
+            ...(canvasId ? { canvasId } : {}),
+            ...report,
+          },
+        };
+      }
+
+      if (verifier === 'interactive_audit') {
+        let story: TvInternalInteractiveStoryGraph | null;
+        if (isPlainRecord(params.story)) {
+          story = params.story as unknown as TvInternalInteractiveStoryGraph;
+        } else {
+          const port = requireTvPort(tvPort);
+          if (!port.getInteractiveStory) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story inspection is unavailable.', {
+              status: 503,
+              applied: false,
+            });
+          }
+          const storyId = typeof params.storyId === 'string' ? params.storyId.trim() : undefined;
+          story = await port.getInteractiveStory(actor, { projectId, ...(storyId ? { storyId } : {}) });
+        }
+        if (!story) {
+          throw new CloudError('NOT_FOUND', `Interactive story not found for TV project "${projectId}".`, {
+            status: 404,
+            applied: false,
+          });
+        }
+        const report = runTvInteractiveAudit(story);
+        return {
+          workId: projectId,
+          result: {
+            projectId,
+            storyId: story.id,
+            ...report,
+          },
+        };
+      }
+
+      throw new ToolInputError(
+        `Unsupported verifier "${verifier}" for studio="tv". Use "canvas_audit" or "interactive_audit".`,
+        'verifier',
+        'invalid_enum',
+      );
+    }
+
+    case 'opendesign_studio_action': {
+      const action = String(rawArgs.action ?? '');
+      const params = isPlainRecord(rawArgs.params) ? rawArgs.params : {};
+      const projectId = typeof rawArgs.projectId === 'string' ? rawArgs.projectId.trim() : '';
+      const requestId = typeof rawArgs.requestId === 'string' ? rawArgs.requestId.trim() : '';
+
+      // Coupled feature-flag gate for advanced TV actions (`adapt_drama`, `sculta_3d`, `interactive_story`).
+      if (isTvAdvancedActionId(action) && !isTvAdvancedActionEnabled(action, env)) {
+        throw new CloudError(
+          'FORBIDDEN',
+          `TV_ADVANCED_ACTION_DISABLED: Action "${action}" is currently disabled by ${TV_ADVANCED_ACTIONS_ENV}.`,
+          {
+            status: 403,
+            applied: false,
+            details: {
+              legacyCode: 'TV_ADVANCED_ACTION_DISABLED',
+              action,
+              featureFlag: TV_ADVANCED_ACTIONS_ENV,
+            },
+          },
+        );
+      }
+
+      if (action === 'canvas_author') {
+        requireTvScopes(auth, ['projects:write']);
+        if (!projectId) {
+          throw new ToolInputError('projectId is required for canvas_author.', 'projectId', 'missing');
+        }
+        if (!requestId) {
+          throw new ToolInputError('requestId is required for canvas_author.', 'requestId', 'missing');
+        }
+        const expectedRevision = assertTvRevision(params.expectedRevision);
+
+        // HARD GUARD: Reject ANY attempt to write AI-generated media output slots before touching the backend.
+        const forbiddenOutputs = findForbiddenTvOutputSlotWrites(params);
+        if (forbiddenOutputs.length > 0) {
+          throw new CloudError(
+            'INVALID_ARGUMENT',
+            `TV_OUTPUT_SLOT_WRITE_FORBIDDEN: canvas_author cannot write AI-generated media output slots (${forbiddenOutputs.map(v => v.path).join(', ')}). Author prompts, structure, edges, and user-uploaded reference assets only; run stage_produce with a human-confirmed quote for generated media.`,
+            {
+              status: 400,
+              applied: false,
+              details: {
+                legacyCode: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN',
+                violations: forbiddenOutputs,
+              },
+            },
+          );
+        }
+
+        // 0ms check blocking social video links inside node payloads too.
+        assertNoSocialUrlsInPayload(params);
+
+        const graph = isPlainRecord(params.graph) ? (params.graph as unknown as TvCanvasGraphDocument) : undefined;
+        const operations = Array.isArray(params.operations) ? (params.operations as TvInternalAuthorOperation[]) : undefined;
+        if (!graph && (!operations || operations.length === 0)) {
+          throw new ToolInputError(
+            'Provide params.graph or non-empty params.operations for canvas_author.',
+            'params',
+            'missing',
+          );
+        }
+
+        const port = requireTvPort(tvPort);
+        const canvasId =
+          (typeof params.canvasId === 'string' && params.canvasId.trim())
+          || (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
+          || undefined;
+        const authored = await port.authorCanvas(actor, {
+          requestId,
+          workspaceId: actor.workspaceId,
+          memberId: actor.memberId,
+          projectId,
+          ...(canvasId ? { canvasId } : {}),
+          expectedRevision,
+          ...(graph ? { graph } : {}),
+          ...(operations ? { operations } : {}),
+        });
+        const compact = authored.graph
+          ? summarizeTvCanvasRecord({
+              projectId: authored.projectId,
+              canvasId: authored.canvasId,
+              name: authored.projectId,
+              revision: authored.revision,
+              graph: authored.graph,
+              embedPath: authored.embedPath,
+            })
+          : (() => {
+              const built = buildCompactTvCanvasSummary({
+                projectId: authored.projectId,
+                canvasId: authored.canvasId,
+                revision: authored.revision,
+                aspectRatio: '9:16',
+                stage: 'script',
+                nodeCount: authored.nodeCount,
+                edgeCount: authored.edgeCount,
+                readyCount: 0,
+              });
+              return { compactSummary: built.summaryText, compactSummaryBytes: built.byteLength, summary: built.fields };
+            })();
+        return {
+          workId: authored.projectId,
+          result: {
+            studio: 'tv',
+            action: 'canvas_author',
+            requestId: authored.requestId,
+            projectId: authored.projectId,
+            canvasId: authored.canvasId,
+            revision: authored.revision,
+            nodeCount: authored.nodeCount,
+            edgeCount: authored.edgeCount,
+            embedPath: authored.embedPath || buildTvEmbedPath(authored.projectId, authored.canvasId),
+            compactSummary: compact.compactSummary,
+            compactSummaryBytes: compact.compactSummaryBytes,
+            summary: compact.summary,
+          },
+        };
+      }
+
+      if (action === 'stage_produce') {
+        // HARD GUARD: Never allow self-confirm / auto-allow / confirmation bypass fields.
+        assertNoConfirmationBypass(params);
+        assertNoConfirmationBypass(rawArgs);
+
+        const subAction =
+          typeof params.subAction === 'string' && params.subAction.trim()
+            ? params.subAction.trim().toLowerCase()
+            : params.dryRun === true
+              ? 'quote'
+              : 'execute';
+        const isDryRun = params.dryRun === true || subAction === 'quote' || subAction === 'preview_quote';
+
+        if (subAction === 'status') {
+          requireTvScopes(auth, ['projects:read']);
+          const port = requireTvPort(tvPort);
+          const jobId = typeof params.jobId === 'string' ? params.jobId.trim() : '';
+          if (jobId) {
+            if (!port.getJob) {
+              throw new CloudError('SERVICE_UNAVAILABLE', 'TV job inspection is unavailable.', { status: 503, applied: false });
+            }
+            const job = await port.getJob(actor, {
+              ...(projectId ? { projectId } : {}),
+              ...(typeof params.canvasId === 'string' ? { canvasId: params.canvasId } : {}),
+              jobId,
+            });
+            if (!job) throw new CloudError('NOT_FOUND', `TV job "${jobId}" not found.`, { status: 404, applied: false });
+            return { workId: projectId || job.projectId, result: { studio: 'tv', action: 'stage_produce', subAction: 'status', job } };
+          }
+          if (!port.listJobs) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV job listing is unavailable.', { status: 503, applied: false });
+          }
+          const listed = await port.listJobs(actor, projectId ? { projectId } : {});
+          return { workId: projectId || undefined, result: { studio: 'tv', action: 'stage_produce', subAction: 'status', jobs: listed.jobs } };
+        }
+
+        if (!projectId) {
+          throw new ToolInputError('projectId is required for stage_produce.', 'projectId', 'missing');
+        }
+        const canvasId = (typeof params.canvasId === 'string' && params.canvasId.trim()) || (typeof rawArgs.canvasId === 'string' ? rawArgs.canvasId.trim() : '');
+        const expectedRevision = assertTvRevision(params.expectedRevision);
+        const batchId = typeof params.batchId === 'string' && params.batchId.trim()
+          ? params.batchId.trim()
+          : typeof params.stage === 'string' && params.stage.trim()
+            ? `stage-${params.stage.trim()}`
+            : 'stage-default';
+        const stage = typeof params.stage === 'string' ? (params.stage.trim() as TvInternalQuotePreviewRequest['stage']) : undefined;
+        const nodeId = typeof params.nodeId === 'string' && params.nodeId.trim() ? params.nodeId.trim() : undefined;
+        const nodeIds = Array.isArray(params.nodeIds)
+          ? params.nodeIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          : undefined;
+
+        if (!canvasId) {
+          throw new ToolInputError('params.canvasId is required for stage_produce.', 'canvasId', 'missing');
+        }
+
+        if (isDryRun) {
+          // Quote preview is read-only and MUST NEVER dispatch or queue any paid job.
+          requireTvScopes(auth, ['projects:read']);
+          const port = requireTvPort(tvPort);
+          const quote = await port.previewQuote(actor, {
+            workspaceId: actor.workspaceId,
+            memberId: actor.memberId,
+            projectId,
+            canvasId,
+            expectedRevision,
+            batchId,
+            ...(stage ? { stage } : {}),
+            ...(nodeId ? { nodeId } : {}),
+            ...(nodeIds ? { nodeIds } : {}),
+          });
+          return {
+            workId: projectId,
+            result: {
+              studio: 'tv',
+              action: 'stage_produce',
+              dryRun: true,
+              confirmationRequired: true,
+              queuedJobs: 0,
+              retakeCapPercent: 100 / TV_RETAKE_CAP_DIVISOR,
+              quote,
+            },
+          };
+        }
+
+        // Paid execution path: strictly requires write scopes + media:generate + human-confirmed quoteId bound to live canvas fingerprint!
+        requireTvScopes(auth, ['projects:write', 'media:generate']);
+        if (!requestId) {
+          throw new ToolInputError('requestId is required for paid stage_produce execution.', 'requestId', 'missing');
+        }
+        const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
+        if (!quoteId) {
+          throw new CloudError(
+            'FORBIDDEN',
+            'QUOTE_CONFIRMATION_REQUIRED: Paid TV production requires a human-confirmed quoteId. Call stage_produce with dryRun=true first to surface the credit quote card.',
+            {
+              status: 409,
+              applied: false,
+              details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
+            },
+          );
+        }
+
+        const port = requireTvPort(tvPort);
+        const [liveCanvas, liveQuote] = await Promise.all([
+          port.getCanvas(actor, { projectId, canvasId }),
+          port.getQuoteStatus(actor, { projectId, quoteId }),
+        ]);
+
+        if (liveCanvas.revision !== expectedRevision) {
+          throw new CloudError(
+            'VERSION_CONFLICT',
+            `REVISION_CONFLICT: Canvas revision changed (expected ${expectedRevision}, actual ${liveCanvas.revision}). Re-quote before running paid production.`,
+            {
+              status: 409,
+              applied: false,
+              details: { legacyCode: 'REVISION_CONFLICT', expectedRevision, currentRevision: liveCanvas.revision, queuedJobs: 0 },
+            },
+          );
+        }
+
+        if (!liveQuote || liveQuote.confirmed !== true) {
+          throw new CloudError(
+            'FORBIDDEN',
+            'QUOTE_CONFIRMATION_REQUIRED: Quote has not been confirmed by a human user.',
+            {
+              status: 409,
+              applied: false,
+              details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', quoteId, queuedJobs: 0 },
+            },
+          );
+        }
+
+        if (liveQuote.revoked === true) {
+          throw new CloudError('FORBIDDEN', 'QUOTE_REVOKED: This quote confirmation was revoked.', {
+            status: 409,
+            applied: false,
+            details: { legacyCode: 'QUOTE_REVOKED', quoteId, queuedJobs: 0 },
+          });
+        }
+
+        if (liveQuote.expired === true || (liveQuote.expiresAt && Date.parse(liveQuote.expiresAt) <= Date.now())) {
+          throw new CloudError('VERSION_CONFLICT', 'QUOTE_EXPIRED: Quote confirmation has expired; request a fresh quote.', {
+            status: 409,
+            applied: false,
+            details: { legacyCode: 'QUOTE_EXPIRED', quoteId, queuedJobs: 0 },
+          });
+        }
+
+        const isRetake = subAction === 'retake' || stage === 'retake';
+        const targetNodeId = typeof params.targetNodeId === 'string' && params.targetNodeId.trim()
+          ? params.targetNodeId.trim()
+          : nodeId;
+        if (isRetake && !targetNodeId) {
+          throw new ToolInputError('params.targetNodeId (or params.nodeId) is required for retake.', 'targetNodeId', 'missing');
+        }
+        if (isRetake && liveQuote.nodeId && targetNodeId && liveQuote.nodeId !== targetNodeId) {
+          throw new ToolInputError(
+            `INVALID_RETAKE: targetNodeId "${targetNodeId}" does not match single-node quote "${liveQuote.nodeId}".`,
+            'targetNodeId',
+            'invalid_combination',
+          );
+        }
+
+        // For retakes against a confirmed batch quote (`liveQuote.nodeId === undefined`),
+        // bind the fingerprint to the batch quote's `liveQuote.nodeId` rather than `targetNodeId`.
+        const quoteNodeId = isRetake ? liveQuote.nodeId : nodeId;
+        const expectedFingerprint = computeTvQuoteFingerprint({
+          projectId,
+          canvasId,
+          expectedRevision,
+          batchId,
+          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
+          graph: liveCanvas.graph,
+          ...(typeof liveCanvas.rawGraphText === 'string' ? { rawGraphText: liveCanvas.rawGraphText } : {}),
+        });
+
+        if (
+          liveQuote.canvasId !== canvasId
+          || liveQuote.expectedRevision !== expectedRevision
+          || liveQuote.batchId !== batchId
+          || liveQuote.inputFingerprint !== expectedFingerprint
+        ) {
+          throw new CloudError(
+            'VERSION_CONFLICT',
+            'QUOTE_FINGERPRINT_MISMATCH: Canvas inputs changed after confirmation; request a new quote before spending credits.',
+            {
+              status: 409,
+              applied: false,
+              details: {
+                legacyCode: 'QUOTE_FINGERPRINT_MISMATCH',
+                quoteId,
+                expectedFingerprint,
+                confirmedFingerprint: liveQuote.inputFingerprint,
+                queuedJobs: 0,
+              },
+            },
+          );
+        }
+
+        if (isRetake && targetNodeId) {
+          if (!liveQuote.nodeId) {
+            const targetNode = (liveCanvas.graph?.nodes ?? []).find(n => n.id === targetNodeId);
+            if (!targetNode || typeof targetNode.data?.model !== 'string' || !targetNode.data.model.trim()) {
+              throw new ToolInputError(
+                `INVALID_RETAKE: targetNodeId "${targetNodeId}" is not a priced model node in the confirmed canvas batch.`,
+                'targetNodeId',
+                'invalid_combination',
+              );
+            }
+          }
+          const baselineCost = parseNonNegativeBigInt(liveQuote.baselineCost, 'baselineCost');
+          const reservedCost = parseNonNegativeBigInt(liveQuote.reservedCost ?? '0', 'reservedCost');
+          const retakeCap = baselineCost / BigInt(TV_RETAKE_CAP_DIVISOR);
+          const remainingBudget = retakeCap > reservedCost ? retakeCap - reservedCost : 0n;
+          if (remainingBudget <= 0n) {
+            throw new CloudError(
+              'VERSION_CONFLICT',
+              `RETAKE_BUDGET_EXCEEDED: Retake budget is exhausted (${reservedCost} of ${retakeCap} credits reserved). Request a new quote confirmation.`,
+              {
+                status: 409,
+                applied: false,
+                details: {
+                  legacyCode: 'RETAKE_BUDGET_EXCEEDED',
+                  baselineCost: String(baselineCost),
+                  retakeCap: String(retakeCap),
+                  reservedCost: String(reservedCost),
+                  remainingBudget: '0',
+                  queuedJobs: 0,
+                },
+              },
+            );
+          }
+        }
+
+        const effectiveStage = isRetake
+          ? ('retake' as const)
+          : stage
+            ? stage
+            : subAction === 'stitch'
+              ? ('stitch' as const)
+              : undefined;
+
+        const executed = await port.executeStageProduce(actor, {
+          requestId,
+          workspaceId: actor.workspaceId,
+          memberId: actor.memberId,
+          role: actor.role,
+          projectId,
+          canvasId,
+          expectedRevision,
+          batchId,
+          quoteId,
+          ...(effectiveStage ? { stage: effectiveStage } : {}),
+          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
+          ...(targetNodeId && isRetake ? { targetNodeId } : {}),
+        });
+        return {
+          workId: projectId,
+          result: {
+            studio: 'tv',
+            action: 'stage_produce',
+            dryRun: false,
+            ...executed,
+          },
+        };
+      }
+
+      if (action === 'adapt_drama') {
+        const subAction = typeof params.subAction === 'string' ? params.subAction.trim().toLowerCase() : 'analyze';
+        const isRead = subAction === 'get' || subAction === 'list';
+        requireTvScopes(auth, [isRead ? 'projects:read' : 'projects:write']);
+
+        // 0ms deterministic anti-bot social URL interception BEFORE any network/DB/service call!
+        assertValidTvUrlFields(params, { videoOnly: true });
+        assertValidTvUrlFields(rawArgs, { videoOnly: true });
+
+        const port = requireTvPort(tvPort);
+        if (!port.adaptDrama) {
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV drama adaptation service is unavailable.', { status: 503, applied: false });
+        }
+        const adapted = await port.adaptDrama(actor, {
+          ...(projectId ? { projectId } : {}),
+          subAction,
+          params,
+        });
+        return {
+          workId: projectId || (typeof adapted.projectId === 'string' ? adapted.projectId : undefined),
+          result: { studio: 'tv', action: 'adapt_drama', subAction, ...adapted },
+        };
+      }
+
+      if (action === 'sculta_3d') {
+        const subAction = typeof params.subAction === 'string' ? params.subAction.trim().toLowerCase() : 'render_views';
+        const isRead = subAction === 'health';
+        requireTvScopes(auth, [isRead ? 'projects:read' : 'projects:write']);
+        if (!projectId && !isRead) {
+          throw new ToolInputError('projectId is required for sculta_3d.', 'projectId', 'missing');
+        }
+        const port = requireTvPort(tvPort);
+        if (!port.sculta3d) {
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV Sculta 3D blocking service is unavailable.', { status: 503, applied: false });
+        }
+        const rendered = await port.sculta3d(actor, {
+          ...(projectId ? { projectId } : {}),
+          subAction,
+          params,
+        });
+        return {
+          workId: projectId || undefined,
+          result: { studio: 'tv', action: 'sculta_3d', subAction, ...rendered },
+        };
+      }
+
+      if (action === 'interactive_story') {
+        const subAction = typeof params.subAction === 'string' ? params.subAction.trim().toLowerCase() : 'get';
+        if (!TV_INTERACTIVE_SUB_ACTIONS.has(subAction)) {
+          throw new ToolInputError(
+            `Unsupported interactive_story subAction "${subAction}". Use get, list, create, replace, update, link_node, or import_canvas.`,
+            'subAction',
+            'invalid_enum',
+          );
+        }
+        if (typeof params.aspectRatio === 'string' && !TV_INTERACTIVE_ASPECT_RATIOS.has(params.aspectRatio)) {
+          throw new ToolInputError(
+            `Interactive story aspectRatio must be "9:16" or "16:9" (received "${params.aspectRatio}").`,
+            'aspectRatio',
+            'invalid_enum',
+          );
+        }
+        const isRead = subAction === 'get' || subAction === 'list';
+        requireTvScopes(auth, [isRead ? 'projects:read' : 'projects:write']);
+        if (!projectId) {
+          throw new ToolInputError('projectId is required for interactive_story.', 'projectId', 'missing');
+        }
+        const port = requireTvPort(tvPort);
+        if (subAction === 'get') {
+          if (!port.getInteractiveStory) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story read service is unavailable.', { status: 503, applied: false });
+          }
+          const storyId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : undefined;
+          const story = await port.getInteractiveStory(actor, { projectId, ...(storyId ? { storyId } : {}) });
+          if (!story) {
+            throw new CloudError('NOT_FOUND', `Interactive story not found for TV project "${projectId}".`, { status: 404, applied: false });
+          }
+          return {
+            workId: projectId,
+            result: { studio: 'tv', action: 'interactive_story', subAction: 'get', story },
+          };
+        }
+        if (subAction === 'list') {
+          if (port.listInteractiveStories) {
+            const listed = await port.listInteractiveStories(actor, { projectId });
+            return {
+              workId: projectId,
+              result: { studio: 'tv', action: 'interactive_story', subAction: 'list', stories: listed.stories },
+            };
+          }
+          if (port.getInteractiveStory) {
+            const story = await port.getInteractiveStory(actor, { projectId });
+            return {
+              workId: projectId,
+              result: { studio: 'tv', action: 'interactive_story', subAction: 'list', stories: story ? [story] : [] },
+            };
+          }
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story read service is unavailable.', { status: 503, applied: false });
+        }
+        if (!port.interactiveStory) {
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story service is unavailable.', { status: 503, applied: false });
+        }
+        const forwardedParams: Args =
+          typeof params.canvasId !== 'string' && typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim()
+            ? { ...params, canvasId: rawArgs.canvasId.trim() }
+            : params;
+        const storyResult = await port.interactiveStory(actor, { projectId, subAction, params: forwardedParams });
+        return {
+          workId: projectId,
+          result: { studio: 'tv', action: 'interactive_story', subAction, ...storyResult },
+        };
+      }
+
+      throw new ToolInputError(
+        `Unsupported studio action "${action}" for studio="tv". Expected one of: canvas_author, stage_produce, adapt_drama, sculta_3d, interactive_story.`,
+        'action',
+        'invalid_enum',
+      );
+    }
+
+    case 'opendesign_job_read': {
+      requireTvScopes(auth, ['projects:read']);
+      const port = requireTvPort(tvPort);
+      const action = String(rawArgs.action ?? 'list');
+      const projectId = typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim() ? rawArgs.projectId.trim() : undefined;
+      if (action === 'status') {
+        const jobId = typeof rawArgs.jobId === 'string' ? rawArgs.jobId.trim() : '';
+        if (!jobId) throw new ToolInputError('jobId is required for opendesign_job_read(studio="tv", action="status").', 'jobId', 'missing');
+        if (!port.getJob) throw new CloudError('SERVICE_UNAVAILABLE', 'TV job inspection is unavailable.', { status: 503, applied: false });
+        const job = await port.getJob(actor, { ...(projectId ? { projectId } : {}), jobId });
+        if (!job) throw new CloudError('NOT_FOUND', `TV job "${jobId}" not found.`, { status: 404, applied: false });
+        return { workId: projectId ?? job.projectId, result: { studio: 'tv', kind: 'tv_production', job } };
+      }
+      if (action === 'list') {
+        if (!port.listJobs) throw new CloudError('SERVICE_UNAVAILABLE', 'TV job listing is unavailable.', { status: 503, applied: false });
+        const listed = await port.listJobs(actor, {
+          ...(projectId ? { projectId } : {}),
+          ...(typeof rawArgs.limit === 'number' ? { limit: rawArgs.limit } : {}),
+        });
+        return { workId: projectId, result: { studio: 'tv', kind: 'tv_production', jobs: listed.jobs } };
+      }
+      throw new ToolInputError(`Unsupported action "${action}" for opendesign_job_read(studio="tv"). Use "list" or "status".`, 'action', 'invalid_enum');
+    }
+
+    case 'opendesign_job_write': {
+      requireTvScopes(auth, ['projects:write']);
+      const port = requireTvPort(tvPort);
+      const action = String(rawArgs.action ?? '');
+      if (action !== 'cancel') {
+        throw new ToolInputError(`Unsupported action "${action}" for opendesign_job_write(studio="tv"). Use "cancel".`, 'action', 'invalid_enum');
+      }
+      const jobId = typeof rawArgs.jobId === 'string' ? rawArgs.jobId.trim() : '';
+      if (!jobId) throw new ToolInputError('jobId is required for opendesign_job_write(studio="tv", action="cancel").', 'jobId', 'missing');
+      if (!port.cancelJob) throw new CloudError('SERVICE_UNAVAILABLE', 'TV job cancellation is unavailable.', { status: 503, applied: false });
+      const projectId = typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim() ? rawArgs.projectId.trim() : undefined;
+      const requestId = typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim() ? rawArgs.requestId.trim() : undefined;
+      const job = await port.cancelJob(actor, {
+        ...(projectId ? { projectId } : {}),
+        jobId,
+        ...(requestId ? { requestId } : {}),
+      });
+      return { workId: projectId ?? job.projectId, result: { studio: 'tv', kind: 'tv_production', job } };
+    }
+
+    default:
+      throw new CloudError('NOT_FOUND', `Unsupported TV Studio tool "${name}".`, { status: 404, applied: false });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Production HTTP Adapter over Contract ② (`/api/internal/opentv/*`)
+// ---------------------------------------------------------------------------
+
+export interface HttpPilotTvPortOptions {
+  readonly baseUrl: string;
+  readonly serviceToken: string;
+  readonly fetchImpl?: typeof fetch;
+  readonly timeoutMs?: number;
+}
+
+function mapInternalTvError(status: number, body: unknown): CloudError {
+  const rec = isPlainRecord(body) ? body : {};
+  const code = typeof rec.code === 'string' ? rec.code : typeof rec.error === 'string' ? rec.error : 'TV_INTERNAL_ERROR';
+  const message = typeof rec.message === 'string' ? rec.message : code;
+  const normalizedCode =
+    status === 404 ? 'NOT_FOUND'
+      : status === 403 ? 'FORBIDDEN'
+        : status === 409 ? 'VERSION_CONFLICT'
+          : status === 400 || status === 422 ? 'INVALID_ARGUMENT'
+            : 'SERVICE_UNAVAILABLE';
+  return new CloudError(normalizedCode, message, {
+    status,
+    applied: false,
+    details: { legacyCode: code },
+  });
+}
+
+/**
+ * Contract ② HTTP client (`opengame-api` -> independent `services/opentv-api` `/api/internal/opentv/*`).
+ * Keeps `opengame-api` strictly isolated from `services/opentv-api` DB internals.
+ */
+export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvPort {
+  const base = new URL(options.baseUrl);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
+    throw new Error('OPENTV_INTERNAL_BASE_URL must be an HTTP(S) URL without credentials.');
+  }
+  const fetchFn = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  async function requestJson<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', subPath: string, actor: PilotTvActor, body?: unknown): Promise<T> {
+    const url = new URL(`${OPENTV_INTERNAL_PREFIX}${subPath}`, base);
+    const res = await fetchFn(url, {
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+        'x-od-workspace-id': actor.workspaceId,
+        'x-od-member-id': actor.memberId,
+        'x-od-member-role': actor.role,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const rawText = await res.text();
+    let parsed: unknown = {};
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // fail-open: non-JSON upstream responses still map cleanly via HTTP status code.
+        parsed = { message: rawText.slice(0, 240) };
+      }
+    }
+    if (!res.ok) {
+      throw mapInternalTvError(res.status, parsed);
+    }
+    return parsed as T;
+  }
+
+  return {
+    listProjects: (actor, opts) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+      if (opts?.cursor) qs.set('cursor', opts.cursor);
+      return requestJson('GET', `/projects?${qs.toString()}`, actor);
+    },
+    getCanvas: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (input.canvasId) qs.set('canvasId', input.canvasId);
+      return requestJson('GET', `/projects/${encodeURIComponent(input.projectId)}/canvas?${qs.toString()}`, actor);
+    },
+    createProject: (actor, input) =>
+      requestJson('POST', '/canvases', actor, {
+        requestId: input.requestId,
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+        name: input.name,
+        ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
+        ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+        ...(input.scenario ? { scenario: input.scenario } : {}),
+        ...(input.referenceUrl ? { referenceUrl: input.referenceUrl } : {}),
+      }),
+    updateProjectMeta: (actor, input) =>
+      requestJson('PATCH', `/projects/${encodeURIComponent(input.projectId)}`, actor, {
+        workspaceId: actor.workspaceId,
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+      }),
+    authorCanvas: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/canvas/author`, actor, input),
+    previewQuote: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/quotes/preview`, actor, input),
+    getQuoteStatus: async (actor, input) => {
+      try {
+        return await requestJson<TvInternalQuoteCard>(
+          'GET',
+          `/projects/${encodeURIComponent(input.projectId)}/quotes/${encodeURIComponent(input.quoteId)}?workspaceId=${encodeURIComponent(actor.workspaceId)}`,
+          actor,
+        );
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    executeStageProduce: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/produce`, actor, input),
+    adaptDrama: (actor, input) => {
+      const subPath = input.projectId
+        ? `/projects/${encodeURIComponent(input.projectId)}/adapt`
+        : '/adapt';
+      return requestJson('POST', subPath, actor, {
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+        role: actor.role,
+        subAction: input.subAction,
+        params: input.params,
+      });
+    },
+    sculta3d: (actor, input) => {
+      if (input.subAction === 'health') {
+        return requestJson('GET', '/sculta/health', actor);
+      }
+      if (!input.projectId) {
+        throw new ToolInputError('projectId is required for sculta_3d.', 'projectId', 'missing');
+      }
+      return requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/sculta`, actor, {
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+        subAction: input.subAction,
+        params: input.params,
+      });
+    },
+    interactiveStory: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/interactive`, actor, {
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+        subAction: input.subAction,
+        params: input.params,
+      }),
+    getInteractiveStory: async (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (input.storyId) qs.set('storyId', input.storyId);
+      try {
+        return await requestJson<TvInternalInteractiveStoryGraph>(
+          'GET',
+          `/projects/${encodeURIComponent(input.projectId)}/interactive?${qs.toString()}`,
+          actor,
+        );
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    listInteractiveStories: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId, list: '1' });
+      return requestJson<{ stories: TvInternalInteractiveStoryGraph[] }>(
+        'GET',
+        `/projects/${encodeURIComponent(input.projectId)}/interactive?${qs.toString()}`,
+        actor,
+      );
+    },
+    listJobs: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (input.projectId) qs.set('projectId', input.projectId);
+      if (input.runId) qs.set('runId', input.runId);
+      if (input.limit !== undefined) qs.set('limit', String(input.limit));
+      return requestJson('GET', `/jobs?${qs.toString()}`, actor);
+    },
+    getJob: async (actor, input) => {
+      try {
+        return await requestJson<TvInternalJobRecord>(
+          'GET',
+          `/jobs/${encodeURIComponent(input.jobId)}?workspaceId=${encodeURIComponent(actor.workspaceId)}`,
+          actor,
+        );
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    cancelJob: (actor, input) =>
+      requestJson('POST', `/jobs/${encodeURIComponent(input.jobId)}/cancel`, actor, {
+        workspaceId: actor.workspaceId,
+        memberId: actor.memberId,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+      }),
+  };
+}

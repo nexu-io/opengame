@@ -53,6 +53,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
@@ -949,12 +950,8 @@ export function SuperAgentWorkspace({
   );
   const releasePreviewWebTabs = useCallback((items: readonly SuperAgentArtifact[]) => {
     for (const item of items) {
-      if (item.kind === 'web') {
-        void closeSuperAgentBrowserTab(null, safeBrowserTabId(item.id), previewBrowserSessionIdRef.current);
-      }
-      if (item.kind === 'game-project') {
-        closeGamePublishIfActive(item.id);
-      }
+      if (item.kind === 'web' && !isTvCanvasArtifact(item)) void closeSuperAgentBrowserTab(null, safeBrowserTabId(item.id), previewBrowserSessionIdRef.current);
+      if (item.kind === 'game-project') closeGamePublishIfActive(item.id);
     }
   }, []);
   useEffect(() => () => {
@@ -1496,9 +1493,10 @@ export function SuperAgentWorkspace({
         && (isCloudGameChat(next)
           ? initialArtifact.buildPhase === 'playable_preview' || initialArtifact.buildPhase === 'ready'
           : initialArtifact.buildPhase === 'building');
+      const autoOpen = Boolean(newMotion || newDesign || openRunningGame || isTvCanvasArtifact(initialArtifact));
       if (newMotion && open !== false) setAutomaticallyOpenedMotionId(initialArtifact.id);
-      if (open !== undefined || switchedBetweenChats || newMotion || newDesign || openRunningGame) {
-        setViewerOpen(open ?? Boolean(newMotion || newDesign || openRunningGame));
+      if (open !== undefined || switchedBetweenChats || autoOpen) {
+        setViewerOpen(open ?? autoOpen);
       }
       if (switchedBetweenChats) setViewerExpanded(false);
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
@@ -1981,7 +1979,7 @@ export function SuperAgentWorkspace({
       if (activeChat?.id === id) {
         releasePreviewWebTabs(previewArtifactsRef.current);
         for (const item of activeChat.artifacts) {
-          if (item.kind === 'web') {
+          if (item.kind === 'web' && !isTvCanvasArtifact(item)) {
             void closeSuperAgentBrowserTab(id, safeBrowserTabId(item.id));
           }
           if (item.kind === 'game-project') {
@@ -3669,7 +3667,7 @@ export function SuperAgentWorkspace({
     if (automaticallyOpenedMotionId === tabId) setAutomaticallyOpenedMotionId(null);
     const target = viewerArtifacts.find(item => item.id === tabId);
     const isLocalPreview = previewArtifactIdsRef.current.has(tabId);
-    if (target?.kind === 'web') {
+    if (target?.kind === 'web' && !isTvCanvasArtifact(target)) {
       void closeSuperAgentBrowserTab(
         isLocalPreview ? null : (activeChat?.id ?? null),
         safeBrowserTabId(tabId),

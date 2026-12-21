@@ -169,13 +169,16 @@ const rawConfigSchema = z.object({
   PILOT_URLS: optionalNonEmptyString,
   AMR_API_INTERNAL_URL: optionalUrl,
   OPENGAME_INTERNAL_API_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
-  // Contract 1: Internal session resolution token shared strictly between opengame-api and opendesign-api.
+  // Contract 1: Internal session resolution token shared across opengame-api, opendesign-api, and opentv-api.
   OPENGAME_SESSION_RESOLVE_TOKEN: optionalNonEmptyString.pipe(z.string().min(16).optional()),
   // Contract 2: Internal SuperAgent Design HTTP API base URL and dedicated token (opengame-api -> opendesign-api).
   OPENDESIGN_INTERNAL_BASE_URL: optionalUrl,
   OPENDESIGN_SUPERAGENT_SERVICE_TOKEN: optionalNonEmptyString.pipe(z.string().min(16).optional()),
   // Optional cutover latch to block legacy `/motion-api/design/*` writes once `/api/design/*` traffic has cut over.
   OPENDESIGN_DISABLE_LEGACY_MOTION_DESIGN_WRITES: booleanEnv.default(false),
+  // Contract 2 (TV): SuperAgent internal HTTP bridge to independent `services/opentv-api` (`/api/internal/opentv/*`).
+  OPENTV_INTERNAL_BASE_URL: optionalUrl,
+  OPENTV_SUPERAGENT_SERVICE_TOKEN: optionalNonEmptyString,
   // Pilot's confidential OAuth client: it refreshes each turn's OpenGame MCP tokens at `POST /oauth/token` (OPEND-6188).
   PILOT_OAUTH_CLIENT_ID: optionalNonEmptyString.pipe(z.string().max(128).optional()),
   PILOT_OAUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
@@ -287,6 +290,7 @@ function cloudInput(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     APP_GAME_ARCHIVE_IMPORT_ENABLED: runtime.raw('gameArchiveImportEnabled'),
     APP_TRACERT_SPM_A: runtime.get('tracertSpmA'),
     APP_TRACERT_ENDPOINT: runtime.get('tracertEndpoint'),
+    OPENGAME_SESSION_RESOLVE_TOKEN: env.OPENGAME_SESSION_RESOLVE_TOKEN || runtime.get('sessionResolveToken'),
   };
 }
 
@@ -333,6 +337,20 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     [config.OPENGAME_INTERNAL_API_TOKEN, config.OPENDESIGN_INTERNAL_API_TOKEN].includes(config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN)
   ) {
     throw new Error('INVALID_CONFIG: OPENDESIGN_SUPERAGENT_SERVICE_TOKEN must be a dedicated credential.');
+  }
+
+  if (
+    config.OPENGAME_SESSION_RESOLVE_TOKEN &&
+    config.OPENTV_SUPERAGENT_SERVICE_TOKEN &&
+    config.OPENGAME_SESSION_RESOLVE_TOKEN === config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+  ) {
+    throw new Error('INVALID_CONFIG: OPENGAME_SESSION_RESOLVE_TOKEN and OPENTV_SUPERAGENT_SERVICE_TOKEN must be independent credentials.');
+  }
+  if (
+    config.OPENTV_SUPERAGENT_SERVICE_TOKEN &&
+    [config.OPENGAME_INTERNAL_API_TOKEN, config.OPENDESIGN_INTERNAL_API_TOKEN].includes(config.OPENTV_SUPERAGENT_SERVICE_TOKEN)
+  ) {
+    throw new Error('INVALID_CONFIG: OPENTV_SUPERAGENT_SERVICE_TOKEN must be a dedicated credential.');
   }
 
   if (Boolean(config.PILOT_OAUTH_CLIENT_ID) !== Boolean(config.PILOT_OAUTH_CLIENT_SECRET)) {

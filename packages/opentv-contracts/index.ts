@@ -1,0 +1,287 @@
+/**
+ * Pure TypeScript contracts shared across the OpenGame host shell (`opengame-api`, `studio/`)
+ * and the independent OpenTV service (`services/opentv-api`) / frontend (`packages/opentv-studio`).
+ *
+ * Boundary rule: types and protocol constants ONLY — no DB schemas, no ORM models, no business logic.
+ * Aligned with `infra-handshake-contract.md` (single-repo multi-service architecture).
+ */
+
+export const OPENTV_API_PREFIX = '/api/opentv' as const;
+export const OPENTV_APP_PREFIX = '/opentv-app' as const;
+export const OPENTV_PREVIEW_PREFIX = '/r' as const;
+export const OPENTV_WORKSPACE_HEADER = 'x-od-workspace-id' as const;
+
+/** Contract ① (`opentv-api` -> host `opengame-api` internal Session Resolve). */
+export const HOST_SESSION_RESOLVE_PATH = '/api/internal/session/resolve' as const;
+export const INTERNAL_SERVICE_TOKEN_HEADER = 'x-internal-service-token' as const;
+
+/** Contract ② (`opengame-api` SuperAgent -> `opentv-api` internal HTTP API). */
+export const OPENTV_INTERNAL_PREFIX = '/api/internal/opentv' as const;
+
+export interface TvSessionResolveWorkspace {
+  workspaceId: string;
+  memberId?: string;
+  role?: string;
+  writable: boolean;
+  frozen?: boolean;
+}
+
+export interface TvSessionResolveIdentity {
+  authenticated: boolean;
+  authUserId: string;
+  appUserId: string;
+  activeWorkspaceId?: string;
+  workspaces: TvSessionResolveWorkspace[];
+  frozen?: boolean;
+  sessionId?: string;
+}
+
+export interface TvSessionResolveResponse {
+  identity: TvSessionResolveIdentity | null;
+}
+
+export interface TvSuperAgentCreateCanvasRequest {
+  requestId: string;
+  workspaceId: string;
+  memberId?: string;
+  name: string;
+  initialPrompt?: string;
+  aspectRatio?: string;
+  scenario?: string;
+  referenceUrl?: string;
+}
+
+export interface TvSuperAgentCanvasSummary {
+  projectId: string;
+  canvasId: string;
+  name: string;
+  embedPath: string;
+  revision?: string;
+}
+
+/** Pure cross-service canvas graph node/edge shapes for Contract ② internal TV APIs. */
+export interface TvCanvasGraphNode {
+  id: string;
+  type?: string;
+  position?: { x: number; y: number };
+  data: Record<string, unknown>;
+}
+
+export interface TvCanvasGraphEdge {
+  id?: string;
+  source: string;
+  target: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  label?: string;
+}
+
+export interface TvCanvasGraphDocument {
+  nodes: TvCanvasGraphNode[];
+  edges: TvCanvasGraphEdge[];
+  aspectRatio?: string;
+  targetDurationSec?: number;
+  maxDurationSec?: number;
+  consistencyLock?: Record<string, unknown>;
+}
+
+export interface TvInternalProjectListItem {
+  projectId: string;
+  canvasId: string;
+  name: string;
+  revision: string;
+  aspectRatio?: string;
+  nodeCount: number;
+  edgeCount: number;
+  updatedAt?: string;
+  embedPath: string;
+}
+
+export interface TvInternalCanvasRecord {
+  projectId: string;
+  canvasId: string;
+  name: string;
+  revision: string;
+  aspectRatio?: string;
+  graph: TvCanvasGraphDocument;
+  /** Exact PostgreSQL `graph::text` serialization for quote fingerprint parity with `pilot/quotes.ts`. */
+  rawGraphText?: string;
+  pendingQuoteId?: string;
+  activeJobs?: number;
+  embedPath: string;
+}
+
+export interface TvInternalAuthorOperation {
+  op: 'replace_graph' | 'add_node' | 'update_node' | 'delete_node' | 'connect_nodes' | 'disconnect_nodes';
+  graph?: TvCanvasGraphDocument;
+  node?: TvCanvasGraphNode;
+  nodeId?: string;
+  data?: Record<string, unknown>;
+  edge?: TvCanvasGraphEdge;
+  edgeId?: string;
+  source?: string;
+  target?: string;
+}
+
+export interface TvInternalAuthorRequest {
+  requestId: string;
+  workspaceId: string;
+  memberId?: string;
+  projectId: string;
+  canvasId?: string;
+  expectedRevision: string;
+  graph?: TvCanvasGraphDocument;
+  operations?: TvInternalAuthorOperation[];
+}
+
+export interface TvInternalAuthorResponse {
+  requestId: string;
+  projectId: string;
+  canvasId: string;
+  revision: string;
+  nodeCount: number;
+  edgeCount: number;
+  embedPath: string;
+  graph?: TvCanvasGraphDocument;
+}
+
+export interface TvInternalQuotePreviewRequest {
+  workspaceId: string;
+  memberId: string;
+  projectId: string;
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  stage?: 'casting' | 'keyframes' | 'production' | 'stitch' | 'retake';
+  nodeId?: string;
+  nodeIds?: string[];
+}
+
+export interface TvInternalQuoteCard {
+  quoteId: string;
+  inputFingerprint: string;
+  baselineCost: string;
+  retakeCap: string;
+  reservedCost?: string;
+  confirmed?: boolean;
+  expired?: boolean;
+  revoked?: boolean;
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  nodeId?: string;
+  pricedNodeIds?: string[];
+  expiresAt?: string;
+}
+
+export interface TvInternalProduceRequest {
+  requestId: string;
+  workspaceId: string;
+  memberId: string;
+  role?: string;
+  projectId: string;
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  quoteId: string;
+  stage?: 'casting' | 'keyframes' | 'production' | 'stitch' | 'retake';
+  nodeId?: string;
+  targetNodeId?: string;
+}
+
+export interface TvInternalProduceResponse {
+  executedRunId: string;
+  quoteId: string;
+  projectId: string;
+  canvasId: string;
+  revision: string;
+  stage?: string;
+  jobIds: string[];
+  retake?: boolean;
+}
+
+export interface TvInternalJobRecord {
+  jobId: string;
+  runId: string;
+  projectId: string;
+  canvasId: string;
+  nodeId?: string;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TvInternalInteractiveSceneChoice {
+  id: string;
+  label?: string;
+  targetNodeId: string;
+}
+
+export interface TvInternalInteractiveScene {
+  id: string;
+  title?: string;
+  role?: 'start' | 'main' | 'branch' | 'converge' | 'ending';
+  nextNodeId?: string | null;
+  timeoutTargetNodeId?: string | null;
+  choiceTrigger?: {
+    mode?: string;
+    timeoutChoiceId?: string;
+    timeoutTargetNodeId?: string | null;
+  };
+  choices?: TvInternalInteractiveSceneChoice[];
+  events?: Array<{
+    id?: string;
+    targetNodeId?: string | null;
+    successTargetNodeId?: string | null;
+    failTargetNodeId?: string | null;
+    branches?: Array<{ id?: string; targetNodeId: string | null }>;
+    hotspot?: { targetNodeId?: string | null };
+    qte?: { successTargetNodeId?: string | null; failTargetNodeId?: string | null };
+  }>;
+  ending?: { id?: string; title?: string; kind?: string };
+}
+
+export interface TvInternalInteractiveStoryGraph {
+  id: string;
+  projectId: string;
+  title?: string;
+  startNodeId: string;
+  nodes: TvInternalInteractiveScene[];
+}
+
+/** Thin-adapter iframe postMessage contract between `studio/` and `packages/opentv-studio/`. */
+export interface TvStudioHostSyncMessage {
+  type: 'opentv:host-sync';
+  theme: 'light' | 'dark';
+  locale: 'zh-CN' | 'en';
+  workspaceId?: string;
+}
+
+export interface TvStudioAuthRequiredMessage {
+  type: 'opentv:auth-required';
+  returnPath?: string;
+}
+
+export interface TvStudioNavigateMessage {
+  type: 'opentv:navigate';
+  path: string;
+}
+
+export interface TvStudioRouteMessage {
+  type: 'opentv:route';
+  path: string;
+}
+
+export interface TvStudioSuperAgentLaunchMessage {
+  type: 'opentv:super-agent';
+  prompt: string;
+  projectId: string;
+  canvasId: string;
+}
+
+export type TvStudioEmbedMessage =
+  | TvStudioHostSyncMessage
+  | TvStudioAuthRequiredMessage
+  | TvStudioNavigateMessage
+  | TvStudioRouteMessage
+  | TvStudioSuperAgentLaunchMessage;

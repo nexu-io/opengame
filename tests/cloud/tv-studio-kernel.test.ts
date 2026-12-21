@@ -1,0 +1,1221 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type {
+  TvCanvasGraphDocument,
+  TvInternalCanvasRecord,
+  TvInternalInteractiveStoryGraph,
+  TvInternalJobRecord,
+  TvInternalProduceRequest,
+  TvInternalQuoteCard,
+  TvInternalQuotePreviewRequest,
+} from '../../packages/opentv-contracts/index.ts';
+import {
+  OPENDESIGN_KERNEL_TOOLS,
+  evaluateKernelGates,
+  getKernelTool,
+  kernelInstructions,
+  kernelToolAnnotations,
+} from '../../shared/opendesign-kernel-tools.ts';
+import { validateInput } from '../../shared/phase1-tools.ts';
+import {
+  STUDIO_SPECS,
+  TV_ADVANCED_ACTION_IDS,
+  TV_ADVANCED_ACTIONS_ENV,
+  describeStudio,
+  getStudioSpec,
+  resolveTvAdvancedCapabilities,
+  summarizeStudioSpecs,
+} from '../../shared/registries/studio-registry.ts';
+import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
+import {
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  buildCompactTvCanvasSummary,
+  inspectTvReferenceUrl,
+} from '../../shared/tv-capabilities.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
+import {
+  LEGACY_CHATTY_TV_TOOL_NAMES,
+  computeTvQuoteFingerprint,
+  createHttpPilotTvPort,
+  dispatchPilotTvTool,
+  type PilotTvActor,
+  type PilotTvPort,
+} from '../../src/mcp/pilot-tv-kernel.ts';
+import { PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
+
+function makeCloudConfig(): AppConfig {
+  return parseConfig({
+    APP_PRODUCT: 'opengame',
+    NODE_ENV: 'test',
+    WORKER_ROLE: 'api',
+    APP_PUBLIC_ORIGIN: 'https://cloud.opendesign.test',
+    AUTH_MODE: 'oidc',
+    PAT_AUTH_ENABLED: 'true',
+    OIDC_ISSUER: 'https://idp.example.test',
+    OIDC_CLIENT_ID: 'opendesign-cloud',
+    SESSION_SECRET: '0'.repeat(32),
+    MODEL_GATEWAY_MODE: 'mock',
+    DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+  });
+}
+
+function makePilotAuth(overrides: Partial<AuthContext> = {}): AuthContext {
+  return {
+    workspaceId: 'ws-tv-1',
+    userId: 'user-tv-1',
+    role: 'editor',
+    authMode: 'oidc',
+    authMethod: 'pilot_turn',
+    effectiveWriteAccess: 'writable',
+    scopes: [
+      'projects:read',
+      'projects:write',
+      'assets:read',
+      'assets:write',
+      'media:generate',
+      'exports:write',
+      'mcp:tools',
+    ],
+    pilotTurn: { chatId: 'chat-tv-1', turnId: 'turn-tv-1' },
+    ...overrides,
+  };
+}
+
+function sampleCanvasGraph(): TvCanvasGraphDocument {
+  return {
+    aspectRatio: '9:16',
+    maxDurationSec: 30,
+    nodes: [
+      { id: 'script-1', type: 'script', data: { label: 'Opening Beat', prompt: 'Rainy neon alley opening' } },
+      { id: 'img-hero', type: 'image', data: { label: 'Hero Keyframe', prompt: 'Cyberpunk detective in rain', aspectRatio: '9:16', model: 'nano-banana-3' } },
+      { id: 'vid-shot1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', prompt: 'Slow push-in', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      { id: 'ed-final', type: 'editor', data: { label: 'Final Cut', aspectRatio: '9:16' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'script-1', target: 'img-hero' },
+      { id: 'e2', source: 'img-hero', target: 'vid-shot1', targetHandle: 'first_frame' },
+      { id: 'e3', source: 'vid-shot1', target: 'ed-final' },
+    ],
+  };
+}
+
+function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGraph()) {
+  const calls = {
+    createProject: 0,
+    authorCanvas: 0,
+    previewQuote: 0,
+    getQuoteStatus: 0,
+    executeStageProduce: 0,
+    adaptDrama: 0,
+    sculta3d: 0,
+    interactiveStory: 0,
+    getInteractiveStory: 0,
+    listInteractiveStories: 0,
+    cancelJob: 0,
+  };
+  let lastCreateInput: Record<string, unknown> | undefined;
+  let lastGetCanvasInput: { projectId: string; canvasId?: string } | undefined;
+  let lastProduceInput: TvInternalProduceRequest | undefined;
+  let canvas: TvInternalCanvasRecord = {
+    projectId: 'tv-proj-1',
+    canvasId: 'canvas-1',
+    name: 'Neon Rain Ep 1',
+    revision: '3',
+    aspectRatio: '9:16',
+    graph: structuredClone(initialGraph),
+    embedPath: '/opentv-app/projects/tv-proj-1/canvas/canvas-1?cloud=1&embed=studio',
+  };
+  const quotes = new Map<string, TvInternalQuoteCard>();
+  let story: TvInternalInteractiveStoryGraph = {
+    id: 'story-1',
+    projectId: 'tv-proj-1',
+    title: 'Neon Fork',
+    startNodeId: 's1',
+    nodes: [
+      { id: 's1', role: 'start', choices: [{ id: 'c1', targetNodeId: 'e1' }] },
+      { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Dawn', kind: 'good' } },
+    ],
+  };
+  const jobs = new Map<string, TvInternalJobRecord>([
+    ['job-1', { jobId: 'job-1', runId: 'run-1', projectId: 'tv-proj-1', canvasId: 'canvas-1', nodeId: 'vid-shot1', status: 'queued' }],
+  ]);
+
+  const port: PilotTvPort = {
+    async listProjects() {
+      return {
+        projects: [
+          {
+            projectId: canvas.projectId,
+            canvasId: canvas.canvasId,
+            name: canvas.name,
+            revision: canvas.revision,
+            aspectRatio: canvas.aspectRatio,
+            nodeCount: canvas.graph.nodes.length,
+            edgeCount: canvas.graph.edges.length,
+            embedPath: canvas.embedPath,
+          },
+        ],
+        nextCursor: null,
+      };
+    },
+    async getCanvas(_actor, input) {
+      lastGetCanvasInput = structuredClone(input);
+      return structuredClone({ ...canvas, projectId: input.projectId, ...(input.canvasId ? { canvasId: input.canvasId } : {}) });
+    },
+    async createProject(_actor, input) {
+      calls.createProject += 1;
+      lastCreateInput = structuredClone(input);
+      return {
+        projectId: 'tv-proj-new',
+        canvasId: 'canvas-new',
+        name: input.name,
+        revision: '1',
+        embedPath: '/opentv-app/projects/tv-proj-new/canvas/canvas-new?cloud=1&embed=studio',
+      };
+    },
+    async authorCanvas(_actor, input) {
+      calls.authorCanvas += 1;
+      if (input.graph) {
+        canvas = {
+          ...canvas,
+          revision: String(Number(canvas.revision) + 1),
+          graph: structuredClone(input.graph),
+        };
+      } else {
+        canvas = {
+          ...canvas,
+          revision: String(Number(canvas.revision) + 1),
+        };
+      }
+      return {
+        requestId: input.requestId,
+        projectId: input.projectId,
+        canvasId: input.canvasId ?? canvas.canvasId,
+        revision: canvas.revision,
+        nodeCount: canvas.graph.nodes.length,
+        edgeCount: canvas.graph.edges.length,
+        embedPath: canvas.embedPath,
+        graph: structuredClone(canvas.graph),
+      };
+    },
+    async previewQuote(_actor, input: TvInternalQuotePreviewRequest) {
+      calls.previewQuote += 1;
+      const baseline = input.stage === 'retake' && input.nodeId === 'vid-shot1' ? 15n : 100n;
+      const fp = computeTvQuoteFingerprint({
+        projectId: input.projectId,
+        canvasId: input.canvasId,
+        expectedRevision: input.expectedRevision,
+        batchId: input.batchId,
+        nodeId: input.nodeId,
+        graph: canvas.graph,
+        ...(typeof canvas.rawGraphText === 'string' ? { rawGraphText: canvas.rawGraphText } : {}),
+      });
+      const card: TvInternalQuoteCard = {
+        quoteId: `${fp}sig1234`,
+        inputFingerprint: fp,
+        baselineCost: String(baseline),
+        retakeCap: String(baseline / 5n),
+        reservedCost: '0',
+        confirmed: false,
+        canvasId: input.canvasId,
+        expectedRevision: input.expectedRevision,
+        batchId: input.batchId,
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        pricedNodeIds: input.nodeId ? [input.nodeId] : ['img-hero', 'vid-shot1'],
+      };
+      return card;
+    },
+    async getQuoteStatus(_actor, input) {
+      calls.getQuoteStatus += 1;
+      return quotes.get(input.quoteId) ?? null;
+    },
+    async executeStageProduce(_actor, input: TvInternalProduceRequest) {
+      calls.executeStageProduce += 1;
+      lastProduceInput = structuredClone(input);
+      return {
+        executedRunId: `run-${input.requestId}`,
+        quoteId: input.quoteId,
+        projectId: input.projectId,
+        canvasId: input.canvasId,
+        revision: input.expectedRevision,
+        stage: input.stage,
+        jobIds: ['job-exec-1'],
+        ...(input.stage === 'retake' ? { retake: true } : {}),
+      };
+    },
+    async adaptDrama(_actor, input) {
+      calls.adaptDrama += 1;
+      return { analysisId: 'an-1', status: 'queued', received: input.subAction };
+    },
+    async sculta3d(_actor, input) {
+      calls.sculta3d += 1;
+      return { ok: true, zeroGpu: true, subAction: input.subAction };
+    },
+    async interactiveStory(_actor, input) {
+      calls.interactiveStory += 1;
+      return { ok: true, storyId: story.id, subAction: input.subAction };
+    },
+    async getInteractiveStory() {
+      calls.getInteractiveStory += 1;
+      return structuredClone(story);
+    },
+    async listInteractiveStories() {
+      calls.listInteractiveStories += 1;
+      return { stories: [structuredClone(story)] };
+    },
+    async listJobs() {
+      return { jobs: [...jobs.values()] };
+    },
+    async getJob(_actor, input) {
+      return jobs.get(input.jobId) ?? null;
+    },
+    async cancelJob(_actor, input) {
+      calls.cancelJob += 1;
+      const existing = jobs.get(input.jobId)!;
+      const updated = { ...existing, status: 'cancelled' };
+      jobs.set(input.jobId, updated);
+      return updated;
+    },
+  };
+
+  return {
+    port,
+    calls,
+    quotes,
+    getCanvas: () => canvas,
+    setCanvas: (next: TvInternalCanvasRecord) => {
+      canvas = next;
+    },
+    setStory: (next: TvInternalInteractiveStoryGraph) => {
+      story = next;
+    },
+    getLastCreateInput() {
+      return lastCreateInput;
+    },
+    getLastGetCanvasInput() {
+      return lastGetCanvasInput;
+    },
+    getLastProduceInput() {
+      return lastProduceInput;
+    },
+  };
+}
+
+describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', () => {
+  it('keeps base tool count strictly <= 15, zero oneOf, +10% budget limits, and intact Game/Design/Motion schemas', () => {
+    assert.equal(OPENDESIGN_KERNEL_TOOLS.length, 15);
+    assert.equal(KERNEL_GATE_LIMITS.maxBaseTools, 15);
+    assert.equal(KERNEL_GATE_LIMITS.maxTotalPayloadBytes, 31540);
+    assert.equal(KERNEL_GATE_LIMITS.maxSingleToolBytes, 5000);
+
+    const gates = evaluateKernelGates(OPENDESIGN_KERNEL_TOOLS, kernelInstructions());
+    assert.equal(gates.ok, true, JSON.stringify(gates.violations));
+    assert.equal(gates.baseToolCount, 15);
+    assert.ok(gates.totalPayloadBytes < 28_672, `Kernel v2 payload (${gates.totalPayloadBytes} B) must remain strictly < 28,672 B`);
+    assert.ok(gates.maxSingleToolBytes <= 5000);
+
+    // Shared OPENDESIGN_KERNEL_TOOLS schema accepts numeric TV revisions ("3") AND 64-hex revisions without oneOf
+    const studioActionSchema = getKernelTool('opendesign_studio_action')!.inputSchema;
+    assert.doesNotThrow(() =>
+      validateInput(studioActionSchema, {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        requestId: 'req-num-rev',
+        params: { expectedRevision: '3', operations: [{ op: 'delete_node', nodeId: 'n1' }] },
+      }),
+    );
+    assert.doesNotThrow(() =>
+      validateInput(studioActionSchema, {
+        studio: 'motion',
+        projectId: 'm-proj-1',
+        action: 'canvas',
+        requestId: 'req-hex-rev',
+        params: { expectedRevision: 'a'.repeat(64) },
+      }),
+    );
+
+    // Pilot turn surface keeps strictly 11 workspace tools and NEVER exposes legacy 12 chatty tv_* tools.
+    const pilotTools = pilotTurnTools();
+    assert.equal(pilotTools.length, 11);
+    const pilotGates = evaluateKernelGates(pilotTools);
+    assert.equal(pilotGates.ok, true, JSON.stringify(pilotGates.violations));
+    for (const legacyTv of LEGACY_CHATTY_TV_TOOL_NAMES) {
+      assert.equal(PILOT_TURN_TOOL_NAMES.has(legacyTv), false, `Legacy tool ${legacyTv} must not be exposed`);
+      assert.equal(OPENDESIGN_KERNEL_TOOLS.some(t => t.name === legacyTv), false);
+    }
+
+    // Verify studio: 'tv' is accepted across all 8 required base tools.
+    for (const toolName of [
+      'opendesign_project_read',
+      'opendesign_project_write',
+      'opendesign_studio_action',
+      'opendesign_verify',
+      'opendesign_job_read',
+      'opendesign_job_write',
+      'opendesign_present',
+    ]) {
+      const def = OPENDESIGN_KERNEL_TOOLS.find(t => t.name === toolName)!;
+      const studioEnum = ((def.inputSchema.properties as Record<string, { enum?: string[] }>).studio)?.enum ?? [];
+      assert.ok(studioEnum.includes('tv'), `${toolName} must include studio="tv"`);
+      assert.ok(studioEnum.includes('game') && studioEnum.includes('design') && studioEnum.includes('motion'));
+    }
+  });
+
+  it('registers tvStudioSpec with exact 5 actions, 2 read-only verifiers, honest create/projectWrite surface, and SSOT APP_TV_ADVANCED_ACTIONS flag', () => {
+    assert.deepEqual(STUDIO_SPECS.map(s => s.id), ['game', 'design', 'motion', 'tv']);
+    const tvSpec = getStudioSpec('tv');
+    assert.ok(tvSpec);
+    assert.deepEqual(Object.keys(tvSpec.actions), [
+      'canvas_author',
+      'stage_produce',
+      'adapt_drama',
+      'sculta_3d',
+      'interactive_story',
+    ]);
+    assert.deepEqual(Object.keys(tvSpec.verifiers), ['canvas_audit', 'interactive_audit']);
+    assert.equal(tvSpec.verifiers.canvas_audit.readOnly, true);
+    assert.equal(tvSpec.verifiers.interactive_audit.readOnly, true);
+    assert.deepEqual(tvSpec.projectWriteActions, ['create', 'update_meta']);
+
+    // TV createConfigSchema excludes templateId and interactive_story aspectRatio excludes 1:1
+    const tvCreateProps = (tvSpec.createConfigSchema.properties as Record<string, unknown>);
+    assert.equal('templateId' in tvCreateProps, false, 'TV createConfigSchema must not advertise unsupported templateId');
+    const interactiveArEnum = (
+      (tvSpec.actions.interactive_story.inputSchema.properties as Record<string, { enum?: string[] }>).aspectRatio
+    )?.enum;
+    assert.deepEqual(interactiveArEnum, ['9:16', '16:9']);
+
+    // Default when unset aligns with cloudFeatures (Sculta3D: false)
+    assert.equal(TV_ADVANCED_ACTIONS_ENV, 'APP_TV_ADVANCED_ACTIONS');
+    const unsetCaps = resolveTvAdvancedCapabilities({});
+    assert.equal(unsetCaps.allEnabled, false);
+    assert.deepEqual(unsetCaps.enabled, ['adapt_drama', 'interactive_story']);
+    assert.deepEqual(unsetCaps.disabled, ['sculta_3d']);
+    assert.equal(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'all' }).allEnabled, true);
+    assert.deepEqual(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'all' }).enabled, [...TV_ADVANCED_ACTION_IDS]);
+
+    // All disabled when '0'/'false'/'off'/'none'
+    const allOff = resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: '0' });
+    assert.equal(allOff.allEnabled, false);
+    assert.deepEqual(allOff.enabled, []);
+    assert.deepEqual(allOff.disabled, ['adapt_drama', 'sculta_3d', 'interactive_story']);
+
+    // Subset parsing
+    const subset = resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'adapt_drama, interactive_story' });
+    assert.deepEqual(subset.enabled, ['adapt_drama', 'interactive_story']);
+    assert.deepEqual(subset.disabled, ['sculta_3d']);
+
+    // summarizeStudioSpecs & describeStudio reflect flag state cleanly
+    const offSummary = summarizeStudioSpecs({ [TV_ADVANCED_ACTIONS_ENV]: 'false' }).find(s => s.id === 'tv')!;
+    assert.deepEqual(offSummary.actions, ['canvas_author', 'stage_produce']);
+    assert.deepEqual(offSummary.disabledActions, ['adapt_drama', 'sculta_3d', 'interactive_story']);
+
+    const described = describeStudio('tv', { [TV_ADVANCED_ACTIONS_ENV]: 'sculta_3d' })!;
+    const scultaMeta = described.actions.find(a => a.id === 'sculta_3d') as { enabled?: boolean; featureFlag?: string };
+    const adaptMeta = described.actions.find(a => a.id === 'adapt_drama') as { enabled?: boolean };
+    assert.equal(scultaMeta.featureFlag, TV_ADVANCED_ACTIONS_ENV);
+    assert.equal(scultaMeta.enabled, true);
+    assert.equal(adaptMeta.enabled, false);
+
+    // Annotations mark stage_produce dryRun/quote as read-only and paid execution as destructive
+    assert.equal(
+      kernelToolAnnotations('opendesign_studio_action', { studio: 'tv', action: 'stage_produce', params: { dryRun: true } })?.readOnlyHint,
+      true,
+    );
+    assert.equal(
+      kernelToolAnnotations('opendesign_studio_action', { studio: 'tv', action: 'stage_produce', params: { subAction: 'quote' } })?.readOnlyHint,
+      true,
+    );
+    assert.equal(
+      kernelToolAnnotations('opendesign_studio_action', { studio: 'tv', action: 'stage_produce', params: { subAction: 'execute', quoteId: 'q1' } })?.readOnlyHint,
+      false,
+    );
+  });
+
+  it('clamps Compact Turn Canvas Summary strictly to <= 250 UTF-8 bytes even with huge multibyte inputs', () => {
+    const huge = buildCompactTvCanvasSummary({
+      projectId: '超级长的项目标识-'.repeat(20),
+      canvasId: '画布编号-'.repeat(20),
+      revision: '999999999999',
+      aspectRatio: '9:16',
+      stage: 'production',
+      nodeCount: 48,
+      edgeCount: 64,
+      readyCount: 12,
+      pendingQuoteId: 'q-'.repeat(30),
+      activeJobs: 5,
+    });
+    assert.ok(huge.byteLength <= TV_CANVAS_SUMMARY_MAX_BYTES, `Expected <= 250 bytes, got ${huge.byteLength}`);
+    assert.equal(Buffer.byteLength(huge.summaryText, 'utf8'), huge.byteLength);
+  });
+});
+
+describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', () => {
+  it('serves <=250B compact summary and 1-hop neighborhood reads without dumping full canvas JSON, and rejects legacy tv_* tools', async () => {
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // Legacy 12 chatty tv_* tools MUST return 404 on SuperAgent Pilot turns
+    for (const legacyTool of LEGACY_CHATTY_TV_TOOL_NAMES) {
+      const res = await dispatcher.dispatch(legacyTool, {}, { auth, supportsMcpAppsUi: false });
+      assert.equal(res.isError, true, `${legacyTool} must fail`);
+      assert.equal((res.structuredContent?.error as { status?: number })?.status, 404);
+    }
+
+    // Summary read without nodeId
+    const summaryRes = await dispatcher.dispatch(
+      'opendesign_project_read',
+      { action: 'get', studio: 'tv', projectId: 'tv-proj-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(summaryRes.isError, true, JSON.stringify(summaryRes.structuredContent));
+    const summaryBody = summaryRes.structuredContent as Record<string, any>;
+    assert.equal(summaryBody.view, 'summary');
+    assert.ok(Buffer.byteLength(summaryBody.compactSummary, 'utf8') <= 250);
+    assert.equal(summaryBody.graph, undefined, 'Summary read must not dump full raw graph JSON');
+    assert.equal(summaryBody.nodeIndex.length, 4);
+
+    // 1-hop neighborhood read for `img-hero`: direct upstream is `script-1`, direct downstream is `vid-shot1`,
+    // and 2-hop node `ed-final` MUST be excluded!
+    const hopRes = await dispatcher.dispatch(
+      'opendesign_project_read',
+      { action: 'get', studio: 'tv', projectId: 'tv-proj-1', nodeId: 'img-hero' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(hopRes.isError, true, JSON.stringify(hopRes.structuredContent));
+    const hopBody = hopRes.structuredContent as Record<string, any>;
+    assert.equal(hopBody.view, 'one_hop');
+    assert.equal(hopBody.targetNode.id, 'img-hero');
+    assert.equal(hopBody.upstreamEdges.length, 1);
+    assert.equal(hopBody.downstreamEdges.length, 1);
+    const neighborIds = (hopBody.neighbors as Array<{ id: string }>).map(n => n.id).sort();
+    assert.deepEqual(neighborIds, ['script-1', 'vid-shot1']);
+    assert.equal(neighborIds.includes('ed-final'), false, '2-hop nodes must not appear in 1-hop read');
+    assert.ok(Buffer.byteLength(hopBody.compactSummary, 'utf8') <= 250);
+
+    // opendesign_present returns Studio-compatible TV canvas web artifact
+    const presentRes = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(presentRes.isError, true, JSON.stringify(presentRes.structuredContent));
+    const presentBody = presentRes.structuredContent as Record<string, any>;
+    assert.equal(presentBody.artifact.kind, 'web');
+    assert.match(presentBody.artifact.url, /\/opentv-app\/projects\/tv-proj-1\/canvas\/canvas-1\?cloud=1&embed=studio$/);
+  });
+
+  it('HARD GUARD: canvas_author rejects AI-generated media output slots with 0 backend/paid calls, while allowing prompts and user-uploaded reference assets', async () => {
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    const forbiddenPayloads = [
+      { graph: { nodes: [{ id: 'img-1', type: 'image', data: { prompt: 'hero', outputUrl: 'https://cdn.example/fake.png' } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-1', type: 'video', data: { prompt: 'shot', outputAssets: [{ id: 'a1', kind: 'video' }] } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-2', type: 'video', data: { prompt: 'shot', takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'a1', kind: 'video' }] }] } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-3', type: 'video', data: { prompt: 'shot', activeTakeIndex: 0, lastJobId: 'job-fake', lastCostUsd: 0.42 } }], edges: [] } },
+      { graph: { nodes: [{ id: 'scr-1', type: 'script', data: { prompt: 'scene', outputText: 'forged output text' } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-4', type: 'video', data: { prompt: 'shot', meta: { history: [{ outputAssets: [{ id: 'nested-a1' }] }] } } }], edges: [] } },
+      { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { status: 'completed' } }] },
+      { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { activeTakeId: 'take-forged' } }] },
+      { operations: [{ op: 'add_node', node: { id: 'aud-1', type: 'audio', data: { audioUrl: 'https://cdn.example/fake.mp3' } } }] },
+    ];
+
+    for (const badPayload of forbiddenPayloads) {
+      const res = await dispatcher.dispatch(
+        'opendesign_studio_action',
+        {
+          studio: 'tv',
+          projectId: 'tv-proj-1',
+          action: 'canvas_author',
+          requestId: 'req-bad-output',
+          params: { expectedRevision: '3', ...badPayload },
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(res.isError, true, `Expected forbidden output slot write to fail: ${JSON.stringify(badPayload)}`);
+      assert.equal((res.structuredContent?.error as { code?: string })?.code, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+    }
+
+    // Zero backend authoring or paid production calls occurred!
+    assert.equal(mock.calls.authorCanvas, 0);
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // Allowed authoring: structure, prompts, edges, and user-uploaded reference assets succeed cleanly!
+    const validRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        requestId: 'req-good-author',
+        params: {
+          expectedRevision: '3',
+          graph: {
+            ...sampleCanvasGraph(),
+            nodes: [
+              ...sampleCanvasGraph().nodes,
+              {
+                id: 'img-ref',
+                type: 'image',
+                data: {
+                  label: 'Uploaded Character Ref',
+                  prompt: 'Maintain costume continuity',
+                  aspectRatio: '9:16',
+                  referenceAssets: [{ assetId: 'asset-upload-1', source: 'upload' }],
+                  uploadedAssetIds: ['asset-upload-1'],
+                },
+              },
+            ],
+          },
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(validRes.isError, true, JSON.stringify(validRes.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 1);
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // Strict per-studio revision format: TV rejects 64-hex expectedRevision; top-level canvasId works on canvas_audit
+    const badHexRevRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        requestId: 'req-bad-hex-rev',
+        params: { expectedRevision: 'a'.repeat(64), graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badHexRevRes.isError, true);
+    assert.equal(mock.calls.authorCanvas, 1);
+
+    const topCanvasAudit = await dispatcher.dispatch(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-proj-1', canvasId: 'canvas-top-level', verifier: 'canvas_audit' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(topCanvasAudit.isError, true, JSON.stringify(topCanvasAudit.structuredContent));
+    assert.equal(mock.getLastGetCanvasInput()?.canvasId, 'canvas-top-level');
+
+    // Honest project_write surface: create forwards scenario & referenceUrl, rejects templateId, and unsupported actions return 400 UNSUPPORTED_ACTION
+    const createOk = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'create',
+        studio: 'tv',
+        requestId: 'req-create-meta',
+        title: 'Neon Episode',
+        scenario: 'short-drama',
+        aspectRatio: '9:16',
+        referenceUrl: 'https://cdn.example.com/ref.mp4',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(createOk.isError, true, JSON.stringify(createOk.structuredContent));
+    assert.equal(mock.getLastCreateInput()?.scenario, 'short-drama');
+    assert.equal(mock.getLastCreateInput()?.referenceUrl, 'https://cdn.example.com/ref.mp4');
+
+    const createWithTemplate = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'create',
+        studio: 'tv',
+        requestId: 'req-create-tpl',
+        title: 'Should Reject Template',
+        templateId: 'tpl-123',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(createWithTemplate.isError, true);
+
+    for (const unsupportedAction of ['duplicate', 'archive', 'restore', 'set_status', 'restore_version']) {
+      const badActionRes = await dispatcher.dispatch(
+        'opendesign_project_write',
+        {
+          action: unsupportedAction,
+          studio: 'tv',
+          projectId: 'tv-proj-1',
+          requestId: `req-unsup-${unsupportedAction}`,
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(badActionRes.isError, true, `${unsupportedAction} must fail for TV`);
+      assert.equal((badActionRes.structuredContent?.error as { status?: number })?.status, 400);
+      assert.equal((badActionRes.structuredContent?.error as { code?: string })?.code, 'UNSUPPORTED_ACTION');
+    }
+  });
+
+  it('HARD GUARD: stage_produce enforces dryRun quote preview, human confirmation, fingerprint binding, and <=20% retake cap with 0 paid calls on any violation', async () => {
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // 1. Quote preview via dryRun=true -> 0 paid calls
+    const quoteRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: {
+          dryRun: true,
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          stage: 'keyframes',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(quoteRes.isError, true, JSON.stringify(quoteRes.structuredContent));
+    const quoteCard = (quoteRes.structuredContent as { quote: TvInternalQuoteCard; queuedJobs: number; confirmationRequired: boolean });
+    assert.equal(quoteCard.queuedJobs, 0);
+    assert.equal(quoteCard.confirmationRequired, true);
+    assert.equal(quoteCard.quote.baselineCost, '100');
+    assert.equal(quoteCard.quote.retakeCap, '20');
+    assert.equal(mock.calls.previewQuote, 1);
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 2. Missing quoteId -> blocked, 0 paid calls
+    const noQuoteRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-no-quote',
+        params: { subAction: 'execute', canvasId: 'canvas-1', expectedRevision: '3', batchId: 'stage-keyframes' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(noQuoteRes.isError, true);
+    assert.equal((noQuoteRes.structuredContent?.error as { code?: string })?.code, 'QUOTE_CONFIRMATION_REQUIRED');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 3. Self-confirm / auto-allow bypass attempts -> blocked immediately, 0 paid calls
+    for (const bypassField of ['autoConfirm', 'autoAllow', 'bypassConfirmation', 'skipConfirmation']) {
+      const bypassRes = await dispatcher.dispatch(
+        'opendesign_studio_action',
+        {
+          studio: 'tv',
+          projectId: 'tv-proj-1',
+          action: 'stage_produce',
+          requestId: `req-bypass-${bypassField}`,
+          params: {
+            subAction: 'execute',
+            canvasId: 'canvas-1',
+            expectedRevision: '3',
+            batchId: 'stage-keyframes',
+            quoteId: quoteCard.quote.quoteId,
+            [bypassField]: true,
+          },
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(bypassRes.isError, true, `${bypassField} must be rejected`);
+      assert.equal((bypassRes.structuredContent?.error as { code?: string })?.code, 'TV_CONFIRMATION_BYPASS_FORBIDDEN');
+    }
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 4. Unconfirmed quoteId (not yet confirmed by human) -> blocked, 0 paid calls
+    mock.quotes.set(quoteCard.quote.quoteId, { ...quoteCard.quote, confirmed: false });
+    const unconfirmedRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-unconfirmed',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(unconfirmedRes.isError, true);
+    assert.equal((unconfirmedRes.structuredContent?.error as { code?: string })?.code, 'QUOTE_CONFIRMATION_REQUIRED');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 5. Expired quote -> blocked, 0 paid calls
+    mock.quotes.set(quoteCard.quote.quoteId, {
+      ...quoteCard.quote,
+      confirmed: true,
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const expiredRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-expired',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(expiredRes.isError, true);
+    assert.equal((expiredRes.structuredContent?.error as { code?: string })?.code, 'QUOTE_EXPIRED');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // 6. Fingerprint mismatch after canvas graph mutation -> blocked, 0 paid calls
+    const originalCanvas = mock.getCanvas();
+    const mutatedCanvas = structuredClone(originalCanvas);
+    mutatedCanvas.graph.nodes[0].data.prompt = 'Tampered prompt after confirmation';
+    mock.setCanvas(mutatedCanvas);
+    mock.quotes.set(quoteCard.quote.quoteId, {
+      ...quoteCard.quote,
+      confirmed: true,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const staleFpRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-stale-fp',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(staleFpRes.isError, true);
+    assert.equal((staleFpRes.structuredContent?.error as { code?: string })?.code, 'QUOTE_FINGERPRINT_MISMATCH');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // Restore matching canvas -> valid human-confirmed quoteId succeeds!
+    mock.setCanvas(originalCanvas);
+    const okExec = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-confirmed-ok',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(okExec.isError, true, JSON.stringify(okExec.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 1);
+
+    // 7. Retake locks stage='retake' even when params.stage is set, drops client retakeCost & extra previewQuote round-trip!
+    const previewCountBeforeRetake = mock.calls.previewQuote;
+    const okRetake = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-retake-ok',
+        params: {
+          subAction: 'retake',
+          stage: 'keyframes',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+          targetNodeId: 'vid-shot1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(okRetake.isError, true, JSON.stringify(okRetake.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 2);
+    assert.equal(mock.calls.previewQuote, previewCountBeforeRetake, 'retake must NOT perform an extra client-side previewQuote round-trip');
+    assert.equal(mock.getLastProduceInput()?.stage, 'retake', 'isRetake must always force stage="retake" regardless of params.stage');
+    assert.equal('retakeCost' in (mock.getLastProduceInput() ?? {}), false, 'pilot-tv-kernel must never send client-supplied retakeCost');
+    assert.equal(mock.getLastProduceInput()?.nodeId, undefined, 'batch-quote retake must keep quote-level nodeId undefined');
+    assert.equal(mock.getLastProduceInput()?.targetNodeId, 'vid-shot1');
+
+    // 7b. Retake passing params.nodeId (without params.targetNodeId) against a batch quote must NOT break fingerprint!
+    const okRetakeViaNodeId = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-retake-via-nodeid',
+        params: {
+          subAction: 'retake',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+          nodeId: 'vid-shot1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(okRetakeViaNodeId.isError, true, JSON.stringify(okRetakeViaNodeId.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 3);
+    assert.equal(mock.getLastProduceInput()?.nodeId, undefined);
+    assert.equal(mock.getLastProduceInput()?.targetNodeId, 'vid-shot1');
+
+    // 7c. PostgreSQL rawGraphText fingerprint parity (PG jsonb::text spacing differs from canonicalTvGraphJson)
+    const pgFormattedRawGraphText = '{ "aspectRatio": "9:16", "edges": [], "nodes": [ { "id": "vid-shot1" } ] }';
+    mock.setCanvas({ ...originalCanvas, rawGraphText: pgFormattedRawGraphText });
+    const pgPreview = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: {
+          dryRun: true,
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-pg-parity',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(pgPreview.isError, true, JSON.stringify(pgPreview.structuredContent));
+    const pgCard = (pgPreview.structuredContent as { quote: TvInternalQuoteCard }).quote;
+    assert.equal(
+      pgCard.inputFingerprint,
+      computeTvQuoteFingerprint({
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        expectedRevision: '3',
+        batchId: 'stage-pg-parity',
+        graph: originalCanvas.graph,
+        rawGraphText: pgFormattedRawGraphText,
+      }),
+    );
+    mock.quotes.set(pgCard.quoteId, {
+      ...pgCard,
+      confirmed: true,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const pgExec = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-pg-parity-ok',
+        params: {
+          subAction: 'execute',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-pg-parity',
+          quoteId: pgCard.quoteId,
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(pgExec.isError, true, JSON.stringify(pgExec.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 4);
+    mock.setCanvas(originalCanvas);
+
+    // 8. Retake with exhausted retake budget (reservedCost=20, cap=20, remaining=0) or non-model target -> blocked locally with 0 additional paid calls!
+    mock.quotes.set(quoteCard.quote.quoteId, {
+      ...quoteCard.quote,
+      confirmed: true,
+      reservedCost: '20',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const overCapRetake = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-retake-overcap',
+        params: {
+          subAction: 'retake',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+          targetNodeId: 'vid-shot1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(overCapRetake.isError, true);
+    assert.equal((overCapRetake.structuredContent?.error as { code?: string })?.code, 'RETAKE_BUDGET_EXCEEDED');
+    assert.equal(mock.calls.executeStageProduce, 4, 'Exhausted retake cap must make 0 additional paid calls');
+
+    // 8b. Retake targeting a non-model node (script-1) -> blocked locally with 0 additional paid calls
+    mock.quotes.set(quoteCard.quote.quoteId, {
+      ...quoteCard.quote,
+      confirmed: true,
+      reservedCost: '0',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const nonModelRetake = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        requestId: 'req-retake-non-model',
+        params: {
+          subAction: 'retake',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-keyframes',
+          quoteId: quoteCard.quote.quoteId,
+          targetNodeId: 'script-1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(nonModelRetake.isError, true);
+    assert.equal(mock.calls.executeStageProduce, 4, 'Non-model targetNodeId retake must make 0 additional paid calls');
+  });
+
+  it('HARD GUARD: deterministically intercepts anti-bot social URLs in 0ms while allowing direct public MP4 URLs', async () => {
+    const socialUrls = [
+      ['douyin', 'https://v.douyin.com/iRNB5x3/'],
+      ['douyin', 'https://www.douyin.com/video/7345678901234567890'],
+      ['xiaohongshu', 'https://www.xiaohongshu.com/explore/65a1b2c3d4e5f6'],
+      ['xiaohongshu', 'http://xhslink.com/a/abc123'],
+      ['bilibili', 'https://www.bilibili.com/video/BV1xx411c7mD'],
+      ['bilibili', 'https://b23.tv/abcdefg'],
+      ['youtube', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+      ['youtube', 'https://youtu.be/dQw4w9WgXcQ'],
+      ['tiktok', 'https://www.tiktok.com/@creator/video/7345678901234567890'],
+      ['tiktok', 'https://vm.tiktok.com/ZM8xyz/'],
+    ] as const;
+
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    for (const [expectedPlatform, url] of socialUrls) {
+      const check = inspectTvReferenceUrl(url, { videoOnly: true });
+      assert.equal(check.allowed, false);
+      assert.equal(check.code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
+      assert.equal(check.platform, expectedPlatform);
+      assert.equal(check.actionRequired, 'upload_local_mp4');
+      assert.match(check.message, /upload.*mp4/i);
+
+      const res = await dispatcher.dispatch(
+        'opendesign_studio_action',
+        {
+          studio: 'tv',
+          projectId: 'tv-proj-1',
+          action: 'adapt_drama',
+          params: { subAction: 'analyze', videoUrl: url },
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(res.isError, true, `Social URL ${url} must be intercepted`);
+      assert.equal((res.structuredContent?.error as { code?: string })?.code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
+    }
+
+    // Also intercepts social URL on opendesign_project_write(studio="tv", referenceUrl=...)
+    const writeRes = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'create',
+        studio: 'tv',
+        requestId: 'req-social-create',
+        title: 'Blocked Social Link',
+        referenceUrl: 'https://www.douyin.com/video/123456789',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(writeRes.isError, true);
+    assert.equal((writeRes.structuredContent?.error as { code?: string })?.code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
+    assert.equal(mock.calls.adaptDrama, 0);
+    assert.equal(mock.calls.createProject, 0);
+
+    // Direct public .mp4 URL passes deterministically!
+    const directUrl = 'https://cdn.example.com/dramas/pilot-ep1.mp4';
+    const directCheck = inspectTvReferenceUrl(directUrl, { videoOnly: true });
+    assert.equal(directCheck.allowed, true);
+    const okAdapt = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'adapt_drama',
+        params: { subAction: 'analyze', videoUrl: directUrl },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(okAdapt.isError, true, JSON.stringify(okAdapt.structuredContent));
+    assert.equal(mock.calls.adaptDrama, 1);
+  });
+
+  it('enforces SSOT APP_TV_ADVANCED_ACTIONS flag at runtime dispatch without breaking core actions', async () => {
+    const mock = createMockTvPort();
+    const auth = makePilotAuth();
+
+    // Default unset env disables sculta_3d while allowing adapt_drama and interactive_story
+    await assert.rejects(
+      () =>
+        dispatchPilotTvTool(
+          'opendesign_studio_action',
+          { studio: 'tv', projectId: 'tv-proj-1', action: 'sculta_3d', params: { subAction: 'health' } },
+          auth,
+          mock.port,
+          { env: {} },
+        ),
+      /TV_ADVANCED_ACTION_DISABLED/,
+    );
+    assert.equal(mock.calls.sculta3d, 0);
+
+    // Disable all 3 advanced actions
+    const envOff = { [TV_ADVANCED_ACTIONS_ENV]: '0' };
+    for (const advAction of ['adapt_drama', 'sculta_3d', 'interactive_story']) {
+      await assert.rejects(
+        () =>
+          dispatchPilotTvTool(
+            'opendesign_studio_action',
+            { studio: 'tv', projectId: 'tv-proj-1', action: advAction, params: { subAction: 'get' } },
+            auth,
+            mock.port,
+            { env: envOff },
+          ),
+        /TV_ADVANCED_ACTION_DISABLED/,
+      );
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
+    assert.equal(mock.calls.sculta3d, 0);
+    assert.equal(mock.calls.interactiveStory, 0);
+
+    // Subset enables only sculta_3d
+    const envSubset = { [TV_ADVANCED_ACTIONS_ENV]: 'sculta_3d' };
+    const scultaOk = await dispatchPilotTvTool(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'sculta_3d', params: { subAction: 'health' } },
+      auth,
+      mock.port,
+      { env: envSubset },
+    );
+    assert.equal(scultaOk.result.zeroGpu, true);
+    assert.equal(mock.calls.sculta3d, 1);
+
+    // Interactive story rejects unsupported 1:1 aspect ratio at kernel boundary
+    await assert.rejects(
+      () =>
+        dispatchPilotTvTool(
+          'opendesign_studio_action',
+          { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'create', aspectRatio: '1:1' } },
+          auth,
+          mock.port,
+          { env: {} },
+        ),
+      /9:16.*16:9/,
+    );
+
+    // Subset parses comma, semicolon, and whitespace delimiters identically to PR 2
+    const semiSubset = resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'adapt_drama; sculta_3d' });
+    assert.deepEqual(semiSubset.enabled, ['adapt_drama', 'sculta_3d']);
+    assert.deepEqual(semiSubset.disabled, ['interactive_story']);
+
+    // Read-only interactive_story get & list must NOT invoke write mutation port.interactiveStory
+    const getStory = await dispatchPilotTvTool(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'get' } },
+      auth,
+      mock.port,
+    );
+    assert.equal((getStory.result.story as { id: string }).id, 'story-1');
+    const listStories = await dispatchPilotTvTool(
+      'opendesign_studio_action',
+      { studio: 'tv', projectId: 'tv-proj-1', action: 'interactive_story', params: { subAction: 'list' } },
+      auth,
+      mock.port,
+    );
+    assert.equal((listStories.result.stories as unknown[]).length, 1);
+    assert.equal(mock.calls.getInteractiveStory, 1);
+    assert.equal(mock.calls.listInteractiveStories, 1);
+    assert.equal(mock.calls.interactiveStory, 0, 'get/list must never invoke write mutation endpoint');
+  });
+
+  it('sends Contract ② internal HTTP headers, scenario/referenceUrl, GET /sculta/health, and project-scoped adapt paths via createHttpPilotTvPort', async () => {
+    const seen: Array<{ url: string; method: string; token: string | null; body?: unknown }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const headers = new Headers(init?.headers);
+      const parsedBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      seen.push({
+        url,
+        method: init?.method ?? 'GET',
+        token: headers.get('x-internal-service-token'),
+        body: parsedBody,
+      });
+      const payload = url.includes('/canvases')
+        ? { projectId: 'p-new', canvasId: 'c-new', name: 'Pilot', revision: '1', embedPath: '/opentv-app/projects/p-new/canvas/c-new?cloud=1&embed=studio' }
+        : url.includes('/sculta/health')
+          ? { ok: true, mode: 'worker-media-offline', ready: false }
+          : url.includes('/adapt')
+            ? { sessions: [] }
+            : url.includes('list=1')
+              ? { stories: [] }
+              : { projects: [], nextCursor: null };
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const httpPort = createHttpPilotTvPort({
+      baseUrl: 'http://opentv-api.internal:4173',
+      serviceToken: 'svc-secret-token-12345678901234567890',
+      fetchImpl: mockFetch,
+    });
+    const actor: PilotTvActor = { workspaceId: 'ws-1', memberId: 'm-1', role: 'editor', writable: true };
+    const listed = await httpPort.listProjects(actor, { limit: 10 });
+    assert.deepEqual(listed.projects, []);
+    await httpPort.createProject(actor, {
+      requestId: 'req-ar',
+      name: 'Vertical Drama',
+      aspectRatio: '9:16',
+      scenario: 'short-drama',
+      referenceUrl: 'https://cdn.example.com/ref.mp4',
+    });
+    await httpPort.listInteractiveStories?.(actor, { projectId: 'p-new' });
+    await httpPort.sculta3d?.(actor, { subAction: 'health', params: {} });
+    await httpPort.adaptDrama?.(actor, { projectId: 'p-new', subAction: 'list', params: {} });
+
+    assert.equal(seen.length, 5);
+    assert.equal(seen[0].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects?workspaceId=ws-1&limit=10');
+    assert.equal(seen[0].token, 'svc-secret-token-12345678901234567890');
+    assert.equal(seen[1].method, 'POST');
+    assert.equal((seen[1].body as { aspectRatio?: string }).aspectRatio, '9:16');
+    assert.equal((seen[1].body as { scenario?: string }).scenario, 'short-drama');
+    assert.equal((seen[1].body as { referenceUrl?: string }).referenceUrl, 'https://cdn.example.com/ref.mp4');
+    assert.equal(seen[2].method, 'GET');
+    assert.equal(seen[2].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects/p-new/interactive?workspaceId=ws-1&list=1');
+    assert.equal(seen[3].method, 'GET');
+    assert.equal(seen[3].url, 'http://opentv-api.internal:4173/api/internal/opentv/sculta/health');
+    assert.equal(seen[4].method, 'POST');
+    assert.equal(seen[4].url, 'http://opentv-api.internal:4173/api/internal/opentv/projects/p-new/adapt');
+  });
+});

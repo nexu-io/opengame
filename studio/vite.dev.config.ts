@@ -101,6 +101,45 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
 </html>`;
 }
 
+function buildOpentvDevProxies(
+  backendProxy: ProxyOptions,
+  opentvApiProxyOverride?: ProxyOptions,
+): Record<string, ProxyOptions> {
+  const opentvApiOrigin = runtimeEnv.get('devOpentvApiOrigin') || '';
+  const opentvWebOrigin = runtimeEnv.get('devOpentvWebOrigin') || '';
+  return {
+    ...(opentvApiOrigin
+      ? {
+          '^/api/opentv(?:/|$)': opentvApiProxyOverride ?? {
+            target: opentvApiOrigin,
+            changeOrigin: true,
+            ws: true,
+          },
+        }
+      : {}),
+    '^/opentv-app(?:/|$)': opentvWebOrigin ? { target: opentvWebOrigin, changeOrigin: true, ws: true } : backendProxy,
+  };
+}
+
+function buildStudioDevProxy(
+  apiPattern: string,
+  backendProxy: ProxyOptions,
+  options?: {
+    designApiProxy?: ProxyOptions;
+    opentvApiProxyOverride?: ProxyOptions;
+  },
+): Record<string, ProxyOptions> {
+  return {
+    ...buildOpenDesignApiProxyEntries(options?.designApiProxy),
+    ...buildOpentvDevProxies(backendProxy, options?.opentvApiProxyOverride),
+    [apiPattern]: backendProxy,
+    '^/__hyperframes_config$': backendProxy,
+    '^/connect/': backendProxy,
+    '/guide-assets/': backendProxy,
+    '/web/catalog/': backendProxy,
+  };
+}
+
 function openmotionStudioDevBackendPlugin(): Plugin {
   let cloudProxyMode = false;
   // Vite's HTML transform has no request object. Carry only the session hint
@@ -295,17 +334,35 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           designApiProxy = { target: designTarget.origin, changeOrigin: false };
         }
 
+        const opentvApiOrigin = runtimeEnv.get('devOpentvApiOrigin') || '';
+        const opentvApiProxy: ProxyOptions | undefined = opentvApiOrigin
+          ? {
+              target: opentvApiOrigin,
+              changeOrigin: true,
+              ws: true,
+              configure(proxy) {
+                const attachDevAuth = (proxyReq: ClientRequest, req: IncomingMessage) => {
+                  if (runtimeToken && !req.headers.authorization) {
+                    const headerVal = /^Bearer\s+/i.test(runtimeToken) ? runtimeToken : `Bearer ${runtimeToken}`;
+                    proxyReq.setHeader('authorization', headerVal);
+                  } else if (runtimeCookie) {
+                    const merged = mergeCookieHeader(req.headers.cookie, runtimeCookie);
+                    if (merged) proxyReq.setHeader('cookie', merged);
+                  }
+                };
+                proxy.on('proxyReq', attachDevAuth);
+                proxy.on('proxyReqWs', attachDevAuth);
+              },
+            }
+          : undefined;
+
         return {
           server: {
             host: '127.0.0.1',
-            proxy: {
-              ...buildOpenDesignApiProxyEntries(designApiProxy),
-              '^/(?:api|motion-api|cloud-api|design-api|auth)/': backendProxy,
-              '^/__hyperframes_config$': backendProxy,
-              '^/connect/': backendProxy,
-              '/guide-assets/': backendProxy,
-              '/web/catalog/': backendProxy,
-            },
+            proxy: buildStudioDevProxy('^/(?:api|motion-api|cloud-api|design-api|auth)/', backendProxy, {
+              designApiProxy,
+              opentvApiProxyOverride: opentvApiProxy,
+            }),
           },
         };
       }
@@ -340,14 +397,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
       return {
         server: {
           host: '127.0.0.1',
-          proxy: {
-            ...buildOpenDesignApiProxyEntries(designApiProxy),
-            '^/(?:api|motion-api|cloud-api|design-api)/': backendProxy,
-            '^/__hyperframes_config$': backendProxy,
-            '^/connect/': backendProxy,
-            '/guide-assets/': backendProxy,
-            '/web/catalog/': backendProxy,
-          },
+          proxy: buildStudioDevProxy('^/(?:api|motion-api|cloud-api|design-api)/', backendProxy, { designApiProxy }),
         },
       };
     },

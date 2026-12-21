@@ -1,0 +1,68 @@
+import { createHash } from 'node:crypto';
+import {
+  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand,
+  GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, UploadPartCommand,
+  type CompletedPart, type S3ClientConfig,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+export function blobKey(workspaceId: string, sha256: string) {
+  if (!/^[\w-]+$/.test(workspaceId) || !/^[a-f0-9]{64}$/.test(sha256)) throw new Error('Invalid blob key');
+  return 'ws/' + workspaceId + '/blobs/' + sha256;
+}
+
+export function temporaryKey(workspaceId: string, uploadId: string) {
+  if (!/^[\w-]+$/.test(workspaceId) || !/^[\w-]+$/.test(uploadId)) throw new Error('Invalid upload key');
+  return 'ws/' + workspaceId + '/uploads/' + uploadId;
+}
+
+export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, publicConfig?: S3ClientConfig) {
+  const Bucket = env.S3_BUCKET;
+  if (!Bucket) throw new Error('S3_BUCKET required');
+  const ttl = Number(env.S3_PRESIGN_GET_TTL_SEC);
+  const expiresIn = Number.isInteger(ttl) && ttl >= 900 && ttl <= 604800 ? ttl : 900;
+  const client = new S3Client({ region: env.S3_REGION, requestChecksumCalculation: 'WHEN_REQUIRED', ...config });
+  const signer = publicConfig
+    ? new S3Client({ region: env.S3_REGION, requestChecksumCalculation: 'WHEN_REQUIRED', ...publicConfig })
+    : client;
+  return {
+    client,
+    async begin(Key: string) {
+      const result = await client.send(new CreateMultipartUploadCommand({ Bucket, Key }));
+      if (!result.UploadId) throw new Error('Missing upload ID');
+      return result.UploadId;
+    },
+    signPart(Key: string, UploadId: string, PartNumber: number) {
+      return getSignedUrl(signer, new UploadPartCommand({ Bucket, Key, UploadId, PartNumber }), { expiresIn: 900 });
+    },
+    complete(Key: string, UploadId: string, Parts: CompletedPart[]) {
+      return client.send(new CompleteMultipartUploadCommand({ Bucket, Key, UploadId, MultipartUpload: { Parts } }));
+    },
+    abort(Key: string, UploadId: string) {
+      return client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
+    },
+    signGet(Key: string) {
+      return getSignedUrl(signer, new GetObjectCommand({ Bucket, Key }), { expiresIn });
+    },
+    async exists(Key: string) {
+      try {
+        await client.send(new HeadObjectCommand({ Bucket, Key }));
+        return true;
+      } catch (error) {
+        if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return false;
+        throw error;
+      }
+    },
+    put(Key: string, Body: Buffer | Uint8Array, ContentType?: string) {
+      return client.send(new PutObjectCommand({ Bucket, Key, Body, ...(ContentType && { ContentType }) }));
+    },
+    async hash(Key: string) {
+      const { Body } = await client.send(new GetObjectCommand({ Bucket, Key }));
+      if (!Body) throw new Error('Missing object body');
+      const hash = createHash('sha256');
+      for await (const chunk of Body.transformToWebStream()) hash.update(chunk);
+      return hash.digest('hex');
+    },
+  };
+}
+export type Storage = ReturnType<typeof storage>;

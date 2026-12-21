@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "node --experimental-strip-types scripts/dev.mjs",
+    "dev:tv": "node --experimental-strip-types scripts/dev.mjs --opentv",
     "dev:game:ui": "npm --prefix packages/game run dev --",
     "build:game:hosted": "npm --prefix packages/game run build:hosted",
     "build:game": "npm --prefix packages/game run build",
