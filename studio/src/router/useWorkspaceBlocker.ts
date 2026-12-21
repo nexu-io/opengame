@@ -1,3 +1,4 @@
+import { confirmNavigation } from '../../../packages/opendesign-studio/src/router';
 import { useEffect, useRef, type RefObject } from 'react';
 import { useBlocker, useLocation, type NavigationType } from 'react-router';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
@@ -9,6 +10,7 @@ import { readWorkspacePage } from '../motion/workspacePageRouting';
 
 export type WorkspaceBlockerOptions = {
   enabled: boolean;
+  hasDesignDraft?: () => boolean;
   actingRef: RefObject<boolean>;
   waitForSaves: () => Promise<void>;
   onBlockedError: (message: string | null) => void;
@@ -16,6 +18,11 @@ export type WorkspaceBlockerOptions = {
 };
 
 type LocationLike = { pathname: string; search: string; hash: string };
+
+export function changesDesignDocument(current: LocationLike, next: LocationLike): boolean {
+  return current.pathname !== next.pathname ||
+    new URLSearchParams(current.search).get('file') !== new URLSearchParams(next.search).get('file');
+}
 
 function locationKey(loc: LocationLike): string {
   return `${loc.pathname}${loc.search}${loc.hash}`;
@@ -37,6 +44,7 @@ function isSameProjectAndSession(current: LocationLike, next: LocationLike): boo
  */
 export function useWorkspaceBlocker({
   enabled,
+  hasDesignDraft,
   actingRef,
   waitForSaves,
   onBlockedError,
@@ -71,6 +79,7 @@ export function useWorkspaceBlocker({
       return true;
     }
     if (externalTarget(nextLocation)) return true;
+    if (hasDesignDraft?.() && changesDesignDocument(currentLocation, nextLocation)) return true;
     if (!enabled || historyAction !== 'POP') return false;
     const sameProject = isSameProjectAndSession(currentLocation, nextLocation);
     const leavingTemplates =
@@ -93,6 +102,10 @@ export function useWorkspaceBlocker({
 
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
+    if (changesDesignDocument(latestLocation.current, blocker.location) && !confirmNavigation()) {
+      blocker.reset();
+      return;
+    }
     let cancelled = false;
     const attempt = ++attemptRef.current;
     const sameProject = isSameProjectAndSession(latestLocation.current, blocker.location);

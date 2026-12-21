@@ -6,7 +6,8 @@ import { CloudWorkspaceSwitcher } from './CloudWorkspaceSwitcher';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
 import { CloudPilotSession, setInitialPrompt, useCloudPilotActions } from './CloudPilot';
 import { DesktopMigrationModal } from './DesktopMigrationModal';
-import { ArrowUpFromLine, File, Lock, LogOut, Users } from '../../shims/lucide-icons';
+import { CloudTrashDialog, trashCopy } from './CloudTrashDialog';
+import { ArrowUpFromLine, Trash2, File, Lock, LogOut, Users } from '../../shims/lucide-icons';
 import { Button, Divider } from 'open-design-ui-tabs';
 import { cloudLabels } from '../../collab/cloud-labels';
 import { CloudProjectActions } from './CloudProjectActions';
@@ -202,10 +203,16 @@ function Projects({
     }
   }
 
+  const [trashOpen, setTrashOpen] = useState(false);
+  const trashButton = client.workspaceId !== 'guest' && (
+    <Button size="sm" variant="ghost" icon={<Trash2 />} data-testid="open-design-trash-button"
+      onClick={() => setTrashOpen(true)}>{trashCopy(locale).title}</Button>
+  );
   const catalogHeaderTools = catalogOnly ? (
     <>
       {oidc && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
       {oidc && <CloudMemberConsole context={context} />}
+      {trashButton}
       <Button
         size="sm"
         variant="secondary"
@@ -231,12 +238,15 @@ function Projects({
       </div>
       <div className={styles.tools}>
         {oidc && <CloudMemberConsole context={context} />}
+        {trashButton}
         <Button size="sm" variant="secondary" icon={<ArrowUpFromLine />} data-testid="open-desktop-migration-button"
           disabled={!!creating || workspaceReadOnly} onClick={() => setMigrating(true)}>{copy.start}</Button>
         {!hosted && <Button size="sm" variant="ghost" icon={<LogOut />} aria-label={t('settings.amrLogout')}
           title={t('settings.amrLogout')} onClick={() => void logout().catch(() => setError(true))} />}
       </div>
     </header>}
+    {trashOpen && client.workspaceId !== 'guest' && <CloudTrashDialog client={client}
+      onClose={() => setTrashOpen(false)} onChanged={reload} />}
     {migrating && <DesktopMigrationModal workspaceId={client.workspaceId} onClose={() => setMigrating(false)} onCompleted={reload}
       onOpenTarget={oidc ? async (destination, projectId) => {
         const target = (await cloudDirectory()).find(row => row.workspaceId === destination);
@@ -359,9 +369,7 @@ function ProjectSession({
   const lastExternalRevision = useRef(externalRevision);
   const lastExternalReloadKey = useRef(externalReloadKey);
   const [visibility, setVisibility] = useState<DesignProjectSummary['visibility']>();
-  const [activeFile, setActiveFile] = useState(fileName);
   const [showSource, setShowSource] = useState(false);
-  useEffect(() => { setActiveFile(fileName); }, [fileName]);
   useEffect(() => () => { unsavedNotesRef.current = false; onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
   useEffect(() => {
     if (!externalRevision || externalRevision === lastExternalRevision.current) return;
@@ -419,7 +427,14 @@ function ProjectSession({
       if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
     window.addEventListener('beforeunload', beforeUnload);
-    const unregister = registerNavigationGuard(() => !(session.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current));
+    const unregister = registerNavigationGuard(leaving => {
+      if (!window.confirm(discard.current)) return false;
+      if (leaving) {
+        session.setDirty(false);
+        unsavedNotesRef.current = false;
+      }
+      return true;
+    }, () => session.hasUnsavedChanges || unsavedNotesRef.current);
     return () => {
       live = false;
       session.dispose();
@@ -465,8 +480,10 @@ function ProjectSession({
     hasUnsavedChanges={state.hasUnsavedChanges}
     onDiscardUnsaved={() => controller.setDirty(false)}
     onRunCompleted={() => { void controller.pollNow(); }}>
-    <CloudProjectSessionBody controller={controller} state={state} fileName={activeFile}
-      onSelectFile={setActiveFile} source={showSource} onSourceChange={setShowSource}
+    <CloudProjectSessionBody controller={controller} state={state} fileName={fileName}
+      onSelectFile={next => {
+        navigate({ kind: 'project', projectId, fileName: next }, { replace: true });
+      }} source={showSource} onSourceChange={setShowSource}
       projectAuthorizationKey={projectAuthorizationKey}
       onLeaveRevoked={leaveToProjects}
       onReload={() => {

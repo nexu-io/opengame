@@ -1,0 +1,5 @@
+{
+  "en": { "title": "Trash", "empty": "Trash is empty.", "restore": "Restore", "remove": "Delete permanently", "restoreLabel": "Restore {title}", "removeLabel": "Delete {title} permanently" },
+  "zh-CN": { "title": "回收站", "empty": "回收站为空。", "restore": "恢复", "remove": "永久删除", "restoreLabel": "恢复「{title}」", "removeLabel": "永久删除「{title}」" },
+  "zh-TW": { "title": "資源回收筒", "empty": "資源回收筒是空的。", "restore": "還原", "remove": "永久刪除", "restoreLabel": "還原「{title}」", "removeLabel": "永久刪除「{title}」" }
+}
