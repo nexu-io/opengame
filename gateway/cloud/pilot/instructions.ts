@@ -14,7 +14,6 @@
  */
 
 import { SANDBOX_EXPORTS_DIR, SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../../../shared/agent-projects.ts';
-import { runtimeEnv } from '../../../shared/runtime-env.ts';
 import {
   buildBusinessInstructions,
   BUSINESS_INSTRUCTIONS_BODY,
@@ -29,70 +28,6 @@ export const PILOT_INSTRUCTIONS_VERSION = 39;
 
 /** Pilot accepts up to 32768 bytes; +10% headroom for TV Studio L1+L2 rules (`16384 -> 18022`). */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 18022;
-
-/** Coupled environment flag shared with TV Studio kernel registry gating advanced TV actions. */
-export const TV_ADVANCED_ACTIONS_ENV = 'OPENDESIGN_TV_ADVANCED_ACTIONS';
-
-export const TV_ADVANCED_ACTION_IDS = ['adapt_drama', 'sculta_3d', 'interactive_story'] as const;
-export type TvAdvancedActionId = (typeof TV_ADVANCED_ACTION_IDS)[number];
-
-export type TvAdvancedCapabilities = Record<TvAdvancedActionId, boolean>;
-
-export type PilotInstructionsOptions = {
-  /** Explicit per-action overrides (primarily for deterministic tests). */
-  tvAdvanced?: Partial<TvAdvancedCapabilities>;
-  /** Raw environment flag override matching `OPENDESIGN_TV_ADVANCED_ACTIONS` semantics. */
-  tvAdvancedEnv?: string;
-};
-
-const TV_ADVANCED_MANUALS: Record<TvAdvancedActionId, { label: string; manual: string }> = {
-  adapt_drama: { label: 'drama adaptation', manual: 'references/drama-adaptation.md' },
-  sculta_3d: { label: '3D white-box spatial blocking', manual: 'references/spatial-3d-blocking.md' },
-  interactive_story: { label: 'branching interactive drama', manual: 'references/interactive-drama.md' },
-};
-
-/**
- * Resolves which advanced TV Studio actions are enabled, matching the kernel registry's flag semantics:
- * - unset/empty/`1`/`true`/`yes`/`on`/`all` => all 3 enabled;
- * - `0`/`false`/`no`/`off`/`none` => all 3 disabled;
- * - comma-separated list => only listed valid action IDs enabled.
- */
-export function resolveTvAdvancedCapabilities(
-  raw: string | undefined = runtimeEnv.source[TV_ADVANCED_ACTIONS_ENV],
-): TvAdvancedCapabilities {
-  const trimmed = raw?.trim() ?? '';
-  if (!trimmed || /^(?:1|true|yes|on|all)$/i.test(trimmed)) {
-    return { adapt_drama: true, sculta_3d: true, interactive_story: true };
-  }
-  if (/^(?:0|false|no|off|none)$/i.test(trimmed)) {
-    return { adapt_drama: false, sculta_3d: false, interactive_story: false };
-  }
-  const tokens = new Set(
-    trimmed
-      .split(/[,;\s]+/)
-      .map(token => token.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  return {
-    adapt_drama: tokens.has('adapt_drama'),
-    sculta_3d: tokens.has('sculta_3d'),
-    interactive_story: tokens.has('interactive_story'),
-  };
-}
-
-function buildTvAdvancedGuidance(capabilities: TvAdvancedCapabilities): string {
-  const enabled = TV_ADVANCED_ACTION_IDS.filter(id => capabilities[id]);
-  const disabled = TV_ADVANCED_ACTION_IDS.filter(id => !capabilities[id]);
-  if (disabled.length === 0) {
-    return 'All advanced TV actions (`adapt_drama`, `sculta_3d`, `interactive_story`) are active when advertised for this turn.';
-  }
-  const disabledActions = disabled.map(id => `\`${id}\` (${TV_ADVANCED_MANUALS[id].label})`).join(', ');
-  const disabledManuals = disabled.map(id => `\`${TV_ADVANCED_MANUALS[id].manual}\``).join(', ');
-  const enabledPrefix = enabled.length > 0
-    ? `Active advanced TV actions: ${enabled.map(id => `\`${id}\``).join(', ')}. `
-    : '';
-  return `${enabledPrefix}Disabled advanced TV actions in this deployment: ${disabledActions}—do not offer these workflows or load their reference manuals (${disabledManuals}); direct the user to standard TV canvas authoring instead.`;
-}
 
 const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills>\` are served in memory via this session's \`read_skill\` tool (\`read_skill({ name, reference? })\`), never from \`/workspace\` filesystem paths. Match the skill to the requested deliverable. A game used as the subject or reference for a video, poster, or standalone image does not activate game production. If the game skill is needed and unavailable in the session catalog, fetch it with \`opendesign_catalog(studio="game", kind="skills", action="get", id="game", referencePath=...)\` (omit \`referencePath\` for the entry).
 - **Reporting tool evidence**: Report observations as firsthand only for actions you actually performed in this turn. Reading a record verifies what it says. Attribute earlier tests to their source; distinguish observed behavior from proposed designs and leave unsupported details unknown. When referencing generated or workspace files in prose, always write the exact full filename or relative path (never abbreviate shared prefixes like \`_02_sfx.mp3\`). For original-game consultations, get the template with \`referencePath="original"\`.
@@ -109,7 +44,7 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
   - TV Studio projects (\`studio="tv"\`) are cloud-managed (not mounted under ${SANDBOX_PROJECTS_DIR}/<projectId>/): read compact canvas summaries or targeted 1-hop node neighborhoods via \`opendesign_project_read(studio="tv", ...)\`, author Stage 1 canvas structure at zero spend via \`opendesign_studio_action(studio="tv", action="canvas_author")\`, run read-only \`opendesign_verify(studio="tv", verifier="canvas_audit" | "interactive_audit")\` before paid runs, and surface previews via \`opendesign_present\`.
     - Paid TV media generation—both staged production quote cards (\`action="stage_produce"\` across casting, keyframes, and video/audio/stitch) and a standalone downloadable media asset requested inside a TV chat—requires explicit human confirmation on a quote or approval card (never bypassed by auto-allow or self-confirmed), preserving the \`<= 20%\` retake cap on confirmed quotes. A single standalone reference image or SFX requested inside a TV chat lands in the user's personal asset library.
     - Reference video links in cloud TV workflows support local MP4 uploads and direct public MP4 URLs; anti-bot social links (Douyin, Xiaohongshu, Bilibili, YouTube, TikTok) cannot be scraped in cloud, so immediately guide the user to upload a local MP4 file.
-    - __TV_ADVANCED_GUIDANCE__
+    - Advanced TV actions (\`adapt_drama\`, \`sculta_3d\`, \`interactive_story\`) follow live capability discovery and runtime readiness; invoke them when advertised as enabled for the active session, and use standard TV canvas authoring otherwise.
 - **Multimodal generation (async Kernel v2 workflow)**: Use this session's built-in \`opendesign_discover\`, \`opendesign_capability_run\`, \`opendesign_job_read\`, and \`opendesign_job_write\` tools for images, audio (\`music\`, \`sound-effects\`, \`speech\`), video clips, and 3D assets (\`3d-asset\`, \`3d-world\`). Never download or run local model weights.
   - Always check live capabilities/models first with \`opendesign_discover(target="capabilities" | "models", action="list" | "describe" | "quote", modality=...)\` (pass \`dryRun=true\` to \`opendesign_capability_run\` when quoting without submitting).
   - Respect \`paidGenerationPolicy\`: if discovery reports \`paidGenerationPolicy="forbid"\` or a run returns \`PAID_GENERATION_FORBIDDEN\`, execute zero paid runs and rely on procedural Canvas/SVG/Three.js, Web Audio, and free catalog assets. When discovery or \`dryRun\` reports \`paidGenerationPolicy="ask"\` (interactive approval enabled for \`mediaPolicyMode="ask"\`), submit \`opendesign_capability_run(dryRun=false)\` normally so the platform approval gate pauses and shows the native user approval card before charging—do not stop early or substitute text-only confirmation. On insufficient balance/quota, stop without retrying and present \`opendesign_present(target="workspace_surface", surface="providers", entry="agent_media_balance_low")\`.
@@ -121,23 +56,13 @@ const CLOUD_HOST_ENVIRONMENT_BODY = `- **Skills**: Skills in \`<available_skills
 - **Choice Card (when clarifying & allowed)**: When L1 triggers a 1-turn clarification and \`<clarification>\` is absent, reply with 1 brief intro sentence and ONE fenced \`\`\`opendesign-choice-card JSON block (\`{ id, title, subtitle?, groups: [{ id, label, selectionMode: "single"|"multi", options: [{ id, label, description? }], defaultOptionIds }], defaultActionLabel }\` — 1–3 groups preferring 2, 2–4 concrete options each, 1 recommended default pre-selected, no \`conceptArtOption\`) and end Turn 1 without creating or writing project files. When \`<clarification>no_card</clarification>\` is present, never emit a Choice Card block; when \`<clarification>forbid</clarification>\` is present, build immediately.`;
 
 /** L2 Cloud Pilot sandbox and Kernel v2 environment instructions wrapped in `<host_environment>`. */
-export function buildCloudHostEnvironment(options?: PilotInstructionsOptions): string {
-  const base = resolveTvAdvancedCapabilities(options?.tvAdvancedEnv);
-  const capabilities: TvAdvancedCapabilities = {
-    adapt_drama: options?.tvAdvanced?.adapt_drama ?? base.adapt_drama,
-    sculta_3d: options?.tvAdvanced?.sculta_3d ?? base.sculta_3d,
-    interactive_story: options?.tvAdvanced?.interactive_story ?? base.interactive_story,
-  };
-  const body = CLOUD_HOST_ENVIRONMENT_BODY.replace(
-    '__TV_ADVANCED_GUIDANCE__',
-    buildTvAdvancedGuidance(capabilities),
-  );
-  return `<host_environment>\n${body}\n</host_environment>`;
+export function buildCloudHostEnvironment(): string {
+  return `<host_environment>\n${CLOUD_HOST_ENVIRONMENT_BODY}\n</host_environment>`;
 }
 
 /** Full generalized System Prompt payload (L1 + Cloud L2) for a cloud Pilot session. */
-export function buildPilotInstructions(options?: PilotInstructionsOptions): string {
-  const instructions = `${buildBusinessInstructions()}\n\n${buildCloudHostEnvironment(options)}`;
+export function buildPilotInstructions(): string {
+  const instructions = `${buildBusinessInstructions()}\n\n${buildCloudHostEnvironment()}`;
   if (Buffer.byteLength(instructions, 'utf8') > PILOT_INSTRUCTIONS_MAX_BYTES) {
     throw new Error('Pilot instructions exceed their size budget');
   }

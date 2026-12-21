@@ -85,6 +85,56 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.ok(codes.has('duration_budget_exceeded'), 'must catch total duration budget overflow (20s > 15s)');
   });
 
+  it('canvas_audit treats legacy image-edit as edit mode with canonical image-to-image fixHint and requires canonical last_frame on first-last-frame', () => {
+    // 1. Legacy image-edit without ref image must flag BOTH missing_reference_media and non_canonical_mode with image-to-image fixHint
+    const legacyImageEditReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'img-legacy-edit', type: 'image', data: { mode: 'image-edit', prompt: 'Restyle hero', aspectRatio: '9:16', model: 'nano-banana-3' } },
+      ],
+      edges: [],
+    });
+    assert.equal(legacyImageEditReport.passed, false);
+    const missingRefIssue = legacyImageEditReport.issues.find(i => i.code === 'missing_reference_media' && i.nodeId === 'img-legacy-edit');
+    const modeIssue = legacyImageEditReport.issues.find(i => i.code === 'non_canonical_mode' && i.nodeId === 'img-legacy-edit');
+    assert.ok(missingRefIssue, 'image-edit without reference must flag missing_reference_media instead of falling through to text-to-image');
+    assert.ok(modeIssue, 'image-edit must flag non_canonical_mode');
+    assert.match(modeIssue.fixHint, /image-to-image/);
+
+    // 2. first-last-frame with legacy end_frame handle must fail with fixHint recommending last_frame
+    const legacyEndFrameReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'kf-start', type: 'image', data: { prompt: 'Start pose', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'kf-end', type: 'image', data: { prompt: 'End pose', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'vid-flf', type: 'video', data: { mode: 'first-last-frame', prompt: 'Jump cut', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e-first', source: 'kf-start', target: 'vid-flf', targetHandle: 'first_frame' },
+        { id: 'e-end', source: 'kf-end', target: 'vid-flf', targetHandle: 'end_frame' },
+      ],
+    });
+    assert.equal(legacyEndFrameReport.passed, false);
+    const handleIssue = legacyEndFrameReport.issues.find(i => i.code === 'invalid_target_handle' && i.nodeId === 'vid-flf');
+    assert.ok(handleIssue, 'end_frame handle on first-last-frame must be flagged');
+    assert.match(handleIssue.fixHint, /last_frame/);
+
+    // 3. Canonical first_frame + last_frame passes cleanly
+    const canonicalFlfReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'kf-start', type: 'image', data: { prompt: 'Start pose', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'kf-end', type: 'image', data: { prompt: 'End pose', aspectRatio: '9:16', model: 'nano-banana-3' } },
+        { id: 'vid-flf', type: 'video', data: { mode: 'first-last-frame', prompt: 'Jump cut', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e-first', source: 'kf-start', target: 'vid-flf', targetHandle: 'first_frame' },
+        { id: 'e-last', source: 'kf-end', target: 'vid-flf', targetHandle: 'last_frame' },
+      ],
+    });
+    assert.equal(canonicalFlfReport.passed, true, JSON.stringify(canonicalFlfReport.issues));
+  });
+
   it('interactive_audit passes a clean branching story with multiple reachable endings', () => {
     const cleanStory: TvInternalInteractiveStoryGraph = {
       id: 'story-clean',

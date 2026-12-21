@@ -9,9 +9,6 @@ import {
   BUSINESS_INSTRUCTIONS_MAX_CHARS,
   PILOT_INSTRUCTIONS_MAX_BYTES,
   PILOT_INSTRUCTIONS_VERSION,
-  resolveTvAdvancedCapabilities,
-  TV_ADVANCED_ACTION_IDS,
-  TV_ADVANCED_ACTIONS_ENV,
 } from '../../gateway/cloud/pilot/instructions.ts';
 import {
   formatTvCanvasSummary,
@@ -21,7 +18,12 @@ import {
 } from '../../gateway/cloud/pilot/tv-canvas-summary.ts';
 import { checkSkillsV2, EXPECTED_SKILLS_V2 } from '../../scripts/check-skills-v2.ts';
 import { CLOUD_SKILLS, frontMatterValue } from '../../scripts/upload-cloud-skills.ts';
-import { runtimeEnv } from '../../shared/runtime-env.ts';
+import { RuntimeEnv } from '../../shared/runtime-env.ts';
+import {
+  resolveTvAdvancedCapabilities,
+  TV_ADVANCED_ACTION_IDS,
+  TV_ADVANCED_ACTIONS_ENV,
+} from '../../shared/tv-capabilities.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -48,16 +50,14 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.doesNotMatch(l1, /(?<!<)opendesign_(?:discover|project_|file_|asset_|catalog|studio_action|verify|capability_run|job_|present|publish)/i);
   });
 
-  it('L2 raises combined byte cap +10% (16384 -> 18022), defers version bump, and encodes TV cloud host guardrails', () => {
+  it('L2 raises combined byte cap +10% (16384 -> 18022), defers version bump, and stays Prism-clean positive and env-agnostic', () => {
     assert.equal(PILOT_INSTRUCTIONS_MAX_BYTES, 18022);
     assert.equal(PILOT_INSTRUCTIONS_VERSION, 39, 'PILOT_INSTRUCTIONS_VERSION must remain 39 until final cloud/opentv -> main cutover');
 
-    const defaultFull = buildPilotInstructions();
-    const disabledFull = buildPilotInstructions({ tvAdvancedEnv: 'off' });
+    const full = buildPilotInstructions();
     const l2 = buildCloudHostEnvironment();
 
-    assert.ok(Buffer.byteLength(defaultFull, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
-    assert.ok(Buffer.byteLength(disabledFull, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
+    assert.ok(Buffer.byteLength(full, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
 
     // Positive-declarative TV cloud host guidance
     assert.match(l2, /TV Studio projects \(`studio="tv"`\) are cloud-managed/);
@@ -71,30 +71,44 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /single standalone reference image or SFX requested inside a TV chat lands in the user's personal asset library/i);
     assert.match(l2, /anti-bot social links \(Douyin, Xiaohongshu, Bilibili, YouTube, TikTok\) cannot be scraped in cloud.*upload a local MP4 file/i);
     assert.match(l2, /direct public MP4 URLs/);
+    assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
 
-    // Never leak env var names or legacy tool names into prompt text
-    assert.equal(defaultFull.includes(TV_ADVANCED_ACTIONS_ENV), false);
-    assert.equal(disabledFull.includes(TV_ADVANCED_ACTIONS_ENV), false);
-    assert.doesNotMatch(defaultFull, /\b(?:tv|opentv|openmotion)_[a-z0-9_]+\b/i);
-    assert.doesNotMatch(disabledFull, /\b(?:tv|opentv|openmotion)_[a-z0-9_]+\b/i);
+    // Prism-clean: no dynamic negative patches and zero env var or legacy tool leaks
+    assert.equal(l2.includes('Disabled advanced TV actions'), false);
+    assert.equal(full.includes(TV_ADVANCED_ACTIONS_ENV), false);
+    assert.doesNotMatch(full, /\b(?:tv|opentv|openmotion)_[a-z0-9_]+\b/i);
   });
 
-  it('L2 coupled feature flag OPENDESIGN_TV_ADVANCED_ACTIONS aligns parsing and suppresses disabled manuals', () => {
-    assert.equal(TV_ADVANCED_ACTIONS_ENV, 'OPENDESIGN_TV_ADVANCED_ACTIONS');
+  it('SSOT env flag APP_TV_ADVANCED_ACTIONS aligns default readiness with cloudFeatures (Sculta3D=false) and stays decoupled from Prism L2', () => {
+    assert.equal(TV_ADVANCED_ACTIONS_ENV, 'APP_TV_ADVANCED_ACTIONS');
+    assert.equal(TV_ADVANCED_ACTIONS_ENV, RuntimeEnv.nameOf('tvAdvancedActions'));
     assert.deepEqual([...TV_ADVANCED_ACTION_IDS], ['adapt_drama', 'sculta_3d', 'interactive_story']);
 
-    // Default-on values
-    for (const raw of [undefined, '', '  ', '1', 'true', 'YES', 'on', 'all']) {
-      assert.deepEqual(resolveTvAdvancedCapabilities(raw), {
+    // Default when unset or blank: matches cloudFeatures (Sculta3D: false)
+    for (const env of [{}, { [TV_ADVANCED_ACTIONS_ENV]: '' }, { [TV_ADVANCED_ACTIONS_ENV]: '   ' }]) {
+      const resolved = resolveTvAdvancedCapabilities(env);
+      assert.deepEqual(resolved.flags, {
+        adapt_drama: true,
+        sculta_3d: false,
+        interactive_story: true,
+      });
+      assert.equal(resolved.allEnabled, false);
+      assert.deepEqual(resolved.enabled, ['adapt_drama', 'interactive_story']);
+      assert.deepEqual(resolved.disabled, ['sculta_3d']);
+    }
+
+    // Explicit all-on values enable all 3 (including sculta_3d)
+    for (const raw of ['1', 'true', 'YES', 'on', 'all']) {
+      assert.deepEqual(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: raw }).flags, {
         adapt_drama: true,
         sculta_3d: true,
         interactive_story: true,
       });
     }
 
-    // All-off values
+    // All-off values disable all 3
     for (const raw of ['0', 'false', 'NO', 'off', 'none']) {
-      assert.deepEqual(resolveTvAdvancedCapabilities(raw), {
+      assert.deepEqual(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: raw }).flags, {
         adapt_drama: false,
         sculta_3d: false,
         interactive_story: false,
@@ -102,42 +116,28 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     }
 
     // Selective CSV subset & unknown tokens fail closed
-    assert.deepEqual(resolveTvAdvancedCapabilities('adapt_drama, sculta_3d'), {
+    assert.deepEqual(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'adapt_drama, sculta_3d' }).flags, {
       adapt_drama: true,
       sculta_3d: true,
       interactive_story: false,
     });
-    assert.deepEqual(resolveTvAdvancedCapabilities('unknown_flag'), {
+    assert.deepEqual(resolveTvAdvancedCapabilities({ [TV_ADVANCED_ACTIONS_ENV]: 'unknown_flag' }).flags, {
       adapt_drama: false,
       sculta_3d: false,
       interactive_story: false,
     });
 
-    // Disabled flag removes offering & loading of corresponding Tier-3 manuals in L2
-    const allDisabledL2 = buildCloudHostEnvironment({ tvAdvancedEnv: '0' });
-    assert.match(allDisabledL2, /Disabled advanced TV actions in this deployment:/);
-    assert.match(allDisabledL2, /do not offer these workflows or load their reference manuals/i);
-    assert.match(allDisabledL2, /references\/drama-adaptation\.md/);
-    assert.match(allDisabledL2, /references\/spatial-3d-blocking\.md/);
-    assert.match(allDisabledL2, /references\/interactive-drama\.md/);
-
-    // Selective disable excludes only the disabled capability
-    const onlyInteractiveDisabled = buildCloudHostEnvironment({ tvAdvancedEnv: 'adapt_drama,sculta_3d' });
-    assert.match(onlyInteractiveDisabled, /Active advanced TV actions: `adapt_drama`, `sculta_3d`/);
-    assert.match(onlyInteractiveDisabled, /references\/interactive-drama\.md/);
-    assert.equal(onlyInteractiveDisabled.includes('references/drama-adaptation.md'), false);
-    assert.equal(onlyInteractiveDisabled.includes('references/spatial-3d-blocking.md'), false);
-
-    // Live environment coupling via RuntimeEnv source
-    const prior = runtimeEnv.source[TV_ADVANCED_ACTIONS_ENV];
+    // Prism-baked L2 output is identical regardless of runtime APP_TV_ADVANCED_ACTIONS env value
+    const baselineL2 = buildCloudHostEnvironment();
+    const prior = process.env[TV_ADVANCED_ACTIONS_ENV];
     try {
-      runtimeEnv.source[TV_ADVANCED_ACTIONS_ENV] = 'false';
-      const envDisabledL2 = buildCloudHostEnvironment();
-      assert.match(envDisabledL2, /Disabled advanced TV actions in this deployment:/);
-      assert.match(envDisabledL2, /references\/spatial-3d-blocking\.md/);
+      process.env[TV_ADVANCED_ACTIONS_ENV] = 'false';
+      assert.equal(buildCloudHostEnvironment(), baselineL2);
+      process.env[TV_ADVANCED_ACTIONS_ENV] = 'all';
+      assert.equal(buildCloudHostEnvironment(), baselineL2);
     } finally {
-      if (prior === undefined) delete runtimeEnv.source[TV_ADVANCED_ACTIONS_ENV];
-      else runtimeEnv.source[TV_ADVANCED_ACTIONS_ENV] = prior;
+      if (prior === undefined) delete process.env[TV_ADVANCED_ACTIONS_ENV];
+      else process.env[TV_ADVANCED_ACTIONS_ENV] = prior;
     }
   });
 
@@ -201,6 +201,24 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.equal(adversarial.includes('\n'), false);
     assert.equal(adversarial.includes('\uFFFD'), false);
     assert.match(adversarial, /&lt;&amp;&gt;/);
+
+    // Heavily XML-escaped inputs must NEVER collapse to undefined and must stay <= 250 UTF-8 bytes
+    const manyAmps = formatTvCanvasTurnContext('&'.repeat(100));
+    assert.ok(manyAmps, 'formatTvCanvasTurnContext("&".repeat(100)) must not collapse to undefined');
+    assert.ok(manyAmps.startsWith(`<${TV_CANVAS_CONTEXT_TAG}>&amp;`));
+    assert.ok(manyAmps.endsWith(`&amp;</${TV_CANVAS_CONTEXT_TAG}>`));
+    assert.ok(Buffer.byteLength(manyAmps, 'utf8') <= TV_CANVAS_SUMMARY_MAX_BYTES);
+
+    const ampProject = formatTvCanvasTurnContext({ projectId: '&'.repeat(64) });
+    assert.ok(ampProject, 'formatTvCanvasTurnContext({ projectId: "&".repeat(64) }) must not collapse to undefined');
+    assert.ok(ampProject.startsWith(`<${TV_CANVAS_CONTEXT_TAG}>TV project=&amp;`));
+    assert.ok(ampProject.endsWith(`&amp;</${TV_CANVAS_CONTEXT_TAG}>`));
+    assert.ok(Buffer.byteLength(ampProject, 'utf8') <= TV_CANVAS_SUMMARY_MAX_BYTES);
+
+    const mixedEscapes = formatTvCanvasTurnContext('<>&'.repeat(80));
+    assert.ok(mixedEscapes, 'heavily escaped mixed XML chars must stay defined');
+    assert.ok(Buffer.byteLength(mixedEscapes, 'utf8') <= TV_CANVAS_SUMMARY_MAX_BYTES);
+    assert.equal(mixedEscapes.includes('&am</'), false, 'must never split XML entities');
   });
 
   it('L3 registers 9 skills with razor-sharp 3-way orthogonal video routing descriptions <= 450 chars', async () => {
@@ -270,8 +288,20 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
 
     // Game PV trailer manual explicitly forbids cross-studio auto-mount and relies on uploaded captures
     const commercialMd = await readFile(path.join(refsDir, 'commercial-mv-trailer.md'), 'utf8');
+    const castingMd = await readFile(path.join(refsDir, 'casting-and-cinematography.md'), 'utf8');
+    const spatialMd = await readFile(path.join(refsDir, 'spatial-3d-blocking.md'), 'utf8');
     assert.match(commercialMd, /no cross-studio auto-mount/i);
     assert.match(commercialMd, /user-uploaded gameplay captures/i);
+
+    // Canonical OpenTV runtime handles & image modes (no stale end_frame or image-edit mode references)
+    assert.equal(castingMd.includes('`end_frame`'), false);
+    assert.equal(spatialMd.includes('`end_frame`'), false);
+    assert.equal(commercialMd.includes('`image-edit`'), false);
+    assert.equal(spatialMd.includes('image-edit'), false);
+    assert.match(castingMd, /`last_frame`/);
+    assert.match(spatialMd, /`last_frame`/);
+    assert.match(commercialMd, /`image-to-image`/);
+    assert.match(spatialMd, /`image-to-image`/);
 
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });

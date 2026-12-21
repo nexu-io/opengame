@@ -22,7 +22,7 @@ import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
 import { interactive, preview } from './interactive/index.ts';
-import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from './internal.ts';
+import { internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
 import { sculta } from './sculta/index.ts';
@@ -99,21 +99,17 @@ export function cloudApp(
         quoteSecret: env.SESSION_SECRET,
         ...(pricing
           ? {
-              estimateNodeCredits: async (node, actor) => {
-                if (typeof node.data?.model === 'string' && typeof node.data?.resolution === 'string') {
-                  return pricing.estimate(
-                    {
-                      workspaceId: actor.workspaceId,
-                      memberId: actor.memberId,
-                      role: actor.role,
-                      appUserId: actor.memberId,
-                      writable: true,
-                    },
-                    node.data,
-                  );
-                }
-                return defaultEstimateNodeCredits(node);
-              },
+              estimateNodeCredits: async (node, actor) =>
+                pricing.estimate(
+                  {
+                    workspaceId: actor.workspaceId,
+                    memberId: actor.memberId,
+                    role: actor.role,
+                    appUserId: actor.memberId,
+                    writable: true,
+                  },
+                  node.data,
+                ),
             }
           : {}),
       }),

@@ -43,9 +43,12 @@ export interface TvSessionResolveResponse {
 export interface TvSuperAgentCreateCanvasRequest {
   requestId: string;
   workspaceId: string;
+  memberId?: string;
   name: string;
   initialPrompt?: string;
   aspectRatio?: string;
+  scenario?: string;
+  referenceUrl?: string;
 }
 
 export interface TvSuperAgentCanvasSummary {
@@ -184,7 +187,6 @@ export interface TvInternalProduceRequest {
   stage?: 'casting' | 'keyframes' | 'production' | 'stitch' | 'retake';
   nodeId?: string;
   targetNodeId?: string;
-  retakeCost?: string;
 }
 
 export interface TvInternalProduceResponse {

@@ -49,7 +49,7 @@ Build readable, physically grounded combat, martial arts, and chase sequences wi
    - **Impact (1–3.5s):** Clean directional strike vector, spark/debris reaction, controlled motion blur.
    - **Follow-through (3.5–5s):** Recoil, dust settling, eyeline lock preparing the cut.
 3. **First-last-frame bridging & combo extensions:**
-   - For high-precision combat poses or stunt transitions, author paired **Start Pose** and **End Pose** keyframes (wired from the same character reference) into one `first-last-frame` video node (`end_frame` target handle on the second image edge) using a live capability confirmed to support first-last-frame mode.
+   - For high-precision combat poses or stunt transitions, author paired **Start Pose** and **End Pose** keyframes (wired from the same character reference) into one `first-last-frame` video node (`last_frame` target handle on the second image edge) using a live capability confirmed to support first-last-frame mode.
    - For continuous 8–10s combo sequences, chain a `video-extend` node onto the preceding clip.
 4. **Impact foley layer:** Pair every strike or collision shot with a dedicated `sfx` audio node describing metallic clangs, fabric whooshes, impact thuds, or footsteps.
 
@@ -89,7 +89,7 @@ Always run the deterministic read-only canvas audit before quoting Stage 2–4 s
 | `image` (`image-to-image` / edit) | At least 1 upstream `image` or attached reference asset |
 | `image` (`upscale`) | 1 upstream `image` |
 | `video` (`image-to-video`) | 1 upstream `image` (first frame) |
-| `video` (`first-last-frame`) | 2 upstream `image` nodes (second wired to `end_frame`) |
+| `video` (`first-last-frame`) | 2 upstream `image` nodes (second wired to `last_frame`) |
 | `video` (`reference-to-video`) | At least 1 upstream reference `image` + Ref2V-capable live model |
 | `video` (`lipsync`) | Both 1 upstream `video` AND 1 upstream `audio` |
 | `video` (`extend` / `upscale`) | 1 upstream `video` |

@@ -594,11 +594,11 @@ const tvStudioSpec: StudioSpec = {
       prompt: { type: 'string', minLength: 1, maxLength: 16000 },
       aspectRatio: tvAspectRatioEnum,
       scenario: { enum: ['short-drama', 'comic-drama', 'commercial-film', 'music-mv', 'interactive-drama'] },
-      templateId: shortId,
       referenceUrl: { type: 'string', maxLength: 2000 },
     },
     ['title'],
   ),
+  projectWriteActions: Object.freeze(['create', 'update_meta']),
   filePolicy: {
     concurrency: 'expected_revision',
     maxFilesPerBatch: 1,
@@ -701,13 +701,14 @@ const tvStudioSpec: StudioSpec = {
       id: 'adapt_drama',
       summary: 'Short-drama reference breakdown and adaptation workflow from uploaded local MP4, direct public media URL, or story text (anti-bot social links are rejected deterministically).',
       readOnly: false,
+      readOnlySubActions: ['get', 'list'],
       schemaMode: 'on_demand',
       asyncJob: true,
       approvalPolicy: 'none',
       featureFlag: TV_ADVANCED_ACTIONS_ENV,
       inputSchema: obj(
         {
-          subAction: { enum: ['analyze', 'get', 'draft_script', 'build_workflow'] },
+          subAction: { enum: ['analyze', 'get', 'list', 'draft_script', 'build_workflow'] },
           analysisId: shortId,
           runId: shortId,
           blobSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
@@ -751,11 +752,11 @@ const tvStudioSpec: StudioSpec = {
       featureFlag: TV_ADVANCED_ACTIONS_ENV,
       inputSchema: obj(
         {
-          subAction: { enum: ['create', 'get', 'list', 'update', 'import_canvas', 'link_node'] },
+          subAction: { enum: ['create', 'get', 'list', 'replace', 'update', 'import_canvas', 'link_node'] },
           storyId: shortId,
           canvasId: shortId,
           title: { type: 'string', minLength: 1, maxLength: 120 },
-          aspectRatio: { enum: ['9:16', '16:9', '1:1'] },
+          aspectRatio: { enum: ['9:16', '16:9'] },
           story: { type: 'object', additionalProperties: true },
           nodeId: shortId,
         },
@@ -822,6 +823,7 @@ export function summarizeStudioSpecs(env?: Record<string, string | undefined>) {
       versioning: spec.versioning.supported,
       verifiers: Object.keys(spec.verifiers),
       actions: enabledActions,
+      ...(spec.projectWriteActions ? { projectWriteActions: [...spec.projectWriteActions] } : {}),
       ...(disabledActions.length ? { disabledActions, featureFlag: TV_ADVANCED_ACTIONS_ENV } : {}),
       workflow: spec.workflow,
       runtime: spec.runtime,
@@ -840,6 +842,7 @@ export function describeStudio(studioId: string, env?: Record<string, string | u
     summary: spec.summary,
     scenarios: spec.scenarios,
     createConfigSchema: spec.createConfigSchema,
+    ...(spec.projectWriteActions ? { projectWriteActions: [...spec.projectWriteActions] } : {}),
     filePolicy: spec.filePolicy,
     versioning: spec.versioning,
     verifiers: Object.values(spec.verifiers).map(v => ({

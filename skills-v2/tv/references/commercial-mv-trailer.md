@@ -11,7 +11,7 @@ Combine real user-uploaded product photography, presenter lip-sync, upbeat voice
 | Beat | Duration | Visual structure | Audio & copy role |
 | --- | --- | --- | --- |
 | Beat 1 · Pain Hook | `3s` | Relatable frustration close-up (`text-to-image` -> `image-to-video`) | Punchy question hook arresting scroll |
-| Beat 2 · Hero Product Reveal | `4s` | Uploaded product photo -> `image-edit` -> `reference-to-video` | Core differentiator + crisp SFX punctuation |
+| Beat 2 · Hero Product Reveal | `4s` | Uploaded product photo -> `image-to-image` -> `reference-to-video` | Core differentiator + crisp SFX punctuation |
 | Beat 3 · Presenter Lip-Sync | `5s` | Talking-head clip + TTS voiceover -> `lipsync` video node | Authentic UGC testimonial line |
 | Beat 4 · CTA End Card | `3s` | Clean studio composition -> subtle `image-to-video` push | Offer reminder with unobstructed bottom safe zone for SRT and CTA |
 
@@ -25,7 +25,7 @@ Combine real user-uploaded product photography, presenter lip-sync, upbeat voice
 Turn uploaded product photos (or a detailed SKU brief) into luxury commercial stills and stabilized motion shots without warping logos or packaging geometry:
 
 1. **Preserve exact SKU geometry:**
-   - Wire the uploaded source product image directly into every `image-edit` and `reference-to-video` node (never overwrite the original uploaded asset).
+   - Wire the uploaded source product image directly into every `image-to-image` and `reference-to-video` node (never overwrite the original uploaded asset).
    - Anchor every prompt explicitly: *"keep exact product silhouette, label typography, proportions, and surface finish from reference image."*
 2. **Three canonical commercial angles:**
    - **Hero 3/4 studio shot:** Softbox rim highlight, matte stone or slate podium, generous negative space for brand lockup.
@@ -60,7 +60,7 @@ Blend real studio gameplay footage and splash art with AI world-building cutaway
 ### 30-second four-beat PV structure
 
 1. **World Hook (`0–5s`):** Atmospheric establishing AI cutaway (crane reveal) paired with dramatic narration.
-2. **Hero Character Reveal (`5–10s`):** User-uploaded splash art wired into controlled `image-edit` or `reference-to-video` hero orbit.
+2. **Hero Character Reveal (`5–10s`):** User-uploaded splash art wired into controlled `image-to-image` or `reference-to-video` hero orbit.
 3. **Gameplay Montage Intercut (`10–22s`):** Interleave real user-uploaded gameplay captures (**zero AI morphing, zero AI generation spend**) with 1–2 short AI impact/transition cutaways and crisp SFX hits.
 4. **Boss Climax & Title Slate (`22–30s`):** High-contrast silhouette climax into clean title lockup card and epic BGM swell.
 

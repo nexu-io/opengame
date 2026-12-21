@@ -378,8 +378,13 @@ export function runTvCanvasAudit(
     const incomingAudios = incoming.filter(item => nodeTypeOf(item.sourceNode) === 'audio');
     const incomingTexts = incoming.filter(item => ['text', 'script', 'director'].includes(nodeTypeOf(item.sourceNode)));
 
-    const hasFirstFrameEdge = incomingVisuals.some(item => /first|start|frame[_-]?1/i.test(str(item.edge.targetHandle)));
-    const hasLastFrameEdge = incomingVisuals.some(item => /last|end|frame[_-]?2/i.test(str(item.edge.targetHandle)));
+    const hasFirstFrameEdge = incomingVisuals.some(item => str(item.edge.targetHandle).toLowerCase() === 'first_frame');
+    const hasLastFrameEdge = incomingVisuals.some(item => str(item.edge.targetHandle).toLowerCase() === 'last_frame');
+    const legacyEndFrameEdges = incomingVisuals.filter(item => str(item.edge.targetHandle).toLowerCase() === 'end_frame');
+    const legacyFallbackVisuals = incomingVisuals.filter(item => {
+      const handle = str(item.edge.targetHandle).toLowerCase();
+      return !handle || handle === 'in';
+    });
     const hasExtraRefEdge = incomingVisuals.some(item => /ref|character|style/i.test(str(item.edge.targetHandle)));
 
     const hasUploadedImage = hasNonEmptyAssetRef(data, [
@@ -398,14 +403,25 @@ export function runTvCanvasAudit(
 
     // 5b. Missing reference media / prompt inputs per node type & mode.
     if (type === 'image') {
-      if (mode === 'image-to-image' || mode === 'i2i' || mode === 'edit' || mode === 'upscale') {
+      if (mode === 'image-edit') {
+        issues.push({
+          code: 'non_canonical_mode',
+          severity: 'error',
+          nodeId: node.id,
+          message: `Image node "${node.id}" uses non-canonical mode "image-edit", which OpenTV runtime does not recognize as an edit mode.`,
+          fixHint: `Change data.mode on "${node.id}" from "image-edit" to canonical "image-to-image".`,
+        });
+      }
+      if (mode === 'image-to-image' || mode === 'image-edit' || mode === 'i2i' || mode === 'edit' || mode === 'upscale') {
         if (!hasRefImageInput) {
           issues.push({
             code: 'missing_reference_media',
             severity: 'error',
             nodeId: node.id,
             message: `Image node "${node.id}" (${mode}) is missing a source/reference image input.`,
-            fixHint: `Connect an upstream image/stage3d node or attach a user-uploaded reference asset to "${node.id}".`,
+            fixHint: mode === 'image-edit'
+              ? `Connect an upstream image/stage3d node or attach a user-uploaded reference asset to "${node.id}", and use canonical mode "image-to-image".`
+              : `Connect an upstream image/stage3d node or attach a user-uploaded reference asset to "${node.id}".`,
           });
         }
       } else if (!hasPrompt) {
@@ -430,15 +446,32 @@ export function runTvCanvasAudit(
           });
         }
       } else if (mode === 'first-last-frame' || mode === 'flf') {
-        const hasFirst = hasFirstFrameEdge || incomingVisuals.length >= 1 || hasNonEmptyAssetRef(data, ['firstFrameAssetId', 'sourceAssetId']);
-        const hasLast = hasLastFrameEdge || incomingVisuals.length >= 2 || hasUploadedLastFrame;
-        if (!hasFirst || !hasLast) {
+        for (const item of legacyEndFrameEdges) {
+          issues.push({
+            code: 'invalid_target_handle',
+            severity: 'error',
+            nodeId: node.id,
+            ...(str(item.edge.id) ? { edgeId: str(item.edge.id) } : {}),
+            message: `Video node "${node.id}" (first-last-frame) uses legacy targetHandle "end_frame", which OpenTV runtime ignores.`,
+            fixHint: `Replace targetHandle "end_frame" with canonical "last_frame" on the edge into "${node.id}".`,
+          });
+        }
+        const hasFirst =
+          hasFirstFrameEdge
+          || legacyFallbackVisuals.length >= 1
+          || hasNonEmptyAssetRef(data, ['firstFrameAssetId', 'sourceAssetId']);
+        const hasLast =
+          hasLastFrameEdge
+          || legacyFallbackVisuals.length >= 2
+          || (hasFirstFrameEdge && legacyFallbackVisuals.length >= 1)
+          || hasUploadedLastFrame;
+        if (!hasFirst || (!hasLast && legacyEndFrameEdges.length === 0)) {
           issues.push({
             code: 'missing_reference_media',
             severity: 'error',
             nodeId: node.id,
             message: `Video node "${node.id}" (first-last-frame) requires both first-frame and last-frame image inputs.`,
-            fixHint: `Connect both start and end keyframe image nodes (or attach firstFrameAssetId and lastFrameAssetId) to "${node.id}".`,
+            fixHint: `Connect start ("first_frame") and end ("last_frame") keyframe image nodes (or attach firstFrameAssetId and lastFrameAssetId) to "${node.id}".`,
           });
         }
       } else if (mode === 'reference-to-video' || mode === 'ref2v' || mode === 'r2v') {
@@ -558,7 +591,7 @@ export function runTvCanvasAudit(
       if (
         type === 'video'
         && (mode === 'image-to-video' || mode === 'i2v' || mode === 'first-last-frame' || mode === 'flf')
-        && (hasFirstFrameEdge || hasLastFrameEdge)
+        && (hasFirstFrameEdge || hasLastFrameEdge || legacyEndFrameEdges.length > 0)
         && hasExtraRefEdge
         && hint?.supportsMultiRefWithFrames !== true
       ) {

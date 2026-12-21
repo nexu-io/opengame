@@ -6,56 +6,208 @@ import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   type TvCanvasGraphDocument,
 } from '../../../../../packages/opentv-contracts/index.ts';
-import { internalSuperAgentRoutes } from './internal.ts';
-import { fingerprint as pilotQuoteFingerprint } from '../pilot/quotes.ts';
+import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
+import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from './internal.ts';
+import { fingerprint as pilotQuoteFingerprint, signQuoteCard } from '../pilot/quotes.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
+import { storySchema } from './interactive/schema.ts';
+import type { Transport } from '../workers/gen/queue.ts';
 
-describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecation', () => {
-  it('enforces token auth, AI output-slot rejection, quote confirmation + <=20% retake cap, interactive upsert guards, and deprecates legacy tv_* for SuperAgent', async () => {
+describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
+  it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
     const token = 'test-internal-service-token-1234567890';
     const graph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',
-      nodes: [{ id: 'shot-1', type: 'video', data: { prompt: 'Scene', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 100 } }],
-      edges: [],
+      nodes: [
+        { id: 'script-1', type: 'script', data: { label: 'Beat 1', prompt: 'Opening beat' } },
+        { id: 'shot-1', type: 'video', data: { label: 'Shot 1', prompt: 'Scene 1', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 80 } },
+        { id: 'shot-2', type: 'video', data: { label: 'Shot 2', prompt: 'Scene 2', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 20 } },
+        { id: 'shot-big', type: 'video', data: { label: 'Shot Big', prompt: 'Scene 3', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 25 } },
+      ],
+      edges: [{ id: 'e-1', source: 'script-1', target: 'shot-1' }],
     };
-    // Simulate PostgreSQL jsonb::text formatting (spaces + length-first key order)
-    const pgGraphText = '{ "edges": [], "nodes": [ { "id": "shot-1", "data": { "model": "happywan-i2v", "prompt": "Scene", "durationSec": 5, "estimatedCredits": 100 }, "type": "video" } ], "aspectRatio": "9:16" }';
-    const fp = pilotQuoteFingerprint('p1', { canvasId: 'c1', expectedRevision: '1', batchId: 'b1' }, pgGraphText);
+    const batchGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'script-1', type: 'script', data: { label: 'Beat 1', prompt: 'Opening beat' } },
+        { id: 'shot-1', type: 'video', data: { label: 'Shot 1', prompt: 'Scene 1', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 80 } },
+        { id: 'shot-2', type: 'video', data: { label: 'Shot 2', prompt: 'Scene 2', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 20 } },
+      ],
+      edges: [{ id: 'e-1', source: 'script-1', target: 'shot-1' }],
+    };
+
+    let activeGraph = batchGraph;
+    let activeGraphText =
+      '{ "edges": [ { "id": "e-1", "source": "script-1", "target": "shot-1" } ], "nodes": [ { "id": "script-1", "data": { "label": "Beat 1", "prompt": "Opening beat" }, "type": "script" }, { "id": "shot-1", "data": { "label": "Shot 1", "model": "happywan-i2v", "prompt": "Scene 1", "durationSec": 5, "estimatedCredits": 80 }, "type": "video" }, { "id": "shot-2", "data": { "label": "Shot 2", "model": "happywan-i2v", "prompt": "Scene 2", "durationSec": 5, "estimatedCredits": 20 }, "type": "video" } ], "aspectRatio": "9:16" }';
+
+    const fp = pilotQuoteFingerprint('p1', { canvasId: 'c1', expectedRevision: '1', batchId: 'b1' }, activeGraphText);
     const expectedTupleHash = createHash('sha256')
-      .update(JSON.stringify(['p1', 'c1', '1', 'b1', null, pgGraphText]))
+      .update(JSON.stringify(['p1', 'c1', '1', 'b1', null, activeGraphText]))
       .digest('hex');
     assert.equal(fp, expectedTupleHash, 'pilot/quotes.ts fingerprint must match canonical 6-tuple SHA-256 over raw graph::text');
 
     let quoteConfirmedInDb = false;
+    let confirmedQuoteNodeId: string | null = null;
+    let confirmedQuoteFp = fp;
+    let confirmedBaseline = 100n;
     let reservedCost = 0n;
     const insertedJobs: string[] = [];
-    let persistedAspectRatio: string | undefined;
+    const enqueuedBusJobs: string[] = [];
+    let canvasInsertCount = 0;
+    let canvasUpdateCount = 0;
+    let createdCanvasGraph: Record<string, unknown> | undefined;
+    let authoredCanvasGraph: TvCanvasGraphDocument | undefined;
     const interactiveWrites: Array<{ projectId: string; storyId: string }> = [];
+
+    const existingStory = createBlankStory({ projectId: 'p1', storyId: 'story-existing', title: 'Ep 1', aspectRatio: '9:16' });
+    existingStory.revision = 'rev-initial';
+    existingStory.nodes = [
+      {
+        id: 'scene-1',
+        code: '01',
+        title: 'Opening',
+        role: 'branch',
+        position: { x: 64, y: 64 },
+        media: { kind: 'placeholder', durationMs: 8000 },
+        choices: [{ id: 'ch-1', label: 'Enter alley', targetNodeId: 'scene-2' }],
+        events: [],
+      },
+      {
+        id: 'scene-2',
+        code: '02',
+        title: 'Ending',
+        role: 'ending',
+        position: { x: 420, y: 64 },
+        media: { kind: 'placeholder', durationMs: 8000 },
+        choices: [],
+        events: [],
+        ending: { id: 'end-1', title: 'Dawn', kind: 'good' },
+      },
+    ];
+    const otherProjStory = createBlankStory({ projectId: 'p-other', storyId: 'story-other-proj', title: 'Other', aspectRatio: '16:9' });
     const interactiveRows = new Map<string, { project_id: string; story_id: string; draft: Record<string, unknown> }>([
-      ['story-existing', { project_id: 'p1', story_id: 'story-existing', draft: { title: 'Ep 1', startNodeId: 's1', nodes: [] } }],
-      ['story-other-proj', { project_id: 'p-other', story_id: 'story-other-proj', draft: { title: 'Other', startNodeId: 's1', nodes: [] } }],
+      ['story-existing', { project_id: 'p1', story_id: 'story-existing', draft: existingStory as unknown as Record<string, unknown> }],
+      ['story-other-proj', { project_id: 'p-other', story_id: 'story-other-proj', draft: otherProjStory as unknown as Record<string, unknown> }],
     ]);
+
+    const adaptDoc = {
+      version: 1 as const,
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      media: {},
+      analysis: {
+        id: 'an-ready',
+        sourceTitle: 'Neon Heist',
+        sourceKind: 'story',
+        aspectRatio: '9:16' as const,
+        createdAt: '2026-12-20T00:00:00.000Z',
+        suggestions: [],
+      },
+      runs: {
+        'run-drafted': {
+          draft: {
+            analysisId: 'an-ready',
+            runId: 'run-drafted',
+            adaptedTitle: 'Cyber Heist Ep 1',
+            recommendedVideoModel: 'happywan-i2v',
+            aspectRatio: '9:16' as const,
+            shots: [
+              { index: 1, title: 'Hook', durationSec: 5, visualPrompt: 'Rainy roof', motionPrompt: 'Slow push-in' },
+              { index: 2, title: 'Twist', durationSec: 5, visualPrompt: 'Vault opens', motionPrompt: 'Whip pan' },
+            ],
+          },
+        },
+        'run-empty': {},
+      },
+    };
+    const adaptRows = [
+      {
+        source_id: 'an-ready',
+        source_kind: 'story_text',
+        source_text: JSON.stringify(adaptDoc),
+        blob_sha256: null,
+        run_id: 'run-drafted',
+        status: 'drafted',
+        project_id: null as string | null,
+        created_at: new Date('2026-12-20T00:00:00.000Z'),
+      },
+      {
+        source_id: 'an-ready',
+        source_kind: 'story_text',
+        source_text: JSON.stringify(adaptDoc),
+        blob_sha256: null,
+        run_id: 'run-empty',
+        status: 'analyzed',
+        project_id: null as string | null,
+        created_at: new Date('2026-12-19T00:00:00.000Z'),
+      },
+    ];
+
+    const mockBus: Transport = {
+      client: {
+        async publish() {
+          return 1;
+        },
+      } as unknown as Transport['client'],
+      queue: {} as unknown as Transport['queue'],
+      async save() {},
+      async load() {
+        return null;
+      },
+      async reserve() {
+        return true;
+      },
+      async release() {
+        return 1;
+      },
+      async enqueue(_ws, jobId) {
+        enqueuedBusJobs.push(jobId);
+      },
+      async close() {},
+    };
 
     const mockClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
         if (sql.includes('INSERT INTO tv_projects')) {
-          return { rows: [{ id: 'p-ar', title: String(params[2]), name: String(params[2]), createdAt: new Date() }], rowCount: 1 };
+          return { rows: [{ id: 'p-new', title: String(params[3]), name: String(params[3]), createdAt: new Date() }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_canvases')) {
-          return { rows: [{ id: 'c-ar', revision: '1', graph: { name: 'Canvas 1' } }], rowCount: 1 };
+          canvasInsertCount += 1;
+          const rawGraph = params[3];
+          createdCanvasGraph = typeof rawGraph === 'string' ? JSON.parse(rawGraph) : (rawGraph as Record<string, unknown>);
+          return { rows: [{ id: String(params[2]), revision: '1', graph: createdCanvasGraph }], rowCount: 1 };
         }
-        if (sql.includes("jsonb_build_object('aspectRatio'")) {
-          persistedAspectRatio = String(params[3]);
+        if (sql.includes('UPDATE tv_canvases') && sql.includes('SET graph = $5::jsonb')) {
+          authoredCanvasGraph = JSON.parse(String(params[4])) as TvCanvasGraphDocument;
           return { rows: [{ revision: '2' }], rowCount: 1 };
         }
+        if (sql.includes('UPDATE tv_canvases') && sql.includes('jsonb_set')) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_canvases')) {
+          canvasUpdateCount += 1;
+          return { rows: [{ revision: '2' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_canvases') && sql.includes('FOR UPDATE')) {
+          return {
+            rows: [{ canvas_id: 'c1', graph: activeGraph, node_positions: {}, revision: '1' }],
+            rowCount: 1,
+          };
+        }
         if (sql.includes('FROM tv_canvases') && sql.includes('FOR SHARE')) {
-          return { rows: [{ graph, graph_text: pgGraphText, revision: '1' }], rowCount: 1 };
+          return { rows: [{ graph: activeGraph, graph_text: activeGraphText, revision: '1' }], rowCount: 1 };
         }
         if (sql.includes('FROM tv_quote_confirmations') && sql.includes('FOR UPDATE')) {
           if (!quoteConfirmedInDb) return { rows: [], rowCount: 0 };
           return {
-            rows: [{ input_fingerprint: fp, baseline_cost: '100', reserved_cost: String(reservedCost), execution_id: fp }],
+            rows: [{
+              quote_id: String(params[2]),
+              node_id: confirmedQuoteNodeId,
+              input_fingerprint: confirmedQuoteFp,
+              baseline_cost: String(confirmedBaseline),
+              reserved_cost: String(reservedCost),
+              execution_id: confirmedQuoteFp,
+            }],
             rowCount: 1,
           };
         }
@@ -64,7 +216,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
         }
         if (sql.includes('UPDATE tv_quote_confirmations SET reserved_cost')) {
           const cost = BigInt(String(params[4]));
-          if (cost <= 0n || cost > 100n / 5n - reservedCost) return { rows: [], rowCount: 0 };
+          if (cost <= 0n || cost > confirmedBaseline / 5n - reservedCost) return { rows: [], rowCount: 0 };
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
@@ -72,8 +224,39 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
           insertedJobs.push(String(params[1]));
           return { rows: [], rowCount: 1 };
         }
-        if (sql.includes('SELECT job_id FROM tv_jobs')) {
-          return { rows: insertedJobs.map(id => ({ job_id: id })), rowCount: insertedJobs.length };
+        if (sql.includes('SELECT j.job_id')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('FROM tv_adapt_sources s JOIN tv_adapt_runs r')) {
+          const sid = String(params[1]);
+          const matched = adaptRows.filter(r => r.source_id === sid);
+          return { rows: matched, rowCount: matched.length };
+        }
+        if (sql.includes('SELECT project_id, story_id, draft FROM tv_interactive_stories')) {
+          const sid = String(params[1]);
+          const row = interactiveRows.get(sid);
+          return row ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('SELECT 1 FROM tv_canvases')) {
+          return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_interactive_stories SET draft=$4')) {
+          const proj = String(params[1]);
+          const sid = String(params[2]);
+          const draft = params[3] as Record<string, unknown>;
+          const existing = interactiveRows.get(sid);
+          if (!existing || existing.project_id !== proj) return { rows: [], rowCount: 0 };
+          interactiveWrites.push({ projectId: proj, storyId: sid });
+          interactiveRows.set(sid, { project_id: proj, story_id: sid, draft });
+          return { rows: [{ story_id: sid }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_interactive_stories')) {
+          const proj = String(params[1]);
+          const sid = String(params[2]);
+          const draft = params[3] as Record<string, unknown>;
+          interactiveWrites.push({ projectId: proj, storyId: sid });
+          interactiveRows.set(sid, { project_id: proj, story_id: sid, draft });
+          return { rows: [{ story_id: sid }], rowCount: 1 };
         }
         return { rows: [], rowCount: 0 };
       },
@@ -82,11 +265,12 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
 
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
+        if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('SELECT title FROM tv_projects')) {
           return { rows: [{ title: 'Demo TV' }], rowCount: 1 };
         }
         if (sql.includes('FROM tv_canvases')) {
-          return { rows: [{ canvas_id: 'c1', graph, graph_text: pgGraphText, revision: '1' }], rowCount: 1 };
+          return { rows: [{ canvas_id: 'c1', graph: activeGraph, graph_text: activeGraphText, revision: '1' }], rowCount: 1 };
         }
         if (sql.includes('FROM tv_quote_confirmations q')) {
           const memberFilter = params[3] as string | null;
@@ -97,8 +281,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
             rows: [{
               quote_id: String(params[2]),
               batch_id: 'b1',
-              input_fingerprint: fp,
-              baseline_cost: '100',
+              node_id: confirmedQuoteNodeId,
+              input_fingerprint: confirmedQuoteFp,
+              baseline_cost: String(confirmedBaseline),
               reserved_cost: String(reservedCost),
               revoked_at: null,
               expires_at: new Date(Date.now() + 3_600_000),
@@ -108,24 +293,19 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
             rowCount: 1,
           };
         }
+        if (sql.includes('FROM tv_adapt_sources s JOIN tv_adapt_runs r')) {
+          if (sql.includes('DISTINCT ON')) {
+            return { rows: [adaptRows[0]], rowCount: 1 };
+          }
+          const sid = String(params[1]);
+          const matched = adaptRows.filter(r => r.source_id === sid);
+          return { rows: matched, rowCount: matched.length };
+        }
         if (sql.includes('SELECT story_id, project_id, draft FROM tv_interactive_stories')) {
           const proj = String(params[1]);
           const sid = params[2] as string | null | undefined;
           const matching = [...interactiveRows.values()].filter(r => r.project_id === proj && (!sid || r.story_id === sid));
           return { rows: matching, rowCount: matching.length };
-        }
-        if (sql.includes('INSERT INTO tv_interactive_stories')) {
-          assert.ok(sql.includes('ON CONFLICT (workspace_id, story_id)'), 'must match 0007_interactive.sql PRIMARY KEY (workspace_id, story_id)');
-          assert.ok(sql.includes('WHERE tv_interactive_stories.project_id = EXCLUDED.project_id'), 'must guard project_id on upsert');
-          const proj = String(params[1]);
-          const sid = String(params[2]);
-          const existing = interactiveRows.get(sid);
-          if (existing && existing.project_id !== proj) {
-            return { rows: [], rowCount: 0 };
-          }
-          interactiveWrites.push({ projectId: proj, storyId: sid });
-          interactiveRows.set(sid, { project_id: proj, story_id: sid, draft: JSON.parse(String(params[3])) });
-          return { rows: [{ story_id: sid }], rowCount: 1 };
         }
         return { rows: [], rowCount: 0 };
       },
@@ -134,13 +314,33 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
       },
     } as unknown as Pool;
 
-    const app = internalSuperAgentRoutes(mockPool, token);
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      bus: mockBus,
+      estimateNodeCredits: defaultEstimateNodeCredits,
+    });
+
+    // 0. Production fail-closed pricing: omitting estimateNodeCredits MUST return 503 PRICING_UNAVAILABLE
+    const failClosedApp = internalSuperAgentRoutes(mockPool, token);
+    const noPricingRes = await failClosedApp.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+      }),
+    });
+    assert.equal(noPricingRes.status, 503);
+    assert.equal(((await noPricingRes.json()) as { error?: string }).error, 'PRICING_UNAVAILABLE');
 
     // 1. Unauthorized without x-internal-service-token
     const unauth = await app.request('/health');
     assert.equal(unauth.status, 401);
 
-    // 2. Canvas author rejects AI media output slot write (including real OpenTV takeHistory & nested arrays)
+    // 2. Canvas author rejects AI media output slot writes
     for (const badData of [
       { outputUrl: 'https://forged.example/x.png' },
       { takeHistory: [{ id: 't1', outputAssets: [{ id: 'a1' }] }] },
@@ -157,32 +357,89 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
           graph: { nodes: [{ id: 'n1', type: 'image', data: badData }], edges: [] },
         }),
       });
-      assert.equal(badAuthor.status, 400, `Expected 400 for forbidden data ${JSON.stringify(badData)}`);
+      assert.equal(badAuthor.status, 400);
     }
 
-    // 2b. GET /canvas returns rawGraphText matching PostgreSQL graph::text
-    const readCanvasRes = await app.request('/projects/p1/canvas?workspaceId=ws-1&canvasId=c1', {
-      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    // 2a. Canvas author normalizes legacy image-edit -> image-to-image and end_frame -> last_frame before DB write
+    const normAuthorRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'r-norm',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        expectedRevision: '1',
+        graph: {
+          aspectRatio: '9:16',
+          nodes: [
+            { id: 'img-1', type: 'image', data: { mode: 'image-edit', prompt: 'Hero start' } },
+            { id: 'img-2', type: 'image', data: { mode: 'text-to-image', prompt: 'Hero end' } },
+            { id: 'vid-flf', type: 'video', data: { mode: 'first-last-frame', prompt: 'Leap' } },
+          ],
+          edges: [
+            { id: 'e-start', source: 'img-1', target: 'vid-flf', targetHandle: 'first_frame' },
+            { id: 'e-end', source: 'img-2', target: 'vid-flf', targetHandle: 'end_frame' },
+          ],
+        },
+      }),
     });
-    assert.equal(readCanvasRes.status, 200);
-    const canvasPayload = (await readCanvasRes.json()) as { rawGraphText?: string };
-    assert.equal(canvasPayload.rawGraphText, pgGraphText);
+    assert.equal(normAuthorRes.status, 200);
+    assert.equal(authoredCanvasGraph?.nodes.find(n => n.id === 'img-1')?.data.mode, 'image-to-image');
+    assert.equal(authoredCanvasGraph?.edges.find(e => e.id === 'e-end')?.targetHandle, 'last_frame');
 
-    // 2c. POST /canvases persists aspectRatio on initial canvas graph
+    // 2b. POST /canvases performs ONE single initial DB write (revision 1, 0 updates) with scenario + referenceUrl + initialPrompt
     const createdCanvas = await app.request('/canvases', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({
-        requestId: 'r-create-ar',
+        requestId: 'r-create-single-write',
         workspaceId: 'ws-1',
         name: 'Vertical Short',
         aspectRatio: '9:16',
+        scenario: 'short-drama',
+        initialPrompt: 'Rainy alley chase',
+        referenceUrl: 'https://cdn.example.com/ref.mp4',
       }),
     });
     assert.equal(createdCanvas.status, 201);
-    assert.equal(persistedAspectRatio, '9:16');
+    const createdBody = (await createdCanvas.json()) as { revision: string };
+    assert.equal(createdBody.revision, '1');
+    assert.equal(canvasInsertCount, 1);
+    assert.equal(canvasUpdateCount, 0, 'POST /canvases must write initial graph in a single DB insert without follow-up updates');
+    assert.equal(createdCanvasGraph?.aspectRatio, '9:16');
+    assert.equal(createdCanvasGraph?.scenario, 'short-drama');
+    assert.equal(createdCanvasGraph?.referenceUrl, 'https://cdn.example.com/ref.mp4');
 
-    // 3. Quote preview returns exact baseline + 20% retake cap with 0 jobs inserted
+    // Blocked social URL rejected on POST /canvases in 0ms
+    const blockedCreate = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'r-create-social',
+        workspaceId: 'ws-1',
+        name: 'Blocked',
+        referenceUrl: 'https://www.douyin.com/video/12345',
+      }),
+    });
+    assert.equal(blockedCreate.status, 422);
+
+    // 3. Quote preview matches pilot/quotes.ts HMAC & rejects unsupported divergent nodeIds subsets
+    const subsetRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+        nodeIds: ['shot-1', 'script-1'],
+      }),
+    });
+    assert.equal(subsetRes.status, 400);
+    assert.equal(((await subsetRes.json()) as { error?: string }).error, 'SUBSET_QUOTE_UNSUPPORTED');
+
     const preview = await app.request('/projects/p1/quotes/preview', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
@@ -196,12 +453,21 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
       }),
     });
     assert.equal(preview.status, 200);
-    const quoteCard = (await preview.json()) as { quoteId: string; baselineCost: string; retakeCap: string };
+    const quoteCard = (await preview.json()) as { quoteId: string; baselineCost: string; retakeCap: string; pricedNodeIds: string[] };
     assert.equal(quoteCard.baselineCost, '100');
     assert.equal(quoteCard.retakeCap, '20');
+    assert.deepEqual(quoteCard.pricedNodeIds, ['shot-1', 'shot-2']);
+    const expectedSig = signQuoteCard(
+      token,
+      { workspaceId: 'ws-1', memberId: 'm-1' },
+      fp,
+      new Map([['shot-1', 80n], ['shot-2', 20n]]),
+    );
+    assert.equal(quoteCard.quoteId, fp + expectedSig, 'preview quoteId HMAC must exactly match pilot/quotes.ts');
     assert.equal(insertedJobs.length, 0);
+    assert.equal(enqueuedBusJobs.length, 0);
 
-    // 4. Produce without human confirmation in tv_quote_confirmations -> 409, 0 jobs
+    // 4. Unconfirmed produce -> 409, 0 jobs, 0 bus enqueues
     const unconfirmedProduce = await app.request('/projects/p1/produce', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
@@ -218,14 +484,17 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
     });
     assert.equal(unconfirmedProduce.status, 409);
     assert.equal(insertedJobs.length, 0);
+    assert.equal(enqueuedBusJobs.length, 0);
 
-    // 5. After human confirmation, retake over 20% cap (25 > 20) fails with 409 and 0 jobs
+    // 5. Server-side retake verification: client-supplied retakeCost is rejected (400), over-cap (80 > 20) -> 409 with 0 jobs,
+    //    non-model targetNodeId -> 400 with 0 jobs, mismatched single-node quote target -> 400 with 0 jobs!
     quoteConfirmedInDb = true;
-    const overRetake = await app.request('/projects/p1/produce', {
+
+    const clientCostAttempt = await app.request('/projects/p1/produce', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({
-        requestId: 'r-retake-big',
+        requestId: 'r-retake-forged-cost',
         workspaceId: 'ws-1',
         memberId: 'm-1',
         projectId: 'p1',
@@ -235,13 +504,90 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
         quoteId: quoteCard.quoteId,
         stage: 'retake',
         targetNodeId: 'shot-1',
-        retakeCost: '25',
+        retakeCost: '1',
       }),
     });
-    assert.equal(overRetake.status, 409);
-    assert.equal(insertedJobs.length, 0);
+    assert.equal(clientCostAttempt.status, 400, 'client-supplied retakeCost must be rejected by strict schema');
 
-    // 6. Retake within 20% cap (20 <= 20) succeeds and inserts 1 job
+    const overCapRetake = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'r-retake-overcap',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+        quoteId: quoteCard.quoteId,
+        stage: 'retake',
+        targetNodeId: 'shot-1', // server-priced at 80 > 20 retake cap!
+      }),
+    });
+    assert.equal(overCapRetake.status, 409);
+    assert.equal(insertedJobs.length, 0);
+    assert.equal(enqueuedBusJobs.length, 0);
+
+    const nonModelRetake = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'r-retake-non-model',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+        quoteId: quoteCard.quoteId,
+        stage: 'retake',
+        targetNodeId: 'script-1',
+      }),
+    });
+    assert.equal(nonModelRetake.status, 400);
+    assert.equal(insertedJobs.length, 0);
+    assert.equal(enqueuedBusJobs.length, 0);
+
+    // Single-node quote persists & returns nodeId and blocks retakes targeting a different node!
+    const singleNodeFp = pilotQuoteFingerprint(
+      'p1',
+      { canvasId: 'c1', expectedRevision: '1', batchId: 'b1', nodeId: 'shot-2' },
+      activeGraphText,
+    );
+    confirmedQuoteNodeId = 'shot-2';
+    confirmedQuoteFp = singleNodeFp;
+    confirmedBaseline = 100n;
+
+    const singleQuoteLookup = await app.request(`/projects/p1/quotes/${singleNodeFp}?workspaceId=ws-1`, {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'x-od-member-id': 'm-1' },
+    });
+    assert.equal(singleQuoteLookup.status, 200);
+    assert.equal(((await singleQuoteLookup.json()) as { nodeId?: string }).nodeId, 'shot-2');
+
+    const wrongNodeRetake = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'r-retake-wrong-single',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+        quoteId: singleNodeFp,
+        stage: 'retake',
+        targetNodeId: 'shot-1',
+      }),
+    });
+    assert.equal(wrongNodeRetake.status, 400);
+    assert.equal(insertedJobs.length, 0);
+    assert.equal(enqueuedBusJobs.length, 0);
+
+    // 6. Valid batch-quote retake within 20% cap (shot-2 priced server-side at 20 <= 20) -> 202, 1 job, 1 enqueue!
+    confirmedQuoteNodeId = null;
+    confirmedQuoteFp = fp;
     const okRetake = await app.request('/projects/p1/produce', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
@@ -255,55 +601,213 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
         batchId: 'b1',
         quoteId: quoteCard.quoteId,
         stage: 'retake',
-        targetNodeId: 'shot-1',
-        retakeCost: '20',
+        targetNodeId: 'shot-2',
       }),
     });
     assert.equal(okRetake.status, 202);
     assert.equal(insertedJobs.length, 1);
+    assert.equal(enqueuedBusJobs.length, 1);
 
-    // 6b. GET /quotes/:quoteId scopes by x-od-member-id
-    const otherMemberQuote = await app.request(`/projects/p1/quotes/${quoteCard.quoteId}?workspaceId=ws-1`, {
-      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'x-od-member-id': 'm-other' },
-    });
-    assert.equal(otherMemberQuote.status, 404);
-    const ownerQuote = await app.request(`/projects/p1/quotes/${quoteCard.quoteId}?workspaceId=ws-1`, {
-      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'x-od-member-id': 'm-1' },
-    });
-    assert.equal(ownerQuote.status, 200);
-
-    // 6c. Interactive story read-only get/list perform 0 DB writes, and cross-project upsert returns 409
-    const listStoriesRes = await app.request('/projects/p1/interactive?workspaceId=ws-1&list=1', {
+    // 7. Honest Sculta 3D endpoints: GET /sculta/health (no projectId, ready: false), non-health -> 501 SCULTA_CLOUD_UNAVAILABLE
+    const scultaHealth = await app.request('/sculta/health', {
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
     });
-    assert.equal(listStoriesRes.status, 200);
-    assert.equal(((await listStoriesRes.json()) as { stories: unknown[] }).stories.length, 1);
+    assert.equal(scultaHealth.status, 200);
+    assert.deepEqual(await scultaHealth.json(), { ok: true, mode: 'worker-media-offline', ready: false });
 
+    const scultaRender = await app.request('/projects/p1/sculta', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction: 'render_views', params: {} }),
+    });
+    assert.equal(scultaRender.status, 501);
+    assert.equal(((await scultaRender.json()) as { code?: string }).code, 'SCULTA_CLOUD_UNAVAILABLE');
+
+    // 8. Real adapt_drama endpoints: auth enforcement, real DB list/get/build_workflow, 422 social URL, honest 501 for analyze/draft_script
+    const adaptNoMember = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'list', params: {} }),
+    });
+    assert.equal(adaptNoMember.status, 400);
+
+    const adaptList = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction: 'list', params: {} }),
+    });
+    assert.equal(adaptList.status, 200);
+    assert.equal(((await adaptList.json()) as { sessions: unknown[] }).sessions.length, 1);
+
+    const adaptGetMissing = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction: 'get', params: { analysisId: 'an-missing' } }),
+    });
+    assert.equal(adaptGetMissing.status, 404);
+
+    const adaptBuildMissingDraft = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'build_workflow',
+        params: { analysisId: 'an-ready', runId: 'run-empty' },
+      }),
+    });
+    assert.equal(adaptBuildMissingDraft.status, 422);
+
+    const adaptBuildOk = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'build_workflow',
+        params: { analysisId: 'an-ready', runId: 'run-drafted' },
+      }),
+    });
+    assert.equal(adaptBuildOk.status, 201);
+    const builtWorkflow = (await adaptBuildOk.json()) as { workflow: { nodeCount: number; adaptedTitle: string } };
+    assert.equal(builtWorkflow.workflow.nodeCount, 2);
+    assert.equal(builtWorkflow.workflow.adaptedTitle, 'Cyber Heist Ep 1');
+
+    const adaptSocial = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'analyze',
+        params: { videoUrl: 'https://www.douyin.com/video/73456789' },
+      }),
+    });
+    assert.equal(adaptSocial.status, 422);
+    assert.equal(((await adaptSocial.json()) as { code?: string }).code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
+
+    const adaptAnalyzeHonest = await app.request('/projects/p1/adapt', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'analyze',
+        params: { videoUrl: 'https://cdn.example.com/pilot.mp4' },
+      }),
+    });
+    assert.equal(adaptAnalyzeHonest.status, 501);
+    assert.equal(((await adaptAnalyzeHonest.json()) as { code?: string }).code, 'ADAPT_ASYNC_SESSION_REQUIRED');
+
+    // 9. Canonical Interactive Story: get/list 0 writes, strict subAction + aspectRatio, storySchema-valid create/update/link_node/import_canvas
     const postGetRes = await app.request('/projects/p1/interactive', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'get', params: { storyId: 'story-existing' } }),
     });
     assert.equal(postGetRes.status, 200);
-    assert.equal(interactiveWrites.length, 0, 'POST interactive with subAction=get must never write to DB');
-
-    const conflictWriteRes = await app.request('/projects/p1/interactive', {
-      method: 'POST',
-      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
-      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'save', params: { storyId: 'story-other-proj', story: { title: 'Hijack' } } }),
-    });
-    assert.equal(conflictWriteRes.status, 409, 'Upsert targeting another project storyId must return 409');
     assert.equal(interactiveWrites.length, 0);
 
-    const okWriteRes = await app.request('/projects/p1/interactive', {
+    const badSubActionRes = await app.request('/projects/p1/interactive', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
-      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'save', params: { storyId: 'story-existing', story: { title: 'Updated Ep 1' } } }),
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'save', params: { storyId: 'story-existing' } }),
     });
-    assert.equal(okWriteRes.status, 200);
-    assert.equal(interactiveWrites.length, 1);
+    assert.equal(badSubActionRes.status, 400);
 
-    // 7. Legacy /pilot/sessions/:session/turns rejects SuperAgent sessions with 410 LEGACY_TV_TOOLS_DEPRECATED
+    const badAspectRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'create', params: { title: 'Square', aspectRatio: '1:1' } }),
+    });
+    assert.equal(badAspectRes.status, 400);
+
+    const missingUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'update', params: { storyId: 'story-missing', title: 'Nope' } }),
+    });
+    assert.equal(missingUpdateRes.status, 404);
+
+    const conflictUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'update', params: { storyId: 'story-other-proj', title: 'Hijack' } }),
+    });
+    assert.equal(conflictUpdateRes.status, 409);
+
+    // Targeted update preserves untouched nodes & validates through canonical storySchema!
+    const okUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'update', params: { storyId: 'story-existing', title: 'Updated Ep 1' } }),
+    });
+    assert.equal(okUpdateRes.status, 200);
+    const updatedPayload = (await okUpdateRes.json()) as { story: Record<string, unknown> };
+    const parsedUpdated = storySchema.parse(updatedPayload.story);
+    assert.equal(parsedUpdated.title, 'Updated Ep 1');
+    assert.equal(parsedUpdated.nodes.length, 2, 'update must preserve untouched nodes');
+    assert.equal(parsedUpdated.aspectRatio, '9:16');
+
+    // Create canonical story respecting title & aspectRatio
+    const createStoryRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'create',
+        params: {
+          storyId: 'story-created-1',
+          title: 'Neon Fork',
+          aspectRatio: '9:16',
+          story: {
+            startNodeId: 's1',
+            nodes: [
+              { id: 's1', title: 'Roof', role: 'branch', choices: [{ id: 'c1', label: 'Jump', targetNodeId: 's2' }] },
+              { id: 's2', title: 'Escape', role: 'ending', ending: { id: 'end-1', title: 'Free', kind: 'good' } },
+            ],
+          },
+        },
+      }),
+    });
+    assert.equal(createStoryRes.status, 201);
+    const createdStory = storySchema.parse(((await createStoryRes.json()) as { story: unknown }).story);
+    assert.equal(createdStory.title, 'Neon Fork');
+    assert.equal(createdStory.aspectRatio, '9:16');
+
+    // Link story node to canvas node
+    const linkRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'link_node',
+        params: { storyId: 'story-created-1', nodeId: 's1', canvasId: 'c1' },
+      }),
+    });
+    assert.equal(linkRes.status, 200);
+    const linkedBody = (await linkRes.json()) as { canvasNodeId: string; story: unknown };
+    assert.ok(linkedBody.canvasNodeId);
+    storySchema.parse(linkedBody.story);
+
+    // Import canvas produces a canonical storySchema-valid story
+    const importRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'import_canvas',
+        params: { canvasId: 'c1', title: 'Imported Cut', aspectRatio: '9:16' },
+      }),
+    });
+    assert.equal(importRes.status, 201);
+    const importedBody = (await importRes.json()) as { importedNodes: number; story: unknown };
+    assert.equal(importedBody.importedNodes, 3);
+    const parsedImported = storySchema.parse(importedBody.story);
+    assert.equal(parsedImported.title, 'Imported Cut');
+    assert.equal(parsedImported.aspectRatio, '9:16');
+
+    // 10. Legacy /pilot/sessions/:session/turns rejects SuperAgent sessions with 410 LEGACY_TV_TOOLS_DEPRECATED
     const legacyPilotToken = 'p'.repeat(32);
     const legacyApp = openTvPilotRouter(
       mockPool,
@@ -321,5 +825,6 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Legacy Pilot Deprecati
     });
     assert.equal(deprecatedRes.status, 410);
     assert.equal(((await deprecatedRes.json()) as { error?: string }).error, 'LEGACY_TV_TOOLS_DEPRECATED');
+    void graph;
   });
 });

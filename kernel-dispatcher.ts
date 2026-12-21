@@ -133,7 +133,7 @@ const FLAT_CREATE_FIELDS_BY_STUDIO: Readonly<Record<StudioId, readonly string[]>
   game: ['prompt', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'multiplayer', 'runtimeKits'],
   design: ['scenario', 'title', 'templateId', 'designSystemId'],
   motion: ['projectType', 'title', 'requirements', 'namingLanguage', 'sessionId', 'templateId', 'referenceVideoId', 'referenceUrl'],
-  tv: ['title', 'prompt', 'aspectRatio', 'scenario', 'templateId', 'referenceUrl'],
+  tv: ['title', 'prompt', 'aspectRatio', 'scenario', 'referenceUrl'],
 };
 
 function defaultKernelTvAuth(readOnly = false): AuthContext {
@@ -334,6 +334,16 @@ export async function dispatchKernelTool(
     throw error;
   }
   const args = (normalized && typeof normalized === 'object' ? normalized : {}) as Record<string, any>;
+  if (args.studio === 'design' || args.studio === 'motion' || args.studio === 'game') {
+    const revCandidate = args.expectedRevision ?? (args.params && typeof args.params === 'object' ? args.params.expectedRevision : undefined);
+    if (typeof revCandidate === 'string' && revCandidate.trim() && !/^[a-f0-9]{64}$/.test(revCandidate.trim())) {
+      throw new ToolInputError(
+        `expectedRevision for studio="${args.studio}" must be a 64-character lowercase hex revision.`,
+        'expectedRevision',
+        'invalid_format',
+      );
+    }
+  }
 
   const store = phase1.store;
   const origin = phase1.context.origin();

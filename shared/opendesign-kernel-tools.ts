@@ -61,7 +61,7 @@ const studioEnum = { enum: STUDIO_SPECS.map(s => s.id) };
 const idStr = { type: 'string', minLength: 1, maxLength: 128 };
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
 const reqId = { type: 'string', pattern: '^[\\w-]{1,100}$' };
-const rev = { type: 'string', pattern: '^[a-f0-9]{64}$' };
+const rev = { type: 'string', pattern: '^(?:[a-f0-9]{64}|[0-9]{1,19})$' };
 const relPath = { type: 'string', minLength: 1, maxLength: 240 };
 
 const compactGameInput = obj({

@@ -21,29 +21,24 @@ export function fingerprint(project: string, input: Batch, graphText: string) {
   );
 }
 
-async function price(db: Pool, media: Media, secret: string, actor: WorkspaceActor, project: string, input: Batch) {
-  const {
-    rows: [canvas],
-  } = await db.query(
-    `SELECT graph::text, revision::text FROM tv_canvases
-    WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
-    [actor.workspaceId, project, input.canvasId],
-  );
-  if (!canvas || canvas.revision !== input.expectedRevision) throw new Denied(409, 'REVISION_CONFLICT');
-  const { nodes } = graphSchema.parse(JSON.parse(canvas.graph));
-  const selected = nodes.filter((n) => (input.nodeId ? n.id === input.nodeId : n.data.model));
+export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
+  nodes: readonly T[],
+  nodeId?: string,
+): T[] {
+  const selected = nodes.filter((n) => (nodeId ? n.id === nodeId : Boolean(n.data?.model)));
   if (!selected.length || selected.length > 100 || new Set(selected.map((n) => n.id)).size !== selected.length) {
     throw new Denied(400, 'INVALID_BATCH');
   }
-  const costs = new Map<string, bigint>();
-  let baseline = 0n;
-  for (const item of selected) {
-    const cost = await media.estimate(actor, item.data);
-    costs.set(item.id, cost);
-    baseline += cost;
-  }
-  const inputFingerprint = fingerprint(project, input, canvas.graph);
-  const signature = createHmac('sha256', secret)
+  return selected;
+}
+
+export function signQuoteCard(
+  secret: string,
+  actor: Pick<WorkspaceActor, 'workspaceId' | 'memberId'>,
+  inputFingerprint: string,
+  costs: ReadonlyMap<string, bigint>,
+): string {
+  return createHmac('sha256', secret)
     .update(
       JSON.stringify([
         'quote-v1',
@@ -54,6 +49,28 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
       ]),
     )
     .digest('hex');
+}
+
+async function price(db: Pool, media: Media, secret: string, actor: WorkspaceActor, project: string, input: Batch) {
+  const {
+    rows: [canvas],
+  } = await db.query(
+    `SELECT graph::text, revision::text FROM tv_canvases
+    WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
+    [actor.workspaceId, project, input.canvasId],
+  );
+  if (!canvas || canvas.revision !== input.expectedRevision) throw new Denied(409, 'REVISION_CONFLICT');
+  const { nodes } = graphSchema.parse(JSON.parse(canvas.graph));
+  const selected = selectQuotedNodes(nodes, input.nodeId);
+  const costs = new Map<string, bigint>();
+  let baseline = 0n;
+  for (const item of selected) {
+    const cost = await media.estimate(actor, item.data);
+    costs.set(item.id, cost);
+    baseline += cost;
+  }
+  const inputFingerprint = fingerprint(project, input, canvas.graph);
+  const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
@@ -148,9 +165,9 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, input.nodeId ?? null],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1

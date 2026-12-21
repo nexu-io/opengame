@@ -80,6 +80,7 @@ export interface StudioSpec {
   readonly summary: string;
   readonly scenarios: readonly StudioScenarioSpec[];
   readonly createConfigSchema: JsonSchema;
+  readonly projectWriteActions?: readonly string[];
   readonly filePolicy: StudioFilePolicy;
   readonly versioning: { readonly supported: boolean };
   readonly verifiers: Readonly<Record<string, StudioOperationSpec>>;

@@ -6,7 +6,9 @@
  * Zero Node built-in imports.
  */
 
-export const TV_ADVANCED_ACTIONS_ENV = 'OPENDESIGN_TV_ADVANCED_ACTIONS' as const;
+import { RuntimeEnv, type EnvSource } from './runtime-env.ts';
+
+export const TV_ADVANCED_ACTIONS_ENV = RuntimeEnv.nameOf('tvAdvancedActions');
 
 export const TV_CORE_ACTION_IDS = Object.freeze([
   'canvas_author',
@@ -41,7 +43,7 @@ export const TV_CANVAS_SUMMARY_MAX_BYTES = 250;
 export const TV_RETAKE_CAP_DIVISOR = 5;
 
 export interface TvAdvancedCapabilities {
-  readonly envVar: typeof TV_ADVANCED_ACTIONS_ENV;
+  readonly envVar: string;
   readonly rawValue: string | undefined;
   readonly allEnabled: boolean;
   readonly enabled: readonly TvAdvancedActionId[];
@@ -53,33 +55,34 @@ const ENABLE_ALL_VALUES = new Set(['1', 'true', 'yes', 'on', 'all']);
 const DISABLE_ALL_VALUES = new Set(['0', 'false', 'no', 'off', 'none']);
 const ADVANCED_ACTION_SET = new Set<string>(TV_ADVANCED_ACTION_IDS);
 
-function readDefaultEnv(): Record<string, string | undefined> {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-  return proc?.env ?? {};
-}
-
 /**
- * Resolves coupled TV advanced-action readiness from `OPENDESIGN_TV_ADVANCED_ACTIONS`.
+ * Resolves TV advanced-action readiness from the registered `tvAdvancedActions` runtime variable.
  *
  * Semantics:
- * - Unset / empty / `1` / `true` / `yes` / `on` / `all` -> all 3 advanced actions enabled.
+ * - Unset / empty -> aligned with cloudFeatures (`adapt_drama: true`, `interactive_story: true`, `sculta_3d: false`).
+ * - `1` / `true` / `yes` / `on` / `all` -> all 3 advanced actions enabled.
  * - `0` / `false` / `no` / `off` / `none` -> all 3 advanced actions disabled.
- * - Comma-separated subset (e.g. `adapt_drama,sculta_3d`) -> only listed valid actions enabled.
+ * - Comma/semicolon/whitespace-separated subset (e.g. `adapt_drama,sculta_3d`) -> only listed valid actions enabled.
  */
 export function resolveTvAdvancedCapabilities(
-  env: Record<string, string | undefined> = readDefaultEnv(),
+  env?: EnvSource,
 ): TvAdvancedCapabilities {
-  const raw = env[TV_ADVANCED_ACTIONS_ENV];
-  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const vars = new RuntimeEnv(env);
+  const raw = vars.raw('tvAdvancedActions');
+  const normalized = (vars.get('tvAdvancedActions') ?? '').toLowerCase();
 
   const flagMap: Record<TvAdvancedActionId, boolean> = {
     adapt_drama: true,
-    sculta_3d: true,
+    sculta_3d: false,
     interactive_story: true,
   };
 
-  if (normalized === '' || ENABLE_ALL_VALUES.has(normalized)) {
-    // Default-on readiness when enabled or unset.
+  if (normalized === '') {
+    // Default readiness matches OpenTV cloudFeatures (Sculta3D is offline in cloud by default).
+  } else if (ENABLE_ALL_VALUES.has(normalized)) {
+    flagMap.adapt_drama = true;
+    flagMap.sculta_3d = true;
+    flagMap.interactive_story = true;
   } else if (DISABLE_ALL_VALUES.has(normalized)) {
     flagMap.adapt_drama = false;
     flagMap.sculta_3d = false;
@@ -115,7 +118,7 @@ export function isTvAdvancedActionId(value: unknown): value is TvAdvancedActionI
 
 export function isTvAdvancedActionEnabled(
   actionId: TvAdvancedActionId,
-  env: Record<string, string | undefined> = readDefaultEnv(),
+  env?: EnvSource,
 ): boolean {
   return resolveTvAdvancedCapabilities(env).flags[actionId];
 }

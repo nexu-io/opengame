@@ -8,7 +8,7 @@ Build a deterministic 3D white-box model **before** spending image or video cred
 
 - **Reverse shots & interior coverage:** Construct an interior room, alley, rooftop, pavilion, corridor, or cockpit once, then render multiple camera angles (`front`, `back`, `left`, `right`, `top`, `iso`, `quad`) so doors, windows, furniture, and sightlines never teleport between shots.
 - **Recurring hero props & architecture:** Cyber street lamps, airlocks, shrines, artifact pedestals, weapons, or sci-fi consoles that reappear across scenes or episodes.
-- **Multi-reference video anchoring:** Feed rendered views into stylized image-edit keyframes and wire them into reference-to-video or first-last-frame video nodes to sharply reduce spatial hallucination retries.
+- **Multi-reference video anchoring:** Feed rendered views into stylized `image-to-image` keyframes and wire them into reference-to-video or first-last-frame video nodes to sharply reduce spatial hallucination retries.
 
 ## 2. Parametric geometry discipline
 
@@ -43,8 +43,8 @@ Turn a deterministic, zero-GPU 3D set into spatially locked multi-shot video acr
    - Re-render shot-specific angles (`front` establishing, `iso` push-in, `left`/`right` reverse OTS, `top` overview) from the saved 3D geometry without rebuilding the mesh.
    - Place the rendered white-box angles on the TV canvas as reference image nodes in `idle` state.
 2. **Stage 3 (Confirmed Quote) — Stylized paint-over keyframes:**
-   - Wire each white-box angle reference into a stylized image-edit keyframe node with an explicit layout lock: *"preserve exact architectural layout, proportions, and camera perspective from the reference render; relight and style as [target mood/lighting/lens]."*
+   - Wire each white-box angle reference into a stylized `image-to-image` keyframe node with an explicit layout lock: *"preserve exact architectural layout, proportions, and camera perspective from the reference render; relight and style as [target mood/lighting/lens]."*
 3. **Stage 4 (Confirmed Quote) — Spatially locked motion:**
    - *Single-angle camera move:* Stylized keyframe -> `image-to-video`.
-   - *Start-to-end angle transition:* Angle A stylized keyframe (`first_frame`) + Angle B stylized keyframe (`end_frame`) -> `first-last-frame` video node.
+   - *Start-to-end angle transition:* Angle A stylized keyframe (`first_frame`) + Angle B stylized keyframe (`last_frame`) -> `first-last-frame` video node.
    - *Multi-view consistency:* `quad` overview + shot-angle stylized keyframes + locked character turnaround sheet -> `reference-to-video` node (respecting the live video capability's maximum reference image count).

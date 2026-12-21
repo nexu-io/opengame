@@ -72,6 +72,7 @@ data:
   PAT_AUTH_ENABLED: "false"
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: "false"
   APP_GAME_ARCHIVE_IMPORT_ENABLED: "false"
+  APP_TV_ADVANCED_ACTIONS: "adapt_drama,interactive_story"
   ALLOW_DOH_FAKEIP_FALLBACK: "false"
 
   # Worker concurrency, history coalescing & CAS GC tuning (7-day Mark-and-Sweep grace)

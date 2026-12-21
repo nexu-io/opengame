@@ -51,6 +51,25 @@ function escapeXmlText(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
+/**
+ * Escapes XML special characters incrementally on Unicode code-point boundaries so the
+ * escaped UTF-8 payload never exceeds `maxBytes`, never splits multi-byte code points or
+ * XML entities, and never collapses heavily escaped inputs to an empty string.
+ */
+function clipEscapedXmlUtf8(raw: string, maxBytes: number): string {
+  if (maxBytes <= 0 || !raw) return '';
+  let out = '';
+  let used = 0;
+  for (const char of raw) {
+    const escapedChar = escapeXmlText(char);
+    const nextBytes = Buffer.byteLength(escapedChar, 'utf8');
+    if (used + nextBytes > maxBytes) break;
+    used += nextBytes;
+    out += escapedChar;
+  }
+  return out;
+}
+
 function nonNegativeInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
@@ -108,14 +127,9 @@ export function formatTvCanvasTurnContext(
     if (budget <= 0) return undefined;
     const rawSummary = formatTvCanvasSummary(canvas, budget);
     if (!rawSummary) return undefined;
-    // Escape XML special characters and re-clamp to keep the final wrapped block <= 250 UTF-8 bytes.
-    let body = rawSummary;
-    let escaped = escapeXmlText(body);
-    while (Buffer.byteLength(escaped, 'utf8') > budget && body.length > 0) {
-      const over = Buffer.byteLength(escaped, 'utf8') - budget;
-      body = clipUtf8Bytes(body, Math.max(0, Buffer.byteLength(body, 'utf8') - over));
-      escaped = escapeXmlText(body);
-    }
+    // Escape XML special characters incrementally on code-point boundaries so the wrapped block
+    // stays strictly <= 250 UTF-8 bytes without collapsing heavily escaped inputs to undefined.
+    const escaped = clipEscapedXmlUtf8(rawSummary, budget);
     return escaped ? `${open}${escaped}${close}` : undefined;
   } catch {
     // fail-open: omit the optional TV canvas turn block if malformed input fails formatting.
