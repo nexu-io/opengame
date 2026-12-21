@@ -497,7 +497,8 @@ export async function resolveWorkerLibraryQuotaLimit(
 export async function hasLibraryCopyReservation(db: DbExecutor, workspaceId: string, sourceId: string, reservationRequestId?: string): Promise<boolean> {
   if (typeof db.execute !== 'function') return false;
   const result = await db.execute(sql`SELECT 1 FROM library_quota_reservations
-    WHERE workspace_id = ${workspaceId} AND request_id = ${reservationRequestId ?? `project-upload:${sourceId}`} LIMIT 1`);
+    WHERE workspace_id = ${workspaceId} AND request_id = ${reservationRequestId ?? `project-upload:${sourceId}`}
+      AND state IN ('active', 'expired') LIMIT 1`);
   return Boolean((result as unknown as { rows?: unknown[] }).rows?.length);
 }
 
@@ -686,6 +687,7 @@ export async function refreshLibraryCopyReservation(
       : (capacity as unknown as { rows?: Array<{ available?: boolean | string | number }> }).rows?.[0]?.available;
     return available === true || available === 't' || available === 1;
   }
+  if (row.state === 'released' && effectiveLimit === null) return failOpen;
   const result = await db.execute(sql`
     WITH usage AS (
       SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes
@@ -694,16 +696,18 @@ export async function refreshLibraryCopyReservation(
       SELECT coalesce(sum(reserved_bytes), 0) AS held_bytes
       FROM library_quota_reservations
       WHERE workspace_id = ${workspaceId} AND state = 'active'
+        AND expires_at > now()
         AND request_id <> ${requestId}
     )
     UPDATE library_quota_reservations
     SET reserved_bytes = ${sizeBytes},
+        quota_limit_bytes = ${effectiveLimit},
         state = 'active',
         expires_at = now() + make_interval(secs => ${reservationTtlSec}::double precision),
         updated_at = now()
     WHERE workspace_id = ${workspaceId}
       AND request_id = ${requestId}
-      AND state IN ('active', 'expired')
+      AND state IN ('active', 'expired', 'released')
       AND (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${effectiveLimit}
     RETURNING id
   `);
@@ -714,7 +718,7 @@ export async function refreshLibraryCopyReservation(
   if (!updated) {
     await db.execute(sql`
       UPDATE library_quota_reservations SET state = 'released', updated_at = now()
-      WHERE workspace_id = ${workspaceId} AND request_id = ${requestId} AND state IN ('active', 'expired')
+      WHERE workspace_id = ${workspaceId} AND request_id = ${requestId} AND state IN ('active', 'expired', 'released')
     `);
   }
   return updated;

@@ -286,6 +286,37 @@ test('with PostgreSQL, expired holds are rejected after another hold fills the p
   }
 });
 
+test('with PostgreSQL, released generation holds reactivate with the current persisted limit', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    const requestId = `generation:${randomUUID()}`;
+    await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId, sizeBytes: 1, settings: enforcing });
+    await handle.pool.query('UPDATE library_quota_reservations SET state=$1 WHERE workspace_id=$2 AND request_id=$3', ['released', workspaceId, requestId]);
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, requestId, 2, enforcing.reservationTtlSec, enforcing.tiers.free, true, false, requestId), true);
+    const row = await handle.pool.query('SELECT state, reserved_bytes FROM library_quota_reservations WHERE workspace_id=$1 AND request_id=$2', [workspaceId, requestId]);
+    assert.equal(row.rows[0]?.state, 'active');
+    assert.equal(Number(row.rows[0]?.reserved_bytes), 2);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, expired unrelated active holds do not block a refreshed reservation', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    const target = `project-upload:${randomUUID()}`;
+    const unrelated = `project-upload:${randomUUID()}`;
+    await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: target, sizeBytes: 1, settings: enforcing });
+    await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: unrelated, sizeBytes: 50 * MIB, settings: enforcing });
+    await handle.pool.query("UPDATE library_quota_reservations SET expires_at=now() - interval '1 minute' WHERE workspace_id=$1 AND request_id=$2", [workspaceId, unrelated]);
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, target, 90 * MIB, enforcing.reservationTtlSec, enforcing.tiers.free, true, false, target), true);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
 test('with PostgreSQL, reconcile reads one snapshot while triggers write concurrently', { skip: !connectionString }, async () => {
   const { handle, workspaceId } = await setup();
   const { db } = handle;

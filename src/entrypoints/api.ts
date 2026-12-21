@@ -1688,6 +1688,7 @@ function createCloudMediaJobsPort(deps: {
     queues: deps.queues,
     eventBus: deps.eventBus,
     cloudTracking: deps.cloudTracking,
+    libraryQuotaHardBlockEnabled: deps.assets.libraryQuota.settings.hardBlockEnabled,
     assertOAuthProjectAccess: async (auth: AuthContext, projectId: string) => {
       await loadProjectOrThrow(deps.db, auth.workspaceId, projectId, { allowTrashed: true, auth });
     },

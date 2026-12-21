@@ -10,6 +10,7 @@ import { jobs } from '../db/schema/jobs.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { cancelChannel, jobChannel } from '../infra/redis.ts';
 import { emitUnclaimedMediaJobTelemetry } from '../services/media-job-telemetry.ts';
+import { settleLibraryQuotaReservation } from '../services/library-quota-ledger.ts';
 import { serializeJob } from './media-job-response.ts';
 
 export const MAX_ACTIVE_MEDIA_GENERATIONS = 100;
@@ -26,6 +27,7 @@ export interface MediaJobLifecycleDeps {
     publish: (channel: string, payload: unknown) => Promise<unknown>;
   };
   readonly cloudTracking?: CloudTrackingHandle;
+  readonly libraryQuotaHardBlockEnabled?: boolean;
   readonly assertOAuthProjectAccess: (auth: AuthContext, projectId: string) => Promise<void>;
 }
 
@@ -207,6 +209,10 @@ export async function cancelWorkspaceMediaJob(
 
     if (updated) {
       if (nextState === 'cancelled') {
+        if (deps.libraryQuotaHardBlockEnabled) {
+          // fail-open: cancellation must not fail because cleanup could not reach the ledger.
+          await settleLibraryQuotaReservation(deps.db, auth.workspaceId, `generation:${jobId}`, 'released').catch(() => {});
+        }
         if (typeof deps.queues.mediaGenerate?.getJob === 'function') {
           const queuedJob = await deps.queues.mediaGenerate.getJob(jobId).catch(() => {
             // fail-open: BullMQ lookup failure does not revert PG terminal cancellation.

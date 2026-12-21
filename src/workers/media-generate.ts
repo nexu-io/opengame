@@ -437,6 +437,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     });
     if (claimOutcome.kind === 'skipped') {
       deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name });
+      // fail-open: skip handling must not fail because cleanup could not reach the ledger.
+      await settleGenerationReservation(deps.db, 'released').catch(() => {});
       return { skipped: true, jobId };
     }
     if (claimOutcome.kind === 'poll_cap_exceeded') {
@@ -672,7 +674,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           }
         }
       }
-
       let uploadGeneration = spec.uploadGeneration;
       let retriedExpiredUploads = false;
       while (!remoteId) {
@@ -715,7 +716,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               rawInputRecord.__cachedUploadedInputs = uploadedInputs;
             }
           }
-
           currentStage = 'upstream';
           await publishProgress('running', 'submitting', 20);
           const submitted = await deps.gateway
@@ -733,7 +733,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               submitRefused = error instanceof GatewayError && !error.outcomeUnknown;
               throw error;
             });
-
           remoteId = submitted.remoteTaskId;
           await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
         } catch (submitErr) {
@@ -761,7 +760,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           throw submitErr;
         }
       }
-
       const submittedNow = new Date();
       const persistedDeadline = new Date(submittedNow.getTime() + maxPollMs);
       rawInputRecord.__pollAttempts = 0;
@@ -787,7 +785,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         )
         .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)))
         .returning({ id: jobs.id });
-
       if (persisted.length === 0) {
         throw new Error('CLAIM_TOKEN_LOST');
       }
@@ -1351,6 +1348,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         } catch {
           // fail-open: best-effort terminal persistence during cancellation.
         }
+        // fail-open: cancellation must not fail because cleanup could not reach the ledger.
+        await settleGenerationReservation(deps.db, 'released').catch(() => {});
         await publishProgress('cancelled', 'cancelled', 0);
         emitMediaResult('cancelled', 0);
       } else {

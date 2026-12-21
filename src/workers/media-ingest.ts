@@ -423,7 +423,6 @@ export interface SafeFetchResult {
   sha256: string;
   contentType?: string;
 }
-
 export interface MediaIngestDeps {
   readonly prismPublicationIndex?: SyncPrismGameS3Deps['publicationIndex'];
   readonly db: Database;
@@ -465,7 +464,6 @@ export interface MediaIngestDeps {
     deltas: readonly BlobRefDelta[],
   ) => Promise<void>;
 }
-
 function parseFrameRate(raw: unknown): number | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
   const parts = raw.split('/').map(Number);
@@ -475,7 +473,6 @@ function parseFrameRate(raw: unknown): number | undefined {
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
-
 function toBlobMetadata(media: ProbedMediaInfo, extra: Partial<BlobMetadata> = {}): BlobMetadata {
   return {
     modality: media.modality,
@@ -495,7 +492,6 @@ function toBlobMetadata(media: ProbedMediaInfo, extra: Partial<BlobMetadata> = {
     ...extra,
   };
 }
-
 async function defaultRunFfmpegCommand(
   binary: 'ffmpeg' | 'ffprobe',
   args: string[],
@@ -506,7 +502,6 @@ async function defaultRunFfmpegCommand(
   const bins = verificationBinaries();
   return execute(binary === 'ffmpeg' ? bins.ffmpeg : bins.ffprobe, args, cwd, timeoutMs, {}, signal);
 }
-
 /**
  * Inspect media bytes using `ffprobe` + 1-frame `ffmpeg` decode check (matching `gateway/asset-probe.ts`
  * without calling local desktop `requireNativeRuntime`).
@@ -521,7 +516,6 @@ export async function probeMediaFile(
       status: 400,
     });
   }
-
   const probe = await runCmd(
     'ffprobe',
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath],
@@ -531,7 +525,6 @@ export async function probeMediaFile(
   if (probe.code !== 0) {
     throw new CloudError('INVALID_ARGUMENT', 'File is not readable image, video, or audio media', { status: 400 });
   }
-
   const parsed = JSON.parse(probe.stdout) as {
     streams?: Array<Record<string, unknown>>;
     format?: {
@@ -550,7 +543,6 @@ export async function probeMediaFile(
   if (!primary) {
     throw new CloudError('INVALID_ARGUMENT', 'Unsupported media type (no video or audio streams)', { status: 400 });
   }
-
   const formatName = String(parsed.format?.format_name ?? '');
   const majorBrand = String(parsed.format?.tags?.major_brand ?? '').trim();
   const isAvif = formatName.includes('mov') && /^avi[fs]$/.test(majorBrand);
@@ -563,7 +555,6 @@ export async function probeMediaFile(
   };
   const primaryCodec = String(primary.codec_name ?? '');
   const imageMatch = isAvif || /image2|_pipe|^gif$/.test(formatName) ? imageCodecs[primaryCodec] : undefined;
-
   const audioFormats: Record<string, [string, string]> = {
     wav: ['audio/wav', 'wav'],
     mp3: ['audio/mpeg', 'mp3'],
@@ -585,13 +576,11 @@ export async function probeMediaFile(
                 ? ['audio/webm', 'webm']
                 : undefined)
           : undefined);
-
   const rawWidth = Number(primary.width ?? 0);
   const rawHeight = Number(primary.height ?? 0);
   if (!resolvedKind || (primary.codec_type === 'video' && !(rawWidth > 0 && rawHeight > 0))) {
     throw new CloudError('INVALID_ARGUMENT', 'Unsupported media format or dimensions', { status: 400 });
   }
-
   // Verify at least 1 frame/packet decodes cleanly (guards against spoofed headers).
   const streamIndex = Number(primary.index ?? 0);
   const decodeCheck = await runCmd(
@@ -618,7 +607,6 @@ export async function probeMediaFile(
   if (decodeCheck.code !== 0) {
     throw new CloudError('INVALID_ARGUMENT', 'Media file failed decode validation', { status: 400 });
   }
-
   const sideData = Array.isArray(primary.side_data_list)
     ? (primary.side_data_list as Array<Record<string, unknown>>)
     : [];
@@ -629,7 +617,6 @@ export async function probeMediaFile(
   const bitrateNum = Number(parsed.format?.bit_rate ?? primary.bit_rate ?? NaN);
   const sampleRateNum = Number(audioStream?.sample_rate ?? NaN);
   const channelsNum = Number(audioStream?.channels ?? NaN);
-
   return {
     modality,
     mimeType: resolvedKind[0],
@@ -653,7 +640,6 @@ export async function probeMediaFile(
     ...(Number.isFinite(bitrateNum) && bitrateNum > 0 ? { bitrate: bitrateNum } : {}),
   };
 }
-
 /**
  * Normalize SDR PNG colour tags (`cICP`/`gAMA`/`cHRM`) via Hyperframes' pure `stripSdrPngColourTags`
  * so Chromium preview and FFmpeg capture render identical sRGB colours (#9 §6.5).
@@ -668,7 +654,6 @@ export async function normalizeSdrPngFileIfApplicable(
     const sha256 = knownSha256 ?? (await computeFileSha256(filePath));
     return { normalized: false, sizeBytes: fileInfo.size, sha256 };
   }
-
   const bytes = await readFile(filePath);
   const stripped = stripSdrPngColourTags(bytes);
   if (stripped) {
@@ -679,7 +664,6 @@ export async function normalizeSdrPngFileIfApplicable(
   const sha256 = knownSha256 ?? createHash('sha256').update(bytes).digest('hex');
   return { normalized: false, sizeBytes: bytes.byteLength, sha256 };
 }
-
 /**
  * Generate a JPEG or WebP thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
  * extract + `sharp` resize for videos).
@@ -693,7 +677,6 @@ export async function defaultGenerateThumbnailBuffer(
   if (media.modality === 'audio') return null;
   let sourceImagePath = filePath;
   let tempFramePath: string | null = null;
-
   try {
     if (media.modality === 'video') {
       tempFramePath = path.join(path.dirname(filePath), `thumb-frame-${randomUUID()}.png`);
@@ -707,7 +690,6 @@ export async function defaultGenerateThumbnailBuffer(
       if (extracted.code !== 0) return null;
       sourceImagePath = tempFramePath;
     }
-
     return await renderImageThumbnailBuffer(sourceImagePath, {
       width: options.width,
       height: options.height,
@@ -719,7 +701,6 @@ export async function defaultGenerateThumbnailBuffer(
     }
   }
 }
-
 async function resolvePublicAddressesStrict(
   hostname: string,
   signal: AbortSignal,
@@ -740,7 +721,6 @@ async function resolvePublicAddressesStrict(
     addresses = await lookup(hostname, { all: true });
     signal.throwIfAborted();
   }
-
   if (addresses.length === 0 || addresses.some((entry) => !isHardenedPublicIp(entry.address))) {
     throw new CloudError('SSRF_BLOCKED', `Host "${hostname}" resolved to a private or non-public address`, {
       status: 400,
@@ -748,7 +728,6 @@ async function resolvePublicAddressesStrict(
   }
   return addresses;
 }
-
 /**
  * SSRF-hardened DNS-pinned streaming HTTPS download to an ephemeral file:
  * - Validates initial URL and EVERY redirect hop via `validatePublicImportUrl`.
@@ -766,13 +745,11 @@ export async function safePublicHttpsFetchToFile(
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_FETCH_IDLE_TIMEOUT_MS;
   const totalTimeoutMs = options.totalTimeoutMs ?? DEFAULT_FETCH_TOTAL_TIMEOUT_MS;
   const allowDoh = options.allowDohFakeIpFallback ?? false;
-
   const totalController = new AbortController();
   const totalTimer = setTimeout(() => {
     totalController.abort(new CloudError('SERVICE_UNAVAILABLE', 'Public URL download timed out', { status: 408 }));
   }, totalTimeoutMs);
   totalTimer.unref();
-
   const onParentAbort = () => totalController.abort(options.signal?.reason);
   if (options.signal) {
     if (options.signal.aborted) {
@@ -781,14 +758,11 @@ export async function safePublicHttpsFetchToFile(
     }
     options.signal.addEventListener('abort', onParentAbort, { once: true });
   }
-
   const resolveDns =
     options.resolveDns ??
     ((hostname: string, signal: AbortSignal) => resolvePublicAddressesStrict(hostname, signal, allowDoh));
-
   try {
     let currentUrl = validatePublicImportUrl(rawUrl);
-
     for (let redirectCount = 0; ; redirectCount += 1) {
       const parsed = new URL(currentUrl);
       const hostname = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
@@ -796,7 +770,6 @@ export async function safePublicHttpsFetchToFile(
       if (addresses.length === 0 || addresses.some((entry) => !isHardenedPublicIp(entry.address))) {
         throw new CloudError('SSRF_BLOCKED', 'DNS resolution returned a non-public IP address', { status: 400 });
       }
-
       const hopOutcome = await new Promise<
         | { kind: 'redirect'; location: string }
         | { kind: 'done'; bytes: number; sha256: string; contentType?: string }
@@ -833,21 +806,18 @@ export async function safePublicHttpsFetchToFile(
               }
               return;
             }
-
             if (status !== 200) {
               res.resume();
               const code = isTransientStatus(status) ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT';
               reject(new CloudError(code, `Public URL download failed with HTTP ${status}`, { status }));
               return;
             }
-
             const declaredLen = Number(res.headers['content-length'] ?? 0);
             if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
               res.destroy();
               reject(new CloudError('INVALID_ARGUMENT', `Remote asset exceeds maximum size of ${maxBytes} bytes`, { status: 413 }));
               return;
             }
-
             const digest = createHash('sha256');
             let receivedBytes = 0;
             let lastProgressTs = 0;
@@ -874,7 +844,6 @@ export async function safePublicHttpsFetchToFile(
                 callback(null, chunk);
               },
             });
-
             const out = createWriteStream(destPath, { mode: 0o600 });
             pipeline(res, limiter, out)
               .then(() => {
@@ -892,13 +861,11 @@ export async function safePublicHttpsFetchToFile(
               .catch(reject);
           },
         );
-
         req.setTimeout(idleTimeoutMs, () => {
           req.destroy(new CloudError('SERVICE_UNAVAILABLE', 'Remote download idle timeout', { status: 408 }));
         });
         req.on('error', reject);
       });
-
       if (hopOutcome.kind === 'redirect') {
         currentUrl = validatePublicImportUrl(hopOutcome.location);
         continue;
@@ -919,7 +886,6 @@ export async function safePublicHttpsFetchToFile(
     options.signal?.removeEventListener('abort', onParentAbort);
   }
 }
-
 function requireLibrary(deps: Pick<MediaIngestDeps, 'library'>): LibraryFileStore {
   if (!deps.library) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Library files need Shelf, which is not configured for this worker', {
@@ -928,7 +894,6 @@ function requireLibrary(deps: Pick<MediaIngestDeps, 'library'>): LibraryFileStor
   }
   return deps.library;
 }
-
 async function streamS3ObjectToFile(
   storage: StoragePort,
   s3Key: string,
@@ -957,14 +922,12 @@ async function streamS3ObjectToFile(
   await pipeline(stream, limiter, createWriteStream(destPath, { mode: 0o600 }));
   return { bytes, sha256: digest.digest('hex') };
 }
-
 async function sleepMs(ms: number): Promise<void> {
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
     timer.unref();
   });
 }
-
 async function retryOnBlobGcConflict<T>(
   reuploadBlobs: () => Promise<void>,
   runTx: () => Promise<T>,
@@ -982,7 +945,6 @@ async function retryOnBlobGcConflict<T>(
     }
   }
 }
-
 const FONT_EXTENSIONS: ReadonlySet<string> = new Set(['.woff2', '.woff', '.ttf', '.otf', '.ttc']);
 
 export interface DetectedFontInfo {
@@ -1279,6 +1241,19 @@ async function promoteFileToLibraryOrProject(
       });
     }
     const library = requireLibrary(deps);
+    if (params.enforceLibraryQuotaAtCommit && deps.libraryQuotaHardBlockEnabled) {
+      const allowed = await refreshLibraryCopyReservationLocked(
+        deps.db,
+        params.workspaceId,
+        params.jobId,
+        sizeBytes,
+        deps.libraryQuotaReservationTtlSec,
+        params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes,
+        true,
+        deps.libraryQuotaFailOpen,
+      );
+      if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
+    }
     libraryLocation = await commitLocalFileToLibrary({
       library,
       workspaceId: params.workspaceId,
@@ -1756,7 +1731,13 @@ async function promoteFileToLibraryOrProject(
         resultPayload,
       };
     }),
-  );
+  ).catch(async (error: unknown) => {
+    // fail-open: remove a partially written Shelf object before propagating the database error.
+    if (toLibrary && libraryLocation && libraryVersionId && isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+      await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
+    }
+    throw error;
+  });
 
   const readyEvent: JobProgressEvent = {
     jobId: params.jobId,
@@ -3932,6 +3913,19 @@ export async function handleLibraryCopyJob(
     if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
+    if (deps.libraryQuotaHardBlockEnabled) {
+      const allowed = await refreshLibraryCopyReservationLocked(
+        deps.db,
+        payload.workspaceId,
+        payload.sourceId,
+        streamed.bytes,
+        deps.libraryQuotaReservationTtlSec,
+        copyQuotaLimitBytes,
+        true,
+        deps.libraryQuotaFailOpen,
+      );
+      if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
+    }
     const location = library.putFile
       ? await library.putFile({
           workspaceId: payload.workspaceId,
@@ -3975,6 +3969,12 @@ export async function handleLibraryCopyJob(
         now: new Date(),
       });
       await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'copied' as const, assetId, versionId };
+    }).catch(async (error: unknown) => {
+      // fail-open: cleanup is best effort while preserving the original quota or database error.
+      if (isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+        await library.remove(payload.workspaceId, location, versionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
+      }
+      throw error;
     });
     // Another upload of the same content recorded its copy first; a retry of this job finds its own.
     if (outcome.versionId !== versionId) {
