@@ -45,6 +45,7 @@ export async function launchGameBrowser(
   puppeteer: { launch: (options: Record<string, unknown>) => Promise<Browser> },
   options: { executablePath: string; userDataDir: string; timeout?: number; defaultViewport?: GameViewport },
   platform: NodeJS.Platform = process.platform,
+  uid: number | undefined = process.getuid?.(),
 ): Promise<Browser> {
   const baseArgs = platform === 'linux'
     ? [...GAME_BROWSER_BASE_ARGS, '--disable-dev-shm-usage']
@@ -64,8 +65,12 @@ export async function launchGameBrowser(
     return browser;
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
+    // Chrome refuses to run sandboxed as root and Puppeteer surfaces that as
+    // an opaque protocol error ("Target closed"), so name the actual cause
+    // instead of leaving operators to guess. The launch still fails closed:
+    // game code is untrusted, so --no-sandbox is not an acceptable fallback.
     const hint = platform === 'linux'
-      ? ' Chromium requires a working Linux sandbox. Run as a non-root user on a runtime that allows unprivileged user namespaces. For Docker Compose, check that deploy/chromium-seccomp.json is applied.'
+      ? ` Chromium requires a working Linux sandbox.${uid === 0 ? ' This process is running as root, and Chrome will not start its sandbox as root; run the server as a non-root user (in Docker, add a USER instruction or --user).' : ' Run as a non-root user on a runtime that allows unprivileged user namespaces.'} For Docker Compose, check that deploy/chromium-seccomp.json is applied.`
       : '';
     throw new GameError(`Headless game browser failed to launch: ${rawMessage}${hint}`, 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
   }
