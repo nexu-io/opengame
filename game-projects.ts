@@ -1927,7 +1927,10 @@ export function gamePlaytestAssertions(input: {
   const self=state?.selfId,before=input.before?.state?.players?.[self],after=players?.[self];
   const scripted=input.script.some(a=>a.type==='key'&&/^(?:[wasdWASD]|Arrow(?:Up|Down|Left|Right))$/.test(a.key));
   const distance=before&&after&&[before.x,before.z,after.x,after.z].every(Number.isFinite)?Math.hypot(after.x-before.x,after.z-before.z):null;
-  const phase=state?.result??state?.phase,expected=input.expectedPhase??'active game phase';
+  // `result` is only authoritative when it is a phase-like string. Games may expose an
+  // arbitrary game-over payload under the same key (e.g. a scoring breakdown); reading
+  // that object as a phase made the phase assertion fail with the payload as `actual`.
+  const phase=typeof state?.result==='string'?state.result:state?.phase,expected=input.expectedPhase??'active game phase';
   const qualityAssertions: Array<{ name: string; passed: boolean; skipped?: boolean; expected: string; actual: unknown; reason?: string }> = [];
   if (input.criticalAssetFailures !== undefined) {
     const failed = input.criticalAssetFailures.length > 0;

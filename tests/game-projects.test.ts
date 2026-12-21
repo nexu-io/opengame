@@ -1309,6 +1309,19 @@ test('playtest assertions distinguish authoritative motion, phase, player count 
   assert.equal(gamePlaytestAssertions({...base,after:null}).filter(a=>!a.passed).length,3);
 });
 
+test('playtest phase assertion ignores a non-string game-over payload exposed as result',()=>{
+  const before={state:{selfId:'a',players:{a:{x:0,z:0,connected:true}},phase:'playing'}};
+  // A dress-up style game exposes its score breakdown under `result` while still playing.
+  const after={state:{...before.state,result:{total:83,stars:4,passed:true,challengeId:'gala'}}};
+  const base={before,after,clients:1,script:[] as any,mobile:{width:390,height:844,scrollWidth:390,overflowElements:[]},movementThreshold:0};
+  const phase=gamePlaytestAssertions(base).find(a=>a.name==='phase') as any;
+  assert.equal(phase.passed,true);
+  assert.equal(phase.actual,'playing');
+  // A phase-like string result still wins over `phase`, as turn-based games rely on.
+  const won=gamePlaytestAssertions({...base,after:{state:{...before.state,result:'win'}}}).find(a=>a.name==='phase') as any;
+  assert.equal(won.actual,'win');
+});
+
 test('co-op public test hooks return snapshots and send actions through the actual room sender',async()=>{
   const source=await readFile(new URL('coop-3d/client.js',kitRoot),'utf8');
   const hook=source.slice(source.indexOf('window.__omGame=Object.freeze'),source.indexOf('const debugPanel='));
