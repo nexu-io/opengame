@@ -208,7 +208,7 @@ export type ClaimMediaJobOutcome =
   | { kind: 'claimed'; row: typeof jobs.$inferSelect }
   | { kind: 'cap_exceeded'; row: typeof jobs.$inferSelect }
   | { kind: 'poll_cap_exceeded'; row: typeof jobs.$inferSelect }
-  | { kind: 'skipped' }
+  | { kind: 'skipped'; terminal?: boolean }
   | { kind: 'crashed_pre_submit'; row: typeof jobs.$inferSelect; message: string };
 
 export async function claimOrTakeOverMediaJob(params: {
@@ -259,7 +259,7 @@ export async function claimOrTakeOverMediaJob(params: {
     || typeof candidate.id !== 'string'
     || (candidate.state !== 'running' && candidate.state !== 'cancelling')
   ) {
-    return { kind: 'skipped' };
+    return { kind: 'skipped', terminal: candidate?.state === 'cancelled' || candidate?.state === 'failed' };
   }
 
   if (retrySave && (!candidate.savePending || !candidate.remoteId)) {

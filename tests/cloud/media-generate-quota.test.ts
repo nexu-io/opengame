@@ -95,3 +95,55 @@ test('media-generate rejects oversized actual output before asset_versions and r
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+async function runTerminalPoll(status: 'cancelled' | 'failed', cooperative = false): Promise<number> {
+  let updates = 0;
+  let executes = 0;
+  const db = createFakeDb({
+    selectQueue: [[{ count: 0 }], [{ state: 'cancelling' }]],
+    onUpdate: (_table, values) => {
+      updates += 1;
+      const update = values as Record<string, unknown>;
+      if (typeof update.claimToken === 'string') {
+        return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken: update.claimToken, remoteId: 'remote', deadlineAt: new Date(Date.now() + 10_000), inputPayload: generationInput() }];
+      }
+      if (cooperative && updates === 2) return [];
+      return [{ id: jobId }];
+    },
+  });
+  (db as unknown as { execute: (query: unknown) => Promise<unknown> }).execute = async () => { executes += 1; return { rows: [] }; };
+  const gateway = gatewayFor(Buffer.from('unused'), () => {});
+  gateway.pollTask = async () => ({ remoteTaskId: 'remote', status, error: { code: `REMOTE_${status.toUpperCase()}`, message: status } });
+  const baseDeps = quotaDeps(db, os.tmpdir(), gateway) as unknown as Record<string, unknown>;
+  const deps = { ...baseDeps, ...(cooperative ? { delayJob: async () => {} } : {}) } as never;
+  if (status === 'failed') {
+    await assert.rejects(() => processMediaGenerateJob(deps, 'resume_generation', { jobId, workspaceId: WID_A, remoteId: 'remote' }));
+  } else {
+    await processMediaGenerateJob(deps, 'resume_generation', { jobId, workspaceId: WID_A, remoteId: 'remote' });
+  }
+  return executes;
+}
+
+test('media-generate terminal cancelled and failed polls release generation holds', async () => {
+  assert.equal(await runTerminalPoll('cancelled'), 1);
+  assert.equal(await runTerminalPoll('failed'), 1);
+});
+
+test('media-generate cooperative cancellation releases the generation hold', async () => {
+  assert.equal(await runTerminalPoll('cancelled', true), 1);
+});
+
+test('media-generate skips a live claim without releasing its generation hold', async () => {
+  let executes = 0;
+  const db = createFakeDb({
+    selectQueue: [[{ count: 0 }], [{ state: 'running', claimToken: '99999999-9999-4999-8999-999999999999' }]],
+    onUpdate: () => [],
+  });
+  (db as unknown as { execute: (query: unknown) => Promise<unknown> }).execute = async () => { executes += 1; return { rows: [] }; };
+  const result = await processMediaGenerateJob({
+    db, eventBus: { publish: async () => 1 }, logger: { info() {}, warn() {}, error() {} }, workerId: 'skip-worker',
+    gateway: gatewayFor(Buffer.from('unused'), () => {}), libraryQuotaHardBlockEnabled: true,
+  } as never, 'generate_media', { jobId, workspaceId: WID_A });
+  assert.equal(result.skipped, true);
+  assert.equal(executes, 1, 'claim locking SQL ran, but no reservation release SQL was issued');
+});
