@@ -9,7 +9,7 @@ import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, v
 import { detectAgents, generateCodexImage } from './agents.ts';
 import { boundedUpstreamCode, downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { providerAdapters, waveSpeedModels } from './providers.ts';
-import { cloudModels, productionApi } from './opendesign.ts';
+import { assertAmrVideoReferenceRoles, cloudModels, productionApi } from './opendesign.ts';
 import { defaultGatewayProviderRank, sortModelsWithinProviders } from '../shared/opendesign-models.ts';
 import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './connections.ts';
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
@@ -1739,6 +1739,8 @@ export class ModelGateway {
           if (lastFrames > 0 && firstFrames === 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'An end frame requires a first frame.');
           if ((firstFrames > 0 || lastFrames > 0) && referenceImages > 0) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'First and end frames cannot be combined with reference images.');
           if (lastFrames > 0 && referenceLimit < 2) failSubmit('REFERENCE_UNSUPPORTED', 'reference_invalid', 'This video model supports only a first frame and does not accept an end frame.');
+          try { assertAmrVideoReferenceRoles(model, videoRefs.map(item => item.role)); }
+          catch (error) { failSubmit('REFERENCE_CONFLICT', 'reference_invalid', error instanceof Error ? error.message : String(error)); }
         }
         if (referenceCount && input.referenceAsset && input.library) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'Choose library references or a project referenceAsset');
         if (model.provider === 'opendesign' && referenceCount && resolvedParameters.images !== undefined) failSubmit('REFERENCE_CONFLICT', 'reference_invalid', 'Choose pinned references or parameters.images for Cloud input');

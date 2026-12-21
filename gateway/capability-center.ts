@@ -36,6 +36,7 @@ import {
   validateGenerationOptions,
   videoAudioAlwaysOn,
 } from '../shared/generation-options.ts';
+import { isAmrVideoAudioUnsupported } from '../shared/amr-media-contract.ts';
 import {
   buildCapabilityParameters,
   buildCapabilityPrompt,
@@ -353,11 +354,13 @@ function selectAutoModelForRequest(
         cap.id === 'camera-control' || cap.id === 'multi-shot'
           ? videoFeatureParameters(cap.id as VideoFeatureId, candidateModel)
           : {};
-      if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio && !videoAudioAlwaysOn(candidateModel)) {
+      if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio) {
         const audioField = (candidateModel.generationOptions ?? generationOptions(candidateModel))?.fields.find(
           field => field.key === 'generate_audio' || field.key === 'audio',
         );
-        videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
+        if (!videoAudioAlwaysOn(candidateModel) && (audioField || !isAmrVideoAudioUnsupported(candidateModel.modelId))) {
+          videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
+        }
       }
       const merged = buildCapabilityParameters(cap, capOptions, { ...videoPresetParams, ...explicitParams });
       const resolved = resolveGenerationParameters(candidateModel, merged, hasInputImage);
@@ -2360,11 +2363,13 @@ export async function capabilityRun(
           cap.id === 'camera-control' || cap.id === 'multi-shot'
             ? videoFeatureParameters(cap.id as VideoFeatureId, candidateModel)
             : {};
-        if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio && !videoAudioAlwaysOn(candidateModel)) {
+        if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio) {
           const audioField = (candidateModel.generationOptions ?? generationOptions(candidateModel))?.fields.find(
             field => field.key === 'generate_audio' || field.key === 'audio',
           );
-          videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
+          if (!videoAudioAlwaysOn(candidateModel) && (audioField || !isAmrVideoAudioUnsupported(candidateModel.modelId))) {
+            videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
+          }
         }
         const mergedParameters = buildCapabilityParameters(cap, options, { ...videoPresetParams, ...(args.parameters ?? {}) });
         const effectivePrompt =

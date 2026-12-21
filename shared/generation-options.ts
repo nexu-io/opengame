@@ -5,7 +5,9 @@ import {
   AMR_VERIFIED_SPEECH_VOICES,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
+  getAmrVideoReferenceRoles,
   isAmrFirstFrameRatioModel,
+  requiresFrameForAmrAdaptiveRatio,
 } from './amr-media-contract.ts';
 import type { ParameterTier, StandardParameterKey } from '../packages/multimodal-models/src/schema.ts';
 import {
@@ -167,11 +169,15 @@ export function sanitizeSpeechVoiceParameters(
   return rest;
 }
 
-/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
-export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
+function hasFrameImageInput(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
   const images = { ...model.defaults, ...parameters }.images;
   const frameImage = Array.isArray(images) && images.some(image => image && typeof image === 'object' && (image.role === 'first_frame' || image.role === 'last_frame'));
-  return (hasInputImage || frameImage) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
+  return hasInputImage || frameImage;
+}
+
+/** Cloud models that derive first-frame video geometry from the input image (`shared/amr-media-contract.ts`). */
+export function usesInputImageRatio(model: Model, hasInputImage: boolean, parameters: Record<string, unknown> = {}): boolean {
+  return hasFrameImageInput(model, hasInputImage, parameters) && model.modality === 'video' && ['opendesign', 'account'].includes(model.provider)
     && isAmrFirstFrameRatioModel(model.modelId);
 }
 
@@ -568,6 +574,10 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
     // An explicit fixed ratio is a conflicting instruction, not a default to silently replace.
     if (parameters.ratio !== undefined && parameters.ratio !== 'adaptive') throw new Error('First-frame video follows the input image ratio. Remove parameters.ratio or set it to "adaptive".');
     if (resolved.ratio !== 'adaptive') delete resolved.ratio;
+  } else if (isOpenDesignMedia(model) && model.modality === 'video' && requiresFrameForAmrAdaptiveRatio(model.modelId)) {
+    // Kling 4.5 Preview's schema rejects `adaptive` unless a first/last frame image is present.
+    if (parameters.ratio === 'adaptive') throw new Error('Adaptive ratio requires a first_frame or last_frame image for this model. Remove parameters.ratio or choose a fixed ratio.');
+    if (resolved.ratio === 'adaptive') delete resolved.ratio;
   }
   if (isOpenDesignMedia(model) && model.modality === 'video') {
     const ratios = publishedStrings(model.nativeOptions?.ratios, true);
@@ -902,7 +912,14 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
   if (isOpenDesignMedia(model) && model.modality === 'video') {
     const videoFields: GenerationOption[] = [];
     const ratios = publishedStrings(model.nativeOptions?.ratios, true);
-    if (ratios) videoFields.push(choice('ratio', 'Aspect ratio', ratios.values, ratios.default, 'ratio'));
+    if (ratios) {
+      const adaptiveAllowed = !requiresFrameForAmrAdaptiveRatio(model.modelId) || hasFrameImageInput(model, hasInputImage, {});
+      const values = adaptiveAllowed ? ratios.values : ratios.values.filter(value => value !== 'adaptive');
+      if (values.length) {
+        const defaultValue = ratios.default && values.includes(ratios.default) ? ratios.default : undefined;
+        videoFields.push(choice('ratio', 'Aspect ratio', values, defaultValue, 'ratio'));
+      }
+    }
     const resolutions = publishedStrings(model.nativeOptions?.resolutions, true);
     if (resolutions) videoFields.push(choice('resolution', 'Resolution', sortResolutions(resolutions.values), resolutions.default));
     const durations = publishedDurations(model.nativeOptions?.durations);
@@ -1038,6 +1055,10 @@ export function validateGenerationOptions(
   if (videoAudioAlwaysOn(model) && parameters.generate_audio === false) {
     throw new Error(`Model ${model.id} permanently generates native audio and does not support generate_audio=false.`);
   }
+  if (isOpenDesignMedia(model) && model.modality === 'video' && requiresFrameForAmrAdaptiveRatio(model.modelId)
+    && parameters.ratio === 'adaptive' && !hasFrameImageInput(model, hasInputImage, parameters)) {
+    throw new Error('Adaptive ratio requires a first_frame or last_frame image for this model. Remove parameters.ratio or choose a fixed ratio.');
+  }
   const imageProfiles = publishedImageProfiles(model, isEdit);
   const opImageProfiles = exactOperationImageProfiles(model, isEdit);
   assertOpenDesignImageParameters(model, parameters, imageProfiles, opImageProfiles, isEdit);
@@ -1112,6 +1133,21 @@ export function assertOpenDesignMediaRequestParameters(
           ? 'Invalid account model parameter: generate_audio must be boolean'
           : 'Invalid model parameter: generate_audio must be boolean',
       );
+    }
+    const allowedReferenceRoles = getAmrVideoReferenceRoles(model.modelId);
+    if (allowedReferenceRoles && Array.isArray(resolvedParameters.images)) {
+      if (resolvedParameters.images.length > allowedReferenceRoles.length) {
+        throw new Error(`Model ${model.id} accepts at most ${allowedReferenceRoles.length} frame images.`);
+      }
+      const seenRoles = new Set<string>();
+      for (const image of resolvedParameters.images) {
+        const role = isRecord(image) ? image.role : undefined;
+        if (typeof role !== 'string' || !(allowedReferenceRoles as readonly string[]).includes(role)) {
+          throw new Error(`Model ${model.id} accepts only ${allowedReferenceRoles.join(' or ')} image roles.`);
+        }
+        if (seenRoles.has(role)) throw new Error(`Model ${model.id} accepts each of ${allowedReferenceRoles.join(' or ')} at most once.`);
+        seenRoles.add(role);
+      }
     }
     if (videoAudioAlwaysOn(model) && resolvedParameters.generate_audio === false) {
       throw new Error(`Model ${model.id} permanently generates native audio and does not support generate_audio=false.`);

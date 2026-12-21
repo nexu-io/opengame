@@ -27,6 +27,7 @@ import { registeredProvider } from '../shared/provider-registry.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import { apiJson, boundedInvalidParam, classifyInvalidIssueReason, MAX_JSON_BYTES, MAX_MEDIA_BYTES, mediaUploadFetch, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
+  assertAmrVideoReferenceRoles,
   buildOpenDesignMediaRequest,
   cloudImageParameters,
   fetchOpenDesignMediaModels,
@@ -2018,6 +2019,7 @@ export class OpenDesignAccount {
     if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam(new Error('Account reference images are supported for image editing and video first frames only'));
     try {
       assertOpenDesignMediaRequestParameters(job.model, params, job.prompt);
+      if (kind === 'video') assertAmrVideoReferenceRoles(job.model, references.map(item => item.role));
     } catch (error) {
       throw invalidLocalParam(error);
     }

@@ -1,4 +1,5 @@
 import type { MediaModelLimits } from './gateway.ts';
+import type { AssetReferenceRole } from './asset-library.ts';
 
 /**
  * TRANSITIONAL AMR MEDIA CONTRACT REGISTRY (PRE-SDK CONSOLIDATION LAYER)
@@ -96,6 +97,7 @@ export const AMR_VERIFIED_SPEECH_VOICES: Readonly<Record<string, readonly AmrSpe
     Object.freeze({ value: 'pNInz6obpgDQGcFmaJgB', label: 'Adam · Male', previewUrl: 'https://storage.googleapis.com/eleven-public-prod/premade/voices/pNInz6obpgDQGcFmaJgB/d6905d7a-dd26-4187-bfff-1bd3a5ea7cac.mp3' }),
     Object.freeze({ value: 'nPczCjzI2devNBz1zQrb', label: 'Brian · Male', previewUrl: 'https://storage.googleapis.com/eleven-public-prod/premade/voices/nPczCjzI2devNBz1zQrb/2dd3e72c-4fd3-42f1-93ea-abc5d4e5aa1d.mp3' }),
     Object.freeze({ value: 'pFZP5JQG7iQjIQuC4Bku', label: 'Lily · Female', previewUrl: 'https://storage.googleapis.com/eleven-public-prod/premade/voices/pFZP5JQG7iQjIQuC4Bku/89b68b35-b3dd-4348-a84a-a3c13a3c2b30.mp3' }),
+    Object.freeze({ value: 'ErXwobaYiN019PkySvjV', label: 'Antoni · Male', previewUrl: 'https://storage.googleapis.com/eleven-public-prod/premade/voices/ErXwobaYiN019PkySvjV/ee9ac367-91ee-4a56-818a-2bd1a9dbe83a.mp3' }),
   ]),
 });
 
@@ -112,11 +114,16 @@ export function getAmrVerifiedSpeechVoices(modelId: unknown): { value: string; l
  * `max_input_images`. Explicit server-published `max_input_images` (including `0`) always wins.
  */
 const AMR_IMAGE_REFERENCE_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  'gpt-image-2': 10,
   'gpt-image-2.6-sunburst': 16,
   'gpt-image-2.6-flare': 16,
-  'seedream-5.0': 5,
+  'nano-banana-2': 14,
+  'nano-banana-2-lite': 14,
+  'nano-banana-3': 14,
+  'nano-banana-3-lite': 5,
+  'seedream-5.0': 10,
   'seedream-5.0-flash': 10,
-  'seedream-5.0-pro': 5,
+  'seedream-5.0-pro': 10,
   'seedream-5.5': 10,
 });
 
@@ -129,7 +136,7 @@ export function getAmrImageReferenceCap(modelId: unknown): number | undefined {
 
 /**
  * Fallback audio behavior when a video model omits `capabilities.audio`.
- * - `wan-2.7`: AMR's first-release video adapter rejects `generate_audio=false` (locked on).
+ * - `wan-2.7`: output is always-on native audio; the schema publishes no `generate_audio` field.
  * - `magi-2`: Sand.ai native audio rejects `generate_audio=false` (locked on).
  * - `doubao-seedance-2-5-*`: toggleable native audio defaulting to on.
  */
@@ -146,16 +153,52 @@ export function getAmrVideoAudioFallback(modelId: unknown): AmrVideoAudioFallbac
 }
 
 /**
- * Video models whose first-frame mode derives output ratio from the input image (`adaptive`).
+ * Video models whose live schema publishes no `generate_audio` field at all
+ * (capability `native-audio` must not inject an undeclared `generate_audio`;
+ * this does not imply the generated video has no audio).
  */
-const AMR_FIRST_FRAME_RATIO_MODELS = new Set<string>([
-  'wan-2.7',
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-]);
+const AMR_VIDEO_NO_AUDIO_MODELS: Readonly<Record<string, true>> = Object.freeze({
+  'wan-2.7': true,
+  'kling-4.5-preview': true,
+});
+
+export function isAmrVideoAudioUnsupported(modelId: unknown): boolean {
+  return typeof modelId === 'string' && Object.hasOwn(AMR_VIDEO_NO_AUDIO_MODELS, modelId);
+}
+
+/**
+ * Video models whose first-frame mode derives output ratio from the input image (`adaptive`).
+ * `frame_only_adaptive` additionally rejects `adaptive` unless a frame image is present
+ * (`else` branch alongside the first-frame `if/then` rule).
+ */
+const AMR_VIDEO_RATIO_RULES: Readonly<Record<string, 'frame_adaptive' | 'frame_only_adaptive'>> = Object.freeze({
+  'wan-2.7': 'frame_adaptive',
+  'doubao-seedance-2-5-260628': 'frame_adaptive',
+  'doubao-seedance-2-5-flash-261115': 'frame_adaptive',
+  'doubao-seedance-2-6-261215': 'frame_adaptive',
+  'kling-4.5-preview': 'frame_only_adaptive',
+});
 
 export function isAmrFirstFrameRatioModel(modelId: unknown): boolean {
-  return typeof modelId === 'string' && AMR_FIRST_FRAME_RATIO_MODELS.has(modelId);
+  return typeof modelId === 'string' && Object.hasOwn(AMR_VIDEO_RATIO_RULES, modelId);
+}
+
+export function requiresFrameForAmrAdaptiveRatio(modelId: unknown): boolean {
+  return typeof modelId === 'string' && Object.hasOwn(AMR_VIDEO_RATIO_RULES, modelId)
+    && AMR_VIDEO_RATIO_RULES[modelId] === 'frame_only_adaptive';
+}
+
+/**
+ * Reference role enums for AMR video models whose live schema omits `reference`
+ * (each uploaded image must carry one of the listed roles in order).
+ */
+const AMR_VIDEO_REFERENCE_ROLES: Readonly<Record<string, readonly AssetReferenceRole[]>> = Object.freeze({
+  'kling-4.5-preview': Object.freeze(['first_frame', 'last_frame'] as const),
+});
+
+export function getAmrVideoReferenceRoles(modelId: unknown): readonly AssetReferenceRole[] | undefined {
+  if (typeof modelId !== 'string' || !Object.hasOwn(AMR_VIDEO_REFERENCE_ROLES, modelId)) return undefined;
+  return AMR_VIDEO_REFERENCE_ROLES[modelId];
 }
 
 // ── 4. Spatial (3D & World) Contracts (ADR 0005 returns `{}`) ────────────────
