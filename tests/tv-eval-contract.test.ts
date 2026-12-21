@@ -10,18 +10,18 @@ import { Hono } from 'hono';
 import {
   HOST_SESSION_RESOLVE_PATH,
   INTERNAL_SERVICE_TOKEN_HEADER,
-} from '../../packages/opentv-contracts/index.ts';
-import { createCloudBridge } from '../../gateway/cloud-bridge.ts';
+} from '../packages/opentv-contracts/index.ts';
+import { createCloudBridge } from '../gateway/cloud-bridge.ts';
 import {
   attachedTvProjectIds,
   preparePilotAttachments,
   type PilotAttachmentSources,
-} from '../../gateway/cloud/pilot/attachments.ts';
-import { enabledCloudPilotStudios, isCloudTvStudioEnabled } from '../../gateway/cloud/pilot/sessions.ts';
-import { parseTvCanvasArtifactUrl } from '../../shared/tv-studio-host.ts';
-import { RuntimeEnv } from '../../shared/runtime-env.ts';
-import { mountOpentvSessionResolve } from '../../src/opentv/session-resolve.ts';
-import type { AuthStore, PatRecord } from '../../src/auth/store.ts';
+} from '../gateway/cloud/pilot/attachments.ts';
+import { enabledCloudPilotStudios, isCloudTvStudioEnabled } from '../gateway/cloud/pilot/sessions.ts';
+import { parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
+import { RuntimeEnv } from '../shared/runtime-env.ts';
+import { mountOpentvSessionResolve } from '../src/opentv/session-resolve.ts';
+import type { AuthStore, PatRecord } from '../src/auth/store.ts';
 
 const PUBLIC_ORIGIN = 'https://app.example.test';
 const WORKSPACE_A = '00000000-0000-4000-8000-00000000000a';
@@ -137,7 +137,7 @@ describe('Cloud TV Evaluation Contract (Capabilities, PAT Session Resolve, TV At
       },
     } as unknown as AuthStore;
 
-    const app = new Hono();
+    const app = new Hono<{ Variables: Record<string, unknown> }>();
     mountOpentvSessionResolve(app, {
       authStore: fakeAuthStore,
       authMode: 'oidc',
@@ -198,6 +198,7 @@ describe('Cloud TV Evaluation Contract (Capabilities, PAT Session Resolve, TV At
       upload: async () => null,
       screenshot: async () => null,
       hasGame: async () => false,
+      copyToGame: async () => null,
     };
 
     const prepared = await preparePilotAttachments(
@@ -212,7 +213,7 @@ describe('Cloud TV Evaluation Contract (Capabilities, PAT Session Resolve, TV At
     assert.deepEqual(
       attachedTvProjectIds([
         { kind: 'tv-project', id: 'tv-proj-123', title: 'Neon Rain' },
-        { kind: 'tv-project', id: '../bad' },
+        { kind: 'tv-project', id: '../bad', title: 'Invalid' },
       ]),
       ['tv-proj-123'],
     );
