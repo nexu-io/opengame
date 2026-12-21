@@ -1,5 +1,10 @@
 # 公开变更记录
 
+## 2026-12-18: Accept OpenDesign task statuses and binary MIME values from the live API
+
+- Unify Cloud, account and Cloud adapter task status handling: treat `in_progress` as running and `error`/`expired` as terminal failures (the Cloud adapter no longer throws an unknown-status error for `expired`).
+- Treat `binary/octet-stream` like `application/octet-stream` in 3D GLB artifact selection so descriptors served by S3-compatible storage remain eligible for the legacy name fallback.
+
 ## 2026-11-30: Refresh the Game Studio landing page
 
 - Play on-demand highlights for all eight Money games covers and all seven Viral games covers. Both galleries share a stable mode switch and a publishing platform directory under the headline.

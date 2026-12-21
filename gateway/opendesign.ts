@@ -30,6 +30,40 @@ export const OPEN_DESIGN_MEDIA_MODELS_PATH = '/api/v1/media/models?include_audio
 const CLOUD_MODEL_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const ACCOUNT_MODEL_ID_PATTERN = /^[\w./:-]{1,180}$/;
 
+export type AmrTaskStatusClass = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+
+/** Classify live AMR task status strings consistently across Cloud, account and Cloud adapter pollers. */
+export function classifyAmrTaskStatus(status: unknown): AmrTaskStatusClass | undefined {
+  switch (typeof status === 'string' ? status : '') {
+    case 'queued':
+    case 'pending':
+    case 'submitted':
+      return 'pending';
+    case 'running':
+    case 'processing':
+    case 'in_progress':
+      return 'running';
+    case 'succeeded':
+      return 'succeeded';
+    case 'failed':
+    case 'error':
+      return 'failed';
+    case 'cancelled':
+    case 'canceled':
+      return 'cancelled';
+    case 'expired':
+      return 'expired';
+    default:
+      return undefined;
+  }
+}
+
+/** True for terminal AMR task failure statuses (`failed`, `error`, `expired`, `cancelled`, `canceled`). */
+export function isAmrTaskTerminalFailure(status: unknown): boolean {
+  const statusClass = classifyAmrTaskStatus(status);
+  return statusClass === 'failed' || statusClass === 'expired' || statusClass === 'cancelled';
+}
+
 /** Fetch the native ADR 0005 `/api/v1/media/models` catalogue. */
 export async function fetchOpenDesignMediaModels(
   baseUrl: string,
@@ -615,7 +649,8 @@ export const opendesign: ProviderAdapter = {
       // The task is already paid for: a dropped poll connection must not discard its result.
       const result = await retryRead(() => apiJson(fetcher, taskUrl, { headers, signal: ctx.signal }), ctx.signal, 5, () => ctx.progress('reconnecting'), () => ctx.progress('generating'));
       ctx.signal.throwIfAborted();
-      if (result.status === 'succeeded') {
+      const statusClass = classifyAmrTaskStatus(result.status);
+      if (statusClass === 'succeeded') {
         // Speech timestamps (character alignment or word timings) arrive beside the file.
         if (result.result && typeof result.result === 'object' && !Array.isArray(result.result) && JSON.stringify(result.result).length <= 2_000_000) await ctx.result?.(result.result);
         if (job.modality === 'video') {
@@ -648,7 +683,7 @@ export const opendesign: ProviderAdapter = {
         if (!urls?.length) throw new Error('OpenDesign Cloud completed without media output');
         return urls;
       }
-      if (['failed', 'expired', 'cancelled', 'canceled'].includes(result.status)) {
+      if (isAmrTaskTerminalFailure(result.status)) {
         const code = resolveRemoteTaskUpstreamCode(result.status, result.error, 'expired');
         const retryable = typeof result.error?.retryable === 'boolean' ? result.error.retryable : undefined;
         await ctx.progress('remote_failed');
@@ -658,7 +693,7 @@ export const opendesign: ProviderAdapter = {
           { upstreamCode: code, ...(retryable !== undefined ? { retryable } : {}) },
         );
       }
-      if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(result.status)) throw new Error('OpenDesign Cloud returned an unknown task status');
+      if (statusClass !== 'pending' && statusClass !== 'running') throw new Error('OpenDesign Cloud returned an unknown task status');
       await ctx.progress('generating');
     }
   },

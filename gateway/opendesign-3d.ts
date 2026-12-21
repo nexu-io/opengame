@@ -938,7 +938,7 @@ function isExplicitNonGlbArtifact(artifact: TripoArtifact): boolean {
   const contentPath = (artifact.content_path ?? '').trim().toLowerCase();
   const url = (artifact.url ?? '').trim().toLowerCase();
   if (format && format !== 'glb') return true;
-  if (contentType && contentType !== 'model/gltf-binary' && contentType !== 'application/octet-stream') return true;
+  if (contentType && contentType !== 'model/gltf-binary' && contentType !== 'application/octet-stream' && contentType !== 'binary/octet-stream') return true;
   const nonGlbExt = /\.(obj|fbx|usdz|stl|ply|zip|png|jpe?g|webp|gif|mp4|webm|json)(?:$|\?)/i;
   return nonGlbExt.test(contentPath) || nonGlbExt.test(url);
 }

@@ -5184,3 +5184,50 @@ test('hy-3d-3.6 discovery advertises only GLB formats accepted by preflight and 
       await gateway.close();
     }
   }));
+
+test('3D GLB selection accepts binary/octet-stream artifact descriptors in the legacy name fallback', () => fixture(async store => {
+  clearOpenDesign3dDiscoveryCache();
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  gateway.options.pollMs = 1;
+  const glbBytes = makeTinyGlb();
+  const downloads: string[] = [];
+  gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.includes('/api/v1/media/models')) {
+      return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true, capabilities: { operations: ['text_to_model'] } }] });
+    }
+    if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+      return Response.json({ task_id: 'tripo_binary_mime', status: 'queued' }, { status: 202 });
+    }
+    if (url.endsWith('/api/v1/media/3d/tasks/tripo_binary_mime/content')) {
+      downloads.push(url);
+      return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+    }
+    if (url.endsWith('/api/v1/media/3d/tasks/tripo_binary_mime')) {
+      return Response.json({
+        task_id: 'tripo_binary_mime',
+        status: 'succeeded',
+        artifacts: [{ name: 'pbr_model', content_type: 'binary/octet-stream', content_path: '/api/v1/media/3d/tasks/tripo_binary_mime/content' }],
+      });
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  }) as typeof fetch;
+  try {
+    await gateway.configureProvider('opendesign', { apiKey: 'fixture-3d-key', baseUrl: productionApi });
+    const result = await capabilityRun(store, {
+      action: 'run',
+      capabilityId: '3d-asset',
+      requestId: 'binary-octet-glb',
+      model: 'opendesign:tripo-3.0',
+      prompt: 'Ceramic teapot',
+      parameters: { slim: false },
+    });
+    assert.equal(result.result.model, 'tripo-3.0');
+    assert.equal(downloads.length, 1);
+  } finally {
+    clearOpenDesign3dDiscoveryCache();
+    await gateway.close();
+  }
+}));
