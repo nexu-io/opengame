@@ -135,7 +135,7 @@ async function ledgerTotals(db: DbExecutor, workspaceId: string) {
   };
 }
 
-async function heldReservationBytes(db: DbExecutor, workspaceId: string, excludeRequestId?: string): Promise<number> {
+export async function heldReservationBytes(db: DbExecutor, workspaceId: string, excludeRequestId?: string): Promise<number> {
   const conditions = [
     eq(libraryQuotaReservations.workspaceId, workspaceId),
     eq(libraryQuotaReservations.state, 'active'),

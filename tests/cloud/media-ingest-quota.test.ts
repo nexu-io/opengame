@@ -13,6 +13,7 @@ test('URL library import hard block uses streamed bytes and permanently rejects 
   const inserted: unknown[] = [];
   const updates: unknown[] = [];
   const bytes = Buffer.alloc(32, 7);
+  const library = new FakeLibraryFileStore();
   const db = createFakeDb({
     onInsert: (table, values) => { inserted.push({ table, values }); return [values]; },
     onUpdate: (_table, values) => { updates.push(values); return [{ id: 'job' }]; },
@@ -26,12 +27,13 @@ test('URL library import hard block uses streamed bytes and permanently rejects 
         logger: { info() {}, warn() {}, error() {} }, workerId: 'url-quota-worker', tmpBaseDir: tmp,
         fetchPublicUrlToFile: async (_url: string, file: string) => { await writeFile(file, bytes); return { finalUrl: 'https://cdn.example.com/file.png', bytes: bytes.byteLength, sha256: 'a'.repeat(64) }; },
         probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: bytes.byteLength, width: 2, height: 2 }),
-        library: new FakeLibraryFileStore(), libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 1, libraryQuotaFailOpen: false,
+        library, libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 1, libraryQuotaFailOpen: false,
       } as never, { jobId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', workspaceId: WID_A, url: 'https://cdn.example.com/file.png', name: 'file.png', requestId: 'url-quota-test' }),
       (error: unknown) => (error as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED' && (error as { name?: string }).name === 'UnrecoverableError',
     );
     assert.equal(inserted.filter((entry) => (entry as { table?: unknown }).table === assetVersions).length, 0);
     assert.equal((updates.at(-1) as { errorCode?: string }).errorCode, 'LIBRARY_QUOTA_EXCEEDED');
+    assert.equal(library.files.size, 0);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

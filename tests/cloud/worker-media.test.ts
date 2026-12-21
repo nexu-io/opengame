@@ -246,7 +246,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(storage.objects.has(workspaceBlobKey(WID_A, finalSha)), false);
       assert.equal(storage.objects.has(thumbnailKey(WID_A, finalSha, 'w320')), false);
       assert.equal(result.thumbnailKey, undefined);
-
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
       const txBeginIdx = orderTrace.indexOf('db:tx:begin');
@@ -4572,7 +4571,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const shelf: NonNullable<MediaIngestDeps['shelf']> = {
         getLockState: async () => ({ locked: false }),
         list: async () => ({ revision: file.revision, entries: [{ kind: 'file', ...input.files[0] }] }),
-        stat: async ({ projectId, path }) => {
+        stat: async ({ projectId, path }: { projectId: string; path: string }) => {
           assert.deepEqual([projectId, path], [file.projectId, file.path]);
           return input.files[0];
         },
@@ -5062,6 +5061,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
       await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
       assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
       assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+      assert.equal(ctx.library.files.size, 0);
     } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
   });
 

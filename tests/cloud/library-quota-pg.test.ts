@@ -12,7 +12,9 @@ import {
   refreshLibraryCopyReservation,
   refreshLibraryCopyReservationLocked,
   createLibraryQuotaGuard,
+  heldReservationBytes,
 } from '../../src/services/library-quota-ledger.ts';
+import { cancelWorkspaceMediaJob } from '../../src/entrypoints/media-job-lifecycle.ts';
 
 const { env: testEnv } = await import('node:process');
 const connectionString = testEnv.OPENMOTION_TEST_DATABASE_URL;
@@ -311,6 +313,27 @@ test('with PostgreSQL, expired unrelated active holds do not block a refreshed r
     await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: unrelated, sizeBytes: 50 * MIB, settings: enforcing });
     await handle.pool.query("UPDATE library_quota_reservations SET expires_at=now() - interval '1 minute' WHERE workspace_id=$1 AND request_id=$2", [workspaceId, unrelated]);
     assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, target, 90 * MIB, enforcing.reservationTtlSec, enforcing.tiers.free, true, false, target), true);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, queued cancellation releases a generation hold', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const jobId = randomUUID();
+  try {
+    await handle.pool.query("INSERT INTO jobs(id, workspace_id, kind, state, stage, input_payload) VALUES($1,$2,'media_generate','queued','queued','{}')", [jobId, workspaceId]);
+    await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: `generation:${jobId}`, sizeBytes: 123, settings: enforcing });
+    assert.equal(await heldReservationBytes(handle.db, workspaceId), 123);
+    await cancelWorkspaceMediaJob({
+      db: handle.db,
+      queues: { enqueueMediaGenerate: async () => ({}) as never },
+      eventBus: { publish: async () => 1 },
+      assertOAuthProjectAccess: async () => {},
+      libraryQuotaHardBlockEnabled: true,
+    }, { workspaceId } as never, jobId);
+    assert.equal(await heldReservationBytes(handle.db, workspaceId), 0);
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();
