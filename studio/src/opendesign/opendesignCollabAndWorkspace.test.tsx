@@ -16,7 +16,9 @@ import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/componen
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import {
   applyVisualPatchToHtml,
@@ -697,5 +699,91 @@ describe('Team workspace private visibility label clarity', () => {
     await flushUi();
     const enSwitch = enContainer.querySelector('button[role="switch"]');
     expect(enSwitch?.textContent).toContain('Only me');
+  });
+});
+
+describe('Guest session read-only workspace banner suppression', () => {
+  it('hides the read-only workspace banner for unauthenticated guest sessions while preserving it for authenticated read-only workspaces', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/design/templates') || url.includes('/projects')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const guestContext: WorkspaceCollabContext = {
+      workspaceId: 'guest',
+      workspaceName: 'OpenDesign',
+      workspaceType: 'personal',
+      workspaceMemberId: '',
+      role: 'member',
+      memberStatus: 'active',
+      lifecycleState: 'active',
+      effectiveWriteAccess: 'read_only',
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+    };
+
+    const { container: guestContainer } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <OpenDesignRouterProvider route={{ kind: 'home', view: 'studio' }} onNavigate={() => {}}>
+          <CloudWorkspace
+            context={guestContext}
+            pilotEnabled={false}
+            catalogOnly
+            select={vi.fn(async () => {})}
+            logout={vi.fn(async () => {})}
+            refreshSession={vi.fn(async () => {})}
+          />
+        </OpenDesignRouterProvider>
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+
+    expect(guestContainer.querySelector('[data-testid="cloud-workspace-readonly-banner"]')).toBeNull();
+    const guestMigrationBtn = guestContainer.querySelector<HTMLButtonElement>('[data-testid="open-desktop-migration-button"]');
+    expect(guestMigrationBtn?.disabled).toBe(true);
+
+    const readOnlyWorkspaceContext: WorkspaceCollabContext = {
+      workspaceId: 'ws_team_ro',
+      workspaceName: 'Read-only Team',
+      workspaceType: 'team',
+      workspaceMemberId: 'mem_team_ro',
+      role: 'member',
+      memberStatus: 'active',
+      lifecycleState: 'active',
+      effectiveWriteAccess: 'read_only',
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+    };
+
+    const { container: roContainer } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <OpenDesignRouterProvider route={{ kind: 'home', view: 'studio' }} onNavigate={() => {}}>
+          <CloudWorkspace
+            context={readOnlyWorkspaceContext}
+            workspaceMemberId="mem_team_ro"
+            pilotEnabled={false}
+            catalogOnly
+            select={vi.fn(async () => {})}
+            logout={vi.fn(async () => {})}
+            refreshSession={vi.fn(async () => {})}
+          />
+        </OpenDesignRouterProvider>
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+
+    const roBanner = roContainer.querySelector('[data-testid="cloud-workspace-readonly-banner"]');
+    expect(roBanner).not.toBeNull();
+    expect(roBanner?.textContent).toContain('当前空间处于只读模式，现有项目仍可查看和导出。');
+    const roMigrationBtn = roContainer.querySelector<HTMLButtonElement>('[data-testid="open-desktop-migration-button"]');
+    expect(roMigrationBtn?.disabled).toBe(true);
   });
 });

@@ -114,6 +114,7 @@ function Projects({
   onAttachSystem?: (item: DesignSystemSummary) => void;
 }) {
   const hosted = workbenchHost() !== undefined;
+  const isGuest = client.workspaceId === 'guest';
   const oidc = !!client.workspaceMemberId && isBrowserWorkspace(context);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -158,7 +159,7 @@ function Projects({
   // Reload only the list. A move in another tab can change either side of the catalog.
   const verifiedContext = oidc ? context : null;
   useEffect(() => {
-    if (client.workspaceId === 'guest') {
+    if (isGuest) {
       setProjects([]);
       setListError(false);
       return;
@@ -245,7 +246,7 @@ function Projects({
         navigate({ kind: 'project', projectId, fileName: null });
       } : undefined} />}
     <div className={styles.content}>
-      {workspaceReadOnly && <div role="status" className={styles.notice} data-testid="cloud-workspace-readonly-banner">
+      {workspaceReadOnly && !isGuest && <div role="status" className={styles.notice} data-testid="cloud-workspace-readonly-banner">
         <span>{workspaceReadOnlyMessage(locale, readOnlyState)}</span>
         {readOnlyState.billingUrl && <a className={styles.noticeLink} href={readOnlyState.billingUrl} target="_blank" rel="noopener noreferrer">
           {readOnlyCopy.manageBilling}
