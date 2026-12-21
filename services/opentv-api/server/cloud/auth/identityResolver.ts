@@ -19,7 +19,20 @@ export interface IdentityResolver {
   resolve(c: Context, workspaceId?: string): Promise<ResolvedIdentity | null>;
 }
 
+export class IdentityResolutionError extends Error {
+  readonly status: 403 | 503;
+
+  constructor(status: 403 | 503, message: string) {
+    super(message);
+    this.name = 'IdentityResolutionError';
+    this.status = status;
+  }
+}
+
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const WRITABLE_LIFECYCLES = new Set(['active', 'billing_past_due']);
+const READONLY_LIFECYCLES = new Set(['locked', 'frozen']);
+const DEFAULT_RESOLVE_TIMEOUT_MS = 5_000;
 
 export function verifySameOriginCsrf(c: Context, allowedOrigins: readonly string[]): boolean {
   if (SAFE_METHODS.has(c.req.method.toUpperCase())) return true;
@@ -34,10 +47,17 @@ export function verifySameOriginCsrf(c: Context, allowedOrigins: readonly string
   }
 }
 
-function normalizeResolvedIdentity(payload: unknown): TvSessionResolveIdentity | null {
-  if (!payload || typeof payload !== 'object') return null;
+interface NormalizedIdentityResult {
+  identity: TvSessionResolveIdentity;
+  rejectedWorkspaceIds: ReadonlySet<string>;
+}
+
+function normalizeResolvedIdentity(payload: unknown): NormalizedIdentityResult | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new IdentityResolutionError(503, 'Malformed session resolution response');
+  }
   const root = payload as Record<string, unknown>;
-  const candidate = (root.identity && typeof root.identity === 'object' ? root.identity : root) as Record<string, unknown>;
+  const candidate = (root.identity && typeof root.identity === 'object' && !Array.isArray(root.identity) ? root.identity : root) as Record<string, unknown>;
   if (candidate.authenticated === false) return null;
   const user = candidate.user && typeof candidate.user === 'object' ? (candidate.user as Record<string, unknown>) : null;
   const authUserId =
@@ -54,40 +74,52 @@ function normalizeResolvedIdentity(payload: unknown): TvSessionResolveIdentity |
       : typeof user?.appUserId === 'string' && user.appUserId
         ? user.appUserId
         : authUserId;
-  if (!authUserId) return null;
+  if (!authUserId) {
+    throw new IdentityResolutionError(503, 'Malformed session resolution response');
+  }
   const rawWorkspaces = Array.isArray(candidate.workspaces) ? candidate.workspaces : [];
-  const workspaces = rawWorkspaces
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map(item => {
-      const lifecycleState = typeof item.lifecycleState === 'string' ? item.lifecycleState : undefined;
-      const frozen = item.frozen === true || lifecycleState === 'locked' || lifecycleState === 'frozen';
-      const effectiveWritable =
-        typeof item.effectiveWriteAccess === 'string'
-          ? item.effectiveWriteAccess === 'writable'
-          : item.writable !== false;
-      const memberId =
-        typeof item.memberId === 'string'
-          ? item.memberId
-          : typeof item.workspaceMemberId === 'string'
-            ? item.workspaceMemberId
-            : undefined;
-      return {
-        workspaceId: String(item.workspaceId ?? item.id ?? ''),
-        memberId,
-        role: typeof item.role === 'string' ? item.role : undefined,
-        writable: effectiveWritable && !frozen,
-        frozen,
-      };
-    })
-    .filter(item => Boolean(item.workspaceId));
+  const rejectedWorkspaceIds = new Set<string>();
+  const workspaces: TvSessionResolveIdentity['workspaces'] = [];
+  for (const item of rawWorkspaces) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const workspaceId = String(rec.workspaceId ?? rec.id ?? '');
+    if (!workspaceId) continue;
+    const rawLifecycle = typeof rec.lifecycleState === 'string' ? rec.lifecycleState.trim().toLowerCase() : undefined;
+    if (rawLifecycle !== undefined && !WRITABLE_LIFECYCLES.has(rawLifecycle) && !READONLY_LIFECYCLES.has(rawLifecycle)) {
+      rejectedWorkspaceIds.add(workspaceId);
+      continue;
+    }
+    const frozen = rec.frozen === true || (rawLifecycle !== undefined && !WRITABLE_LIFECYCLES.has(rawLifecycle));
+    const effectiveWritable =
+      typeof rec.effectiveWriteAccess === 'string'
+        ? rec.effectiveWriteAccess === 'writable'
+        : rec.writable !== false;
+    const memberId =
+      typeof rec.memberId === 'string'
+        ? rec.memberId
+        : typeof rec.workspaceMemberId === 'string'
+          ? rec.workspaceMemberId
+          : undefined;
+    workspaces.push({
+      workspaceId,
+      memberId,
+      role: typeof rec.role === 'string' ? rec.role : undefined,
+      writable: effectiveWritable && !frozen,
+      frozen,
+    });
+  }
   return {
-    authenticated: true,
-    authUserId,
-    appUserId,
-    activeWorkspaceId: typeof candidate.activeWorkspaceId === 'string' ? candidate.activeWorkspaceId : workspaces[0]?.workspaceId,
-    workspaces,
-    frozen: candidate.frozen === true,
-    sessionId: typeof candidate.sessionId === 'string' && candidate.sessionId.trim() ? candidate.sessionId.trim() : undefined,
+    identity: {
+      authenticated: true,
+      authUserId,
+      appUserId,
+      activeWorkspaceId: typeof candidate.activeWorkspaceId === 'string' ? candidate.activeWorkspaceId : workspaces[0]?.workspaceId,
+      workspaces,
+      frozen: candidate.frozen === true,
+      sessionId: typeof candidate.sessionId === 'string' && candidate.sessionId.trim() ? candidate.sessionId.trim() : undefined,
+    },
+    rejectedWorkspaceIds,
   };
 }
 
@@ -101,9 +133,11 @@ export function createOpengameSessionResolver(options: {
   allowedOrigins: readonly string[];
   amr?: Pick<Amr, 'membership'>;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): IdentityResolver {
   const endpoint = options.baseUrl.replace(/\/+$/, '') + HOST_SESSION_RESOLVE_PATH;
   const doFetch = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RESOLVE_TIMEOUT_MS;
 
   return {
     name: 'opengame-session-resolve',
@@ -116,6 +150,8 @@ export function createOpengameSessionResolver(options: {
       try {
         response = await doFetch(endpoint, {
           method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
           headers: {
             'content-type': 'application/json',
             [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
@@ -128,15 +164,41 @@ export function createOpengameSessionResolver(options: {
           }),
         });
       } catch {
+        throw new IdentityResolutionError(503, 'Session resolution service unavailable');
+      }
+      if (response.status === 401) {
+        await response.body?.cancel();
         return null;
       }
-      if (!response.ok) return null;
+      if (response.status === 403) {
+        await response.body?.cancel();
+        throw new IdentityResolutionError(403, 'Session resolution forbidden');
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new IdentityResolutionError(503, `Session resolution failed with HTTP ${response.status}`);
+      }
 
-      const identity = normalizeResolvedIdentity(await response.json().catch(() => null));
-      if (!identity) return null;
+      let rawPayload: unknown;
+      try {
+        rawPayload = await response.json();
+      } catch {
+        throw new IdentityResolutionError(503, 'Malformed session resolution response');
+      }
+      const normalized = normalizeResolvedIdentity(rawPayload);
+      if (!normalized) return null;
+      const { identity, rejectedWorkspaceIds } = normalized;
 
       const targetWorkspaceId = requestedWorkspaceId || identity.activeWorkspaceId;
-      if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
+      if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) {
+        if (!requestedWorkspaceId && rejectedWorkspaceIds.size > 0) {
+          throw new IdentityResolutionError(403, 'Workspace lifecycle does not permit access');
+        }
+        return null;
+      }
+      if (rejectedWorkspaceIds.has(targetWorkspaceId)) {
+        throw new IdentityResolutionError(403, 'Workspace lifecycle does not permit access');
+      }
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
       const omCookieMatch = cookie ? /(?:^|;\s*)(?:om_session|om_sso_session(?:_[a-f0-9]{32})?)=([^;]+)/.exec(cookie) : null;

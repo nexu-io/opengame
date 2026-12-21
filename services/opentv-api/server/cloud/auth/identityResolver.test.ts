@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Hono } from 'hono';
+import type { Pool } from 'pg';
 import {
   HOST_SESSION_RESOLVE_PATH,
   INTERNAL_SERVICE_TOKEN_HEADER,
 } from '../../../../../packages/opentv-contracts/index.ts';
-import { createOpengameSessionResolver, verifySameOriginCsrf } from './identityResolver.ts';
+import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import {
+  createOpengameSessionResolver,
+  IdentityResolutionError,
+  verifySameOriginCsrf,
+} from './identityResolver.ts';
+import { requireWorkspace, sessionCookie, type CloudEnv } from './session.ts';
+import { resolveSessionResolveToken } from '../routes/index.ts';
 
 test('verifySameOriginCsrf allows safe methods and matching origins, rejects cross-origin writes', async () => {
   const app = new Hono();
@@ -219,4 +227,216 @@ test('createOpengameSessionResolver supports silent SSO (om_sso_session) and coo
     { cookie: 'om_sso_session=binding.intent.secret' },
     {},
   ]);
+});
+
+test('createOpengameSessionResolver rejects archived, deleted, and unknown lifecycles even when effectiveWriteAccess is writable', async () => {
+  const resolver = createOpengameSessionResolver({
+    baseUrl: 'http://opengame-api.internal:4173',
+    serviceToken: 'test-opentv-resolve-token-0000',
+    allowedOrigins: ['https://apps.example.test'],
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          sessionId: 'sess-life-1',
+          user: { authUserId: 'auth-life', appUserId: 'app-life' },
+          activeWorkspaceId: 'ws-archived',
+          workspaces: [
+            {
+              workspaceId: 'ws-archived',
+              workspaceMemberId: 'mem-1',
+              role: 'owner',
+              lifecycleState: 'archived',
+              effectiveWriteAccess: 'writable',
+            },
+            {
+              workspaceId: 'ws-deleted',
+              workspaceMemberId: 'mem-2',
+              role: 'owner',
+              lifecycleState: 'deleted',
+              effectiveWriteAccess: 'writable',
+            },
+            {
+              workspaceId: 'ws-unknown',
+              workspaceMemberId: 'mem-3',
+              role: 'owner',
+              lifecycleState: 'suspended_unknown',
+              effectiveWriteAccess: 'writable',
+            },
+            {
+              workspaceId: 'ws-frozen',
+              workspaceMemberId: 'mem-4',
+              role: 'owner',
+              lifecycleState: 'frozen',
+              effectiveWriteAccess: 'writable',
+            },
+            {
+              workspaceId: 'ws-locked',
+              workspaceMemberId: 'mem-5',
+              role: 'owner',
+              lifecycleState: 'locked',
+              effectiveWriteAccess: 'writable',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+
+  let dbQueries = 0;
+  const fakeDb = {
+    query: async () => {
+      dbQueries += 1;
+      return { rows: [{ auth_user_id: 'legacy-auth', app_user_id: 'legacy-app' }] };
+    },
+  } as unknown as Pool;
+  const fakeAmr = {
+    membership: async (_authUserId: string, workspaceId: string) => ({
+      appUserId: 'legacy-app',
+      workspaceId,
+      memberId: 'legacy-mem',
+      role: 'owner',
+      writable: true,
+    }),
+  };
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', requireWorkspace(fakeDb, fakeAmr, [resolver]));
+  app.get('/items', c => c.json({ actor: c.get('actor') }));
+  app.post('/items', c => c.json({ ok: true }));
+
+  for (const wsId of ['ws-archived', 'ws-deleted', 'ws-unknown']) {
+    const getRes = await app.request('https://apps.example.test/items', {
+      headers: {
+        cookie: `om_session=sess1; ${sessionCookie}=legacy-cookie-secret`,
+        [workspaceHeader]: wsId,
+      },
+    });
+    assert.equal(getRes.status, 403, `GET should reject ${wsId}`);
+
+    const postRes = await app.request('https://apps.example.test/items', {
+      method: 'POST',
+      headers: {
+        origin: 'https://apps.example.test',
+        cookie: `om_session=sess1; ${sessionCookie}=legacy-cookie-secret`,
+        [workspaceHeader]: wsId,
+      },
+    });
+    assert.equal(postRes.status, 403, `POST should reject ${wsId}`);
+  }
+  assert.equal(dbQueries, 0, 'rejected lifecycles must never fall through to legacy cookie lookup');
+
+  for (const wsId of ['ws-frozen', 'ws-locked']) {
+    const getRes = await app.request('https://apps.example.test/items', {
+      headers: {
+        cookie: 'om_session=sess1',
+        [workspaceHeader]: wsId,
+      },
+    });
+    assert.equal(getRes.status, 200, `GET should remain read-only allowed for ${wsId}`);
+    const body = (await getRes.json()) as { actor: { writable: boolean } };
+    assert.equal(body.actor.writable, false, `${wsId} must be forced read-only`);
+
+    const postRes = await app.request('https://apps.example.test/items', {
+      method: 'POST',
+      headers: {
+        origin: 'https://apps.example.test',
+        cookie: 'om_session=sess1',
+        [workspaceHeader]: wsId,
+      },
+    });
+    assert.equal(postRes.status, 403, `POST should be blocked for read-only lifecycle ${wsId}`);
+  }
+});
+
+test('createOpengameSessionResolver sets redirect:error + AbortSignal and surfaces 403/503 without falling through', async () => {
+  type ProbeMode = '401' | 'unauth200' | '403' | '500' | 'network' | 'badjson' | 'malformed200';
+  let capturedRedirect: RequestRedirect | undefined;
+  let capturedSignal: AbortSignal | null | undefined;
+  let mode: ProbeMode = '401';
+
+  const resolver = createOpengameSessionResolver({
+    baseUrl: 'http://opengame-api.internal:4173',
+    serviceToken: 'test-opentv-resolve-token-0000',
+    allowedOrigins: ['https://apps.example.test'],
+    timeoutMs: 2500,
+    fetchImpl: async (_input, init) => {
+      capturedRedirect = init?.redirect;
+      capturedSignal = init?.signal;
+      if (mode === 'network') throw new Error('ECONNREFUSED');
+      if (mode === '401') return new Response(null, { status: 401 });
+      if (mode === '403') return new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 });
+      if (mode === '500') return new Response(JSON.stringify({ error: 'boom' }), { status: 500 });
+      if (mode === 'badjson') return new Response('not-json', { status: 200 });
+      if (mode === 'malformed200') return new Response(JSON.stringify({ unexpected: true }), { status: 200 });
+      return new Response(JSON.stringify({ authenticated: false }), { status: 200 });
+    },
+  });
+
+  let dbQueries = 0;
+  const fakeDb = {
+    query: async () => {
+      dbQueries += 1;
+      return { rows: [] };
+    },
+  } as unknown as Pool;
+  const fakeAmr = {
+    membership: async () => null,
+  };
+
+  const probeApp = new Hono();
+  probeApp.get('/probe', async c => c.json({ resolved: await resolver.resolve(c, 'ws-1') }));
+
+  mode = '401';
+  const r401 = await probeApp.request('https://apps.example.test/probe', { headers: { cookie: 'om_session=a' } });
+  assert.equal(r401.status, 200);
+  assert.deepEqual(await r401.json(), { resolved: null });
+  assert.equal(capturedRedirect, 'error');
+  assert.ok(capturedSignal instanceof AbortSignal);
+
+  mode = 'unauth200';
+  const rUnauth = await probeApp.request('https://apps.example.test/probe', { headers: { cookie: 'om_session=a' } });
+  assert.deepEqual(await rUnauth.json(), { resolved: null });
+
+  const mwApp = new Hono<CloudEnv>();
+  mwApp.use('*', requireWorkspace(fakeDb, fakeAmr, [resolver]));
+  mwApp.get('/items', c => c.json({ ok: true, actor: c.get('actor') }));
+
+  const cases: Array<[ProbeMode, 403 | 503]> = [
+    ['403', 403],
+    ['500', 503],
+    ['network', 503],
+    ['badjson', 503],
+    ['malformed200', 503],
+  ];
+  for (const [caseMode, expectedStatus] of cases) {
+    mode = caseMode;
+    const res = await mwApp.request('https://apps.example.test/items', {
+      headers: {
+        cookie: `om_session=a; ${sessionCookie}=legacy-cookie-secret`,
+        [workspaceHeader]: 'ws-1',
+      },
+    });
+    assert.equal(res.status, expectedStatus, `mode=${caseMode} should return HTTP ${expectedStatus}`);
+  }
+  assert.equal(dbQueries, 0, '403/503 resolver errors must never fall through to legacy cookie lookup');
+  assert.equal(new IdentityResolutionError(503, 'test').status, 503);
+});
+
+test('resolveSessionResolveToken prefers OPENGAME_SESSION_RESOLVE_TOKEN over legacy APP_SESSION_RESOLVE_TOKEN', () => {
+  assert.equal(
+    resolveSessionResolveToken({
+      OPENGAME_SESSION_RESOLVE_TOKEN: '  primary-token-0000  ',
+      APP_SESSION_RESOLVE_TOKEN: 'legacy-token-0000',
+    }),
+    'primary-token-0000',
+  );
+  assert.equal(
+    resolveSessionResolveToken({
+      OPENGAME_SESSION_RESOLVE_TOKEN: '   ',
+      APP_SESSION_RESOLVE_TOKEN: 'legacy-token-0000',
+    }),
+    'legacy-token-0000',
+  );
+  assert.equal(resolveSessionResolveToken({}), undefined);
 });

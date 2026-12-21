@@ -35,6 +35,10 @@ const staticMime: Record<string, string> = {
   '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
+export function resolveSessionResolveToken(env: NodeJS.ProcessEnv): string | undefined {
+  return env.OPENGAME_SESSION_RESOLVE_TOKEN?.trim() || env.APP_SESSION_RESOLVE_TOKEN?.trim() || undefined;
+}
+
 export function cloudApp(
   db: Pool,
   amr: Amr,
@@ -52,7 +56,7 @@ export function cloudApp(
 
   const resolvers: IdentityResolver[] = [];
   const opengameInternalBaseUrl = env.OPENGAME_INTERNAL_BASE_URL?.trim();
-  const sessionResolveToken = (env.APP_SESSION_RESOLVE_TOKEN || env.OPENGAME_SESSION_RESOLVE_TOKEN)?.trim();
+  const sessionResolveToken = resolveSessionResolveToken(env);
   if (Boolean(opengameInternalBaseUrl) !== Boolean(sessionResolveToken)) {
     throw new Error('OPENGAME_INTERNAL_BASE_URL and OPENGAME_SESSION_RESOLVE_TOKEN must be configured together');
   }

@@ -178,7 +178,7 @@ const rawConfigSchema = z.object({
   OPENDESIGN_DISABLE_LEGACY_MOTION_DESIGN_WRITES: booleanEnv.default(false),
   // Contract 2 (TV): SuperAgent internal HTTP bridge to independent `services/opentv-api` (`/api/internal/opentv/*`).
   OPENTV_INTERNAL_BASE_URL: optionalUrl,
-  OPENTV_SUPERAGENT_SERVICE_TOKEN: optionalNonEmptyString,
+  OPENTV_SUPERAGENT_SERVICE_TOKEN: optionalNonEmptyString.pipe(z.string().min(16).optional()),
   // Pilot's confidential OAuth client: it refreshes each turn's OpenGame MCP tokens at `POST /oauth/token` (OPEND-6188).
   PILOT_OAUTH_CLIENT_ID: optionalNonEmptyString.pipe(z.string().max(128).optional()),
   PILOT_OAUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
@@ -339,12 +339,22 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('INVALID_CONFIG: OPENDESIGN_SUPERAGENT_SERVICE_TOKEN must be a dedicated credential.');
   }
 
+  if (Boolean(config.OPENTV_INTERNAL_BASE_URL) !== Boolean(config.OPENTV_SUPERAGENT_SERVICE_TOKEN)) {
+    throw new Error('INVALID_CONFIG: OPENTV_INTERNAL_BASE_URL and OPENTV_SUPERAGENT_SERVICE_TOKEN must be set together.');
+  }
   if (
     config.OPENGAME_SESSION_RESOLVE_TOKEN &&
     config.OPENTV_SUPERAGENT_SERVICE_TOKEN &&
     config.OPENGAME_SESSION_RESOLVE_TOKEN === config.OPENTV_SUPERAGENT_SERVICE_TOKEN
   ) {
     throw new Error('INVALID_CONFIG: OPENGAME_SESSION_RESOLVE_TOKEN and OPENTV_SUPERAGENT_SERVICE_TOKEN must be independent credentials.');
+  }
+  if (
+    config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN &&
+    config.OPENTV_SUPERAGENT_SERVICE_TOKEN &&
+    config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN === config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+  ) {
+    throw new Error('INVALID_CONFIG: OPENDESIGN_SUPERAGENT_SERVICE_TOKEN and OPENTV_SUPERAGENT_SERVICE_TOKEN must be independent credentials.');
   }
   if (
     config.OPENTV_SUPERAGENT_SERVICE_TOKEN &&

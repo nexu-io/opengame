@@ -311,6 +311,12 @@ jobs:
             wait "$pid" || status=1
           done
           exit "$status"
+      - name: Check OpenTV cloud service types and tests
+        if: needs.policy.outputs.full == 'true'
+        run: |
+          npm --prefix services/opentv-api ci --no-fund --no-audit --ignore-scripts
+          npm run typecheck:opentv:cloud
+          npm run test:opentv:cloud
       - name: Check desktop contracts, connection and release policy
         if: needs.policy.outputs.full == 'true'
         run: |

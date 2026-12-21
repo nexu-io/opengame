@@ -54,6 +54,55 @@ test('parseConfig enforces handshake contract rules for Contract 1 & Contract 2 
   assert.equal(cloudDesignStudioEnabled(cfg, false), true);
 });
 
+test('parseConfig enforces OpenTV Contract 2 pairing, min length, and token independence', () => {
+  assert.throws(
+    () => parseConfig(baseEnv({ OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175' })),
+    /OPENTV_INTERNAL_BASE_URL and OPENTV_SUPERAGENT_SERVICE_TOKEN must be set together/,
+  );
+
+  assert.throws(
+    () => parseConfig(baseEnv({ OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-opentv-contract2-token-0000' })),
+    /OPENTV_INTERNAL_BASE_URL and OPENTV_SUPERAGENT_SERVICE_TOKEN must be set together/,
+  );
+
+  assert.throws(
+    () => parseConfig(baseEnv({
+      OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175',
+      OPENTV_SUPERAGENT_SERVICE_TOKEN: 'too-short',
+    })),
+    /OPENTV_SUPERAGENT_SERVICE_TOKEN/,
+  );
+
+  assert.throws(
+    () => parseConfig(baseEnv({
+      OPENGAME_SESSION_RESOLVE_TOKEN: 'test-shared-contract-token-0000',
+      OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175',
+      OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-shared-contract-token-0000',
+    })),
+    /OPENGAME_SESSION_RESOLVE_TOKEN and OPENTV_SUPERAGENT_SERVICE_TOKEN must be independent credentials/,
+  );
+
+  assert.throws(
+    () => parseConfig(baseEnv({
+      OPENDESIGN_INTERNAL_BASE_URL: 'http://127.0.0.1:4174',
+      OPENDESIGN_SUPERAGENT_SERVICE_TOKEN: 'test-shared-superagent-token-0000',
+      OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175',
+      OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-shared-superagent-token-0000',
+    })),
+    /OPENDESIGN_SUPERAGENT_SERVICE_TOKEN and OPENTV_SUPERAGENT_SERVICE_TOKEN must be independent credentials/,
+  );
+
+  const cfg = parseConfig(baseEnv({
+    OPENGAME_SESSION_RESOLVE_TOKEN: 'test-contract1-resolve-token-0000',
+    OPENDESIGN_INTERNAL_BASE_URL: 'http://127.0.0.1:4174',
+    OPENDESIGN_SUPERAGENT_SERVICE_TOKEN: 'test-opendesign-superagent-0000',
+    OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175',
+    OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-opentv-superagent-token-0000',
+  }));
+  assert.equal(cfg.OPENTV_INTERNAL_BASE_URL, 'http://127.0.0.1:4175');
+  assert.equal(cfg.OPENTV_SUPERAGENT_SERVICE_TOKEN, 'test-opentv-superagent-token-0000');
+});
+
 test('Contract 1 internal session routes enforce token auth and resolve/switch canonical workspaces', async () => {
   const token = 'test-contract1-resolve-token-0000';
   const cfg = parseConfig(baseEnv({ OPENGAME_SESSION_RESOLVE_TOKEN: token }));

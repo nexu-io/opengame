@@ -3,7 +3,7 @@ import { getCookie } from 'hono/cookie';
 import type { Pool } from 'pg';
 import { remoteMcpPath, workspaceHeader, type WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest, type Amr } from './amr.ts';
-import type { IdentityResolver } from './identityResolver.ts';
+import { IdentityResolutionError, type IdentityResolver, type ResolvedIdentity } from './identityResolver.ts';
 
 export type CloudEnv = { Variables: { actor: WorkspaceActor; projectId?: string; sessionSecret?: string } };
 export const sessionCookie = '__Host-opentv';
@@ -24,7 +24,18 @@ export function requireWorkspace(
 
     if (!mcp && resolvers.length > 0) {
       for (const resolver of resolvers) {
-        const resolved = await resolver.resolve(c, headerWorkspaceId || undefined);
+        let resolved: ResolvedIdentity | null;
+        try {
+          resolved = await resolver.resolve(c, headerWorkspaceId || undefined);
+        } catch (error) {
+          if (error instanceof IdentityResolutionError) {
+            return c.json(
+              { error: error.status === 403 ? 'Forbidden' : 'Service unavailable' },
+              error.status,
+            );
+          }
+          throw error;
+        }
         if (!resolved) continue;
         if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
         c.set('actor', resolved.actor);
