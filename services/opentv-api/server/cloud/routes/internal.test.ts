@@ -1021,6 +1021,46 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(authored.graph.nodes[2].data.durationSec, 5);
     assert.notDeepEqual(authored.graph.nodes[0].position, authored.graph.nodes[1].position);
 
+    // 1b. Edge `from`/`to`, node `nodeId`, numeric `type`, and `visual`/`videoShot` aliases all normalize cleanly
+    const aliasEdgeRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-norm-edges',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '2',
+        graph: {
+          nodes: [
+            { nodeId: 'vis-1', type: 'visual', title: '视觉图', prompt: '画面' },
+            { id: 'vs-1', type: 'videoShot', title: '视频镜头', prompt: '运动' },
+            { id: 'num-1', type: 123, title: '数字类型容错', prompt: '容错文本' },
+          ],
+          edges: [
+            { from: 'vis-1', to: 'vs-1', toHandle: 'first_frame' },
+            { fromNodeId: 'vs-1', toNodeId: 'num-1' },
+          ],
+        },
+      }),
+    });
+    assert.equal(aliasEdgeRes.status, 200);
+    const aliasEdgeBody = (await aliasEdgeRes.json()) as {
+      graph: {
+        nodes: Array<{ id: string; type?: string }>;
+        edges: Array<{ source: string; target: string; targetHandle?: string }>;
+      };
+    };
+    assert.deepEqual(
+      aliasEdgeBody.graph.nodes.map(n => [n.id, n.type]),
+      [['vis-1', 'image'], ['vs-1', 'video'], ['num-1', undefined]],
+    );
+    assert.equal(aliasEdgeBody.graph.edges[0].source, 'vis-1');
+    assert.equal(aliasEdgeBody.graph.edges[0].target, 'vs-1');
+    assert.equal(aliasEdgeBody.graph.edges[0].targetHandle, 'first_frame');
+    assert.equal(aliasEdgeBody.graph.edges[1].source, 'vs-1');
+    assert.equal(aliasEdgeBody.graph.edges[1].target, 'num-1');
+
     // 2. Quote preview on unpriced canvas returns actionable INVALID_BATCH message explaining data.model
     const unpricedQuoteRes = await app.request('/projects/p1/quotes/preview', {
       method: 'POST',
@@ -1030,7 +1070,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         memberId: 'm-1',
         projectId: 'p1',
         canvasId: 'c1',
-        expectedRevision: '2',
+        expectedRevision: '3',
         batchId: 'b-unpriced',
       }),
     });

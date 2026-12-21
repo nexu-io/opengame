@@ -928,8 +928,34 @@ export async function dispatchPilotTvTool(
           || '';
         const batchObj = isPlainRecord(params.batch) ? params.batch : undefined;
         const rawBatchId = params.batchId ?? batchObj?.batchId ?? batchObj?.id;
-        const stage = typeof params.stage === 'string' && params.stage.trim()
-          ? (params.stage.trim() as TvInternalQuotePreviewRequest['stage'])
+        const rawStage = typeof params.stage === 'string' && params.stage.trim()
+          ? params.stage.trim().toLowerCase()
+          : undefined;
+        const CANONICAL_TV_STAGES = new Set(['casting', 'keyframes', 'production', 'stitch', 'retake']);
+        const TV_STAGE_ALIASES: Record<string, TvInternalQuotePreviewRequest['stage']> = {
+          cast: 'casting',
+          character: 'casting',
+          turnaround: 'casting',
+          image: 'keyframes',
+          images: 'keyframes',
+          keyframe: 'keyframes',
+          video: 'production',
+          videos: 'production',
+          render: 'production',
+          all: 'production',
+          full: 'production',
+          preview: 'production',
+          quote: 'production',
+          edit: 'stitch',
+          final: 'stitch',
+          assembly: 'stitch',
+        };
+        const stage: TvInternalQuotePreviewRequest['stage'] | undefined = rawStage
+          ? CANONICAL_TV_STAGES.has(rawStage)
+            ? (rawStage as TvInternalQuotePreviewRequest['stage'])
+            : isDryRun
+              ? TV_STAGE_ALIASES[rawStage]
+              : (rawStage as TvInternalQuotePreviewRequest['stage'])
           : undefined;
         const batchId =
           typeof rawBatchId === 'string' && rawBatchId.trim()

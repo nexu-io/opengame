@@ -1331,5 +1331,46 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.notEqual(inferredCreate.isError, true, JSON.stringify(inferredCreate.structuredContent));
     assert.equal((inferredCreate.structuredContent as { subAction?: string }).subAction, 'create');
     assert.equal(mock.calls.interactiveStory, 2);
+
+    // 5. opendesign_catalog serves studio="tv" skills & Tier-3 references cleanly without validation errors
+    const tvSkillsList = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'skills', action: 'list' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(tvSkillsList.isError, true, JSON.stringify(tvSkillsList.structuredContent));
+    assert.equal((tvSkillsList.structuredContent as { studio?: string; total?: number }).studio, 'tv');
+    assert.equal((tvSkillsList.structuredContent as { total?: number }).total, 1);
+
+    const tvSkillDoc = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'skills', action: 'get', id: 'tv', referencePath: 'references/interactive-drama.md' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(tvSkillDoc.isError, true, JSON.stringify(tvSkillDoc.structuredContent));
+    assert.match(String((tvSkillDoc.structuredContent as { content?: string }).content ?? ''), /interactive/i);
+
+    // 6. opendesign_catalog(kind="skills", action="get", id="tv") works even without explicit studio
+    const tvSkillAuto = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'skills', action: 'get', id: 'tv' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(tvSkillAuto.isError, true, JSON.stringify(tvSkillAuto.structuredContent));
+    assert.equal((tvSkillAuto.structuredContent as { studio?: string }).studio, 'tv');
+
+    // 7. stage_produce(dryRun=true) normalizes cosmetic stage aliases (e.g. "preview") safely
+    const aliasStageQuote = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: { dryRun: true, stage: 'preview' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(aliasStageQuote.isError, true, JSON.stringify(aliasStageQuote.structuredContent));
+    assert.equal((aliasStageQuote.structuredContent as { queuedJobs?: number }).queuedJobs, 0);
   });
 });

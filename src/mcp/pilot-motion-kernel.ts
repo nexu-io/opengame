@@ -46,6 +46,40 @@ const CLOUD_GAME_SKILLS = Object.freeze([
   },
 ]);
 
+const CLOUD_TV_SKILLS = Object.freeze([
+  {
+    id: 'tv',
+    kind: 'skill' as const,
+    studio: 'tv' as const,
+    title: 'OpenDesign TV Studio Production',
+    description:
+      'Multi-shot narrative AI video canvases in TV Studio: short dramas, anime/motion comics, 15s UGC ads, music MVs, drama adaptation, 3D blocking, and interactive branching stories.',
+    references: [
+      'references/short-and-comic-drama.md',
+      'references/casting-and-cinematography.md',
+      'references/commercial-mv-trailer.md',
+      'references/drama-adaptation.md',
+      'references/spatial-3d-blocking.md',
+      'references/interactive-drama.md',
+    ],
+  },
+]);
+
+async function tvSkillDetail(skill: (typeof CLOUD_TV_SKILLS)[number], referencePath?: string) {
+  const file = referencePath ?? 'SKILL.md';
+  if (file !== 'SKILL.md' && !/^references\/[a-z0-9-]+\.md$/.test(file)) {
+    throw new ToolInputError('Expected a TV skill Markdown reference (e.g. references/short-and-comic-drama.md).', 'referencePath', 'invalid_format');
+  }
+  const url = new URL(`../../skills-v2/tv/${file}`, import.meta.url);
+  try {
+    const content = await readFile(url, 'utf8');
+    return { studio: 'tv', skill, ...(referencePath ? { referencePath } : {}), content };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new CloudError('NOT_FOUND', `TV skill file '${file}' not found`, { status: 404, applied: false });
+  }
+}
+
 // For sessions without a Prism skill package, serve the same game documents on demand.
 async function gameSkillDetail(skill: (typeof CLOUD_GAME_SKILLS)[number], referencePath?: string) {
   if (skill.id !== 'game') return { studio: 'game', skill };
@@ -380,7 +414,7 @@ export async function dispatchCloudCatalog(
 ): Promise<Args> {
   const kind = String(args.kind ?? '');
   const action = String(args.action ?? '') as 'list' | 'search' | 'get';
-  const studio = typeof args.studio === 'string' ? (args.studio as 'game' | 'design' | 'motion') : undefined;
+  const studio = typeof args.studio === 'string' ? (args.studio as 'game' | 'design' | 'motion' | 'tv') : undefined;
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
   const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
@@ -526,7 +560,32 @@ export async function dispatchCloudCatalog(
       return listOrSearchMotionSkills(auth, ports.catalog, { query, limit, cursor });
     }
 
-    // studio omitted: auto-detect on get (design -> game -> motion), or aggregate on list/search.
+    if (studio === 'tv') {
+      if (action === 'get') {
+        const targetId = id ?? 'tv';
+        const found = CLOUD_TV_SKILLS.find(
+          item => item.id === targetId || targetId === 'opentv' || targetId === 'openmotion-tv',
+        );
+        if (!found) {
+          throw new CloudError('NOT_FOUND', `TV skill '${targetId}' not found. Use id="tv" (with optional referencePath).`, {
+            status: 404,
+            applied: false,
+          });
+        }
+        return tvSkillDetail(found, referencePath);
+      }
+      const matched = CLOUD_TV_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
+      const page = sliceCatalogItems(matched, limit, cursor);
+      return {
+        kind: 'skills',
+        studio: 'tv',
+        total: page.total,
+        skills: page.items,
+        nextCursor: page.nextCursor,
+      };
+    }
+
+    // studio omitted: auto-detect on get (design -> game -> tv -> motion), or aggregate on list/search.
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for skills get.', 'id', 'missing');
       const designDetail = design.skill(id);
@@ -545,6 +604,8 @@ export async function dispatchCloudCatalog(
       }
       const gameSkill = CLOUD_GAME_SKILLS.find(item => item.id === id);
       if (gameSkill) return gameSkillDetail(gameSkill, referencePath);
+      const tvSkill = CLOUD_TV_SKILLS.find(item => item.id === id || id === 'opentv' || id === 'openmotion-tv');
+      if (tvSkill) return tvSkillDetail(tvSkill, referencePath);
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Skill '${id}' not found`, { status: 404, applied: false });
       }
@@ -559,6 +620,8 @@ export async function dispatchCloudCatalog(
     const designPage = sliceCatalogItems(designSkills, limit, cursor);
     const gameMatched = CLOUD_GAME_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
     const gamePage = sliceCatalogItems(gameMatched, limit, cursor);
+    const tvMatched = CLOUD_TV_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
+    const tvPage = sliceCatalogItems(tvMatched, limit, cursor);
     return {
       kind: 'skills',
       ...(motionSkills ? { motion: motionSkills } : {}),
@@ -570,10 +633,25 @@ export async function dispatchCloudCatalog(
         skills: gamePage.items,
         nextCursor: gamePage.nextCursor,
       },
+      tv: {
+        total: tvPage.total,
+        skills: tvPage.items,
+        nextCursor: tvPage.nextCursor,
+      },
     };
   }
 
   if (kind === 'templates') {
+    if (studio === 'tv') {
+      return {
+        kind: 'templates',
+        studio: 'tv',
+        total: 0,
+        templates: [],
+        nextCursor: null,
+        hint: 'TV Studio canvases are authored directly via opendesign_studio_action(studio="tv", action="canvas_author"). Read opendesign_catalog(studio="tv", kind="skills", action="get", id="tv") for TV playbooks.',
+      };
+    }
     if (studio === 'design') {
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for design template get.', 'id', 'missing');

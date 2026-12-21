@@ -121,9 +121,12 @@ const NODE_TYPE_ALIASES: Record<string, string> = {
   illustration: 'image',
   ref: 'image',
   reference: 'image',
+  visual: 'image',
   clip: 'video',
   motion: 'video',
   vid: 'video',
+  videoshot: 'video',
+  video_shot: 'video',
   animation: 'video',
   movie: 'video',
   cut: 'video',
@@ -219,13 +222,80 @@ function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: 
   return cleaned as T;
 }
 
+function preprocessAuthorNode(rawNode: unknown): unknown {
+  if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
+  const rec = rawNode as Record<string, unknown>;
+  const id =
+    typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id
+      : typeof rec.nodeId === 'string' && rec.nodeId.trim()
+        ? rec.nodeId
+        : typeof rec.id === 'number' && Number.isFinite(rec.id)
+          ? String(rec.id)
+          : undefined;
+  const next: Record<string, unknown> = { ...rec };
+  if (id !== undefined) next.id = id;
+  if (next.type !== undefined && typeof next.type !== 'string') {
+    delete next.type;
+  }
+  return next;
+}
+
+function preprocessAuthorEdge(rawEdge: unknown): unknown {
+  if (!rawEdge || typeof rawEdge !== 'object' || Array.isArray(rawEdge)) return rawEdge;
+  const rec = rawEdge as Record<string, unknown>;
+  const source = [rec.source, rec.from, rec.fromNodeId, rec.fromId, rec.sourceNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const target = [rec.target, rec.to, rec.toNodeId, rec.toId, rec.targetNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const sourceHandle =
+    typeof rec.sourceHandle === 'string'
+      ? rec.sourceHandle
+      : typeof rec.fromHandle === 'string'
+        ? rec.fromHandle
+        : undefined;
+  const targetHandle =
+    typeof rec.targetHandle === 'string'
+      ? rec.targetHandle
+      : typeof rec.toHandle === 'string'
+        ? rec.toHandle
+        : undefined;
+  return {
+    ...rec,
+    ...(source ? { source } : {}),
+    ...(target ? { target } : {}),
+    ...(sourceHandle !== undefined ? { sourceHandle } : {}),
+    ...(targetHandle !== undefined ? { targetHandle } : {}),
+  };
+}
+
+function preprocessAuthorGraph(rawGraph: unknown): unknown {
+  if (!rawGraph || typeof rawGraph !== 'object' || Array.isArray(rawGraph)) return rawGraph;
+  const rec = rawGraph as Record<string, unknown>;
+  return {
+    ...rec,
+    ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes.map(preprocessAuthorNode) } : {}),
+    ...(Array.isArray(rec.edges) ? { edges: rec.edges.map(preprocessAuthorEdge) } : {}),
+  };
+}
+
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
   const rec = rawOp as Record<string, unknown>;
   const op = rec.op;
-  if (op === 'add_node' && !rec.node && typeof rec.id === 'string') {
-    const { op: _op, ...rest } = rec;
-    return { op: 'add_node', node: rest };
+  if (op === 'replace_graph' && rec.graph) {
+    return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
+  }
+  if (op === 'add_node') {
+    if (rec.node) {
+      return { ...rec, node: preprocessAuthorNode(rec.node) };
+    }
+    if (typeof rec.id === 'string' || typeof rec.nodeId === 'string') {
+      const { op: _op, ...rest } = rec;
+      return { op: 'add_node', node: preprocessAuthorNode(rest) };
+    }
   }
   if (op === 'update_node') {
     const nodeObj = rec.node && typeof rec.node === 'object' && !Array.isArray(rec.node)
@@ -260,17 +330,24 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
     return { op: 'delete_node', nodeId: rec.id };
   }
-  if (op === 'connect_nodes' && !rec.edge && typeof rec.source === 'string' && typeof rec.target === 'string') {
-    const edge: Record<string, unknown> = {
-      source: rec.source,
-      target: rec.target,
-      ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
-      ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
-      ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : {}),
-      ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : {}),
-      ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
-    };
-    return { op: 'connect_nodes', edge };
+  if (op === 'connect_nodes') {
+    if (rec.edge) {
+      return { ...rec, edge: preprocessAuthorEdge(rec.edge) };
+    }
+    const source = [rec.source, rec.from, rec.fromNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    const target = [rec.target, rec.to, rec.toNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (source && target) {
+      const edge: Record<string, unknown> = {
+        source,
+        target,
+        ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
+        ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
+        ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : typeof rec.fromHandle === 'string' ? { sourceHandle: rec.fromHandle } : {}),
+        ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : typeof rec.toHandle === 'string' ? { targetHandle: rec.toHandle } : {}),
+        ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+      };
+      return { op: 'connect_nodes', edge };
+    }
   }
   return rawOp;
 }
@@ -278,10 +355,10 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
 function preprocessAuthorRequestBody(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const rec = raw as Record<string, unknown>;
-  if (!Array.isArray(rec.operations)) return raw;
   return {
     ...rec,
-    operations: rec.operations.map(preprocessAuthorOperation),
+    ...(rec.graph !== undefined ? { graph: preprocessAuthorGraph(rec.graph) } : {}),
+    ...(Array.isArray(rec.operations) ? { operations: rec.operations.map(preprocessAuthorOperation) } : {}),
   };
 }
 
