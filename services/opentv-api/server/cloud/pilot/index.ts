@@ -1,13 +1,14 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Amr } from '../auth/amr.ts';
+import type { Transport } from '../workers/gen/queue.ts';
 import { id, issue, router, subject } from './access.ts';
 import { serviceSecret, withTurn } from './grants.ts';
 import { kernel } from './kernel.ts';
 import { media } from './media.ts';
 import { quotes } from './quotes.ts';
 
-export function pilot(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
+export function pilot(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, getBus?: () => Transport | null) {
   const pricing = media(env);
   const sessions = router()
     .use('*', async (c, next) => {
@@ -47,5 +48,5 @@ export function pilot(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
     });
   return router()
     .route('/pilot', sessions)
-    .route('/', quotes(db, amr, pricing, env.SESSION_SECRET!));
+    .route('/', quotes(db, amr, pricing, env.SESSION_SECRET!, getBus));
 }

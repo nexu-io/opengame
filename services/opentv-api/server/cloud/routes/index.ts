@@ -16,6 +16,7 @@ import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { pilot } from '../pilot/index.ts';
 import { media } from '../pilot/media.ts';
 import type { Storage } from '../storage/index.ts';
+import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
 import { generation } from './generation/index.ts';
@@ -156,6 +157,51 @@ export function cloudApp(
   app.get(cloudPrefix + '/pilot/status', c =>
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
+  const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+  let sharedGenBus: Transport | undefined;
+  const getGenBus = (): Transport | null => {
+    if (sharedGenBus) return sharedGenBus;
+    if (!env.REDIS_URL) return null;
+    try {
+      sharedGenBus = transport(env);
+      const opened = sharedGenBus;
+      process.once('SIGTERM', () => {
+        void opened.close();
+      });
+      return sharedGenBus;
+    } catch {
+      return null;
+    }
+  };
+
+  app.get(cloudPrefix + '/models', async c => {
+    const actor = c.get('actor');
+    if (!cloudMedia) return c.json({ models: [], warnings: [] });
+    try {
+      const models = await cloudMedia.catalog(actor);
+      const modality = c.req.query('modality')?.trim().toLowerCase();
+      const q = c.req.query('q')?.trim().toLowerCase();
+      const filtered = models.filter(m => {
+        if (modality && m.modality !== modality) return false;
+        if (q && !`${m.id} ${m.name} ${m.description}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      return c.json({ models: filtered, warnings: [] });
+    } catch {
+      return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
+    }
+  });
+
+  app.get(cloudPrefix + '/account/status', c => {
+    const actor = c.get('actor');
+    return c.json({
+      authenticated: true,
+      signedIn: true,
+      workspaceId: actor.workspaceId,
+      accountScope: actor.workspaceId,
+    });
+  });
+
   const adaptRoutes = adapt(db);
   app.route(cloudPrefix + '/projects', projects(db));
   app.route(cloudPrefix + '/assets', assets(db, storage));
@@ -167,6 +213,6 @@ export function cloudApp(
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
   app.route(cloudPrefix, mcp(db, env));
-  app.route(cloudPrefix, pilot(db, amr, env));
+  app.route(cloudPrefix, pilot(db, amr, env, getGenBus));
   return app;
 }

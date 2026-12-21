@@ -1,12 +1,13 @@
 import type { Pool } from 'pg';
-import { digest, type Amr, type Attribution } from '../../auth/amr.ts';
-import { writeTake, type Media } from './media.ts';
+import { digest, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction } from './plan.ts';
-import { advance, type Ticket, type Transport } from './queue.ts';
+import { advance, channel, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   job_id: string;
   run_id: string;
+  node_id?: string;
   order_seq: string;
   idempotency_key: string;
   request_body_sha256: string;
@@ -19,11 +20,38 @@ export interface Services {
   media: Media;
 }
 
-const columns = `o.*, o.workspace_id AS "workspaceId", j.run_id,
+const columns = `o.*, o.workspace_id AS "workspaceId", j.run_id, j.node_id,
   j.amr_workspace_member_id AS "memberId", j.amr_workspace_role AS role`;
 
-async function finish(db: Pool, order: Order, state: string, task: string | null, services?: Services) {
+interface FinishArtifact {
+  modality?: AmrMediaModality;
+  url?: string;
+  bytes?: Uint8Array;
+  contentType?: string;
+  outputText?: string;
+}
+
+async function resolveOrderModality(order: Order, services?: Services): Promise<AmrMediaModality> {
+  if (!services || !order.node_id) return 'video';
+  try {
+    const plan = await services.bus.load(order.workspaceId, order.run_id);
+    const step = plan?.steps.find(s => s.nodeId === order.node_id);
+    return step?.modality ?? 'video';
+  } catch {
+    return 'video';
+  }
+}
+
+async function finish(
+  db: Pool,
+  order: Order,
+  state: string,
+  task: string | null,
+  services?: Services,
+  artifact?: FinishArtifact,
+) {
   const { workspaceId: ws, job_id: job, order_seq: seq } = order;
+  const modality = artifact?.modality ?? 'video';
   // Persist the provider ID before potentially slow object storage I/O. An interrupted
   // download resumes by task ID, even if the fingerprint receipt has since expired.
   if (task && state === 'succeeded') {
@@ -33,7 +61,17 @@ async function finish(db: Pool, order: Order, state: string, task: string | null
     [order.idempotency_key, task]);
     if (!claimed.rowCount) return;
   }
-  const blob = state === 'succeeded' && task && services ? await services.media.save(order, task) : undefined;
+  let blob: BlobInfo | undefined;
+  if (state === 'succeeded' && services && modality !== 'text') {
+    if (artifact?.bytes && services.media.saveBytes) {
+      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+    } else if (artifact?.url && services.media.saveUrl) {
+      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+    } else if (task && modality === 'video') {
+      blob = await services.media.save(order, task);
+    }
+  }
+  let updatedCanvas: { projectId: string; canvasId: string } | undefined;
   const changed = await transaction(db, async cx => {
     const { rows: [current] } = await cx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE', [ws, job]);
     if (order.status === 'queued' && !order.task_id && current.status !== 'queued') return false;
@@ -42,29 +80,106 @@ async function finish(db: Pool, order: Order, state: string, task: string | null
       AND (task_id IS NULL OR task_id=$3) RETURNING status`, [order.idempotency_key, state, task]);
     if (!result.rowCount) return false;
     await cx.query('UPDATE tv_jobs SET status=$3 WHERE workspace_id=$1 AND job_id=$2', [ws, job, state]);
-    if (state === 'succeeded') await writeTake(cx, ws, job, seq, blob);
+    if (state === 'succeeded') {
+      if (modality === 'text' && typeof artifact?.outputText === 'string') {
+        updatedCanvas = await writeTextTake(cx, ws, job, seq, artifact.outputText);
+      } else {
+        const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
+        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
+      }
+    }
     return true;
   });
   if (changed && services) {
+    if (updatedCanvas) {
+      await services.bus.client.publish(
+        channel(ws) + 'proj:' + updatedCanvas.projectId,
+        JSON.stringify({
+          type: 'canvas:updated',
+          projectId: updatedCanvas.projectId,
+          canvasId: updatedCanvas.canvasId,
+          timestamp: new Date().toISOString(),
+        }),
+      ).catch(() => {});
+    }
     await services.bus.release(ws, job);
     await advance(db, services.bus, ws, order.run_id);
   }
 }
 
-async function persist(db: Pool, order: Order, response: Response, services?: Services) {
+async function persist(
+  db: Pool,
+  order: Order,
+  response: Response,
+  services?: Services,
+  modality: AmrMediaModality = 'video',
+) {
   if (!response.ok) {
     // 404/409 or a gateway failure is not evidence that no money changed hands.
     await response.body?.cancel();
     return;
   }
-  const { task_id: id = order.task_id, status } = await response.json();
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  // Sync binary audio response (e.g. /v1/media/audio/speech returning audio/mpeg directly).
+  if (modality === 'audio' && (contentType.startsWith('audio/') || contentType.includes('octet-stream'))) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    await finish(db, order, 'succeeded', order.task_id ?? `sync-${order.job_id}`, services, {
+      modality: 'audio',
+      bytes: buf,
+      contentType: contentType.split(';')[0] || 'audio/mpeg',
+    });
+    return;
+  }
+
+  const payload = (await response.json()) as Record<string, unknown>;
+
+  // Sync text/chat completion response.
+  if (modality === 'text') {
+    const choices = Array.isArray(payload.choices) ? (payload.choices as Array<{ message?: { content?: unknown } }>) : [];
+    const content = choices[0]?.message?.content;
+    const outputText = typeof content === 'string' ? content : JSON.stringify(content ?? '');
+    await finish(db, order, 'succeeded', typeof payload.id === 'string' ? payload.id : `chat-${order.job_id}`, services, {
+      modality: 'text',
+      outputText,
+    });
+    return;
+  }
+
+  const assets = Array.isArray(payload.assets)
+    ? (payload.assets as Array<{ url?: string; content_type?: string }>)
+    : Array.isArray(payload.data)
+      ? (payload.data as Array<{ url?: string; b64_json?: string; content_type?: string }>)
+      : [];
+  const firstAsset = assets[0] as { url?: string; b64_json?: string; content_type?: string } | undefined;
+
+  // Immediate sync image/audio asset response without async task_id.
+  if (!payload.task_id && !order.task_id && firstAsset && (typeof firstAsset.url === 'string' || typeof firstAsset.b64_json === 'string')) {
+    const bytes = typeof firstAsset.b64_json === 'string' ? Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) : undefined;
+    await finish(db, order, 'succeeded', `sync-${order.job_id}`, services, {
+      modality,
+      ...(typeof firstAsset.url === 'string' ? { url: firstAsset.url } : {}),
+      ...(bytes ? { bytes } : {}),
+      ...(typeof firstAsset.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
+    });
+    return;
+  }
+
+  const id = (typeof payload.task_id === 'string' ? payload.task_id : undefined) ?? order.task_id;
+  const status = typeof payload.status === 'string' ? payload.status : undefined;
   if (typeof id !== 'string' || !id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) return;
   const state = status === 'expired' ? 'failed' : status === 'canceled' ? 'cancelled' : status ?? 'queued';
   if (['succeeded', 'failed', 'cancelled'].includes(state)) {
-    await finish(db, order, state, id, services);
+    const artifact: FinishArtifact = {
+      modality,
+      ...(typeof firstAsset?.url === 'string' ? { url: firstAsset.url } : {}),
+      ...(typeof firstAsset?.b64_json === 'string' ? { bytes: Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) } : {}),
+      ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
+    };
+    await finish(db, order, state, id, services, artifact);
     return;
   }
-  if (!['queued', 'running'].includes(state)) return;
+  if (!['queued', 'running', 'pending', 'processing', 'submitted'].includes(state)) return;
+  const normalizedState = state === 'queued' || state === 'pending' || state === 'submitted' ? 'queued' : 'running';
 
   // Keep a late task ID even if cancel raced the POST. Never revive a cancelled job.
   await db.query(`WITH locked AS (
@@ -79,7 +194,7 @@ async function persist(db: Pool, order: Order, response: Response, services?: Se
   )
   UPDATE tv_jobs j SET status='running' FROM changed c
     WHERE j.workspace_id=c.workspace_id AND j.job_id=c.job_id AND j.status='submitting'`,
-    [order.idempotency_key, id, state, order.status]);
+    [order.idempotency_key, id, normalizedState, order.status]);
   if (services && !order.task_id) await advance(db, services.bus, order.workspaceId, order.run_id);
 }
 
@@ -113,11 +228,18 @@ export interface SubmitOutcome {
   retryAfterSec?: number;
 }
 
-async function send(db: Pool, api: Amr, order: Order, body: string, services?: Services): Promise<number | SubmitOutcome | undefined> {
-  const response = await api.submit(order, order.idempotency_key, body);
+async function send(
+  db: Pool,
+  api: Amr,
+  order: Order,
+  body: string,
+  services?: Services,
+  modality: AmrMediaModality = 'video',
+): Promise<number | SubmitOutcome | undefined> {
+  const response = await api.submit(order, order.idempotency_key, body, modality);
   if ([400, 401, 402, 403, 422].includes(response.status)) {
     await response.body?.cancel();
-    await finish(db, order, 'failed', null, services);
+    await finish(db, order, 'failed', null, services, { modality });
     return services ? undefined : { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
   }
   if (response.status === 429) {
@@ -162,7 +284,7 @@ async function send(db: Pool, api: Amr, order: Order, body: string, services?: S
     });
     return { jobId: order.job_id, submitted: false, retryAfterSec };
   }
-  await persist(db, order, response, services);
+  await persist(db, order, response, services, modality);
   return services ? undefined : { jobId: order.job_id, submitted: true };
 }
 
@@ -285,7 +407,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
   order.status = 'submitting';
-  const delay = await send(db, api, order, step.body, services);
+  const delay = await send(db, api, order, step.body, services, step.modality ?? 'video');
   return typeof delay === 'number' ? delay : undefined;
 }
 
@@ -302,19 +424,20 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
     FROM due,tv_jobs j WHERE o.idempotency_key=due.idempotency_key
       AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns}`);
   const results = await Promise.allSettled(rows.map(async order => {
+    const modality = await resolveOrderModality(order, services);
     if (services) await services.bus.reserve(order.workspaceId, order.job_id);
     if (order.task_id && order.status === 'cancelling' && services) {
       // A cancellation transport error must not hide an already paid result.
       try {
         await services.media.cancel(order, order.task_id);
       } catch (error) {
-        await persist(db, order, await api.inspect(order, order.task_id), services);
+        await persist(db, order, await api.inspect(order, order.task_id, modality), services, modality);
         throw error;
       }
     }
-    const response = order.task_id ? await api.inspect(order, order.task_id)
-      : await api.receipt(order, order.idempotency_key, order.request_body_sha256);
-    await persist(db, order, response, services);
+    const response = order.task_id ? await api.inspect(order, order.task_id, modality)
+      : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
+    await persist(db, order, response, services, modality);
   }));
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;

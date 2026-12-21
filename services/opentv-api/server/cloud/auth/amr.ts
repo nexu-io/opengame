@@ -4,7 +4,14 @@ import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export type Attribution = Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'role'>;
+export type AmrMediaModality = 'video' | 'image' | 'audio' | 'text';
 const videoPath = standaloneApiPrefix + '/v1/media/videos/tasks';
+const imageGenPath = standaloneApiPrefix + '/v1/media/images/generations';
+const imageTaskPath = standaloneApiPrefix + '/v1/media/images/tasks';
+const audioSpeechPath = standaloneApiPrefix + '/v1/media/audio/speech';
+const audioMusicPath = standaloneApiPrefix + '/v1/media/audio/music';
+const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
+const chatCompletionsPath = '/v1/chat/completions';
 
 export function amr(env: NodeJS.ProcessEnv, request = fetch) {
   const base = new URL(env.AMR_API_INTERNAL_URL ?? '');
@@ -72,15 +79,31 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       const data = await fetchIdentity(authUserId, workspaceId);
       return data ? parseWorkspace(data, workspaceId) : null;
     },
-    submit(actor: Attribution, key: string, body: string) {
+    submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
+      if (modality === 'image') return video(actor, imageGenPath, key, body);
+      if (modality === 'text') return video(actor, chatCompletionsPath, key, body);
+      if (modality === 'audio') {
+        let isSpeech = true;
+        try {
+          const parsed = JSON.parse(body) as Record<string, unknown>;
+          if (!parsed.voice && parsed.parameters && typeof (parsed.parameters as Record<string, unknown>).prompt === 'string') {
+            isSpeech = false;
+          }
+        } catch {
+          // default speech
+        }
+        return video(actor, isSpeech ? audioSpeechPath : audioMusicPath, key, body);
+      }
       return video(actor, videoPath, key, body);
     },
-    receipt(actor: Attribution, key: string, fingerprint: string) {
+    receipt(actor: Attribution, key: string, fingerprint: string, modality: AmrMediaModality = 'video') {
       if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('Invalid fingerprint');
-      return video(actor, videoPath + '?fingerprint=' + fingerprint, key);
+      const basePath = modality === 'image' ? imageTaskPath : modality === 'audio' ? audioTaskPath : videoPath;
+      return video(actor, basePath + '?fingerprint=' + fingerprint, key);
     },
-    inspect(actor: Attribution, taskId: string) {
-      return video(actor, videoPath + '/' + encodeURIComponent(taskId));
+    inspect(actor: Attribution, taskId: string, modality: AmrMediaModality = 'video') {
+      const basePath = modality === 'image' ? imageTaskPath : modality === 'audio' ? audioTaskPath : videoPath;
+      return video(actor, basePath + '/' + encodeURIComponent(taskId));
     },
     async pilot(actor: WorkspaceActor) {
       const secret = env.OPENTV_PILOT_SERVICE_TOKEN;
