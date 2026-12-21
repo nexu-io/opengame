@@ -85,8 +85,8 @@ describe('Cloud TV Evaluation Contract (Capabilities, PAT Session Resolve, TV At
   });
 
   it('mountOpentvSessionResolve verifies PATs with strict workspace isolation and write-scope parity', async () => {
-    const rwToken = 'om_pat_deadbeef_abcdefghijklmnopqrstuvwxyz0123456789';
-    const roToken = 'om_pat_cafebabe_9876543210zyxwvutsrqponmlkjihgfedcba';
+    const rwToken = `om_pat_deadbeef_${'a'.repeat(36)}`;
+    const roToken = `om_pat_cafebabe_${'b'.repeat(36)}`;
     const rwHash = createHash('sha256').update(rwToken).digest('hex');
     const roHash = createHash('sha256').update(roToken).digest('hex');
 

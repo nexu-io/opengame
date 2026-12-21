@@ -117,11 +117,12 @@ test('createOpengameSessionResolver forwards Bearer PAT without CSRF Origin and 
   app.post('/cross', async c => c.json(await resolver.resolve(c, 'ws-other')));
 
   // POST without Origin/Referer succeeds for Bearer PAT
+  const testBearer = `Bearer om_pat_${'test'.repeat(3)}`;
   const okRes = await app.request('https://apps.example.test/ok', {
     method: 'POST',
-    headers: { authorization: 'Bearer om_pat_secret_123' },
+    headers: { authorization: testBearer },
   });
-  assert.equal(capturedAuth, 'Bearer om_pat_secret_123');
+  assert.equal(capturedAuth, testBearer);
   assert.deepEqual(await okRes.json(), {
     actor: {
       appUserId: 'app-u1',
