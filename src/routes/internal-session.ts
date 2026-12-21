@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type {
@@ -11,6 +12,7 @@ import type {
 } from '../../packages/opendesign-contracts/src/index.ts';
 import { createDevTenantProvisioner } from '../auth/dev-auth.ts';
 import type { AmrIdentityClient, AmrIdentityLookupResponse } from '../auth/amr-identity.ts';
+import { isPatToken, verifyPat } from '../auth/pat.ts';
 import {
   parseCookies,
   readBrowserSessionToken,
@@ -24,7 +26,7 @@ import {
   type AuthStore,
   type UserWorkspaceSummary,
 } from '../auth/store.ts';
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
 import { authSessions } from '../db/schema/auth.ts';
@@ -60,6 +62,12 @@ function mapLifecycleState(raw: string | undefined): OpenGameWorkspaceLifecycleS
 
 function canonicalWorkspaceIdOf(ws: Pick<UserWorkspaceSummary, 'id' | 'externalWorkspaceId'>): string {
   return ws.externalWorkspaceId?.trim() || ws.id;
+}
+
+function readBearerToken(authorization: string | undefined): string | null {
+  if (!authorization) return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+  return match?.[1] ?? null;
 }
 
 // Only the unscoped Design bootstrap may repair a stale browser selection.
@@ -192,6 +200,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
     sessionWorkspaceId?: string;
     tokenHash?: string;
     mode: 'oidc' | 'dev';
+    isPatAuth?: boolean;
   } | null> {
     const cookies = parseCookies(body.cookie);
     const sessionToken = readBrowserSessionToken(cookies);
@@ -229,6 +238,26 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
         sessionWorkspaceId,
         tokenHash: resolved.tokenHash,
         mode: deps.config.AUTH_MODE,
+      };
+    }
+
+    const bearerToken = readBearerToken(body.authorization);
+    if (bearerToken) {
+      if (!isPatToken(bearerToken)) return null;
+      const patAuth = await verifyPat(deps.store, bearerToken, {
+        authMode: deps.config.AUTH_MODE,
+        cache: deps.cache,
+      });
+      if (!patAuth) return null;
+      const sessionId = patAuth.tokenId
+        ? `pat:${patAuth.tokenId}`
+        : `pat:${createHash('sha256').update(bearerToken).digest('hex')}`;
+      return {
+        auth: patAuth,
+        sessionId,
+        sessionWorkspaceId: patAuth.workspaceId,
+        mode: deps.config.AUTH_MODE,
+        isPatAuth: true,
       };
     }
 
@@ -287,6 +316,10 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
         typeof rawBody.cookie === 'string' && rawBody.cookie.trim()
           ? rawBody.cookie
           : c.req.header('cookie'),
+      authorization:
+        typeof rawBody.authorization === 'string' && rawBody.authorization.trim()
+          ? rawBody.authorization
+          : c.req.header('authorization'),
     };
     try {
       const resolved = await resolveRequestAuth(body, { bootstrap: body.allowPersonalRecovery === true });
@@ -294,13 +327,107 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
         return c.json({ authenticated: false }, 200);
       }
 
-      const { auth, sessionId, mode } = resolved;
+      const { auth, sessionId, mode, isPatAuth } = resolved;
+      const requestedWorkspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
+
+      // Workspace-scoped Personal Access Tokens (PATs): strictly bound to the PAT's single workspace,
+      // never calling listUserWorkspaces or widening across workspaces, and enforcing `projects:write`.
+      if (isPatAuth) {
+        const canonicalAppUserId = auth.appUserId?.trim() || auth.userId;
+        const authUserId = auth.authUserId?.trim() || auth.userId;
+        const activeCanonicalId = auth.externalWorkspaceId?.trim() || auth.workspaceId;
+        const allowedWorkspaceIds = new Set<string>([activeCanonicalId]);
+        if (auth.workspaceId && auth.workspaceId !== activeCanonicalId) {
+          allowedWorkspaceIds.add(auth.workspaceId);
+        }
+        if (requestedWorkspaceId && !allowedWorkspaceIds.has(requestedWorkspaceId)) {
+          return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'Workspace membership not found' }, 403);
+        }
+
+        let patRole: OpenGameWorkspaceRole = mapRoleToOpenDesign(auth.role);
+        let patMemberId = auth.amrWorkspaceMemberId || canonicalAppUserId;
+        let patWorkspaceType: 'personal' | 'team' = auth.workspaceType === 'team' ? 'team' : 'personal';
+        let patWorkspaceName = activeCanonicalId;
+        let patLifecycle: OpenGameWorkspaceLifecycleState = mapLifecycleState(auth.amrWorkspaceLifecycleState ?? undefined);
+        let patWritable =
+          auth.role !== 'viewer' &&
+          auth.effectiveWriteAccess !== 'read_only' &&
+          patLifecycle !== 'locked' &&
+          patLifecycle !== 'frozen' &&
+          patLifecycle !== 'archived' &&
+          patLifecycle !== 'deleted' &&
+          hasScope(auth, 'projects:write');
+
+        if (mode === 'oidc' && deps.amrIdentity && auth.authUserId) {
+          const target = await deps.amrIdentity.lookupIdentity(auth.authUserId, {
+            externalWorkspaceId: activeCanonicalId,
+            bypassCache: true,
+          });
+          if (target.kind === 'inactive' || target.kind === 'user_not_found') {
+            return c.json({ authenticated: false }, 200);
+          }
+          if (
+            target.kind !== 'ok' ||
+            target.data.status !== 'active' ||
+            target.data.authUserId !== authUserId ||
+            (auth.appUserId && target.data.appUserId !== canonicalAppUserId) ||
+            target.data.workspace?.workspaceId !== activeCanonicalId
+          ) {
+            return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'Workspace unavailable' }, 403);
+          }
+          const liveWs = target.data.workspace;
+          patRole = mapRoleToOpenDesign(liveWs.role);
+          patMemberId = liveWs.workspaceMemberId || patMemberId;
+          patWorkspaceType = liveWs.workspaceType === 'team' ? 'team' : 'personal';
+          patWorkspaceName = liveWs.workspaceName || patWorkspaceName;
+          patLifecycle = mapLifecycleState(liveWs.lifecycleState);
+          patWritable =
+            patWritable &&
+            liveWs.effectiveWriteAccess === 'writable' &&
+            patLifecycle !== 'locked' &&
+            patLifecycle !== 'frozen' &&
+            patLifecycle !== 'archived' &&
+            patLifecycle !== 'deleted';
+        }
+
+        const effectiveWriteAccess: 'writable' | 'read_only' = patWritable ? 'writable' : 'read_only';
+        const patWorkspaces: OpenGameResolvedWorkspace[] = [...allowedWorkspaceIds].map(workspaceId => ({
+          workspaceId,
+          workspaceName: patWorkspaceName,
+          workspaceType: patWorkspaceType,
+          workspaceMemberId: patMemberId,
+          role: patRole,
+          lifecycleState: patLifecycle,
+          effectiveWriteAccess,
+          isDefault: patWorkspaceType !== 'team',
+          planTier: null,
+        }));
+
+        const response: OpenGameSessionResolveResponse = {
+          authenticated: true,
+          mode,
+          sessionId,
+          credentialRevision: `${sessionId}:${canonicalAppUserId}`,
+          user: {
+            authUserId,
+            appUserId: canonicalAppUserId,
+            displayName: auth.displayName || auth.email || 'User',
+            email: auth.email ?? null,
+            avatarUrl: auth.avatarUrl ?? null,
+          },
+          activeWorkspaceId: activeCanonicalId,
+          workspaces: patWorkspaces,
+          canSwitchWorkspace: false,
+          amrConsoleUrl: deps.config.OPENDESIGN_CONSOLE_URL || null,
+        };
+        return c.json(response, 200);
+      }
+
       const user = await deps.store.findUserById(auth.userId);
       const localWorkspaces = await deps.store.listUserWorkspaces(auth.userId);
       const canonicalAppUserId = auth.appUserId?.trim() || user?.appUserId?.trim() || auth.userId;
       const authUserId = auth.authUserId?.trim() || user?.oidcSub?.trim() || auth.userId;
 
-      const requestedWorkspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
       const activeLocal = localWorkspaces.find(w => w.id === auth.workspaceId) ?? localWorkspaces[0];
       const activeCanonicalId = auth.externalWorkspaceId?.trim() || (activeLocal ? canonicalWorkspaceIdOf(activeLocal) : auth.workspaceId);
 
@@ -488,6 +615,9 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       const resolved = await resolveRequestAuth(body, { skipActiveAmrCheck: true });
       if (!resolved) {
         return c.json({ code: 'UNAUTHORIZED', error: 'Authentication required' }, 401);
+      }
+      if (resolved.isPatAuth) {
+        return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'PAT tokens are scoped to a single workspace' }, 403);
       }
       const { auth, sessionWorkspaceId, tokenHash, mode } = resolved;
       const localWorkspaces = await deps.store.listUserWorkspaces(auth.userId);

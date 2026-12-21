@@ -4,6 +4,7 @@ import path from 'node:path';
 import { resolveModelAlias } from '../../../../packages/opentv-shared/model-presets.ts';
 import type {
   CanvasDocument,
+  CanvasEdge,
   CanvasNode,
   ProjectMetadata,
   StoryEntity,
@@ -11,6 +12,7 @@ import type {
 import { MissingProviderCredentialsError } from '../providers/errors.ts';
 import { LinkError } from '../providers/link.ts';
 import { emitEvent } from '../events.ts';
+import { hasDirectedPath, matchesCharacterName, resolveTargetDirectorNodeIds } from '../workflows/director-refs.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
 import { CanvasRevisionConflictError, type ProjectStore, readJsonFile, writeJsonAtomic } from './store.ts';
 
@@ -21,6 +23,7 @@ export interface ExtractEntitiesOptions {
   onPersist?: () => void;
   text?: string;
   canvasId?: string;
+  sourceNodeId?: string;
   expectedRevision?: string;
   conversationKey?: string;
   createCharacterNodes?: boolean;
@@ -33,6 +36,7 @@ export interface ExtractEntitiesResult {
   project: ProjectMetadata;
   canvas?: CanvasDocument;
   createdNodes: CanvasNode[];
+  createdEdges: CanvasEdge[];
 }
 
 function extractJsonArrayOrObject(raw: string): unknown {
@@ -178,7 +182,8 @@ export async function extractProjectEntities(
       throw new CanvasRevisionConflictError(opts.expectedRevision, fresh.revision ?? '');
     }
   };
-  let sourceText = (opts.text ?? '').trim();
+  const explicitText = (opts.text ?? '').trim();
+  let sourceText = explicitText;
   if (!sourceText && canvas) {
     const parts: string[] = [];
     for (const node of canvas.nodes) {
@@ -206,13 +211,37 @@ export async function extractProjectEntities(
   const receipt = !hasLibrary && opts.createCharacterNodes && canvas
     ? path.join(project.rootDir, '.opentv', 'entity-extraction.json') : undefined;
   const fingerprint = (entities: StoryEntity[]) => createHash('sha256').update(JSON.stringify([
-    sourceText, opts.model, opts.conversationKey, canvas?.revision, entities,
+    sourceText, opts.model, opts.conversationKey, opts.sourceNodeId, canvas?.revision, entities,
   ])).digest('hex');
   if (receipt && project.entities?.length) {
     const last = await readJsonFile<string>(receipt).catch(() => undefined);
     opts.signal?.throwIfAborted();
     if (last === fingerprint(project.entities)) {
-      return { entities: project.entities, project, canvas, createdNodes: [] };
+      const targetDirectors = canvas
+        ? resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, explicitText || undefined)
+        : [];
+      const allDirectorIds = new Set(
+        canvas ? canvas.nodes.filter((n) => n.type === 'director').map((n) => n.id) : [],
+      );
+      const allTurnaroundsWired = !canvas || targetDirectors.every((directorId) =>
+        project.entities!
+          .filter((e) => e.kind === 'character' && e.refNodeId && canvas!.nodes.some((n) => n.id === e.refNodeId))
+          .filter((char) => {
+            if (allDirectorIds.size <= 1) return true;
+            const wiredToAnotherDirector = canvas!.edges.some(
+              (edge) => edge.source === char.refNodeId && edge.target !== directorId && allDirectorIds.has(edge.target),
+            );
+            return !wiredToAnotherDirector || matchesCharacterName(sourceText, char.name, false);
+          })
+          .every((char) =>
+            char.refNodeId === directorId ||
+            canvas!.edges.some((edge) => edge.source === char.refNodeId && edge.target === directorId) ||
+            hasDirectedPath(canvas!.edges, directorId, char.refNodeId!),
+          ),
+      );
+      if (allTurnaroundsWired) {
+        return { entities: project.entities, project, canvas, createdNodes: [], createdEdges: [] };
+      }
     }
   }
 
@@ -271,11 +300,18 @@ ${sourceText}
   }
 
   const createdNodes: CanvasNode[] = [];
+  const createdEdges: CanvasEdge[] = [];
   if (opts.createCharacterNodes && canvas) {
-    const characters = merged.filter((e) => e.kind === 'character');
+    const extractedCharNames = new Set(
+      extracted.filter((e) => e.kind === 'character').map((e) => e.name.toLowerCase()),
+    );
+    const characters = merged.filter(
+      (e) => e.kind === 'character' && extractedCharNames.has(e.name.toLowerCase()),
+    );
     const charImgBinding = await providers
       .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio: '16:9' })
       .catch(() => undefined);
+    const targetDirectorIds = resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, explicitText || undefined);
     const newNodes: CanvasNode[] = [];
     for (let i = 0; i < characters.length; i++) {
       const char = characters[i];
@@ -293,6 +329,7 @@ ${sourceText}
         data: {
           label: `角色三视图 · ${char.name}`,
           nodeType: 'image',
+          role: 'character',
           status: 'idle',
           mode: 'text-to-image',
           ...(charImgBinding?.model ? { model: charImgBinding.model } : {}),
@@ -307,10 +344,37 @@ ${sourceText}
       createdNodes.push(node);
     }
 
-    if (newNodes.length > 0) {
+    const nextNodes = [...canvas.nodes, ...newNodes];
+    const nextNodeIds = new Set(nextNodes.map((n) => n.id));
+    const combinedEdges: CanvasEdge[] = [...canvas.edges];
+    for (const char of characters) {
+      const refNodeId = char.refNodeId;
+      if (!refNodeId || !nextNodeIds.has(refNodeId)) continue;
+      for (const directorId of targetDirectorIds) {
+        if (refNodeId === directorId) continue;
+        if (combinedEdges.some((edge) => edge.source === refNodeId && edge.target === directorId)) {
+          continue;
+        }
+        if (hasDirectedPath(combinedEdges, directorId, refNodeId)) {
+          continue;
+        }
+        const edge: CanvasEdge = {
+          id: `edge-${refNodeId}-${directorId}-ref`,
+          source: refNodeId,
+          target: directorId,
+          sourceHandle: 'out_image',
+          targetHandle: 'ref_image',
+        };
+        createdEdges.push(edge);
+        combinedEdges.push(edge);
+      }
+    }
+
+    if (newNodes.length > 0 || createdEdges.length > 0) {
       opts.signal?.throwIfAborted();
       canvas = await store.updateCanvas(project.id, canvas.id, {
-        nodes: [...canvas.nodes, ...newNodes],
+        ...(newNodes.length > 0 ? { nodes: nextNodes } : {}),
+        ...(createdEdges.length > 0 ? { edges: combinedEdges } : {}),
       }, { expectedRevision: opts.expectedRevision });
       emitEvent({
         type: 'canvas:updated',
@@ -366,5 +430,6 @@ ${sourceText}
     project: updatedProject,
     canvas,
     createdNodes,
+    createdEdges,
   };
 }

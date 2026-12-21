@@ -298,10 +298,18 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.equal(spatialMd.includes('`end_frame`'), false);
     assert.equal(commercialMd.includes('`image-edit`'), false);
     assert.equal(spatialMd.includes('image-edit'), false);
+    assert.equal(castingMd.includes('image-edit'), false);
     assert.match(castingMd, /`last_frame`/);
     assert.match(spatialMd, /`last_frame`/);
     assert.match(commercialMd, /`image-to-image`/);
     assert.match(spatialMd, /`image-to-image`/);
+
+    // Explicit turnaround -> keyframe ref_image wiring guidance (no reliance on implicit consistency-lock alone)
+    const shortComicMd = await readFile(path.join(refsDir, 'short-and-comic-drama.md'), 'utf8');
+    assert.match(entry, /`ref_image`/);
+    assert.match(castingMd, /Explicit turnaround-to-keyframe wiring/i);
+    assert.match(castingMd, /`ref_image`/);
+    assert.match(shortComicMd, /`ref_image`/);
 
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });

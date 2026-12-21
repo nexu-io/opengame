@@ -2889,6 +2889,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
           conversationKey: deps.conversationKey,
           text: sourceText || undefined,
           canvasId: args.canvasId,
+          sourceNodeId: args.nodeId,
           createCharacterNodes: args.createCharacterNodes,
           createMaterialPresets: args.createMaterialPresets,
           model: args.model,
@@ -2901,6 +2902,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
         project: clientProject(result.project),
         canvasId: result.canvas?.id,
         createdNodes: result.createdNodes,
+        createdEdges: result.createdEdges,
       };
     },
   },

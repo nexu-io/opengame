@@ -6,14 +6,14 @@ Core visual-direction standards for character turnaround locking, cinematic came
 
 Prevent face, wardrobe, and voice drift across multi-shot narratives by locking cast anchors in Stage 1–2 before generating shot keyframes:
 
-1. **Three unmistakable visual invariants per lead:** Define hair silhouette, signature garment color/material, and one memorable prop, scar, or accessory so image-edit and reference-to-video models never confuse recurring characters.
+1. **Three unmistakable visual invariants per lead:** Define hair silhouette, signature garment color/material, and one memorable prop, scar, or accessory so `image-to-image` and `reference-to-video` models never confuse recurring characters.
 2. **Turnaround sheet specification:**
    - Neutral studio backdrop: *"clean light gray cyclorama studio background, even softbox lighting, no dramatic color cast."*
    - Aligned views in `16:9` or `4:3`: front full-body, 3/4 side view, back view, plus a neutral expression portrait inset.
-   - When the user uploads an existing actor photo or illustration, attach it as the reference input to an image-edit turnaround node without overwriting the original upload.
+   - When the user uploads an existing actor photo or illustration, attach it as the reference input to an `image-to-image` turnaround node without overwriting the original upload.
 3. **Voice casting map:** Select distinct speaker voices from the live speech capability's advertised voice catalog (or leave default when unspecified) and recheck compatibility whenever switching speech models.
-4. **Canvas consistency lock:** Register all recurring character IDs, approved turnaround references, and the shared style prompt in the canvas consistency lock before Stage 3 keyframe generation.
-5. **Realistic-face portrait eligibility:** Before generating keyframes containing realistic human faces, inspect the selected video capability's portrait restrictions via live discovery (treat missing policy info as unknown). Evaluate the **final connected input** of each shot—including hidden references injected by consistency locks. An edited, upscaled, or composited frame does not inherit an unedited source image's eligibility. Verify one representative planned shot before batching; on confirmed policy rejection, stop the affected route and explain the trade-off before switching models.
+4. **Explicit turnaround-to-keyframe wiring (single source of truth):** Connect every approved character turnaround sheet directly into each participating shot's keyframe image node (`ref_image` target handle, canonical `image-to-image` mode, and a live reference-capable image model) before Stage 3 keyframe generation. Wire only the characters appearing in each shot so solo shots are not polluted by unrelated cast sheets, and keep `image-to-video` video nodes wired only to their shot keyframe (`first_frame`) instead of mixing extra reference edges onto a first-frame video node. Do not rely on implicit canvas consistency-lock fields alone—the deterministic pre-spend canvas audit flags unlinked turnaround-to-keyframe graphs as blocking errors.
+5. **Realistic-face portrait eligibility:** Before generating keyframes containing realistic human faces, inspect the selected video capability's portrait restrictions via live discovery (treat missing policy info as unknown). Evaluate the **final connected input** of each shot—including all explicit turnaround and scene reference edges connected to the keyframe. An edited, upscaled, or composited frame does not inherit an unedited source image's eligibility. Verify one representative planned shot before batching; on confirmed policy rejection, stop the affected route and explain the trade-off before switching models.
 
 ## 2. Cinematic shot design & camera grammar
 
@@ -58,7 +58,7 @@ Build readable, physically grounded combat, martial arts, and chase sequences wi
 Audit weak prompts for five failure modes before spending credits:
 
 1. **Conflicting camera instructions:** Multiple competing moves in one short clip -> distill to one clear trajectory.
-2. **Unanchored subject drift:** Missing clothing/prop/lighting invariants -> bind back to project entities and consistency lock.
+2. **Unanchored subject drift:** Missing clothing/prop/lighting invariants -> bind back to project entities and explicit turnaround-to-keyframe reference edges.
 3. **Still-image buzzwords in video prompts:** Replace static quality spam ("8k masterpiece") with temporal physics, subject action, and camera velocity.
 4. **Aspect-ratio framing collision:**
    - `16:9 -> 9:16`: Convert wide side-by-side two-shots into over-the-shoulder or staggered foreground/background depth; keep primary eyes in the upper third and reserve the bottom 22% for subtitles.
@@ -80,7 +80,7 @@ Organize TV canvases left-to-right for readable inspection and deterministic exe
 
 Always run the deterministic read-only canvas audit before quoting Stage 2–4 spend and report findings grouped into **Blocking Issues**, **Warnings**, and **Proposed Repairs**:
 
-1. **Asset & reference integrity:** Zero missing file references; every recurring character named in shot prompts has an attached turnaround sheet or active consistency lock.
+1. **Asset & reference integrity:** Zero missing file references; whenever character turnaround or casting nodes exist on the canvas, participating downstream shot keyframe nodes must carry explicit incoming `ref_image` edges (canonical `image-to-image` mode with a reference-capable image model)—implicit consistency-lock metadata alone does not satisfy the audit.
 2. **Edge & mode contract parity:**
 
 | Target node mode | Required upstream inputs |

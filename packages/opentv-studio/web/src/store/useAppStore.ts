@@ -913,7 +913,7 @@ export interface AppState extends ConfirmationState {
   recoverVideoOrder: (orderId: string) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   selectNodeTake: (nodeId: string, index: number) => Promise<void>;
-  extractEntities: (opts: { text: string; createCharacterNodes?: boolean }) => Promise<StoryEntity[]>;
+  extractEntities: (opts: { text: string; nodeId?: string; createCharacterNodes?: boolean }) => Promise<StoryEntity[]>;
   updateCanvasConsistencyLock: (patch: Partial<ConsistencyLock>) => Promise<void>;
   stitchCanvas: (opts?: NonNullable<Parameters<typeof api.stitchCanvas>[2]> & { silentToast?: boolean },
     onSubmitted?: (job: WorkflowJob) => void) => Promise<AssetItem | undefined>;
@@ -3439,6 +3439,7 @@ function createAppStore(
       const res = await api.extractEntities(activeProjectId, {
         text: opts.text,
         canvasId: activeCanvasId ?? undefined,
+        ...(opts.nodeId ? { nodeId: opts.nodeId } : {}),
         createCharacterNodes: opts.createCharacterNodes,
       });
       if (res.project) {

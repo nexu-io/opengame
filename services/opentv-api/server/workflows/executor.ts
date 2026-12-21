@@ -12,6 +12,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type ExpectedVideoSpecs, type VideoSpec, parseWorkflowScope } from '../../../../packages/opentv-shared/workflow-scope.ts';
 import { editorRenderSettings } from './editor-render.ts';
+import { classifyUpstreamRefNodes, matchShotReferenceNodeIds } from './director-refs.ts';
 import { repairOnce } from '../remake/retake.ts';
 import { captureEnding, filmSequence, noteEnding, priorState, productionSequence, reviewFilm, shootingSchedule } from '../remake/production-review.ts';
 import type { TakeReviewer } from '../remake/take-observer.ts';
@@ -53,6 +54,7 @@ import type {
   NodeTake,
   ProjectMetadata,
   ScriptShot,
+  StoryEntity,
   WorkflowJob,
   VideoOrder,
 } from '../../../../packages/opentv-shared/types.ts';
@@ -2549,20 +2551,25 @@ export class WorkflowExecutor {
               .map((e) => nodesById.get(e.source))
               .filter(
                 (n): n is CanvasNode =>
-                  Boolean(n) &&
-                  (n!.type === 'image' || n!.type === 'stage3d') &&
-                  Boolean(
-                    n!.data.outputAssets?.some((a) => a.kind === 'image') ||
-                      n!.data.inputAssets?.some((a) => a.kind === 'image'),
-                  ),
+                  Boolean(n) && (n!.type === 'image' || n!.type === 'stage3d'),
               )
               .map((n) => [n.id, n]),
           ).values(),
         );
-        const upstreamRefImageNodeIds = upstreamRefNodes.map((n) => n.id);
+        const entities = project.entities ?? [];
+        const { characterRefs } = classifyUpstreamRefNodes(upstreamRefNodes, entities);
+        const characterNameByRefNodeId = new Map(
+          characterRefs
+            .filter((ref) => ref.names.length > 0)
+            .map((ref) => [ref.node.id, ref.names[0]]),
+        );
+        const refDescriptions = upstreamRefNodes.map((n) => {
+          const charName = characterNameByRefNodeId.get(n.id);
+          return charName ? `${n.data.label}（角色名：${charName}）` : n.data.label;
+        });
         const refNote =
           upstreamRefNodes.length > 0
-            ? `\n\n已接入 ${upstreamRefNodes.length} 张视觉参考图（${upstreamRefNodes.map((n) => n.data.label).join('、')}），请在 visualPrompt 中保持画面风格、角色或主体设定与参考图一致。`
+            ? `\n\n已接入 ${upstreamRefNodes.length} 张视觉参考图（${refDescriptions.join('、')}），请在每个分镜的 characters 数组中填写该镜头实际出镜的精确角色名（无角色空镜留空数组 []），并在 visualPrompt 中保持画面风格、角色或主体设定与参考图一致。`
             : '';
 
         const model = effectiveNode.data.model?.trim() || undefined;
@@ -2572,7 +2579,7 @@ export class WorkflowExecutor {
           model,
           conversationKey: options.conversationKey,
           providerId: effectiveNode.data.providerId,
-          prompt: `请作为 AI 导演把以下剧情拆解为 3 个紧凑、戏剧冲突强烈的分镜，并给出角色一致的英文视觉提示词与中文配音台词：\n\n${combinedPrompt}${refNote}\n\n严格返回 JSON：{"title":"短剧分镜","shots":[{"index":1,"title":"镜头标题","scene":"场景描述","camera":"镜头运动","visualPrompt":"consistent cinematic English prompt","motionPrompt":"dynamic I2V motion prompt","dialogue":"角色台词","durationSec":5}]}`,
+          prompt: `请作为 AI 导演把以下剧情拆解为 3 个紧凑、戏剧冲突强烈的分镜，并给出角色一致的英文视觉提示词与中文配音台词：\n\n${combinedPrompt}${refNote}\n\n严格返回 JSON：{"title":"短剧分镜","shots":[{"index":1,"title":"镜头标题","scene":"场景描述","camera":"镜头运动","characters":["出镜角色名"],"visualPrompt":"consistent cinematic English prompt","motionPrompt":"dynamic I2V motion prompt","dialogue":"角色台词","durationSec":5}]}`,
           systemPrompt:
             `你是 ${BRAND.displayName} AI 导演台。只返回严格合法的 JSON 对象，包含 title 和 shots 数组。`,
           responseFormatJson: true,
@@ -2603,7 +2610,8 @@ export class WorkflowExecutor {
             canvas.id,
             effectiveNode,
             parsed.shots,
-            upstreamRefImageNodeIds,
+            upstreamRefNodes,
+            entities,
             revision,
           );
           updatePatch.scriptShots = parsed.shots;
@@ -3569,7 +3577,8 @@ export class WorkflowExecutor {
     canvasId: string,
     directorNode: CanvasNode,
     shots: ScriptShot[],
-    upstreamRefImageNodeIds: string[],
+    upstreamRefNodes: readonly CanvasNode[],
+    entities: readonly StoryEntity[],
     revision: ExecutionRevision,
   ): Promise<CanvasDocument> {
     const canvas = await this.store.getCanvas(projectId, canvasId);
@@ -3581,10 +3590,28 @@ export class WorkflowExecutor {
     const audioNodeIds: string[] = [];
 
     const aspectRatio = directorNode.data.aspectRatio ?? '9:16';
-    const [imgBinding, audBinding, shotVidBindings] = await Promise.all([
-      this.providers
-        .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio })
-        .catch(() => undefined),
+    const shotRefNodeIds = shots.map((shot) =>
+      matchShotReferenceNodeIds(shot, upstreamRefNodes, entities),
+    );
+    const hasAnyShotWithRefs = shotRefNodeIds.some((ids) => ids.length > 0);
+    const hasAnyShotWithoutRefs = shotRefNodeIds.some((ids) => ids.length === 0);
+
+    const [t2iBinding, i2iBinding, audBinding, shotVidBindings] = await Promise.all([
+      hasAnyShotWithoutRefs
+        ? this.providers
+            .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio })
+            .catch(() => undefined)
+        : Promise.resolve(undefined),
+      hasAnyShotWithRefs
+        ? this.providers
+            .resolveNodeModelBinding?.({
+              nodeType: 'image',
+              mode: 'image-to-image',
+              hasReferenceImages: true,
+              aspectRatio,
+            })
+            .catch(() => undefined)
+        : Promise.resolve(undefined),
       this.providers
         .resolveNodeModelBinding?.({
           nodeType: 'audio',
@@ -3610,7 +3637,8 @@ export class WorkflowExecutor {
 
     // Reserve preview space using the ratios actually selected by the model bindings.
     const gap = 96;
-    const image = getDefaultNodeDimensions('image', imgBinding?.reconciledParams?.aspectRatio ?? aspectRatio);
+    const primaryImgBinding = i2iBinding ?? t2iBinding;
+    const image = getDefaultNodeDimensions('image', primaryImgBinding?.reconciledParams?.aspectRatio ?? aspectRatio);
     const videos = shotVidBindings.map(binding =>
       getDefaultNodeDimensions('video', binding?.reconciledParams?.aspectRatio ?? aspectRatio),
     );
@@ -3648,6 +3676,10 @@ export class WorkflowExecutor {
       shot.imageNodeId = imgId;
       shot.videoNodeId = vidId;
 
+      const shotRefs = shotRefNodeIds[i] ?? [];
+      const hasShotRefs = shotRefs.length > 0;
+      const imgBinding = hasShotRefs ? i2iBinding : t2iBinding;
+
       newNodes.push({
         id: imgId,
         type: 'image',
@@ -3657,7 +3689,7 @@ export class WorkflowExecutor {
           nodeType: 'image',
           status: 'idle',
           prompt: shot.visualPrompt,
-          mode: 'text-to-image',
+          mode: hasShotRefs ? 'image-to-image' : 'text-to-image',
           ...(imgBinding?.model ? { model: imgBinding.model } : {}),
           ...(imgBinding?.providerId ? { providerId: imgBinding.providerId } : {}),
           aspectRatio,
@@ -3671,7 +3703,7 @@ export class WorkflowExecutor {
         target: imgId,
       });
 
-      for (const refNodeId of upstreamRefImageNodeIds) {
+      for (const refNodeId of shotRefs) {
         newEdges.push({
           id: `edge-${refNodeId}-${imgId}-ref`,
           source: refNodeId,

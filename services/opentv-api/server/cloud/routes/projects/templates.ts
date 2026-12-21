@@ -16,7 +16,17 @@ import { canvasFields } from './canvases.ts';
 export const projectFields = 'project_id AS id, title, title AS name, created_at AS "createdAt"';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
+const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_IMPORT_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_IMPORT_ENTRIES = 500;
 const MAX_BUNDLE_ASSET_BYTES = 64 * 1024 * 1024;
+
+class ArchiveSizeLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ArchiveSizeLimitError';
+  }
+}
 
 const assetMimeByExt: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -46,6 +56,7 @@ interface ExtractedBundleRemoteAsset {
 }
 
 interface ExtractedBundle {
+  projectName?: string;
   canvases: ExtractedBundleCanvas[];
   assets: ExtractedBundleAsset[];
   remoteAssets: ExtractedBundleRemoteAsset[];
@@ -96,14 +107,38 @@ async function downloadBundle(
   return bytes;
 }
 
-async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Promise<ExtractedBundle> {
+async function extractTemplateBundle(
+  zipBytes: Buffer,
+  fallbackName: string,
+  limits: { maxUncompressedBytes?: number; maxEntries?: number } = {},
+): Promise<ExtractedBundle> {
+  const maxUncompressed = limits.maxUncompressedBytes ?? MAX_IMPORT_UNCOMPRESSED_BYTES;
+  const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
   return withArchive(zipBytes, async zip => {
     const fileMap = await archiveEntries(zip);
+    if (fileMap.size > maxEntries) {
+      throw new ArchiveSizeLimitError(`Archive exceeds maximum entry count (${maxEntries})`);
+    }
+    let decodedBytes = 0;
+    const readBoundedEntry = async (entry: Parameters<typeof readDocument>[1]): Promise<Buffer> => {
+      if (entry.uncompressedSize > maxUncompressed || decodedBytes + entry.uncompressedSize > maxUncompressed) {
+        throw new ArchiveSizeLimitError(`Archive decoded size exceeds ${maxUncompressed} bytes`);
+      }
+      const bytes = await readDocument(zip, entry);
+      decodedBytes += bytes.length;
+      if (decodedBytes > maxUncompressed) {
+        throw new ArchiveSizeLimitError(`Archive decoded size exceeds ${maxUncompressed} bytes`);
+      }
+      return bytes;
+    };
+
     const metaEntry = fileMap.get('project.json');
     if (!metaEntry) throw new Error('Invalid template archive: missing project.json');
-    const meta = JSON.parse((await readDocument(zip, metaEntry)).toString('utf8')) as {
+    const meta = JSON.parse((await readBoundedEntry(metaEntry)).toString('utf8')) as {
+      name?: string;
       canvases?: Array<{ file?: string; name?: string }>;
     };
+    const projectName = typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim().slice(0, 256) : undefined;
 
     const orderedCanvasPaths: string[] = [];
     for (const ref of meta.canvases ?? []) {
@@ -121,7 +156,7 @@ async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Pr
     for (const canvasPath of orderedCanvasPaths) {
       const entry = fileMap.get(canvasPath);
       if (!entry) continue;
-      const doc = JSON.parse((await readDocument(zip, entry)).toString('utf8')) as Partial<CanvasDocument>;
+      const doc = JSON.parse((await readBoundedEntry(entry)).toString('utf8')) as Partial<CanvasDocument>;
       canvases.push({
         name: (typeof doc.name === 'string' && doc.name.trim()) ? doc.name.trim() : fallbackName,
         nodes: Array.isArray(doc.nodes) ? doc.nodes : [],
@@ -136,7 +171,7 @@ async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Pr
     for (const [relPath, entry] of fileMap) {
       if (!relPath.startsWith('assets/') || !isSafeArchiveRelativePath(relPath)) continue;
       if (entry.uncompressedSize > MAX_BUNDLE_ASSET_BYTES) continue;
-      const bytes = await readDocument(zip, entry);
+      const bytes = await readBoundedEntry(entry);
       if (!bytes.length) continue;
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       bundledPaths.add(relPath);
@@ -171,7 +206,7 @@ async function extractTemplateBundle(zipBytes: Buffer, fallbackName: string): Pr
     }
     const remoteAssets = [...remoteMap.entries()].map(([relativePath, url]) => ({ relativePath, url }));
 
-    return { canvases, assets, remoteAssets };
+    return { ...(projectName ? { projectName } : {}), canvases, assets, remoteAssets };
   });
 }
 
@@ -307,6 +342,79 @@ export function templates(db: Pool, request = fetch) {
     }
     return mapPrismPublicationToTemplates(await cached, locale);
   }
+
+  app.post('/import', async c => {
+    const contentLength = Number(c.req.header('content-length') ?? 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_ARCHIVE_BYTES) {
+      return c.json({ error: 'archive_too_large' }, 413);
+    }
+    const contentType = (c.req.header('content-type') ?? '').toLowerCase();
+    let zipBytes: Buffer;
+    let formName: string | undefined;
+    if (contentType.includes('multipart/form-data')) {
+      const form = await c.req.formData().catch(() => null);
+      const uploaded = form?.get('file');
+      if (!uploaded || typeof uploaded === 'string') {
+        return c.json({ error: 'empty_archive', message: 'Missing multipart file field' }, 400);
+      }
+      if (uploaded.size > MAX_IMPORT_ARCHIVE_BYTES) {
+        return c.json({ error: 'archive_too_large' }, 413);
+      }
+      zipBytes = Buffer.from(await uploaded.arrayBuffer());
+      const rawFormName = form?.get('name');
+      if (typeof rawFormName === 'string' && rawFormName.trim()) {
+        formName = rawFormName.trim();
+      }
+    } else {
+      const rawStream = c.req.raw.body;
+      if (rawStream) {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of rawStream) {
+          total += chunk.byteLength;
+          if (total > MAX_IMPORT_ARCHIVE_BYTES) {
+            return c.json({ error: 'archive_too_large' }, 413);
+          }
+          chunks.push(Buffer.from(chunk));
+        }
+        zipBytes = Buffer.concat(chunks);
+      } else {
+        zipBytes = Buffer.from(await c.req.arrayBuffer());
+        if (zipBytes.length > MAX_IMPORT_ARCHIVE_BYTES) {
+          return c.json({ error: 'archive_too_large' }, 413);
+        }
+      }
+    }
+    if (!zipBytes.length) {
+      return c.json({ error: 'empty_archive' }, 400);
+    }
+    const queryName = c.req.query('name')?.trim() || formName;
+    const parsedName = queryName ? name.parse(queryName) : undefined;
+    let extracted: ExtractedBundle;
+    try {
+      extracted = await extractTemplateBundle(zipBytes, parsedName ?? 'Imported TV Project');
+    } catch (err) {
+      if (err instanceof ArchiveSizeLimitError) {
+        return c.json({ error: 'archive_too_large', message: err.message }, 413);
+      }
+      const message = err instanceof Error ? err.message : 'invalid_archive';
+      return c.json({ error: 'invalid_archive', message }, 400);
+    }
+    if (!extracted.canvases.length) {
+      return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
+    }
+    const { workspaceId, memberId } = c.get('actor');
+    const store = stores.get(db);
+    if (extracted.assets.length > 0) {
+      if (!store) return c.json({ error: 'storage_unavailable' }, 503);
+      await uploadBundleBlobs(store, workspaceId, extracted.assets);
+    }
+    const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
+    return transaction(db, async client => {
+      const project = await createProject(client, workspaceId, memberId, title);
+      return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
+    });
+  });
 
   app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale')) }));
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {

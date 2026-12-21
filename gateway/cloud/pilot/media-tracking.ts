@@ -31,7 +31,7 @@ import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../trac
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
-  readonly studio: 'game' | 'motion' | 'design';
+  readonly studio: 'game' | 'motion' | 'design' | 'tv';
   readonly scenario?: string | null;
   readonly access?: 'rw' | 'ro';
 }
@@ -600,6 +600,9 @@ function projectToWorkContext(project: PilotMediaBoundProject): {
   }
   if (project.studio === 'motion') {
     return { workId: project.projectId, workType: 'motion', studio: 'motion' };
+  }
+  if (project.studio === 'tv') {
+    return { workId: project.projectId, workType: 'other', studio: 'super_agent' };
   }
   return {
     workId: project.projectId,

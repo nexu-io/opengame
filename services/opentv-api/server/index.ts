@@ -916,6 +916,7 @@ export async function createServer(
     const body = (await c.req.json().catch(() => ({}))) as {
       text?: string;
       canvasId?: string;
+      nodeId?: string;
       createCharacterNodes?: boolean;
       createMaterialPresets?: boolean;
       model?: string;
@@ -930,6 +931,7 @@ export async function createServer(
           onPersist: () => progress(85, '正在保存实体', false),
           text: body.text,
           canvasId: body.canvasId,
+          sourceNodeId: body.nodeId,
           createCharacterNodes: body.createCharacterNodes,
           createMaterialPresets: body.createMaterialPresets,
           model: body.model,

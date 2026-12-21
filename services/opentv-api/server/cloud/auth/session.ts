@@ -39,7 +39,7 @@ export function requireWorkspace(
         if (!resolved) continue;
         if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
         c.set('actor', resolved.actor);
-        if (resolved.sessionSecret) {
+        if (resolved.sessionSecret && (resolved.actor.writable || !resolved.sessionSecret.startsWith('om-pat:'))) {
           c.set('sessionSecret', resolved.sessionSecret);
           if (resolved.authUserId) {
             await db.query(

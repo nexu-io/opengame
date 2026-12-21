@@ -47,7 +47,7 @@ When breaking down a script, synopsis, or novel excerpt (zero spend by default u
 Apply these rules for illustrated 2D anime, guofeng cyber, or webtoon motion comics (`9:16` vertical or `16:9` horizontal):
 
 1. **Lock art direction up front:**
-   - Extract recurring characters, scenes, and signature props first, then lock one consistent art-style anchor and one color-palette anchor across the canvas consistency lock before generating panels.
+   - Extract recurring characters, scenes, and signature props first, create character turnaround sheet nodes (`role: "character"`), and explicitly wire each panel's participating turnaround sheet(s) into `image-to-image` comic panel nodes via `ref_image` edges alongside one consistent art-style and color-palette prompt anchor before generating panels.
    - Keep multi-chapter series organized across separate canvas tabs: a **World & Cast Bible** canvas for entity sheets and palette calibration, plus dedicated **Episode Storyboard** canvases per chapter.
 2. **Draft economically, upscale hero panels:**
    - Use live capability discovery to pick a fast low-cost image option for rough composition drafts when exploring layouts, then generate hero panels with a high-detail stylized image capability referencing locked character sheets.

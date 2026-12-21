@@ -54,6 +54,22 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
         },
       },
       {
+        id: 'n-char-linye',
+        type: 'image',
+        position: { x: 80, y: -180 },
+        data: {
+          label: '角色三视图 · 林夜',
+          nodeType: 'image',
+          role: 'character',
+          status: 'idle',
+          mode: 'text-to-image',
+          model: 'google/nano-banana-3/text-to-image',
+          aspectRatio: '16:9',
+          prompt:
+            'Character turnaround reference sheet (front view, side profile, back view) on clean neutral studio background, East Asian male detective Lin Ye in late 20s wearing dark black trench coat with upturned collar, subtle scar above right eyebrow, damp black hair, consistent proportions and outfit details, ultra detailed',
+        },
+      },
+      {
         id: 'n-director',
         type: 'director',
         position: { x: 560, y: 240 },
@@ -75,7 +91,8 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           label: '开场关键帧',
           nodeType: 'image',
           status: 'idle',
-          model: 'google/nano-banana-3/text-to-image',
+          mode: 'image-to-image',
+          model: 'google/nano-banana-3/edit',
           aspectRatio: '9:16',
           prompt:
             'Vertical 9:16 cinematic film still, East Asian detective in black trench coat standing on wet neon rooftop in rain, teal and amber reflections, 35mm lens',
@@ -129,7 +146,9 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     ],
     edges: [
       { id: 'e-1', source: 'n-premise', target: 'n-director' },
+      { id: 'e-char-dir', source: 'n-char-linye', target: 'n-director', sourceHandle: 'out_image', targetHandle: 'ref_image' },
       { id: 'e-2', source: 'n-director', target: 'n-keyframe-1' },
+      { id: 'e-char-kf1', source: 'n-char-linye', target: 'n-keyframe-1', sourceHandle: 'out_image', targetHandle: 'ref_image' },
       { id: 'e-3', source: 'n-keyframe-1', target: 'n-clip-1' },
       { id: 'e-4', source: 'n-director', target: 'n-tts-1' },
       { id: 'e-5', source: 'n-clip-1', target: 'n-editor' },
@@ -165,6 +184,22 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
         },
       },
       {
+        id: 'c-char-shenqing',
+        type: 'image',
+        position: { x: 80, y: -60 },
+        data: {
+          label: '角色三视图 · 沈清',
+          nodeType: 'image',
+          role: 'character',
+          status: 'idle',
+          mode: 'text-to-image',
+          model: 'google/nano-banana-3/text-to-image',
+          aspectRatio: '16:9',
+          prompt:
+            'Character turnaround reference sheet (front view, side profile, back view) on clean neutral studio background, cyber guofeng anime swordsman Shen Qing in dark ink embroidered Tang dynasty robe with glowing bronze-circuit cybernetic forearm and bronze-etched jian sword, crisp cel-shaded ink linework, consistent design',
+        },
+      },
+      {
         id: 'c-panel-1',
         type: 'image',
         position: { x: 620, y: 80 },
@@ -172,7 +207,8 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           label: '漫剧画格 1',
           nodeType: 'image',
           status: 'idle',
-          model: 'openai/gpt-image-2.5-flare/text-to-image',
+          mode: 'image-to-image',
+          model: 'google/nano-banana-3/edit',
           aspectRatio: '16:9',
           prompt:
             'Cyber guofeng motion comic panel, swordsman in dark ink embroidered Tang robe with cybernetic forearm beneath holographic Vermilion Gate lanterns, crisp ink linework',
@@ -186,7 +222,8 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           label: '漫剧画格 2',
           nodeType: 'image',
           status: 'idle',
-          model: 'google/nano-banana-3/text-to-image',
+          mode: 'image-to-image',
+          model: 'google/nano-banana-3/edit',
           aspectRatio: '16:9',
           prompt:
             'Dynamic wide-angle comic panel, bronze-glowing jian sword slashing holographic rain droplets in neon Tang dynasty night street',
@@ -253,6 +290,8 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     edges: [
       { id: 'ce-1', source: 'c-script', target: 'c-panel-1' },
       { id: 'ce-2', source: 'c-script', target: 'c-panel-2' },
+      { id: 'ce-char-1', source: 'c-char-shenqing', target: 'c-panel-1', sourceHandle: 'out_image', targetHandle: 'ref_image' },
+      { id: 'ce-char-2', source: 'c-char-shenqing', target: 'c-panel-2', sourceHandle: 'out_image', targetHandle: 'ref_image' },
       { id: 'ce-3', source: 'c-panel-1', target: 'c-vid-1' },
       { id: 'ce-4', source: 'c-panel-2', target: 'c-vid-2' },
       { id: 'ce-5', source: 'c-script', target: 'c-tts' },

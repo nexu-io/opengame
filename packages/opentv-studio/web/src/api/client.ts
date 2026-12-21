@@ -302,6 +302,15 @@ export const api = {
   ): Promise<{ project: ProjectMetadata; blockedNodes?: ImportedBlockedNode[]; missingAssets?: MissingArchiveAsset[] }> {
     const form = new FormData();
     form.append('file', file);
+    if (isCloud()) {
+      const created = createdProject(
+        await request('/projects/import', {
+          method: 'POST',
+          body: form,
+        }),
+      );
+      return { project: created.project };
+    }
     const data = await requestJob<Record<string, unknown>>('/projects/import', {
       method: 'POST',
       body: form,
@@ -621,7 +630,7 @@ export const api = {
 
   async extractEntities(
     projectId: string,
-    input: { text: string; canvasId?: string; createCharacterNodes?: boolean },
+    input: { text: string; canvasId?: string; nodeId?: string; createCharacterNodes?: boolean },
   ): Promise<{ entities: StoryEntity[]; project?: ProjectMetadata; canvas?: CanvasDocument }> {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/extract-entities`, {
       method: 'POST',

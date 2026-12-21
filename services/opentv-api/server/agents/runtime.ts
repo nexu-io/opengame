@@ -3357,6 +3357,7 @@ ${choiceHint}
             conversationKey: conversationKey(session),
             text: sourceText || undefined,
             canvasId: defaultCanvasId,
+            sourceNodeId: typeof args.nodeId === 'string' ? args.nodeId : undefined,
             createCharacterNodes: args.createCharacterNodes === true,
             createMaterialPresets: args.createMaterialPresets === true,
             model: typeof args.model === 'string' ? args.model : undefined,
@@ -3368,6 +3369,7 @@ ${choiceHint}
             canvasRevision: result.canvas?.revision,
             canvasId: result.canvas?.id,
             createdNodes: result.createdNodes,
+            createdEdges: result.createdEdges,
           },
         };
       }

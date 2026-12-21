@@ -270,6 +270,7 @@ export type SuperAgentResourceKind =
   | 'design-skill'
   | 'design-project'
   | 'motion-project'
+  | 'tv-project'
   | 'workflow'
   | 'model'
   | 'game-project'
@@ -2567,7 +2568,7 @@ export function detectIntentFromPrompt(
   if (attachments?.length) {
     const first = attachments[0];
     if (first.kind === 'game-project') return 'game';
-    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.modality === 'video') return 'video';
+    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.kind === 'tv-project' || first.modality === 'video') return 'video';
     if (first.modality === 'image') return 'image';
     if (first.modality === 'audio') return 'audio';
     if (first.kind === 'brand-kit') return 'brand';

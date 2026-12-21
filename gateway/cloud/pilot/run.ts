@@ -64,6 +64,8 @@ import {
   type PilotGame,
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
+import { parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
+import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
@@ -1123,6 +1125,14 @@ export async function runPilotTurn(
 
     // Hints carried on conversation artifacts or user message attachments (e.g. Design Studio scenario and title).
     const chatProjectHint = (record: ChatProjectRecord): Omit<PilotContextProject, 'record'> => {
+      if (record.studio === 'tv') {
+        const artifact = chat.artifacts.findLast(item =>
+          item.kind === 'web' && parseTvCanvasArtifactUrl(item.url)?.projectId === record.projectId);
+        const attachment = chat.messages.flatMap(message => message.attachments ?? [])
+          .findLast(item => item.kind === 'tv-project' && item.id === record.projectId);
+        const title = artifact?.title || attachment?.title;
+        return title ? { title } : {};
+      }
       const artifactKind = record.studio === 'design' ? 'design-project' : record.studio === 'motion' ? 'motion-project' : 'game-project';
       const artifact = chat.artifacts.findLast(item =>
         item.kind === artifactKind && (item.projectId === record.projectId || item.id === `${record.studio}:${record.projectId}` || item.id === record.projectId));
@@ -1157,12 +1167,16 @@ export async function runPilotTurn(
     const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
+      let activeTvCanvas: TvCanvasSummaryInput | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
       const explicitProjectTarget = turnAttachments
-        ?.map((item): { studio: 'game' | 'design' | 'motion'; projectId: string } | null => {
+        ?.map((item): { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } | null => {
           if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id };
           if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id };
           if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id };
+          if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
+            return { studio: 'tv', projectId: item.id.trim() };
+          }
           if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
             if (item.annotation.artifactKind === 'game-project') return { studio: 'game', projectId: item.annotation.projectId };
             if (item.annotation.artifactKind === 'design-project') return { studio: 'design', projectId: item.annotation.projectId };
@@ -1170,25 +1184,64 @@ export async function runPilotTurn(
           }
           return null;
         })
-        .findLast((item): item is { studio: 'game' | 'design' | 'motion'; projectId: string } => item !== null);
+        .findLast((item): item is { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } => item !== null);
       if (explicitProjectTarget) {
-        // Match the explicitly attached or annotated project even when mounted read-only (`ro`), so a read-only
-        // target never silently falls back to editing an unrelated writable project in the same conversation.
-        activeRecord = current.projects.find(
-          item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId,
-        );
+        if (explicitProjectTarget.studio === 'tv') {
+          const tvProjectId = explicitProjectTarget.projectId;
+          // TV Studio projects are cloud-managed in `opentv-api` (never persisted in `agent_chat_projects` or Shelf);
+          // write access is enforced by `opentv-api` via the caller's resolved workspace actor.
+          activeRecord = {
+            studio: 'tv',
+            projectId: tvProjectId,
+            access: 'rw',
+            addedAt: 0,
+          };
+          const activeArtifact = chat.activeArtifactId
+            ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+            : undefined;
+          const activeTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+          const matchedCanvasId =
+            (activeTarget?.projectId === tvProjectId ? activeTarget.canvasId : undefined)
+            ?? chat.artifacts
+              .map(item => (item.kind === 'web' ? parseTvCanvasArtifactUrl(item.url) : null))
+              .findLast(target => target?.projectId === tvProjectId)?.canvasId;
+          activeTvCanvas = {
+            projectId: tvProjectId,
+            ...(matchedCanvasId ? { canvasId: matchedCanvasId } : {}),
+          };
+        } else {
+          // Match the explicitly attached or annotated project even when mounted read-only (`ro`), so a read-only
+          // target never silently falls back to editing an unrelated writable project in the same conversation.
+          activeRecord = current.projects.find(
+            item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId,
+          );
+        }
       }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'game-project'
-          ? 'game'
-          : activeArtifact?.kind === 'design-project'
-            ? 'design'
-            : activeArtifact?.kind === 'motion-project'
-              ? 'motion'
-              : undefined;
-        if (activeStudio && activeArtifact?.projectId) {
-          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
+        const tvTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+        if (tvTarget && /^[\w-]{1,128}$/.test(tvTarget.projectId)) {
+          activeRecord = {
+            studio: 'tv',
+            projectId: tvTarget.projectId,
+            access: 'rw',
+            addedAt: 0,
+          };
+          activeTvCanvas = {
+            projectId: tvTarget.projectId,
+            canvasId: tvTarget.canvasId,
+          };
+        } else {
+          const activeStudio = activeArtifact?.kind === 'game-project'
+            ? 'game'
+            : activeArtifact?.kind === 'design-project'
+              ? 'design'
+              : activeArtifact?.kind === 'motion-project'
+                ? 'motion'
+                : undefined;
+          if (activeStudio && activeArtifact?.projectId) {
+            activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
+          }
         }
       }
       if (!activeRecord && activeId) {
@@ -1233,7 +1286,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
-      return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title };
+      return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title, tvCanvas: activeTvCanvas };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1290,6 +1343,7 @@ export async function runPilotTurn(
         publishInstructions,
         designGuidance,
         turnContext: context.text,
+        tvCanvas: context.tvCanvas,
         summary,
       });
       return { text, attachments: handed?.attachments ?? [], workId: context.workId };
