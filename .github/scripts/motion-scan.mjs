@@ -62,10 +62,20 @@ export function privacyFindings(name, text, kind = 'source') {
   // Public DEV routing and synthetic redaction fixtures are intentional, not credentials or employee paths.
   if (name === 'shared/prism-publication.ts' || name === './shared/prism-publication.ts') text = text.replace(/https:\/\/r\.powerformer\.net/g, 'https://dev.example.invalid');
   if (kind === 'source') {
+    const testPartitionUrls = {
+      'services/opendesign-api/src/runtime.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/runtime.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/mcp-handlers.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/external-mcp.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/src/auth/platform-assertion.ts': /https:\/\/apps(?:-test|\.open-design)\.powerformer\.net/g,
+      'services/opendesign-api/tests/platform.test.ts': /https:\/\/apps(?:-test|\.open-design)\.powerformer\.net/g,
+    };
+    if (testPartitionUrls[name]) text = text.replace(testPartitionUrls[name], 'https://test-partition.example.invalid');
     const fixtures = {
       'studio/src/components/feedback/projectProvenance.test.ts': /\/Users\/me\/x/g,
       'studio/src/player/store/previewQualitySlice.test.ts': /\/Users\/a\/film\.mp3/g,
       'studio/src/telemetry/breadcrumbs.test.ts': /\/Users\/someone\/(?:private\/path\.html|project\.ts)/g,
+      'services/opendesign-api/tests/observability-m2.test.ts': /\/Users\/someone\/project/g,
     };
     if (fixtures[name]) text = text.replace(fixtures[name], '/synthetic/redaction-fixture');
   }

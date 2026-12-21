@@ -42,7 +42,7 @@ function oidcConfig() {
     OIDC_REDIRECT_URI: 'http://127.0.0.1:4173/api/auth/callback',
     SESSION_SECRET: 'test_session_secret_minimum_32_characters_long_012345',
     OPENDESIGN_API_URL: 'http://amr.internal.test',
-    OPENDESIGN_INTERNAL_API_TOKEN: 'amr_internal_secret_0123456789',
+    OPENDESIGN_INTERNAL_API_TOKEN: 'test-amr-internal-token-00000000',
   });
 }
 
@@ -116,7 +116,7 @@ function createMockAmrClient(
 
   const client = new AmrIdentityClient({
     apiUrl: 'http://amr.internal.test',
-    internalToken: 'amr_internal_secret_0123456789',
+    internalToken: 'test-amr-internal-token-00000000',
     cache,
     fetcher,
   });

@@ -55,7 +55,7 @@ test('parseConfig enforces handshake contract rules for Contract 1 & Contract 2 
 });
 
 test('Contract 1 internal session routes enforce token auth and resolve/switch canonical workspaces', async () => {
-  const token = 'contract1_resolve_secret_0123456789';
+  const token = 'test-contract1-resolve-token-0000';
   const cfg = parseConfig(baseEnv({ OPENGAME_SESSION_RESOLVE_TOKEN: token }));
 
   let updatedWorkspaceId: string | null = null;
