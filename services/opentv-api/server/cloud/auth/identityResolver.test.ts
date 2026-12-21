@@ -7,7 +7,7 @@ import {
   INTERNAL_SERVICE_TOKEN_HEADER,
 } from '../../../../../packages/opentv-contracts/index.ts';
 import { createOpengameSessionResolver, verifySameOriginCsrf } from './identityResolver.ts';
-import { requireWorkspace, sessionCookie, type CloudEnv } from './session.ts';
+import { requireWorkspace, resolveSessionSecret, sessionCookie, type CloudEnv } from './session.ts';
 
 test('verifySameOriginCsrf allows safe methods and matching origins, rejects cross-origin writes', async () => {
   const app = new Hono();
@@ -226,4 +226,59 @@ test('read-only PAT cannot seed tv_auth_sessions or escalate to writes through _
     },
   });
   assert.equal(forgedCookieRes.status, 403);
+});
+
+test('read-only browser om_session GET preserves sessionSecret binding for cookieHash routes', async () => {
+  const insertedSessions: Array<{ sha: string; workspaceId: string }> = [];
+  const fakeDb = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes('INSERT INTO tv_auth_sessions')) {
+        insertedSessions.push({ sha: String(params[0]), workspaceId: String(params[3]) });
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const resolver = createOpengameSessionResolver({
+    baseUrl: 'http://opengame-api.internal:4173',
+    serviceToken: 'tok_test_resolve_123',
+    allowedOrigins: ['https://apps.example.test'],
+    sessionSecretKey: 'test-server-hmac-key',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          authUserId: 'auth-u1',
+          appUserId: 'app-u1',
+          activeWorkspaceId: 'ws-1',
+          sessionId: 'sess-ro-1',
+          workspaces: [{ workspaceId: 'ws-1', memberId: 'mem-1', role: 'viewer', writable: false }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+
+  const app = new Hono<CloudEnv>();
+  app.use(
+    '*',
+    requireWorkspace(
+      fakeDb,
+      {
+        async membership() {
+          return { appUserId: 'app-u1', workspaceId: 'ws-1', memberId: 'mem-1', role: 'viewer', writable: false };
+        },
+      },
+      [resolver],
+    ),
+  );
+  app.get('/session-bound', c => c.json({ secret: resolveSessionSecret(c), writable: c.get('actor').writable }));
+
+  const res = await app.request('https://apps.example.test/session-bound', {
+    method: 'GET',
+    headers: { cookie: 'om_session=browser-ro-cookie' },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { secret: 'om-session:sess-ro-1', writable: false });
+  assert.equal(insertedSessions.length, 1);
 });
