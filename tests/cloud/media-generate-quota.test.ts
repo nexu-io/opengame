@@ -96,7 +96,7 @@ test('media-generate rejects oversized actual output before asset_versions and r
   }
 });
 
-async function runTerminalPoll(status: 'cancelled' | 'failed', cooperative = false): Promise<number> {
+async function runTerminalPoll(status: 'cancelled' | 'failed' | 'running', cooperative = false): Promise<{ executes: number; result: Record<string, unknown> }> {
   let updates = 0;
   let executes = 0;
   const db = createFakeDb({
@@ -119,18 +119,21 @@ async function runTerminalPoll(status: 'cancelled' | 'failed', cooperative = fal
   if (status === 'failed') {
     await assert.rejects(() => processMediaGenerateJob(deps, 'resume_generation', { jobId, workspaceId: WID_A, remoteId: 'remote' }));
   } else {
-    await processMediaGenerateJob(deps, 'resume_generation', { jobId, workspaceId: WID_A, remoteId: 'remote' });
+    const result = await processMediaGenerateJob(deps, 'resume_generation', { jobId, workspaceId: WID_A, remoteId: 'remote' });
+    return { executes, result };
   }
-  return executes;
+  return { executes, result: {} };
 }
 
 test('media-generate terminal cancelled and failed polls release generation holds', async () => {
-  assert.equal(await runTerminalPoll('cancelled'), 1);
-  assert.equal(await runTerminalPoll('failed'), 1);
+  assert.equal((await runTerminalPoll('cancelled')).executes, 1);
+  assert.equal((await runTerminalPoll('failed')).executes, 1);
 });
 
 test('media-generate cooperative cancellation releases the generation hold', async () => {
-  assert.equal(await runTerminalPoll('cancelled', true), 1);
+  const result = await runTerminalPoll('running', true);
+  assert.equal(result.result.state, 'cancelled');
+  assert.equal(result.executes, 1);
 });
 
 test('media-generate skips a live claim without releasing its generation hold', async () => {

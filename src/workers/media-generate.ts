@@ -1005,7 +1005,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             await publishProgress('cancelled', 'cancelled', 0);
             emitMediaResult('cancelled', 0);
             terminalHandled = true;
-            return { jobId, state: 'cancelled', remoteId };
+            return releaseCancelledResult({ jobId, state: 'cancelled', remoteId });
           }
         } else {
           if (classifyGenerationFailure(errorCode, 'upstream', pollResult.error?.upstreamCode).failureCode === 'insufficient_balance') {
