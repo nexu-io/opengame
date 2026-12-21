@@ -2627,17 +2627,17 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
   });
 
   async function withDocumentReferrer(value: string, fn: () => Promise<void>): Promise<void> {
-    const origReferrer = Object.getOwnPropertyDescriptor(document, 'referrer');
+    const orig = Object.getOwnPropertyDescriptor(document, 'referrer');
     Object.defineProperty(document, 'referrer', { value, configurable: true });
-    try {
-      await fn();
-    } finally {
-      if (origReferrer) {
-        Object.defineProperty(document, 'referrer', origReferrer);
-      } else {
-        Object.defineProperty(document, 'referrer', { value: '', configurable: true });
-      }
+    try { await fn(); } finally {
+      Object.defineProperty(document, 'referrer', orig ?? { value: '', configurable: true });
     }
+  }
+
+  async function renderWorkspaceFrame(props: { blocked?: boolean; projectId?: string } = {}): Promise<void> {
+    await act(async () => {
+      root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, ...props }, createElement('div')));
+    });
   }
 
   it('R5a: WorkspaceFrame defers blocked /editor arrival, hydrates proj-1 with external referrer, and stamps SPA referrer_kind=internal on project switch', async () => {
@@ -2645,38 +2645,22 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     await withDocumentReferrer('https://t.co/launch-post', async () => {
       window.history.replaceState({}, '', '/editor');
       configureTrackingV2(v2RuntimeConfig());
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: true, projectId: undefined }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: true, projectId: undefined });
       await flushTrackingV2();
       expect(events.filter(e => e.event_name === 'page_viewed')).toHaveLength(0);
 
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: false, projectId: 'proj-1' }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: false, projectId: 'proj-1' });
       await flushTrackingV2();
       let pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(1);
-      expect(pageViews[0]!.properties).toMatchObject({
-        page: 'studio',
-        scene: 'video',
-        work_id: 'proj-1',
-        referrer_kind: 'x',
-      });
+      expect(pageViews[0]!.properties).toMatchObject({ page: 'studio', scene: 'video', work_id: 'proj-1', referrer_kind: 'x' });
       expect(typeof pageViews[0]!.properties.load_ms).toBe('number');
 
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: false, projectId: 'proj-2' }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: false, projectId: 'proj-2' });
       await flushTrackingV2();
       pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(2);
-      expect(pageViews[1]!.properties).toMatchObject({
-        page: 'studio',
-        scene: 'video',
-        work_id: 'proj-2',
-        referrer_kind: 'internal',
-      });
+      expect(pageViews[1]!.properties).toMatchObject({ page: 'studio', scene: 'video', work_id: 'proj-2', referrer_kind: 'internal' });
       expect(pageViews[1]!.properties.load_ms).toBeUndefined();
     });
   }, 15_000);
@@ -2686,37 +2670,22 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     await withDocumentReferrer('https://t.co/launch-post', async () => {
       window.history.replaceState({}, '', '/editor');
       configureTrackingV2(v2RuntimeConfig());
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: true, projectId: undefined }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: true, projectId: undefined });
       await flushTrackingV2();
       expect(events.filter(e => e.event_name === 'page_viewed')).toHaveLength(0);
 
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: false, projectId: undefined }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: false, projectId: undefined });
       await flushTrackingV2();
       let pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(1);
-      expect(pageViews[0]!.properties).toMatchObject({
-        page: 'studio',
-        scene: 'video',
-        referrer_kind: 'x',
-      });
+      expect(pageViews[0]!.properties).toMatchObject({ page: 'studio', scene: 'video', referrer_kind: 'x' });
       expect(pageViews[0]!.properties.work_id).toBeUndefined();
 
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {}, blocked: false, projectId: 'proj-1' }, createElement('div')));
-      });
+      await renderWorkspaceFrame({ blocked: false, projectId: 'proj-1' });
       await flushTrackingV2();
       pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(2);
-      expect(pageViews[1]!.properties).toMatchObject({
-        page: 'studio',
-        scene: 'video',
-        work_id: 'proj-1',
-        referrer_kind: 'internal',
-      });
+      expect(pageViews[1]!.properties).toMatchObject({ page: 'studio', scene: 'video', work_id: 'proj-1', referrer_kind: 'internal' });
     });
   }, 15_000);
 
@@ -2727,18 +2696,12 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       configureTrackingV2(v2RuntimeConfig());
       setCloudFeatureOverridesForTest({ brandKit: false });
       window.history.replaceState({}, '', '/brand-kit');
-      await act(async () => {
-        root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {} }, createElement('div')));
-      });
+      await renderWorkspaceFrame();
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
       await flushTrackingV2();
       const pageViews = events.filter(e => e.event_name === 'page_viewed');
       expect(pageViews).toHaveLength(1);
-      expect(pageViews[0]!.properties).toMatchObject({
-        page: 'explore',
-        scene: 'gallery',
-        referrer_kind: 'x',
-      });
+      expect(pageViews[0]!.properties).toMatchObject({ page: 'explore', scene: 'gallery', referrer_kind: 'x' });
       expect(pageViews.some(pv => pv.properties.page === 'settings')).toBe(false);
     });
   }, 15_000);
