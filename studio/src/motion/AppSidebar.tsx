@@ -18,7 +18,7 @@ import { brand } from '../../../packages/design-system/index.js';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
@@ -745,6 +745,7 @@ export function AppSidebar({
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
 
@@ -1922,6 +1923,25 @@ export function AppSidebar({
           />
         </div>
         <div className="om-app-sidebar-links">
+          {workspaceOnly && externalAgentSetup && (
+            <Tooltip label={t('MCP · Connect Agent')} side="top">
+              <IconButton
+                variant="ghost"
+                type="button"
+                className="motion-icon-button"
+                aria-label="MCP"
+                data-active={currentPage === 'mcp' || settings === 'mcp' || undefined}
+                aria-current={currentPage === 'mcp' || settings === 'mcp' ? 'page' : undefined}
+                onPointerEnter={() => prefetchStudioTarget('mcp')}
+                onFocus={() => prefetchStudioTarget('mcp')}
+                onClick={() => {
+                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+                  navigateAndClose(() => onOpenPage('mcp'));
+                }}
+                icon={<RemixIcon name="plug-line" size={16} />}
+              />
+            </Tooltip>
+          )}
           <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
           <CommunityLink />
           <GitHubLink />

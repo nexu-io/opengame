@@ -2,7 +2,7 @@ import { Collapsible } from '@base-ui/react/collapsible';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
-import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt, type IntegrationInfo } from '../../../shared/integration';
+import { claudeDesktopManualConnection, integrationConfig, isHostedOpenDesignIntegration, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt, type IntegrationInfo } from '../../../shared/integration';
 import { clipMoveExample, projectEditExample } from '../../../shared/clip-move-guide';
 import { projectFileExample } from '../../../shared/project-file-guide';
 import { reviewCommentsPrompt } from '../../../shared/review-comments';
@@ -114,7 +114,7 @@ export function McpConnectionPage({
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
-  const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
+  const hostedGame = cloudWeb && (info ? isHostedOpenDesignIntegration(info) : currentProductId() === 'opengame');
   const loadingHostedSetup = hostedGame && !info && !failed;
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
@@ -463,12 +463,12 @@ export function McpConnectionPage({
                   <span className="om-mcp-h1-logo om-mcp-h1-od" aria-hidden="true">
                     <img src={designSystemAsset(brand.loadingMark)} alt="" />
                   </span>
-                  <span>{hostedGame ? 'OpenGame' : 'OpenDesign'}</span>
+                  <span>OpenDesign</span>
                 </span>
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
             </h1>
-            {hostedGame && <p className="om-muted om-mcp-media-lead">{t('Build games, share playable versions, and generate images, videos, and audio in your workspace.')}</p>}
+            {hostedGame && <p className="om-muted om-mcp-media-lead">{t('Build design projects and playable games, share live links, and generate images, videos, and audio in your workspace.')}</p>}
             {renderSetup(<>
             {loadingHostedSetup && <div className="om-mcp-media-endpoint-loading" role="status" aria-label={t('Loading settings…')}><Skeleton className="size-full" /></div>}
             {httpTransport && (

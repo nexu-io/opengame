@@ -1275,7 +1275,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       && ((navPage.explore && !navSettings)
         || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings)
         || (navPage.cinemaLanding && !navSettings)
-        || navCurrentPage === 'mcp'
         || navCurrentPage === 'plugins'
         || (navPage.skills && !navSettings)
         || isMediaToolPage)));

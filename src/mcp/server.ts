@@ -179,8 +179,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
 
   const server = new Server(
     {
-      name: options.hostedOpenGame ? 'opengame' : 'openmotion',
-      title: options.hostedOpenGame ? 'OpenGame' : 'OpenMotion',
+      name: options.hostedOpenGame ? 'opendesign' : 'openmotion',
+      title: options.hostedOpenGame ? 'OpenDesign' : 'OpenMotion',
       version: VERSION,
     },
     {

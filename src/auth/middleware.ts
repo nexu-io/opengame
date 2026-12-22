@@ -109,7 +109,7 @@ function buildMcpAuthGuidance(
   product: AppConfig['APP_PRODUCT'],
   patAuthEnabled: boolean,
 ) {
-  const server = product === 'opengame' ? 'opengame' : 'openmotion';
+  const server = product === 'opengame' ? 'opendesign' : 'openmotion';
   const origin = publicOrigin.replace(/\/+$/, '');
   return {
     preferred: 'oauth2.1' as const,
@@ -117,7 +117,7 @@ function buildMcpAuthGuidance(
     installGuideUrl: `${origin}/install.md`,
     installGuideAudience: 'agent' as const,
     connectPageUrl: `${origin}/mcp-setup`,
-    postAuthorizationInstructions: cloudMcpPostAuthorizationInstructions(origin),
+    postAuthorizationInstructions: cloudMcpPostAuthorizationInstructions(origin, undefined, 'en', product),
     ...(patAuthEnabled ? { patSettingsUrl: `${origin}/settings/account#account-tokens` } : {}),
     resourceMetadataUrl,
     cli: {

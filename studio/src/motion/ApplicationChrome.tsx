@@ -4,7 +4,7 @@ import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { usesHostedStudioAccount, useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -65,6 +65,7 @@ export function ApplicationAccountMenu({
 }) {
   const { t, locale, setLocale } = useI18n();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
@@ -247,6 +248,14 @@ export function ApplicationAccountMenu({
         </>
       )}
       <MenuSeparator />
+      {externalAgentSetup && (
+        <MenuItem onClick={() => openSettings('mcp')}>
+          <span className="om-menu-label">
+            <RemixIcon name="plug-line" size={16} />
+            {t('MCP · Connect Agent')}
+          </span>
+        </MenuItem>
+      )}
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>
