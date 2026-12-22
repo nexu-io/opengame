@@ -30,6 +30,7 @@ import { internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
 import { sculta } from './sculta/index.ts';
+import { customTemplates } from './templates/index.ts';
 
 // Cookies are scoped to hostnames, independent of the port.
 const hostname = (url: URL) => url.hostname.replace(/\.$/, '');
@@ -218,6 +219,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);
   app.route(cloudPrefix + '/3d/sculta', sculta(db));
+  app.route(cloudPrefix + '/templates', customTemplates(db));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
   app.route(cloudPrefix, mcp(db, env));

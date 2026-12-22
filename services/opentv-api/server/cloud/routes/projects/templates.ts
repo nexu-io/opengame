@@ -19,6 +19,11 @@ import type { CanvasDocument, CanvasNode, WorkflowTemplate } from '../../../../.
 import { archiveEntries, isSafeArchiveRelativePath, readDocument, withArchive } from '../../../projects/archive-reader.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
+import {
+  cloneCustomTemplateGraph,
+  getWorkspaceCustomTemplate,
+  listWorkspaceCustomTemplates,
+} from '../templates/index.ts';
 import { body, name, router, transaction } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
@@ -296,15 +301,18 @@ export async function createCanvas(
     return { canvas: firstCanvas, assets: persistedAssets };
   }
 
-  const { nodes, positions } = template
-    ? splitPositions(template.nodes)
+  const remapped = template?.source === 'custom' ? cloneCustomTemplateGraph(template) : undefined;
+  const templateNodes = remapped ? remapped.nodes : template?.nodes;
+  const templateEdges = remapped ? remapped.edges : template?.edges;
+  const { nodes, positions } = templateNodes
+    ? splitPositions(templateNodes)
     : { nodes: [], positions: {} };
   const graph = template
     ? {
         name: template.name,
         ...(template.aspectRatio ? { aspectRatio: template.aspectRatio } : {}),
         nodes,
-        edges: template.edges,
+        edges: templateEdges ?? [],
         templateId: template.id,
       }
     : {
@@ -515,12 +523,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     });
   });
 
-  app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale'), c.get('actor')) }));
+  app.get('/templates', async c => {
+    const actor = c.get('actor');
+    const [custom, published] = await Promise.all([
+      listWorkspaceCustomTemplates(db, actor.workspaceId),
+      catalog(c.req.query('locale'), actor),
+    ]);
+    const seen = new Set(custom.map(t => t.id));
+    const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
+    return c.json({ templates });
+  });
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
     const actor = c.get('actor');
     const { workspaceId, memberId } = actor;
-    const template = (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
+    const customTemplate = await getWorkspaceCustomTemplate(db, workspaceId, input.templateId);
+    const template = customTemplate ?? (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
 
     const store = stores.get(db);
