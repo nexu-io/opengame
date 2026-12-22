@@ -253,8 +253,22 @@ export function isTvPilotConversation(
   chat: EntryModeChat,
   extraAttachments?: readonly SuperAgentResourceAttachment[],
 ): boolean {
-  if (chat.remote?.hasTvProject === true) return true;
+  if (hasTvCanvasProject(chat, extraAttachments)) return true;
   if (conversationEntryMode(chat) === 'tv') return true;
+  return false;
+}
+
+/**
+ * True when the conversation already has a concrete TV Studio project/canvas context
+ * (persisted `hasTvProject`, attached `tv-project`, or recorded TV canvas artifact) —
+ * distinguishing active TV canvas production sessions from brand-new TV-mode chats
+ * asking for a single standalone audio/reference asset before any canvas exists (OPEND-8432).
+ */
+export function hasTvCanvasProject(
+  chat: EntryModeChat,
+  extraAttachments?: readonly SuperAgentResourceAttachment[],
+): boolean {
+  if (chat.remote?.hasTvProject === true) return true;
   if (extraAttachments && attachedTvProjectIds(extraAttachments).length > 0) return true;
   if ((chat.artifacts ?? []).some(artifact => isTvCanvasArtifact(artifact))) return true;
   if ((chat.messages ?? []).some(msg =>

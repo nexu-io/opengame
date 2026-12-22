@@ -672,6 +672,27 @@ const tvStudioSpec: StudioSpec = {
       ),
       responseEnvelope: 'json',
     },
+    bind_node_asset: {
+      id: 'bind_node_asset',
+      summary: 'Bind an already-existing verified workspace asset (assetId or blobSha256) directly into a compatible image/video/audio TV canvas node output slot without re-generating. External URLs and unverified IDs are rejected.',
+      readOnly: false,
+      schemaMode: 'on_demand',
+      approvalPolicy: 'none',
+      inputSchema: obj(
+        {
+          canvasId: shortId,
+          nodeId: shortId,
+          assetId: { type: 'string', minLength: 1, maxLength: 256 },
+          sourceProjectId: shortId,
+          blobSha256: { type: 'string', minLength: 64, maxLength: 64 },
+          expectedRevision: tvRevision,
+          kind: { enum: ['image', 'video', 'audio'] },
+          name: { type: 'string', minLength: 1, maxLength: 256 },
+        },
+        ['nodeId'],
+      ),
+      responseEnvelope: 'json',
+    },
     stage_produce: {
       id: 'stage_produce',
       summary: 'Staged credit quote preview (dryRun=true or subAction=quote) and human-confirmed production execution, retakes (<= 20% retake cap), or timeline/FFmpeg stitch.',

@@ -228,7 +228,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (requestId+params.{expectedRevision,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), stage_produce (dryRun quote or confirmed quoteId; nodeId/nodeIds), adapt_drama (list|get|build_workflow), sculta_3d, interactive_story.',
+    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (requestId+params.{expectedRevision,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256 to bind existing verified workspace asset), stage_produce (dryRun quote or confirmed quoteId; nodeId/nodeIds), adapt_drama (list|get|build_workflow), sculta_3d, interactive_story.',
     ['canvasId', 'requestId'],
     {
       action: [
@@ -242,6 +242,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         'canvas',
         'work_round',
         'canvas_author',
+        'bind_node_asset',
         'stage_produce',
         'adapt_drama',
         'sculta_3d',

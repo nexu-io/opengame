@@ -99,7 +99,7 @@ export function isTvWriteToolCall(
   const action = (nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase();
   const params = asRecord(args?.params);
   const sub = (nonEmptyString(params?.subAction) ?? nonEmptyString(outRec?.subAction) ?? '').toLowerCase();
-  if (action === 'canvas_author') return true;
+  if (action === 'canvas_author' || action === 'bind_node_asset') return true;
   if (action === 'stage_produce') {
     const isDryRun = params?.dryRun === true || outRec?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
     return !isDryRun;
@@ -251,7 +251,91 @@ export function isForbiddenPost402TvToolCall(
   return { forbidden: false };
 }
 
-export type TvGuardNoticeKind = 'balance_402' | 'mid_turn_approval';
+export function isTvCanvasContextToolCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+  output?: unknown,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  if (
+    clean !== 'opendesign_project_read'
+    && clean !== 'opendesign_project_write'
+    && clean !== 'opendesign_studio_action'
+  ) {
+    return false;
+  }
+  const outRec = asRecord(output);
+  const studio = nonEmptyString(args?.studio) ?? nonEmptyString(outRec?.studio);
+  if (studio !== 'tv') return false;
+  if (clean === 'opendesign_project_read') {
+    const readAction = (nonEmptyString(args?.action) ?? '').toLowerCase();
+    // Listing projects alone does not attach to a canvas; reading/creating/mutating a canvas does.
+    return readAction !== 'list';
+  }
+  return true;
+}
+
+export function isTvStageProduceCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+  output?: unknown,
+): boolean {
+  if (normalizePilotToolName(toolName) !== 'opendesign_studio_action') return false;
+  const outRec = asRecord(output);
+  const studio = nonEmptyString(args?.studio) ?? nonEmptyString(outRec?.studio);
+  if (studio && studio !== 'tv') return false;
+  const action = (nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase();
+  return action === 'stage_produce';
+}
+
+const STANDALONE_AUDIO_HINT_RE = /^(?:audio|music|sound[-_ ]?effects?|sfx|speech|tts|voice|voiceover|audio_(?:music|sound_effects|speech))$/i;
+const STANDALONE_AUDIO_FILE_RE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
+
+/**
+ * True when a direct paid media call (`generate_media` / `opendesign_capability_run`) targets
+ * standalone audio only (e.g. standalone ambient SFX), rather than visual image/video generation.
+ */
+export function isDirectStandaloneAudioOnlyMediaCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  if (clean !== 'generate_media' && clean !== 'opendesign_capability_run') return false;
+  if (!args) return false;
+  const hints = [
+    nonEmptyString(args.modality),
+    nonEmptyString(args.capabilityId),
+    nonEmptyString(args.capability),
+    nonEmptyString(args.kind),
+    nonEmptyString(args.type),
+  ].filter((v): v is string => Boolean(v));
+  if (hints.length > 0 && hints.every(h => STANDALONE_AUDIO_HINT_RE.test(h))) {
+    return true;
+  }
+  const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
+  if (hints.length === 0 && filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True when a tool call attempts direct paid standalone visual media generation outside
+ * OpenTV's staged canvas pipeline (`stage_produce`), risking silent canvas-bypass in TV sessions (OPEND-8432).
+ */
+export function isDirectStandaloneVisualMediaCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  const isDirectPaidMedia =
+    clean === 'generate_media'
+    || (clean === 'opendesign_capability_run' && args?.dryRun !== true);
+  if (!isDirectPaidMedia) return false;
+  return !isDirectStandaloneAudioOnlyMediaCall(toolName, args);
+}
+
+export type TvGuardNoticeKind = 'balance_402' | 'mid_turn_approval' | 'canvas_bypass';
 
 /** Localized user-facing notice emitted when a TV Studio turn guard pauses execution. */
 export function formatTvGuardNotice(kind: TvGuardNoticeKind, locale?: string | null): string {
@@ -260,6 +344,11 @@ export function formatTvGuardNotice(kind: TvGuardNoticeKind, locale?: string | n
     return isZh
       ? '账户余额不足（HTTP 402），已自动暂停付费媒体生成。你的 TV 工作室画布与分镜已完整保留，请先在「账户与计费」中充值后再继续渲染。'
       : 'Paid media generation paused because your account balance is insufficient (HTTP 402). Your TV Studio canvas and storyboard have been preserved — top up your balance in Providers / Billing to continue rendering.';
+  }
+  if (kind === 'canvas_bypass') {
+    return isZh
+      ? '已拦截画布外独立生图/生视频调用。当前 TV 工作室会话已有画布，角色定妆、场景与分镜渲染必须通过画布分阶段报价（stage_produce）执行，或使用受控资产绑定将已有工作区素材直接填入对应节点，避免画布空壳或重复扣费。'
+      : 'Blocked standalone media generation outside the TV canvas. Because this TV Studio session has an active canvas, character, scene, and shot renders must run through staged canvas production (stage_produce), or bind an existing verified workspace asset directly onto the target node.';
   }
   return isZh
     ? '已暂停付费媒体生成以等待人工确认。你的 TV 工作室项目已创建，请查看分阶段报价卡片或在下一条消息中确认后再继续出片。'
@@ -281,16 +370,22 @@ export interface StudioTurnPolicy {
 
 export interface TvStudioTurnPolicyOptions {
   isTvConversation?: () => boolean;
+  /** True when the conversation already has a concrete TV project/canvas (OPEND-8432). */
+  hasTvCanvasProject?: () => boolean;
   activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
   initialTvMidTurnAutoGuard?: boolean;
   onTvProjectTouched?: () => Promise<void> | void;
   onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
   onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  /** Called when a TV canvas session in `'ask'` (or non-`'auto'`) mode attempts to bypass `stage_produce` via direct standalone media generation (OPEND-8432). */
+  onTvCanvasBypassGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 }
 
 export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): StudioTurnPolicy {
   const startedAsTvConversation = Boolean(options.isTvConversation?.());
   let touchedTvProject = false;
+  let touchedTvCanvasContext = Boolean(options.hasTvCanvasProject?.());
+  let stageProduceAttempted = false;
   // A TV conversation can only run under activeMediaPolicyMode === 'auto' if a neutral 'auto' turn touched
   // TV mid-turn (before or across a reconnect/restart). Arm the guard immediately on resume/reconnect too.
   let touchedTvProjectMidTurnInAuto = Boolean(
@@ -300,9 +395,65 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
   let tvBalanceExhausted = false;
   let tvBalanceCircuitBroken = false;
   let tvMidTurnAutoMediaBroken = false;
+  let tvCanvasBypassBroken = false;
 
   const isTvConversation = (): boolean =>
     touchedTvProject || Boolean(options.isTvConversation?.());
+
+  const hasTvCanvasContext = (): boolean =>
+    touchedTvCanvasContext || touchedTvProject || Boolean(options.hasTvCanvasProject?.());
+
+  const enforceTvCanvasBypassGuard = async (
+    toolName: string,
+    args: Record<string, unknown> | undefined,
+    phase: 'draft' | 'call' | 'settled',
+  ) => {
+    if (
+      tvCanvasBypassBroken
+      || tvMidTurnAutoMediaBroken
+      || tvBalanceCircuitBroken
+      || options.activeMediaPolicyMode !== 'ask'
+      || !options.onTvCanvasBypassGuard
+    ) {
+      return;
+    }
+    if (!stageProduceAttempted && !hasTvCanvasContext()) return;
+    const clean = normalizePilotToolName(toolName);
+    const isDirectPaidMedia =
+      clean === 'generate_media'
+      || (clean === 'opendesign_capability_run' && args?.dryRun !== true);
+    if (!isDirectPaidMedia) return;
+
+    // After stage_produce was attempted in this turn, block ANY standalone paid media fallback immediately
+    // (including draft tool progress) so the agent cannot silently downgrade when quoting fails.
+    if (stageProduceAttempted) {
+      try {
+        const settled = await options.onTvCanvasBypassGuard({
+          tool: toolName,
+          reason: 'standalone_media_fallback_after_stage_produce',
+        });
+        if (settled !== false) tvCanvasBypassBroken = true;
+      } catch {
+        // Keep guard armed on transient cancellation failure.
+      }
+      return;
+    }
+
+    // In active TV canvas sessions without stage_produce yet, wait for args on draft calls so standalone
+    // audio-only SFX requests aren't false-positived before tool arguments arrive.
+    if (phase === 'draft' && !args) return;
+    if (!isDirectStandaloneVisualMediaCall(toolName, args)) return;
+
+    try {
+      const settled = await options.onTvCanvasBypassGuard({
+        tool: toolName,
+        reason: 'standalone_visual_media_bypass_in_tv_canvas_session',
+      });
+      if (settled !== false) tvCanvasBypassBroken = true;
+    } catch {
+      // Keep guard armed on transient cancellation failure.
+    }
+  };
 
   const enforceMidTurnTvAutoMediaGuard = async (toolName: string, args?: Record<string, unknown>) => {
     if (
@@ -356,9 +507,17 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
       }
       if (draftToolLower === 'generate_media' || draftToolLower === 'opendesign_capability_run') {
         await enforceMidTurnTvAutoMediaGuard(toolName, args);
+        await enforceTvCanvasBypassGuard(toolName, args, 'draft');
       }
     },
     async onAssistantBatch(calls) {
+      if (calls.some(call => isTvCanvasContextToolCall(call.name, call.arguments))) {
+        touchedTvCanvasContext = true;
+      }
+      if (calls.some(call => isTvStageProduceCall(call.name, call.arguments))) {
+        touchedTvCanvasContext = true;
+        stageProduceAttempted = true;
+      }
       // Pre-scan parallel tool calls so `[tv_write, generate_media]` or `[generate_media, tv_write]` in the same
       // assistant batch arms the mid-turn TV auto-media guard before any direct paid media call is evaluated.
       if (
@@ -367,24 +526,42 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
         && calls.some(call => isTvWriteToolCall(call.name, call.arguments))
       ) {
         touchedTvProject = true;
+        touchedTvCanvasContext = true;
         touchedTvProjectMidTurnInAuto = true;
         await options.onTvProjectTouched?.();
       }
     },
     async onAssistantToolCall(toolName, args) {
+      if (isTvCanvasContextToolCall(toolName, args)) {
+        touchedTvCanvasContext = true;
+      }
+      if (isTvStageProduceCall(toolName, args)) {
+        touchedTvCanvasContext = true;
+        stageProduceAttempted = true;
+      }
       await enforcePost402TvGuard(toolName, args);
       await enforceMidTurnTvAutoMediaGuard(toolName, args);
+      await enforceTvCanvasBypassGuard(toolName, args, 'call');
     },
     async onToolSettled({ toolName, ok, args, output, rawText }) {
       const tvScoped = isTvScopedToolCall(toolName, args, output);
+      if (isTvCanvasContextToolCall(toolName, args, output)) {
+        touchedTvCanvasContext = true;
+      }
+      if (isTvStageProduceCall(toolName, args, output)) {
+        touchedTvCanvasContext = true;
+        stageProduceAttempted = true;
+      }
       if (ok && isTvWriteToolCall(toolName, args, output)) {
         touchedTvProject = true;
+        touchedTvCanvasContext = true;
         if (options.activeMediaPolicyMode === 'auto') {
           touchedTvProjectMidTurnInAuto = true;
         }
         await options.onTvProjectTouched?.();
       }
       await enforceMidTurnTvAutoMediaGuard(toolName, args);
+      await enforceTvCanvasBypassGuard(toolName, args, 'settled');
       if (isTvConversation() || tvScoped) {
         if (isInsufficientBalanceToolFailure(toolName, ok, args, output, rawText)) {
           if (tvScoped && !touchedTvProject) {

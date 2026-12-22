@@ -2498,6 +2498,57 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
   } as StreamUpdate);
   assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
+
+  // 6. OPEND-8432: Active TV canvas session in 'ask' mode cancels standalone visual fallback outside canvas
+  const askBypass = setup({ session: { game: undefined } });
+  const askBypassEmitted: unknown[] = [];
+  askBypass.deps.onEvent = async ev => { askBypassEmitted.push(ev); };
+  askBypass.deps.streamSettleMs = 50;
+  askBypass.turn.chat.remote = { ...(askBypass.turn.chat.remote ?? {}), hasTvProject: true };
+  askBypass.turn.chat.messages.push({ id: 'u-zh', role: 'user', text: '给陆离出定妆照', createdAt: Date.now() });
+  const askBypassUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'ab-1',
+        type: 'assistant',
+        text: '画布报价异常，尝试独立生成陆离定妆照',
+        calls: [
+          { id: 'ab-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: '陆离角色定妆照', dryRun: false } },
+        ],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+  ];
+  askBypass.pilot.events = (async function* () {
+    for (const u of askBypassUpdates) yield u;
+  }) as unknown as typeof askBypass.pilot.events;
+  let resolveAskCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const askCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveAskCancel = r; });
+  const origAskCancel = askBypass.pilot.cancel.bind(askBypass.pilot);
+  askBypass.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origAskCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveAskCancel({ requestId: '', state: 'cancelled', finalCursor: 'ab-1', reason: null });
+        return res;
+      },
+    };
+  };
+  askBypass.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await askCancelPromise), requestId: rid });
+  const askBypassOutcome = await runPilotTurn(
+    askBypass.turn,
+    { requestId: 'req-ask-bypass', text: '给陆离出定妆照', mediaPolicy: { version: 1, mode: 'ask' } },
+    askBypass.deps,
+  );
+  assert.equal(askBypassOutcome.state, 'idle');
+  assert.equal(askBypass.pilot.cancellations.length, 1, 'standalone visual media in ask-mode TV canvas session must cancel');
+  assert.ok(
+    askBypassEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('stage_produce')),
+    'must emit localized canvas bypass guard notice',
+  );
 });
 
 test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {

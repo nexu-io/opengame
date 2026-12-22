@@ -162,6 +162,32 @@ export interface TvInternalAuthorResponse {
   graph?: TvCanvasGraphDocument;
 }
 
+export interface TvInternalBindNodeAssetRequest {
+  requestId?: string;
+  workspaceId: string;
+  memberId?: string;
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  expectedRevision?: string;
+  assetId?: string;
+  sourceProjectId?: string;
+  blobSha256?: string;
+  kind?: 'image' | 'video' | 'audio';
+  name?: string;
+}
+
+export interface TvInternalBindNodeAssetResponse {
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  revision: string;
+  assetId: string;
+  kind: 'image' | 'video' | 'audio';
+  activeTakeIndex: number;
+  embedPath: string;
+}
+
 export interface TvInternalQuotePreviewRequest {
   workspaceId: string;
   memberId: string;

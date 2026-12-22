@@ -2156,7 +2156,7 @@ test('kernel-dispatcher routes studio="tv" across discover, project_read, verify
 
   const discoverTv = (await dispatchKernelTool(phase1, 'opendesign_discover', { target: 'studios', action: 'describe', id: 'tv' }, { tvPort })) as Record<string, any>;
   assert.equal(discoverTv.id, 'tv');
-  assert.equal(discoverTv.actions.length, 5);
+  assert.equal(discoverTv.actions.length, 6);
   assert.equal(discoverTv.verifiers.length, 2);
 
   const readOneHop = (await dispatchKernelTool(phase1, 'opendesign_project_read', { action: 'get', studio: 'tv', projectId: 'p1', nodeId: 'n2' }, { tvPort })) as Record<string, any>;

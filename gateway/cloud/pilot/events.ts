@@ -666,6 +666,8 @@ export type PilotTranslatorContext = {
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
   /** Dynamically reports whether this conversation is a TV Studio conversation. */
   isTvConversation?: () => boolean;
+  /** Dynamically reports whether this conversation already has an active TV project/canvas (OPEND-8432). */
+  hasTvCanvasProject?: () => boolean;
   /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
   activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
   /** Restored across reconnect/restart when this `'auto'` turn already touched a TV project mid-turn. */
@@ -679,6 +681,11 @@ export type PilotTranslatorContext = {
    * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
    */
   onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  /**
+   * Called when a TV canvas session in `'ask'` (or non-`'auto'`) mode attempts to bypass `stage_produce`
+   * by invoking direct standalone media generation (`generate_media` / `opendesign_capability_run`) (OPEND-8432).
+   */
+  onTvCanvasBypassGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -716,11 +723,13 @@ export function createPilotEventTranslator(
   let discoveredGameId: string | undefined;
   const tvPolicy = createTvStudioTurnPolicy({
     isTvConversation: context.isTvConversation,
+    hasTvCanvasProject: context.hasTvCanvasProject,
     activeMediaPolicyMode: context.activeMediaPolicyMode,
     initialTvMidTurnAutoGuard: context.initialTvMidTurnAutoGuard,
     onTvProjectTouched: context.onTvProjectTouched,
     onTvBalanceCircuitBreak: context.onTvBalanceCircuitBreak,
     onTvMidTurnAutoMediaGuard: context.onTvMidTurnAutoMediaGuard,
+    onTvCanvasBypassGuard: context.onTvCanvasBypassGuard,
   });
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };

@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Hono } from 'hono';
+import type { Pool } from 'pg';
+import { INTERNAL_SERVICE_TOKEN_HEADER } from '../../../../../packages/opentv-contracts/index.ts';
+import type { CloudEnv } from '../auth/session.ts';
+import type { Transport } from '../workers/gen/queue.ts';
+import { resolveNodeOutputAssetId } from '../workers/gen/media.ts';
+import { internalSuperAgentRoutes } from './internal.ts';
+import { canvases } from './projects/canvases.ts';
+
+function createActorApp() {
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', {
+      workspaceId: 'ws_test',
+      memberId: 'mem_test',
+      role: 'owner',
+      appUserId: 'usr_test',
+      writable: true,
+    });
+    await next();
+  });
+  return app;
+}
+
+interface MockAssetRow {
+  workspace_id: string;
+  project_id: string;
+  asset_id: string;
+  blob_sha256: string | null;
+  remote_cdn_url: string | null;
+}
+
+interface MockMaterialRow {
+  workspace_id: string;
+  material_id: string;
+  blob_sha256: string;
+  name: string;
+}
+
+function createBindAssetMockDb(init?: {
+  revision?: number;
+  assets?: MockAssetRow[];
+  materials?: MockMaterialRow[];
+  blobs?: Array<{ workspace_id: string; sha256: string }>;
+}) {
+  let revision = init?.revision ?? 4;
+  let storedGraph: Record<string, unknown> = {
+    name: 'Episode 1',
+    nodes: [
+      {
+        id: 'char_luli',
+        type: 'image',
+        data: {
+          label: '陆离定妆照',
+          prompt: 'cyberpunk heroine portrait',
+          model: 'nano-banana-3',
+          status: 'idle',
+          stale: true,
+          staleReason: 'needs image',
+          errorMessage: 'previous error',
+        },
+      },
+      {
+        id: 'shot_1',
+        type: 'video',
+        data: {
+          label: 'Shot 1',
+          model: 'happywan',
+          outputAssets: [
+            { id: '11111111-1111-4111-8111-111111111111', relativePath: '11111111-1111-4111-8111-111111111111.mp4', kind: 'video' },
+          ],
+        },
+      },
+      {
+        id: 'script_1',
+        type: 'script',
+        data: { label: 'Script', text: 'Scene 1' },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'char_luli', target: 'shot_1' }],
+  };
+
+  const assets: MockAssetRow[] = [...(init?.assets ?? [])];
+  const materials: MockMaterialRow[] = [...(init?.materials ?? [])];
+  const blobs = [...(init?.blobs ?? [])];
+
+  const client = {
+    async query(sql: string, params?: unknown[]) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
+        return { rows: [], rowCount: 0 };
+      }
+      if (text.includes('FROM tv_canvases') && text.includes('FOR UPDATE')) {
+        const [ws, proj, cid] = params as [string, string, string | null];
+        if (ws === 'ws_test' && proj === 'proj_1' && (!cid || cid === 'canvas_1')) {
+          return {
+            rows: [{ id: 'canvas_1', graph: storedGraph, nodePositions: {}, revision: String(revision) }],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+      if (text.includes('SELECT project_id, asset_id, blob_sha256, remote_cdn_url FROM tv_project_assets')) {
+        const [ws, srcProj, leaf, normalized, targetProj] = params as [string, string | null, string, string, string];
+        const hits = assets
+          .filter(a => a.workspace_id === ws && (!srcProj || a.project_id === srcProj) && (a.asset_id === leaf || a.asset_id === normalized))
+          .sort((a, b) => Number(b.project_id === targetProj) - Number(a.project_id === targetProj));
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.includes('SELECT blob_sha256, remote_cdn_url FROM tv_project_assets')) {
+        const [ws, proj, aid] = params as [string, string, string];
+        const hits = assets.filter(a => a.workspace_id === ws && a.project_id === proj && a.asset_id === aid);
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.includes('FROM tv_materials')) {
+        const [ws, leaf, normalized] = params as [string, string, string];
+        const hits = materials.filter(m => m.workspace_id === ws && (m.material_id === leaf || m.material_id === normalized));
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.includes('FROM tv_workspace_blobs')) {
+        const [ws, sha] = params as [string, string];
+        const hits = blobs.filter(b => b.workspace_id === ws && b.sha256 === sha);
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.startsWith('INSERT INTO tv_project_assets')) {
+        const [ws, proj, aid, sha, cdn] = params as [string, string, string, string | null, string | null];
+        assets.push({ workspace_id: ws, project_id: proj, asset_id: aid, blob_sha256: sha, remote_cdn_url: cdn });
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.startsWith('UPDATE tv_canvases SET graph')) {
+        storedGraph = params?.[3] as Record<string, unknown>;
+        revision += 1;
+        return {
+          rows: [{ id: 'canvas_1', graph: storedGraph, nodePositions: {}, revision: String(revision) }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+
+  const db = {
+    async connect() {
+      return client;
+    },
+    query: client.query.bind(client),
+  } as unknown as Pool;
+
+  return {
+    db,
+    assets,
+    getGraph: () => storedGraph,
+    getRevision: () => revision,
+  };
+}
+
+test('OPEND-8432: external bind-asset binds verified workspace asset, marks downstream stale, publishes canvas:updated, and resolves for downstream readAsset', async () => {
+  const assetUuid = '22222222-2222-4222-8222-222222222222';
+  const sha = 'a'.repeat(64);
+  const mock = createBindAssetMockDb({
+    assets: [{ workspace_id: 'ws_test', project_id: 'proj_other', asset_id: assetUuid, blob_sha256: sha, remote_cdn_url: null }],
+  });
+  const published: Array<{ channel: string; payload: string }> = [];
+  const bus = {
+    client: {
+      async publish(ch: string, payload: string) {
+        published.push({ channel: ch, payload });
+        return 1;
+      },
+    },
+  } as unknown as Transport;
+
+  const app = createActorApp();
+  app.route('/projects', canvases(mock.db, { bus }));
+
+  const res = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      assetId: `${assetUuid}.png`,
+      sourceProjectId: 'proj_other',
+      expectedRevision: '4',
+      name: 'luli_portrait.png',
+    }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.projectId, 'proj_1');
+  assert.equal(body.canvasId, 'canvas_1');
+  assert.equal(body.nodeId, 'char_luli');
+  assert.equal(body.assetId, assetUuid);
+  assert.equal(body.kind, 'image');
+  assert.equal(body.revision, '5');
+  assert.equal(body.activeTakeIndex, 0);
+
+  // Asset row copied into target project for downstream readAsset + assetFile resolution
+  assert.ok(mock.assets.some(a => a.project_id === 'proj_1' && a.asset_id === assetUuid && a.blob_sha256 === sha));
+
+  // Target node completed & compatible with resolveNodeOutputAssetId (OPEND-8354)
+  const nodes = (mock.getGraph().nodes as Array<Record<string, unknown>>);
+  const charNode = nodes.find(n => n.id === 'char_luli')!;
+  const charData = charNode.data as Record<string, unknown>;
+  assert.equal(charData.status, 'completed');
+  assert.equal(charData.stale, false);
+  assert.equal(charData.staleReason, undefined);
+  assert.equal(charData.errorMessage, undefined);
+  const resolvedForDownstream = resolveNodeOutputAssetId(charData);
+  assert.deepEqual(resolvedForDownstream, { assetId: assetUuid, kind: 'image', contentType: 'image/png' });
+
+  // Downstream video node with existing output is marked stale
+  const shotNode = nodes.find(n => n.id === 'shot_1')!;
+  assert.equal((shotNode.data as Record<string, unknown>).stale, true);
+
+  // SSE canvas:updated published
+  assert.equal(published.length, 1);
+  assert.equal(published[0].channel, 'tv:events:ws:ws_test:proj:proj_1');
+  const sse = JSON.parse(published[0].payload) as Record<string, unknown>;
+  assert.equal(sse.type, 'canvas:updated');
+  assert.equal((sse.payload as Record<string, unknown>).revision, '5');
+});
+
+test('OPEND-8432: bind-asset rejects external URLs, path traversal, cross-workspace/missing assets, kind mismatch, non-bindable nodes, and CAS conflicts', async () => {
+  const sha = 'b'.repeat(64);
+  const mock = createBindAssetMockDb({
+    assets: [
+      { workspace_id: 'ws_other', project_id: 'proj_1', asset_id: '33333333-3333-4333-8333-333333333333', blob_sha256: sha, remote_cdn_url: null },
+      { workspace_id: 'ws_test', project_id: 'proj_1', asset_id: 'clip.mp4', blob_sha256: sha, remote_cdn_url: null },
+    ],
+  });
+  const app = createActorApp();
+  app.route('/projects', canvases(mock.db));
+
+  // 1. External URL rejected (400 TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN)
+  const extRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: 'https://evil.example.com/fake-portrait.png' }),
+  });
+  assert.equal(extRes.status, 400);
+  assert.equal(((await extRes.json()) as Record<string, unknown>).error, 'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN');
+
+  // 2. Path traversal rejected (400 TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN)
+  const travRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: '../../etc/passwd' }),
+  });
+  assert.equal(travRes.status, 400);
+  assert.equal(((await travRes.json()) as Record<string, unknown>).error, 'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN');
+
+  // 3. Cross-workspace asset rejected (404 WORKSPACE_ASSET_NOT_FOUND)
+  const crossWsRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: '33333333-3333-4333-8333-333333333333' }),
+  });
+  assert.equal(crossWsRes.status, 404);
+  assert.equal(((await crossWsRes.json()) as Record<string, unknown>).error, 'WORKSPACE_ASSET_NOT_FOUND');
+
+  // 4. Kind mismatch rejected (video asset on image node -> 400 ASSET_KIND_MISMATCH)
+  const kindRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: 'clip.mp4' }),
+  });
+  assert.equal(kindRes.status, 400);
+  assert.equal(((await kindRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
+
+  // 5. Non-bindable node type rejected (script -> 400 NODE_TYPE_NOT_BINDABLE)
+  const scriptRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/script_1/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: 'clip.mp4' }),
+  });
+  assert.equal(scriptRes.status, 400);
+  assert.equal(((await scriptRes.json()) as Record<string, unknown>).error, 'NODE_TYPE_NOT_BINDABLE');
+
+  // 6. CAS revision conflict rejected (409 REVISION_CONFLICT)
+  const casRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: 'clip.mp4', expectedRevision: '999' }),
+  });
+  assert.equal(casRes.status, 409);
+  const casBody = (await casRes.json()) as Record<string, unknown>;
+  assert.equal(casBody.error, 'REVISION_CONFLICT');
+  assert.equal(casBody.currentRevision, '4');
+});
+
+test('OPEND-8432: internal Contract ② bind-asset route resolves tv_materials & tv_workspace_blobs and publishes canvas:updated', async () => {
+  const sha = 'c'.repeat(64);
+  const mock = createBindAssetMockDb({
+    materials: [{ workspace_id: 'ws_test', material_id: 'mat_luli', blob_sha256: sha, name: 'luli_sheet.jpg' }],
+    blobs: [{ workspace_id: 'ws_test', sha256: sha }],
+  });
+  const published: string[] = [];
+  const bus = {
+    client: {
+      async publish(ch: string, payload: string) {
+        published.push(`${ch}|${payload}`);
+        return 1;
+      },
+    },
+  } as unknown as Transport;
+
+  const app = internalSuperAgentRoutes(mock.db, 'tok_secret_123', { bus });
+  const res = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      [INTERNAL_SERVICE_TOKEN_HEADER]: 'tok_secret_123',
+      'x-od-workspace-id': 'ws_test',
+    },
+    body: JSON.stringify({ assetId: 'mat_luli', expectedRevision: '4' }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.nodeId, 'char_luli');
+  assert.equal(body.kind, 'image');
+  assert.match(String(body.assetId), /^[a-f0-9-]{36}$/);
+  assert.equal(published.length, 1);
+
+  // Downstream resolution matches target UUID and relativePath preserves .jpg extension
+  const charNode = (mock.getGraph().nodes as Array<Record<string, unknown>>).find(n => n.id === 'char_luli')!;
+  const charData = charNode.data as Record<string, unknown>;
+  assert.equal(resolveNodeOutputAssetId(charData)?.assetId, body.assetId);
+  const firstOut = (charData.outputAssets as Array<Record<string, unknown>>)[0];
+  assert.equal(firstOut.relativePath, `${body.assetId}.jpg`);
+});

@@ -27,6 +27,8 @@ import {
   type TvInternalAuthorOperation,
   type TvInternalAuthorRequest,
   type TvInternalAuthorResponse,
+  type TvInternalBindNodeAssetRequest,
+  type TvInternalBindNodeAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
   type TvInternalProduceRequest,
@@ -123,6 +125,8 @@ export interface PilotTvPort {
     input: { projectId: string; title?: string; aspectRatio?: string; canvasId?: string; requestId?: string },
   ): Promise<{ projectId: string; name?: string; aspectRatio?: string; revision?: string }>;
   authorCanvas(actor: PilotTvActor, input: TvInternalAuthorRequest): Promise<TvInternalAuthorResponse>;
+  /** Controlled binding of an existing verified workspace asset onto a target canvas node output slot (OPEND-8432). */
+  bindNodeAsset?(actor: PilotTvActor, input: TvInternalBindNodeAssetRequest): Promise<TvInternalBindNodeAssetResponse>;
   /** Read-only staged quote preview (NEVER queues jobs or spends credits). */
   previewQuote(actor: PilotTvActor, input: TvInternalQuotePreviewRequest): Promise<TvInternalQuoteCard>;
   /** Read-only lookup of a quote's human confirmation status and reserved retake budget. */
@@ -946,7 +950,7 @@ export async function dispatchPilotTvTool(
         if (forbiddenOutputs.length > 0) {
           throw new CloudError(
             'INVALID_ARGUMENT',
-            `TV_OUTPUT_SLOT_WRITE_FORBIDDEN: canvas_author cannot write AI-generated media output slots (${forbiddenOutputs.map(v => v.path).join(', ')}). Author prompts, structure, edges, and user-uploaded reference assets only; run stage_produce with a human-confirmed quote for generated media.`,
+            `TV_OUTPUT_SLOT_WRITE_FORBIDDEN: canvas_author cannot write AI-generated media output slots (${forbiddenOutputs.map(v => v.path).join(', ')}). Author prompts, structure, edges, and user-uploaded reference assets only; use bind_node_asset to attach an already-existing verified workspace asset, or run stage_produce with a human-confirmed quote for generated media.`,
             {
               status: 400,
               applied: false,
@@ -1013,6 +1017,104 @@ export async function dispatchPilotTvTool(
             compactSummary: compact.compactSummary,
             compactSummaryBytes: compact.compactSummaryBytes,
             summary: compact.summary,
+          },
+        };
+      }
+
+      if (action === 'bind_node_asset') {
+        requireTvScopes(auth, ['projects:write']);
+        const missingFields: string[] = [];
+        if (!projectId) missingFields.push('projectId');
+        const rawNodeId = typeof params.nodeId === 'string' ? params.nodeId.trim() : '';
+        if (!rawNodeId) missingFields.push('params.nodeId');
+        const rawAssetId = typeof params.assetId === 'string' ? params.assetId.trim() : '';
+        const rawBlobSha256 = typeof params.blobSha256 === 'string' ? params.blobSha256.trim() : '';
+        if (!rawAssetId && !rawBlobSha256) missingFields.push('params.assetId or params.blobSha256');
+        if (missingFields.length > 0) {
+          throw new ToolInputError(
+            `Missing required bind_node_asset field(s): ${missingFields.join(', ')}.`,
+            missingFields[0].replace(/^params\./, ''),
+            'missing',
+          );
+        }
+        if (!TV_NODE_ID_RE.test(rawNodeId)) {
+          throw new ToolInputError(
+            `Invalid params.nodeId "${rawNodeId}" (must match 1-128 word/hyphen characters).`,
+            'nodeId',
+            'invalid_format',
+          );
+        }
+        if (
+          rawAssetId
+          && (/^(?:https?:|data:|file:|ftp:|javascript:|blob:)/i.test(rawAssetId) || /(?:^|\/)\.\.(?:\/|$)|\\|[\x00-\x1f]/.test(rawAssetId))
+        ) {
+          throw new CloudError(
+            'INVALID_ARGUMENT',
+            'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN: Only verified workspace assets (assetId or blobSha256) may be bound to a canvas node; external URLs and arbitrary paths are rejected.',
+            {
+              status: 400,
+              applied: false,
+              details: { legacyCode: 'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN' },
+            },
+          );
+        }
+        if (rawBlobSha256 && !/^[a-f0-9]{64}$/i.test(rawBlobSha256)) {
+          throw new ToolInputError(
+            'params.blobSha256 must be a 64-character lowercase/uppercase hex SHA-256 digest.',
+            'blobSha256',
+            'invalid_format',
+          );
+        }
+        const rawKind = typeof params.kind === 'string' ? params.kind.trim().toLowerCase() : undefined;
+        if (rawKind && rawKind !== 'image' && rawKind !== 'video' && rawKind !== 'audio') {
+          throw new ToolInputError(
+            `params.kind must be "image", "video", or "audio" (received "${rawKind}").`,
+            'kind',
+            'invalid_enum',
+          );
+        }
+        const expectedRevision =
+          params.expectedRevision !== undefined && params.expectedRevision !== null && String(params.expectedRevision).trim()
+            ? assertTvRevision(params.expectedRevision)
+            : undefined;
+        const port = requireTvPort(tvPort);
+        if (!port.bindNodeAsset) {
+          throw new CloudError('SERVICE_UNAVAILABLE', 'TV workspace asset binding service is unavailable.', { status: 503, applied: false });
+        }
+        let canvasId =
+          (typeof params.canvasId === 'string' && params.canvasId.trim())
+          || (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
+          || '';
+        if (!canvasId) {
+          const liveCanvas = await port.getCanvas(actor, { projectId });
+          canvasId = liveCanvas.canvasId;
+        }
+        const sourceProjectId = typeof params.sourceProjectId === 'string' && params.sourceProjectId.trim()
+          ? params.sourceProjectId.trim()
+          : undefined;
+        const name = typeof params.name === 'string' && params.name.trim()
+          ? params.name.trim()
+          : undefined;
+        const bound = await port.bindNodeAsset(actor, {
+          ...(requestId ? { requestId } : {}),
+          workspaceId: actor.workspaceId,
+          projectId,
+          canvasId,
+          nodeId: rawNodeId,
+          ...(rawAssetId ? { assetId: rawAssetId } : {}),
+          ...(sourceProjectId ? { sourceProjectId } : {}),
+          ...(rawBlobSha256 ? { blobSha256: rawBlobSha256.toLowerCase() } : {}),
+          ...(expectedRevision ? { expectedRevision } : {}),
+          ...(rawKind ? { kind: rawKind as 'image' | 'video' | 'audio' } : {}),
+          ...(name ? { name } : {}),
+        });
+        return {
+          workId: bound.projectId,
+          result: {
+            studio: 'tv',
+            action: 'bind_node_asset',
+            ...bound,
+            embedPath: bound.embedPath || buildTvEmbedPath(bound.projectId, bound.canvasId),
           },
         };
       }
@@ -1556,7 +1658,7 @@ export async function dispatchPilotTvTool(
       }
 
       throw new ToolInputError(
-        `Unsupported studio action "${action}" for studio="tv". Expected one of: canvas_author, stage_produce, adapt_drama, sculta_3d, interactive_story.`,
+        `Unsupported studio action "${action}" for studio="tv". Expected one of: canvas_author, bind_node_asset, stage_produce, adapt_drama, sculta_3d, interactive_story.`,
         'action',
         'invalid_enum',
       );
@@ -1743,6 +1845,13 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       }),
     authorCanvas: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/canvas/author`, actor, input),
+    bindNodeAsset: (actor, input) =>
+      requestJson(
+        'POST',
+        `/projects/${encodeURIComponent(input.projectId)}/canvases/${encodeURIComponent(input.canvasId)}/nodes/${encodeURIComponent(input.nodeId)}/bind-asset`,
+        actor,
+        input,
+      ),
     previewQuote: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/quotes/preview`, actor, input),
     getQuoteStatus: async (actor, input) => {

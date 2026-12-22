@@ -56,6 +56,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  hasTvCanvasProject,
   isTvPilotConversation,
   pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
@@ -553,11 +554,13 @@ export async function followPilotTurn(input: {
   onEvent?: PilotEventSink;
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   isTvConversation?: PilotTranslatorContext['isTvConversation'];
+  hasTvCanvasProject?: PilotTranslatorContext['hasTvCanvasProject'];
   activeMediaPolicyMode?: PilotTranslatorContext['activeMediaPolicyMode'];
   initialTvMidTurnAutoGuard?: PilotTranslatorContext['initialTvMidTurnAutoGuard'];
   onTvProjectTouched?: PilotTranslatorContext['onTvProjectTouched'];
   onTvBalanceCircuitBreak?: PilotTranslatorContext['onTvBalanceCircuitBreak'];
   onTvMidTurnAutoMediaGuard?: PilotTranslatorContext['onTvMidTurnAutoMediaGuard'];
+  onTvCanvasBypassGuard?: PilotTranslatorContext['onTvCanvasBypassGuard'];
   getGameId?: () => string | undefined;
   outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
   /** Continues a turn whose earlier events are already shown. */
@@ -584,11 +587,13 @@ export async function followPilotTurn(input: {
         ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
         ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
         ...(input.isTvConversation ? { isTvConversation: input.isTvConversation } : {}),
+        ...(input.hasTvCanvasProject ? { hasTvCanvasProject: input.hasTvCanvasProject } : {}),
         ...(input.activeMediaPolicyMode ? { activeMediaPolicyMode: input.activeMediaPolicyMode } : {}),
         ...(input.initialTvMidTurnAutoGuard ? { initialTvMidTurnAutoGuard: input.initialTvMidTurnAutoGuard } : {}),
         ...(input.onTvProjectTouched ? { onTvProjectTouched: input.onTvProjectTouched } : {}),
         ...(input.onTvBalanceCircuitBreak ? { onTvBalanceCircuitBreak: input.onTvBalanceCircuitBreak } : {}),
         ...(input.onTvMidTurnAutoMediaGuard ? { onTvMidTurnAutoMediaGuard: input.onTvMidTurnAutoMediaGuard } : {}),
+        ...(input.onTvCanvasBypassGuard ? { onTvCanvasBypassGuard: input.onTvCanvasBypassGuard } : {}),
       })
     : null;
   let cursor = input.after ?? null;
@@ -767,7 +772,8 @@ async function followToEnd(input: {
   let cursorAdvanced = false;
   let tvGuardCircuitBroken =
     record.stopReason === 'tv_balance_circuit_break'
-    || record.stopReason === 'tv_mid_turn_auto_media_guard';
+    || record.stopReason === 'tv_mid_turn_auto_media_guard'
+    || record.stopReason === 'tv_canvas_bypass_guard';
   const approvals = deps.watchApprovals?.(record, client);
   let terminal = false;
   try {
@@ -781,6 +787,7 @@ async function followToEnd(input: {
       ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
       ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
       isTvConversation: () => isTvPilotConversation(chat),
+      hasTvCanvasProject: () => hasTvCanvasProject(chat),
       activeMediaPolicyMode: record.mediaPolicy?.mode,
       initialTvMidTurnAutoGuard: Boolean(record.tvTouchedMidTurnInAuto),
       onTvProjectTouched: async () => {
@@ -876,6 +883,49 @@ async function followToEnd(input: {
           return true;
         }
         log('TV mid-turn auto media guard cancel unreachable; keeping guard armed for retry', {
+          chatId: chat.id,
+          requestId: record.requestId,
+        });
+        return false;
+      },
+      onTvCanvasBypassGuard: async ({ tool, reason }) => {
+        if (tvGuardCircuitBroken) return true;
+        log('TV canvas bypass guard cancelling standalone media fallback outside TV canvas', {
+          chatId: chat.id,
+          requestId: record.requestId,
+          tool,
+          reason,
+        });
+        const firstAttempt = !record.stopRequested || record.stopReason !== 'tv_canvas_bypass_guard';
+        record.stopRequested = true;
+        record.stopReason = 'tv_canvas_bypass_guard';
+        await deps.persist();
+        if (firstAttempt) {
+          const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+          const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+          await deps.onEvent?.({
+            type: 'message.complete',
+            messageId: `pilot:tv-canvas-bypass-guard:${record.requestId}`,
+            text: formatTvGuardNotice('canvas_bypass', guardLocale),
+          });
+        }
+        const cancelResult = await cancelPilotInput(
+          client,
+          record,
+          AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
+        ).catch(error => {
+          log('TV canvas bypass guard cancel failed', {
+            chatId: chat.id,
+            requestId: record.requestId,
+            code: errorCode(error),
+          });
+          return 'unreachable' as const;
+        });
+        if (cancelResult === 'sent' || cancelResult === 'gone') {
+          tvGuardCircuitBroken = true;
+          return true;
+        }
+        log('TV canvas bypass guard cancel unreachable; keeping guard armed for retry', {
           chatId: chat.id,
           requestId: record.requestId,
         });
@@ -1225,6 +1275,7 @@ export async function runPilotTurn(
       if (
         earlier.stopReason === 'tv_balance_circuit_break'
         || earlier.stopReason === 'tv_mid_turn_auto_media_guard'
+        || earlier.stopReason === 'tv_canvas_bypass_guard'
       ) {
         const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
         const settled = await settlePilotInput(client, earlier, {

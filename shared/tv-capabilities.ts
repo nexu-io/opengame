@@ -12,6 +12,7 @@ export const TV_ADVANCED_ACTIONS_ENV = RuntimeEnv.nameOf('tvAdvancedActions');
 
 export const TV_CORE_ACTION_IDS = Object.freeze([
   'canvas_author',
+  'bind_node_asset',
   'stage_produce',
 ] as const);
 
