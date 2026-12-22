@@ -117,6 +117,9 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const [overflowAnchor, setOverflowAnchor] = useState<'jobs' | null>(null);
   const [templateName, setTemplateName] = useState('');
   const [templateDesc, setTemplateDesc] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [saveTemplateError, setSaveTemplateError] = useState<string | null>(null);
+  const savingTemplateRef = useRef(false);
   const [row2El, setRow2El] = useState<HTMLDivElement | null>(null);
   const [renameTarget, setRenameTarget] = useState<{ projectId: string; id: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingCanvasDelete | null>(null);
@@ -918,7 +921,14 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           </PopoverContent>
         </Popover>
 
-        <Popover open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>
+        <Popover
+          open={saveTemplateOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen && savingTemplateRef.current) return;
+            setSaveTemplateOpen(nextOpen);
+            if (!nextOpen) setSaveTemplateError(null);
+          }}
+        >
           <PopoverContent
             placement="bottom-end"
             arrow={false}
@@ -939,21 +949,42 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             <input
               className="otv-input"
               value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
+              disabled={savingTemplate}
+              onChange={(e) => {
+                setTemplateName(e.target.value);
+                if (saveTemplateError) setSaveTemplateError(null);
+              }}
               placeholder={copy.templateName}
             />
             <input
               className="otv-input"
               value={templateDesc}
+              disabled={savingTemplate}
               onChange={(e) => setTemplateDesc(e.target.value)}
               placeholder={copy.description}
             />
+            {saveTemplateError && (
+              <div
+                role="alert"
+                style={{
+                  fontSize: 'var(--od-text-xs)',
+                  color: 'var(--od-color-danger, #dc2626)',
+                  lineHeight: 1.4,
+                }}
+              >
+                {saveTemplateError}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--od-space-6)' }}>
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setSaveTemplateOpen(false)}
+                disabled={savingTemplate}
+                onClick={() => {
+                  setSaveTemplateOpen(false);
+                  setSaveTemplateError(null);
+                }}
               >
                 {t.app.cancel}
               </Button>
@@ -962,22 +993,40 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
                 variant="primary"
                 size="sm"
                 className="otv-btn-primary"
+                loading={savingTemplate}
+                disabled={savingTemplate || !templateName.trim()}
+                data-testid="save-template-submit"
                 onClick={async () => {
-                  if (!templateName.trim()) return;
+                  const trimmedName = templateName.trim();
+                  if (savingTemplateRef.current || !trimmedName) return;
                   const category = project.kind === 'comic-drama' ? 'comic-drama' : 'short-drama';
                   trackUiClick('canvas_header', 'save_template', {
                     option_value: category,
                     work_id: project.id,
                   });
-                  await saveTemplate({
-                    name: templateName.trim(),
-                    description: templateDesc.trim() || undefined,
-                    category,
-                  });
-                  setSaveTemplateOpen(false);
+                  savingTemplateRef.current = true;
+                  setSavingTemplate(true);
+                  setSaveTemplateError(null);
+                  try {
+                    const saved = await saveTemplate({
+                      name: trimmedName,
+                      description: templateDesc.trim() || undefined,
+                      category,
+                    });
+                    if (saved) {
+                      setSaveTemplateOpen(false);
+                    } else {
+                      setSaveTemplateError(isZh ? '保存模板失败，请重试' : 'Failed to save template. Please retry.');
+                    }
+                  } catch {
+                    setSaveTemplateError(isZh ? '保存模板失败，请重试' : 'Failed to save template. Please retry.');
+                  } finally {
+                    savingTemplateRef.current = false;
+                    setSavingTemplate(false);
+                  }
                 }}
               >
-                {t.app.save}
+                {savingTemplate ? (isZh ? '保存中…' : 'Saving…') : t.app.save}
               </Button>
             </div>
           </PopoverContent>
