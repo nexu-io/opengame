@@ -133,6 +133,7 @@ import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './M
 import { TvCanvasArtifactView, type PendingTvCanvasFocus } from './TvCanvasArtifactView';
 import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
+import type { CompanionScreenshotPayload } from '../opendesign/OpenDesignStudioSurface';
 import { PreviewLinkContext } from './PreviewLink';
 
 type WebDevicePresetId = 'responsive' | 'desktop' | 'tablet' | 'mobile';
@@ -4042,6 +4043,48 @@ export function ArtifactBrowserPane({
     }
     return true;
   }, []);
+  const handleEmbeddedDesignScreenshot = useCallback(async (screenshot: CompanionScreenshotPayload) => {
+    const attach = onAttachBrowserAnnotationRef.current;
+    if (!attach) return false;
+    const sourceChatId = embeddedDesignChatIdRef.current;
+    let screenshotUrl = screenshot.dataUrl;
+    let screenshotPath: string | undefined;
+    try {
+      const uploadDataUrl = await compressAnnotationPngDataUrl(screenshot.dataUrl);
+      if (sourceChatId) {
+        const uploaded = await uploadSuperAgentAnnotationImage(
+          sourceChatId,
+          uploadDataUrl,
+          effectivePreviewBrowserSessionId,
+        );
+        if (uploaded.screenshotUrl) screenshotUrl = uploaded.screenshotUrl;
+        screenshotPath = uploaded.screenshotPath;
+      }
+    } catch {
+      // Fall back to inline data URL preview if upload fails or no chat session exists yet.
+    }
+    attach({
+      id: `design-shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'browser-annotation',
+      title: screenshot.title || t('Page screenshot'),
+      subtitle: screenshot.filePath,
+      previewUrl: screenshotUrl,
+      annotation: {
+        mode: 'screenshot',
+        pageUrl: `/projects/${encodeURIComponent(screenshot.projectId)}`,
+        pageTitle: screenshot.title,
+        filePath: screenshot.filePath,
+        viewport: screenshot.viewport,
+        screenshotUrl,
+        ...(screenshotPath ? { screenshotPath } : {}),
+        artifactId: activeArtifact?.id || `design:${screenshot.projectId}`,
+        artifactKind: 'design-project',
+        projectId: screenshot.projectId,
+        revision: screenshot.revision,
+      },
+    }, false, sourceChatId);
+    return true;
+  }, [activeArtifact?.id, effectivePreviewBrowserSessionId, t]);
   // Respect the explicit desired fullscreen boolean instead of blindly toggling `expanded`,
   // preventing oscillation loops with FileViewer's companion fullscreen effect (OPEND-8435).
   const handleEmbeddedDesignFullscreen = useCallback((nextFullscreen: boolean) => {
@@ -5663,6 +5706,7 @@ export function ArtifactBrowserPane({
                 externalReloadKey={reloadKey}
                 onNavigateDesign={handleEmbeddedDesignNavigate}
                 onAttachAnnotations={onAttachBrowserAnnotation ? handleEmbeddedDesignAttach : undefined}
+                onAttachScreenshot={onAttachBrowserAnnotation ? handleEmbeddedDesignScreenshot : undefined}
                 onActiveProjectAccessChange={onActiveDesignProjectAccessChange}
                 onToggleFullscreen={handleEmbeddedDesignFullscreen}
               />

@@ -818,3 +818,263 @@
 .tooltipBubble[data-placement='top'] {
   transform: translate(-50%, -100%);
 }
+
+/* ODC-182: Preview viewport presets (desktop/tablet/mobile) and centered zoom scaling */
+.surface[data-viewport-framed="true"] {
+  overflow: auto;
+  align-items: center;
+  background: var(--veil-canvas, #f5f5f5);
+}
+.stage[data-viewport="tablet"],
+.stage[data-viewport="mobile"] {
+  margin-inline: auto;
+  flex: none;
+  min-height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: white;
+  box-shadow: 0 0 0 1px var(--line), 0 8px 24px #00000014;
+}
+.stage[data-viewport="tablet"] {
+  width: 768px;
+  max-width: 100%;
+}
+.stage[data-viewport="mobile"] {
+  width: 390px;
+  max-width: 100%;
+}
+.stage[data-zoomed="true"] {
+  transform-origin: top center;
+}
+.zoomTrigger {
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+}
+
+/* ODC-179: Project Design Files card overview grid & multi-select batch operations */
+.designFilesView {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+  background: var(--bg-panel, #fff);
+  color: var(--text, #202124);
+}
+.designFilesHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.designFilesFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.designFilesBatchBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+}
+.designFilesBatchLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+.designFilesBatchActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.designFilesReadOnlyHint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.designFilesEmpty {
+  margin: 40px auto;
+  color: var(--text-muted);
+}
+.designFilesGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+}
+.designFileCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.designFileCard:hover {
+  border-color: color-mix(in srgb, var(--text) 32%, transparent);
+}
+.designFileCard[data-selected="true"] {
+  border-color: var(--blue, #2563eb);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue, #2563eb) 22%, transparent);
+}
+.designFileCheck {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.designFileCheck input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+.designFileOpen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.designFileThumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--wash);
+  border-block-end: 1px solid var(--line);
+}
+.designFileThumbFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 400%;
+  height: 400%;
+  border: 0;
+  transform: scale(0.25);
+  transform-origin: top left;
+  pointer-events: none;
+  background: white;
+}
+.designFileThumbImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.designFileThumbFallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.designFileMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+.designFileNameRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.designFileName {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.designFileEntryBadge {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--text-muted);
+}
+.designFileSub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.designFilesDialogBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: #00000055;
+}
+.designFilesDialog {
+  width: min(420px, 100%);
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--text);
+  box-shadow: 0 12px 32px #00000028;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.designFilesDialog h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.designFilesDialog p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.designFilesDeleteList {
+  margin: 0;
+  padding-inline-start: 18px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+}
+.designFilesDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

@@ -12,6 +12,11 @@ import {
   stripDocumentCspMetas,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
 import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import {
+  installWorkbenchHost,
+  workbenchHost,
+  type WorkbenchHost,
+} from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import { I18nProvider } from '../i18n/I18n';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -1830,5 +1835,286 @@ describe('OPEND-8428 Slide Deck paginated comments and OPEND-8441 preview tab re
     expect(container.querySelector('iframe')).not.toBeNull();
     expect(projectNote()).toBeNull();
     expect(container.querySelector('textarea[aria-label="代码"]')).toBeNull();
+  });
+});
+
+describe('ODC-182 preview screenshot, zoom, viewport presets, and read-only enforcement', () => {
+  const sampleHtml = '<!doctype html><html><body><main><h1>Hero Banner</h1><p>Design content</p></main></body></html>';
+
+  function stubProjectFetch(projectId: string, capabilities: {
+    canWrite: boolean;
+    canComment: boolean;
+    canFork: boolean;
+    canRestoreVersion: boolean;
+    canExport: boolean;
+    canPublish: boolean;
+    canStopShare: boolean;
+    canManageProject: boolean;
+  }) {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId,
+          workspaceId: 'ws_1',
+          ownerMemberId: 'mem_1',
+          visibility: 'team',
+          projectMode: 'editable',
+          isOwner: capabilities.canWrite,
+          title: 'Preview Controls Deck',
+          description: '',
+          templateId: null,
+          entryPath: 'index.html',
+          headRevision: '4',
+          currentVersionId: 'ver_4',
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:00:00Z',
+          capabilities,
+          filesManifest: [{ path: 'index.html', sizeBytes: sampleHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '4', currentVersionId: 'ver_4', updatedAt: '2026-12-22T00:00:00Z',
+          capabilities, activeViewers: [], versionCount: 1, openCommentCount: 0,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        return new Response(sampleHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ code: 'PREVIEW_UNAVAILABLE' }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+  }
+
+  it('switches desktop/tablet/mobile viewports, applies zoom scaling, and sends preview screenshot to chat companion', async () => {
+    const projectId = 'proj_odc182_write';
+    stubProjectFetch(projectId, {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    });
+
+    const companionEvents: unknown[] = [];
+    const prevHost = workbenchHost();
+    installWorkbenchHost({
+      embedded: true,
+      theme: 'light',
+      apiPrefix: '',
+      subscribe: () => () => {},
+      fetch: globalThis.fetch.bind(globalThis),
+      onCompanionEvent: (event: unknown) => { companionEvents.push(event); return true; },
+    } as unknown as WorkbenchHost);
+
+    // Mock Image + canvas rasterization so captureCloudPreviewPng succeeds deterministically in happy-dom.
+    const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillStyle: '#ffffff',
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const toDataUrlSpy = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(pngDataUrl);
+    vi.stubGlobal('Image', class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        setTimeout(() => this.onload?.(), 0);
+      }
+    });
+
+    const dispatched: CustomEvent[] = [];
+    const onShot = (ev: Event) => dispatched.push(ev as CustomEvent);
+    window.addEventListener('od:design-preview-screenshot', onShot);
+
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      activeRoots.push({ root, container });
+
+      const context = {
+        workspaceId: 'ws_1', workspaceName: 'Team', workspaceType: 'team' as const,
+        workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+        lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+        permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+      };
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <OpenDesignLocaleProvider locale="zh-CN">
+              <OpenDesignToolbarProvider>
+                <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+                  <CloudWorkspace
+                    context={context}
+                    workspaceMemberId="mem_1"
+                    pilotEnabled={false}
+                    select={async () => {}}
+                    logout={async () => {}}
+                    refreshSession={async () => {}}
+                  />
+                </OpenDesignRouterProvider>
+              </OpenDesignToolbarProvider>
+            </OpenDesignLocaleProvider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      await flushUi();
+      await flushUi();
+
+      const stage = () => container.querySelector<HTMLElement>('[data-testid="cloud-preview-stage"]')!;
+      expect(stage()).not.toBeNull();
+      expect(stage().getAttribute('data-viewport')).toBe('desktop');
+      expect(stage().getAttribute('data-zoom')).toBe('100');
+
+      // Switch viewport -> tablet -> mobile -> desktop
+      const viewportBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-viewport"]')!;
+      expect(viewportBtn.disabled).toBe(false);
+      await act(async () => { viewportBtn.click(); });
+      await flushUi();
+      await act(async () => { document.querySelector<HTMLElement>('[data-testid="cloud-viewport-tablet"]')!.click(); });
+      await flushUi();
+      expect(stage().getAttribute('data-viewport')).toBe('tablet');
+      expect(stage().parentElement?.getAttribute('data-viewport-framed')).toBe('true');
+
+      await act(async () => { viewportBtn.click(); });
+      await flushUi();
+      await act(async () => { document.querySelector<HTMLElement>('[data-testid="cloud-viewport-mobile"]')!.click(); });
+      await flushUi();
+      expect(stage().getAttribute('data-viewport')).toBe('mobile');
+
+      // Switch zoom -> 50% -> fit -> 100%
+      const zoomBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-zoom"]')!;
+      expect(zoomBtn.textContent).toBe('100%');
+      await act(async () => { zoomBtn.click(); });
+      await flushUi();
+      await act(async () => { document.querySelector<HTMLElement>('[data-testid="cloud-zoom-50"]')!.click(); });
+      await flushUi();
+      expect(zoomBtn.textContent).toBe('50%');
+      expect(stage().getAttribute('data-zoomed')).toBe('true');
+      expect(stage().style.transform).toBe('scale(0.5)');
+
+      await act(async () => { zoomBtn.click(); });
+      await flushUi();
+      await act(async () => { document.querySelector<HTMLElement>('[data-testid="cloud-zoom-fit"]')!.click(); });
+      await flushUi();
+      expect(zoomBtn.textContent).toBe('自适应');
+
+      // Enter static mode (Comments) so live iframe has about:srcdoc in happy-dom, then capture screenshot.
+      const commentsBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="评论"]')!;
+      await act(async () => { commentsBtn.click(); });
+      await flushUi();
+      await flushUi();
+
+      const liveIframe = container.querySelector<HTMLIFrameElement>('iframe[data-preview-mode="static"]')!;
+      const doc = document.implementation.createHTMLDocument('preview');
+      doc.body.innerHTML = '<main><h1>Hero Banner</h1></main>';
+      Object.defineProperty(doc, 'URL', { configurable: true, value: 'about:srcdoc' });
+      Object.defineProperty(liveIframe, 'contentDocument', { configurable: true, value: doc });
+      Object.defineProperty(liveIframe, 'clientWidth', { configurable: true, value: 390 });
+      Object.defineProperty(liveIframe, 'clientHeight', { configurable: true, value: 844 });
+
+      const shotBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-screenshot"]')!;
+      expect(shotBtn.disabled).toBe(false);
+      await act(async () => { shotBtn.click(); });
+      await flushUi();
+      await flushUi();
+
+      const shotEvent = companionEvents.find(
+        (ev): ev is { type: 'screenshot'; screenshot: { projectId: string; filePath: string; dataUrl: string; viewport: { width: number; height: number } } } =>
+          typeof ev === 'object' && ev !== null && (ev as { type?: string }).type === 'screenshot',
+      );
+      expect(shotEvent).toBeDefined();
+      expect(shotEvent!.screenshot.projectId).toBe(projectId);
+      expect(shotEvent!.screenshot.filePath).toBe('index.html');
+      expect(shotEvent!.screenshot.dataUrl).toBe(pngDataUrl);
+      expect(shotEvent!.screenshot.viewport).toEqual({ width: 390, height: 844 });
+      expect(dispatched).toHaveLength(1);
+    } finally {
+      window.removeEventListener('od:design-preview-screenshot', onShot);
+      ctxSpy.mockRestore();
+      toDataUrlSpy.mockRestore();
+      installWorkbenchHost(prevHost);
+    }
+  });
+
+  it('disables screenshot, visual edit, and pen drawing in read-only mode while keeping viewport, zoom, and comments enabled', async () => {
+    const projectId = 'proj_odc182_readonly';
+    stubProjectFetch(projectId, {
+      canWrite: false, canComment: true, canFork: true, canRestoreVersion: false,
+      canExport: true, canPublish: false, canStopShare: false, canManageProject: false,
+    });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId: 'ws_1', workspaceName: 'Team', workspaceType: 'team' as const,
+      workspaceMemberId: 'mem_viewer', role: 'viewer' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'read_only' as const,
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <OpenDesignLocaleProvider locale="zh-CN">
+            <OpenDesignToolbarProvider>
+              <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+                <CloudWorkspace
+                  context={context}
+                  workspaceMemberId="mem_viewer"
+                  pilotEnabled={false}
+                  select={async () => {}}
+                  logout={async () => {}}
+                  refreshSession={async () => {}}
+                />
+              </OpenDesignRouterProvider>
+            </OpenDesignToolbarProvider>
+          </OpenDesignLocaleProvider>
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+    await flushUi();
+
+    // Screenshot & Visual Edit are disabled with clear read-only copy.
+    const shotBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-screenshot"]')!;
+    const editBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-visual-edit-toggle"]')!;
+    expect(shotBtn.disabled).toBe(true);
+    expect(shotBtn.getAttribute('aria-label')).toContain('只读');
+    expect(editBtn.disabled).toBe(true);
+    expect(editBtn.getAttribute('aria-label')).toContain('只读');
+
+    // Viewport & Zoom remain usable in read-only mode.
+    const viewportBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-viewport"]')!;
+    const zoomBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-preview-zoom"]')!;
+    expect(viewportBtn.disabled).toBe(false);
+    expect(zoomBtn.disabled).toBe(false);
+
+    // Open Comments / Annotate -> element & region enabled, pen (涂鸦) disabled with read-only label.
+    const commentsBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="评论"]')!;
+    await act(async () => { commentsBtn.click(); });
+    await flushUi();
+    await flushUi();
+
+    const elemBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-annotate-tool-element"]')!;
+    const regionBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-annotate-tool-region"]')!;
+    const penBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-annotate-tool-pen"]')!;
+    expect(elemBtn.disabled).toBe(false);
+    expect(regionBtn.disabled).toBe(false);
+    expect(penBtn.disabled).toBe(true);
+    expect(penBtn.getAttribute('aria-label')).toContain('只读');
   });
 });

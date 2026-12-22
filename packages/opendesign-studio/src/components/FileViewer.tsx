@@ -25,8 +25,15 @@ import {
 } from '../runtime/cloud-export';
 import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
 import { CloudDocument, type CloudLocateRequest } from './cloud/CloudDocument';
+import { CloudDesignFilesView } from './cloud/CloudDesignFilesView';
 import type { DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
-import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
+import {
+  CloudStudio,
+  type CloudPanel,
+  type CloudViewportPreset,
+  type CloudZoomPreset,
+} from './cloud/CloudStudio';
+import { useCloudToolbar } from './cloud/CloudToolbarButton';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
 import { isSketchJsonFileName } from './sketch-model';
 import { editorCopy } from './cloud/editor-copy';
@@ -154,6 +161,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
   } = props;
   const { projectId, workspaceId, capabilities, currentVersionId, headRevision, filesManifest } = project;
   const { t, locale } = useI18n();
+  const toolbar = useCloudToolbar();
   const archived = project.projectMode === 'archived';
   const copy = migrationCopy[locale];
   const [conflict, busy, purged, discard, , , accessRevokedDraft] = editorCopy[locale];
@@ -184,6 +192,23 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [exportProgress, setExportProgress] = useState<CloudBrowserExportProgress | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const [detectedDeck, setDetectedDeck] = useState<boolean | null>(null);
+  const [filesView, setFilesView] = useState(false);
+  const [viewport, setViewport] = useState<CloudViewportPreset>('desktop');
+  const [zoom, setZoom] = useState<CloudZoomPreset>(100);
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const screenshotCaptureRef = useRef<
+    (() => Promise<{ dataUrl: string; viewport: { width: number; height: number } } | null>) | null
+  >(null);
+  const registerScreenshotCapture = useCallback(
+    (fn: (() => Promise<{ dataUrl: string; viewport: { width: number; height: number } } | null>) | null) => {
+      screenshotCaptureRef.current = fn;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setFilesView(false);
+  }, [projectId]);
 
   useEffect(() => () => {
     exportAbortRef.current?.abort();
@@ -276,14 +301,74 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const canWriteFile = !archived && !version && !cloudProjectAccess(project).viewerOnly;
 
   function selectFile(next: string) {
-    if (next === path) return true;
+    if (next === path) {
+      setFilesView(false);
+      return true;
+    }
     if (!manifest.some((file: DesignManifestFile) => file.path === next) || !canLeaveDocument()) return false;
+    setFilesView(false);
     onSelectFile(next);
     if (!source && !isPreviewableDesignFile(next, manifest, { archived, writable: canWriteFile })) {
       setSource(true);
     }
     setError('');
     return true;
+  }
+
+  function handleOpenDesignFile(nextPath: string) {
+    if (!selectFile(nextPath)) return;
+    const previewable = isPreviewableDesignFile(nextPath, manifest, { archived, writable: canWriteFile });
+    setSource(!previewable);
+  }
+
+  async function handleDeleteDesignFiles(deletes: string[]) {
+    if (!canWriteFile || props.cloud.workspaceReadOnly || revoked || deletes.length === 0) return;
+    await controller.saveSnapshot({
+      source: 'manual',
+      label: isZh ? `删除 ${deletes.length} 个文件` : `Delete ${deletes.length} files`,
+      deletes,
+    });
+    if (path && deletes.includes(path)) {
+      const remaining = manifest.filter(item => !deletes.includes(item.path));
+      const fallback = remaining.find(item => item.path === project.entryPath)?.path ?? remaining[0]?.path;
+      if (fallback) onSelectFile(fallback);
+    }
+  }
+
+  async function handleCaptureScreenshot() {
+    if (!canWriteFile || revoked || pending || capturingScreenshot || !path) return;
+    const capture = screenshotCaptureRef.current;
+    if (!capture) return;
+    setCapturingScreenshot(true);
+    setError('');
+    try {
+      const shot = await capture();
+      if (!shot?.dataUrl) {
+        setError(isZh ? '截图失败，请稍后重试。' : 'Could not capture screenshot. Please try again.');
+        return;
+      }
+      const payload = {
+        projectId,
+        revision: headRevision,
+        filePath: path,
+        title: project.title || path,
+        dataUrl: shot.dataUrl,
+        viewport: shot.viewport,
+      };
+      const handled = hostRef.current?.onCompanionEvent?.({ type: 'screenshot', screenshot: payload });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('od:design-preview-screenshot', { detail: payload }));
+      }
+      if (handled !== false) {
+        toolbar?.showToast(
+          isZh ? '截图已发送到对话输入框' : 'Screenshot sent to chat input',
+          'info',
+          'feedback',
+        );
+      }
+    } finally {
+      setCapturingScreenshot(false);
+    }
   }
 
   function handleSourceChange(nextSource: boolean) {
@@ -486,6 +571,18 @@ export function CloudFileViewer(props: CloudEditorProps) {
       manifest={manifest}
       panel={panel}
       toggle={toggle}
+      filesView={filesView}
+      onFilesViewChange={open => {
+        if (open && !canLeaveDocument()) return;
+        if (open && panel) toggle(panel);
+        setFilesView(open);
+      }}
+      viewport={viewport}
+      onViewportChange={setViewport}
+      zoom={zoom}
+      onZoomChange={setZoom}
+      onCaptureScreenshot={() => void handleCaptureScreenshot()}
+      capturingScreenshot={capturingScreenshot}
       versionMenu={{
         controller,
         versionId,
@@ -635,7 +732,21 @@ export function CloudFileViewer(props: CloudEditorProps) {
         </>
       }
     >
-      {path && (
+      {filesView ? (
+        <CloudDesignFilesView
+          client={client}
+          controller={controller}
+          project={project}
+          manifest={manifest}
+          activePath={path}
+          versionId={versionId}
+          canExport={!revoked && capabilities.canExport}
+          canDelete={canWriteFile && !props.cloud.workspaceReadOnly && !revoked}
+          busy={pending || agentBusy}
+          onOpenFile={handleOpenDesignFile}
+          onDeleteFiles={handleDeleteDesignFiles}
+        />
+      ) : path && (
         <CloudDocument
           key={JSON.stringify([path, version?.version_id, version ? 'history' : (state.documentRevision ?? headRevision)])}
           {...props}
@@ -649,6 +760,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
           annotate={panel === 'comments' && canAnnotateHtml && !revoked}
           focusedCommentId={focusedCommentId}
           locateRequest={locateRequest}
+          viewport={viewport}
+          zoom={zoom}
+          registerScreenshotCapture={registerScreenshotCapture}
           speakerNotes={!archived && !revoked ? {
             ...activeNotesState,
             deckTemplate: path === project.entryPath && templateHintIsDeck,
@@ -681,7 +795,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           }}
         />
       )}
-      {panel === 'comments' && !revoked && !archived && (
+      {!filesView && panel === 'comments' && !revoked && !archived && (
         <CloudCommentStream
           comments={props.comments}
           workspaceId={workspaceId}

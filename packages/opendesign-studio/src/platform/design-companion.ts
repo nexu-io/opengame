@@ -35,7 +35,17 @@ export function designAttachments(batch: DesignCommentBatchHandoff, apiPrefix: s
   });
 }
 
+export interface CompanionScreenshotPayload {
+  projectId: string;
+  revision: string;
+  filePath: string;
+  title: string;
+  dataUrl: string;
+  viewport: { width: number; height: number };
+}
+
 export type CompanionEvent =
   | { type: 'prompt'; prompt: string; attachments?: ReturnType<typeof designAttachments>; scenario: string; templateId?: string; designSystemId?: string }
   | { type: 'layout'; fullscreen: boolean; collapseNavigation: boolean }
-  | { type: 'attachments'; attachments: ReturnType<typeof designAttachments> };
+  | { type: 'attachments'; attachments: ReturnType<typeof designAttachments> }
+  | { type: 'screenshot'; screenshot: CompanionScreenshotPayload };

@@ -3,9 +3,9 @@ import 'open-design-ui-tabs/styles.css';
 import { Minimize, RefreshCw } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui-tabs/button';
 import {
-  RiArrowLeftLine, RiCodeLine, RiDownloadLine, RiEyeLine,
-  RiFileCodeLine, RiFileTextLine, RiHistoryLine, RiImageLine, RiPencilLine,
-  RiShareForwardLine, RiSidebarFoldLine, RiSidebarUnfoldLine,
+  RiArrowLeftLine, RiCameraLine, RiCodeLine, RiComputerLine, RiDownloadLine, RiEyeLine,
+  RiFileCodeLine, RiFileTextLine, RiHistoryLine, RiImageLine, RiLayoutGridLine, RiPencilLine,
+  RiShareForwardLine, RiSidebarFoldLine, RiSidebarUnfoldLine, RiSmartphoneLine, RiTabletLine,
 } from 'open-design-ui-tabs/icons';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -18,13 +18,17 @@ import { CloudForkAction } from '../AppChromeHeader';
 import type { CloudEditorProps } from '../FileViewer';
 import { CloudSharePanel } from '../share/CloudSharePanel';
 import { CloudPilotSlot } from './CloudPilot';
-import { CloudToolbarButton, CloudToolbarMenu } from './CloudToolbarButton';
+import { CloudToolbarButton, CloudToolbarMenu, useCloudToolbar } from './CloudToolbarButton';
 import { CloudExportMenu, type CloudExportMenuProps } from './CloudExportMenu';
 import { CloudVersionList, type CloudVersionListProps } from './CloudVersionList';
 import { getCloudVisualEditCopy } from './visual-edit-copy';
 import styles from './CloudEditor.module.css';
 
 export type CloudPanel = 'inspect' | 'comments';
+export type CloudViewportPreset = 'desktop' | 'tablet' | 'mobile';
+export type CloudZoomPreset = 'fit' | 50 | 75 | 100 | 125 | 150;
+
+const ZOOM_PRESETS: readonly CloudZoomPreset[] = ['fit', 50, 75, 100, 125, 150];
 
 type StudioProps = Pick<CloudEditorProps, 'cloud' | 'state' | 'comments' | 'source' | 'onSourceChange' | 'onReload'> & {
   editorRef: Ref<HTMLElement>;
@@ -37,6 +41,14 @@ type StudioProps = Pick<CloudEditorProps, 'cloud' | 'state' | 'comments' | 'sour
   manifest: CloudEditorProps['cloud']['project']['filesManifest'];
   path?: string;
   panel?: CloudPanel;
+  filesView?: boolean;
+  onFilesViewChange?: (open: boolean) => void;
+  viewport?: CloudViewportPreset;
+  onViewportChange?: (next: CloudViewportPreset) => void;
+  zoom?: CloudZoomPreset;
+  onZoomChange?: (next: CloudZoomPreset) => void;
+  onCaptureScreenshot?: () => void;
+  capturingScreenshot?: boolean;
   versionMenu: Pick<CloudVersionListProps, 'controller' | 'versionId' | 'onSelect'>;
   exportMenu: Pick<CloudExportMenuProps, 'items' | 'onOpenChange' | 'onExport'>;
   toggle: (panel: CloudPanel) => void;
@@ -52,9 +64,13 @@ const compact = '(max-width: 900px)';
 
 export function CloudStudio({
   editorRef, onFilesOpenChange, companion, embedded, theme, onToggleFullscreen, onReload, cloud, state, comments, source, onSourceChange, onSelectFile, manifest, path, panel, toggle,
+  filesView = false, onFilesViewChange, viewport = 'desktop', onViewportChange, zoom = 100, onZoomChange, onCaptureScreenshot, capturingScreenshot = false,
   dirty, pending, revoked, historical, notices, children, exportMenu, versionMenu,
 }: StudioProps) {
   const { t, locale } = useI18n();
+  const controls = useCloudToolbar();
+  const MenuItem = controls?.MenuItem;
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const { project, client, onForkSuccess } = cloud;
   const access = cloudProjectAccess(project);
   const archived = project.projectMode === 'archived';
@@ -98,11 +114,25 @@ export function CloudStudio({
   }
 
   const filesLabel = t('settings.skillsFiles');
+  const designFilesTabLabel = isZh ? '设计文件' : 'Design Files';
   const edit = getCloudVisualEditCopy(locale).title;
+  const editReadOnlyLabel = isZh ? '只读模式：无法进行可视化手改' : 'Read-only: visual editing is disabled';
   const back = t('project.backToProjects');
   const versionsLabel = t('fileViewer.versions.title');
   const exportLabel = t('pluginsHome.facet.export');
   const share = t('common.share');
+  const viewportLabel = isZh ? '视口切换' : 'Viewport';
+  const zoomLabel = isZh ? '画布缩放' : 'Zoom';
+  const zoomDisplay = zoom === 'fit' ? (isZh ? '自适应' : 'Fit') : `${zoom}%`;
+  const screenshotLabel = access.viewerOnly
+    ? (isZh ? '只读模式：仅项目编辑者可将截图发送给 AI' : 'Read-only: only project editors can send screenshots to chat')
+    : (isZh ? '截图发送到对话输入框' : 'Send screenshot to chat');
+  const viewportIcon = viewport === 'mobile'
+    ? <RiSmartphoneLine />
+    : viewport === 'tablet'
+      ? <RiTabletLine />
+      : <RiComputerLine />;
+  const showPreviewTools = !source && !filesView && !archived && Boolean(path && /\.(?:html?|md|markdown)$/i.test(path));
   const compactHeader = embedded && headerWidth > 0 && headerWidth < 880;
   const tightHeader = embedded && headerWidth > 0 && headerWidth < 740;
   const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 600;
@@ -127,8 +157,16 @@ export function CloudStudio({
           : <strong dir="auto" title={project.title}>{project.title}</strong>}
         {dirty && <span className={styles.dirty} title={t('sketch.tooltipDirty')} aria-label={t('sketch.tooltipDirty')} />}
       </div>
-      <Tabs className={styles.modes} size="mini" variant="capsule" value={source ? 'source' : 'preview'}
-        onValueChange={value => { closeDrawer(); onSourceChange(value === 'source'); }}>
+      <Tabs className={styles.modes} size="mini" variant="capsule" value={filesView ? 'files' : source ? 'source' : 'preview'}
+        onValueChange={value => {
+          closeDrawer();
+          if (value === 'files') {
+            onFilesViewChange?.(true);
+            return;
+          }
+          onFilesViewChange?.(false);
+          onSourceChange(value === 'source');
+        }}>
         <TabsList aria-label={project.title}>
           <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')}>
             {ultraTightHeader ? null : t('common.preview')}
@@ -136,16 +174,96 @@ export function CloudStudio({
           <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')}>
             {ultraTightHeader ? null : t('fileViewer.source')}
           </TabsTrigger>
+          {onFilesViewChange && (
+            <TabsTrigger value="files" icon={<RiLayoutGridLine />} data-testid="cloud-mode-files" aria-label={designFilesTabLabel}>
+              {ultraTightHeader ? null : designFilesTabLabel}
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
       <div className={styles.tools} onClick={closeDrawer}>
-        {!archived && path && /\.html?$/i.test(path) && (
-          <CloudToolbarButton label={edit} icon={<RiPencilLine />}
+        {showPreviewTools && onViewportChange && MenuItem && (
+          <CloudToolbarMenu
+            label={viewportLabel}
+            trigger={
+              <Button
+                size="xs"
+                variant="ghost"
+                icon={viewportIcon}
+                aria-label={viewportLabel}
+                data-testid="cloud-preview-viewport"
+                data-viewport={viewport}
+                disabled={revoked}
+              />
+            }
+          >
+            {([
+              ['desktop', isZh ? '桌面端' : 'Desktop', RiComputerLine],
+              ['tablet', isZh ? '平板' : 'Tablet', RiTabletLine],
+              ['mobile', isZh ? '移动端' : 'Mobile', RiSmartphoneLine],
+            ] as const).map(([preset, presetLabel, Icon]) => (
+              <MenuItem
+                key={preset}
+                icon={<Icon size={14} />}
+                data-testid={`cloud-viewport-${preset}`}
+                aria-current={viewport === preset ? true : undefined}
+                onClick={() => onViewportChange(preset)}
+              >
+                {presetLabel}
+              </MenuItem>
+            ))}
+          </CloudToolbarMenu>
+        )}
+        {showPreviewTools && onZoomChange && MenuItem && (
+          <CloudToolbarMenu
+            label={zoomLabel}
+            trigger={
+              <Button
+                size="xs"
+                variant="ghost"
+                className={styles.zoomTrigger}
+                aria-label={zoomLabel}
+                data-testid="cloud-preview-zoom"
+                data-zoom={String(zoom)}
+                disabled={revoked}
+              >
+                {zoomDisplay}
+              </Button>
+            }
+          >
+            {ZOOM_PRESETS.map(preset => (
+              <MenuItem
+                key={String(preset)}
+                data-testid={`cloud-zoom-${preset}`}
+                aria-current={zoom === preset ? true : undefined}
+                onClick={() => onZoomChange(preset)}
+              >
+                {preset === 'fit' ? (isZh ? '自适应' : 'Fit') : `${preset}%`}
+              </MenuItem>
+            ))}
+          </CloudToolbarMenu>
+        )}
+        {showPreviewTools && onCaptureScreenshot && (
+          <CloudToolbarButton
+            label={screenshotLabel}
+            icon={<RiCameraLine />}
+            data-testid="cloud-preview-screenshot"
+            disabled={revoked || pending || capturingScreenshot || access.viewerOnly}
+            onClick={onCaptureScreenshot}
+          />
+        )}
+        {!archived && !filesView && path && /\.html?$/i.test(path) && (
+          <CloudToolbarButton
+            label={access.viewerOnly ? editReadOnlyLabel : edit}
+            icon={<RiPencilLine />}
+            data-testid="cloud-visual-edit-toggle"
+            disabled={revoked || access.viewerOnly}
             aria-pressed={panel === 'inspect' && !source}
             onClick={() => {
               onSourceChange(false);
               if (!source || panel !== 'inspect') toggle('inspect');
-            }} />
+            }}
+          />
         )}
         {!revoked && <CloudProjectActions {...cloud} header comments={comments}
           commentsOpen={panel === 'comments'} onOpenComments={() => toggle('comments')} />}

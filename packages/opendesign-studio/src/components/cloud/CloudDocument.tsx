@@ -78,6 +78,7 @@ import {
   collectPreviewSlideElements, estimateHtmlSlideCount, focusPreviewSlide, sourceLooksLikeExportableDeck, sourcesDifferOnlyInSpeakerNotes,
 } from '../../runtime/speaker-notes';
 import { CloudSpeakerNotes, type CloudNotesState } from './CloudSpeakerNotes';
+import type { CloudViewportPreset, CloudZoomPreset } from './CloudStudio';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
 import { useRevokedDraft } from './useCloudWorkspaceSession';
 import { editorCopy } from './editor-copy';
@@ -124,6 +125,11 @@ interface Props extends CloudEditorProps {
   onDismissComment?: () => void;
   onPinClick?: (commentId: string) => void;
   onBrokenAnchorsChange?: (brokenIds: Set<string>) => void;
+  viewport?: CloudViewportPreset;
+  zoom?: CloudZoomPreset;
+  registerScreenshotCapture?: (
+    fn: (() => Promise<{ dataUrl: string; viewport: { width: number; height: number } } | null>) | null,
+  ) => void;
   capturePreview?: (
     iframe: HTMLIFrameElement | null,
     highlight?: { box?: CloudCommentBox; marks?: CloudCommentPenMark[]; scroll?: { x: number; y: number } },
@@ -132,6 +138,8 @@ interface Props extends CloudEditorProps {
 
 type VisualShortcutAction = 'save' | 'undo' | 'redo';
 type AnnotateTool = 'element' | 'region' | 'pen';
+
+const STATIC_PREVIEW_POLICY = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
 
 interface CloudPreviewHandle {
   applyLivePatch(
@@ -145,6 +153,7 @@ interface CloudPreviewHandle {
   getScrollPosition(): { x: number; y: number };
   getScrollY(): number;
   getIframe(): HTMLIFrameElement | null;
+  getStaticSrcDoc(): string | undefined;
 }
 
 function toCommentTarget(path: string, el: CloudVisualSelectedElement): PreviewCommentTarget {
@@ -164,9 +173,11 @@ export function CloudDocument(props: Props) {
     controller, state, cloud, path, manifest, versionId, historical, source, inspect,
     staticPreview = false, annotate = false, focusedCommentId = null, locateRequest = null, speakerNotes,
     onPinClick, onDismissComment, onBrokenAnchorsChange, capturePreview = captureCloudPreviewPng,
+    viewport = 'desktop', zoom = 100, registerScreenshotCapture,
     comments, onReload, agentBusy = false,
   } = props;
   const { t, locale } = useI18n();
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const commentCopy = getCloudCommentStreamCopy(locale);
   const toolbar = useCloudToolbar();
   const CommentTextarea = toolbar?.FieldTextarea ?? 'textarea';
@@ -201,7 +212,23 @@ export function CloudDocument(props: Props) {
   const [draftMarks, setDraftMarks] = useState<CloudCommentPenMark[]>([]);
   const [canvasPins, setCanvasPins] = useState<(CanvasPinLayout & { above: boolean })[]>([]);
 
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const [surfaceWidth, setSurfaceWidth] = useState(0);
+  useEffect(() => {
+    if (zoom !== 'fit') return;
+    const el = surfaceRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.clientWidth || el.getBoundingClientRect().width || 0);
+      setSurfaceWidth(prev => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [zoom]);
   const composerRef = useRef<HTMLFormElement>(null);
   const drawingRef = useRef<SVGSVGElement>(null);
   const drawingScrollRef = useRef({ x: 0, y: 0 });
@@ -649,6 +676,7 @@ export function CloudDocument(props: Props) {
 
   const handleOverlayPointerDown = useEffectEvent((event: PointerEvent) => {
     if (submittingAnnotation || event.button !== 0 || drawingPointerRef.current !== null) return;
+    if (annotateTool === 'pen' && !writable) return;
     const doc = event.currentTarget as Document;
     const root = doc.documentElement;
     if (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight) return;
@@ -925,6 +953,72 @@ export function CloudDocument(props: Props) {
     capturePreview, comments, onPinClick, slideCount, activeSlideIndex,
   ]);
 
+  const captureCurrentScreenshot = useCallback(async () => {
+    if (!preview || source) return null;
+    const liveIframe = previewRef.current?.getIframe() ?? null;
+    const defaultW = viewport === 'mobile'
+      ? 390
+      : viewport === 'tablet'
+        ? 768
+        : Math.max(320, Math.round(liveIframe?.clientWidth || stageRef.current?.clientWidth || 1024));
+    const defaultH = viewport === 'mobile'
+      ? 844
+      : viewport === 'tablet'
+        ? 1024
+        : Math.max(240, Math.round(liveIframe?.clientHeight || stageRef.current?.clientHeight || 640));
+
+    if (liveIframe?.contentDocument?.URL === 'about:srcdoc') {
+      const dataUrl = await capturePreview(liveIframe);
+      if (!dataUrl) return null;
+      return {
+        dataUrl,
+        viewport: {
+          width: Math.max(1, Math.round(liveIframe.clientWidth || defaultW)),
+          height: Math.max(1, Math.round(liveIframe.clientHeight || defaultH)),
+        },
+      };
+    }
+
+    const staticDoc = previewRef.current?.getStaticSrcDoc();
+    if (!staticDoc || typeof document === 'undefined') return null;
+
+    const offscreen = document.createElement('iframe');
+    offscreen.setAttribute('sandbox', 'allow-same-origin');
+    offscreen.setAttribute('aria-hidden', 'true');
+    offscreen.style.cssText = `position:fixed;left:-10000px;top:0;width:${defaultW}px;height:${defaultH}px;border:0;opacity:0;pointer-events:none;`;
+    document.body.appendChild(offscreen);
+    try {
+      await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          offscreen.removeEventListener('load', done);
+          resolve();
+        };
+        const timer = window.setTimeout(done, 1200);
+        offscreen.addEventListener('load', done, { once: true });
+        offscreen.srcdoc = staticDoc;
+      });
+      if (slideCount > 1 && offscreen.contentDocument?.URL === 'about:srcdoc') {
+        focusPreviewSlide(offscreen.contentDocument, activeSlideIndex);
+        fitFixedDeckStageInDoc(offscreen.contentDocument);
+      }
+      const dataUrl = await capturePreview(offscreen);
+      if (!dataUrl) return null;
+      return {
+        dataUrl,
+        viewport: { width: defaultW, height: defaultH },
+      };
+    } finally {
+      offscreen.remove();
+    }
+  }, [preview, source, viewport, capturePreview, slideCount, activeSlideIndex]);
+
+  useEffect(() => {
+    if (!registerScreenshotCapture) return;
+    registerScreenshotCapture(captureCurrentScreenshot);
+    return () => registerScreenshotCapture(null);
+  }, [registerScreenshotCapture, captureCurrentScreenshot]);
+
   if (binary) {
     const url = controller.buildFileUrl(path, { versionId });
     return (
@@ -955,10 +1049,21 @@ export function CloudDocument(props: Props) {
   }
 
   const previewContent = visualEditing ? previewMarkup : text;
+  const targetViewportWidth = viewport === 'mobile' ? 390 : viewport === 'tablet' ? 768 : 1280;
+  const fitScale = surfaceWidth > 0
+    ? Math.max(0.25, Math.min(1, Number(((surfaceWidth - 24) / targetViewportWidth).toFixed(3))))
+    : 1;
+  const effectiveScale = zoom === 'fit' ? fitScale : zoom / 100;
+  const isViewportFramed = preview && !source && (viewport !== 'desktop' || effectiveScale !== 1);
+  const penReadOnlyLabel = isZh ? '只读模式：无法进行涂鸦标注' : 'Read-only: drawing is disabled';
 
   return (
     <>
-      <div className={styles.surface}>
+      <div
+        ref={surfaceRef}
+        className={styles.surface}
+        data-viewport-framed={isViewportFramed ? 'true' : undefined}
+      >
         {error && <div role="alert" className={styles.notice}>{error}</div>}
         {sketch && writable && !source ? (
           <SketchEditor
@@ -971,7 +1076,15 @@ export function CloudDocument(props: Props) {
             onSave={(scene: unknown) => save(scene ? serializeExcalidrawSketchScene(scene, path) : text, true)}
           />
         ) : preview && !source ? (
-          <div ref={stageRef} className={styles.stage}>
+          <div
+            ref={stageRef}
+            className={styles.stage}
+            data-testid="cloud-preview-stage"
+            data-viewport={viewport}
+            data-zoom={String(zoom)}
+            data-zoomed={effectiveScale !== 1 ? 'true' : undefined}
+            style={effectiveScale !== 1 ? { transform: `scale(${effectiveScale})` } : undefined}
+          >
             {(showAnnotateControls || showStaticSlideNav) && (
               <div className={styles.annotateBar} data-testid={showAnnotateControls ? 'cloud-annotate-toolbar' : 'cloud-static-slide-nav'}>
                 <div className={styles.row}>
@@ -981,24 +1094,31 @@ export function CloudDocument(props: Props) {
                         ['element', commentCopy.modeElement, RiCursorLine],
                         ['region', commentCopy.modeRegion, RiRectangleLine],
                         ['pen', commentCopy.modePen, RiMarkupLine],
-                      ] as const).map(([tool, label, Icon]) => (
-                        <Button size="xs" variant="ghost"
-                          key={tool} icon={<Icon />}
-                          type="button"
-                          disabled={submittingAnnotation}
-                          aria-pressed={annotateTool === tool}
-                          onClick={() => {
-                            onDismissComment?.();
-                            setAnnotateTool(tool);
-                            setSelected(null);
-                            setDraftRegionNorm(null);
-                            setDraftMarks([]);
-                            setIsDrawing(false);
-                          }}
-                        >
-                          {label}
-                        </Button>
-                      ))}
+                      ] as const).map(([tool, label, Icon]) => {
+                        const penBlocked = tool === 'pen' && !writable;
+                        return (
+                          <Button size="xs" variant="ghost"
+                            key={tool} icon={<Icon />}
+                            type="button"
+                            data-testid={`cloud-annotate-tool-${tool}`}
+                            disabled={submittingAnnotation || penBlocked}
+                            title={penBlocked ? penReadOnlyLabel : undefined}
+                            aria-label={penBlocked ? penReadOnlyLabel : undefined}
+                            aria-pressed={annotateTool === tool}
+                            onClick={() => {
+                              if (penBlocked) return;
+                              onDismissComment?.();
+                              setAnnotateTool(tool);
+                              setSelected(null);
+                              setDraftRegionNorm(null);
+                              setDraftMarks([]);
+                              setIsDrawing(false);
+                            }}
+                          >
+                            {label}
+                          </Button>
+                        );
+                      })}
                       {(draftRegionNorm || draftMarks.length > 0) && (
                         <Button size="xs" variant="ghost"
                           type="button"
@@ -1697,6 +1817,9 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     getIframe() {
       return iframeRef.current;
     },
+    getStaticSrcDoc() {
+      return staticSrcDocRef.current;
+    },
   }), [resolveLiveImageSrc, recomputePins, applyLocateInDoc]);
 
   // Hide outlines when leaving inspect/element-pick mode and restore when re-entering.
@@ -1724,13 +1847,15 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name))),
   scripts, paths),
   [markup, sheets, loaded, path, effectivePaths, stagedAssets, scripts, paths]);
+  const staticSrcDocRef = useRef<string | undefined>(undefined);
+  staticSrcDocRef.current = waitingForAssets ? undefined : buildStaticPreviewSrcDoc(body, STATIC_PREVIEW_POLICY);
   // Two mutually exclusive sandbox modes (never combining allow-scripts + allow-same-origin):
   // - interactivePreview: opaque `null` origin (`allow-scripts` only) with a single authoritative CSP
   //   allowing inline/inlined project scripts while blocking network egress and host access.
   // - static DOM-inspect mode: scriptless `allow-same-origin` for Visual Edit, Annotate and Comments.
   const policy = interactivePreview
     ? "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'"
-    : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+    : STATIC_PREVIEW_POLICY;
   const runtimeAssetUrls = useMemo(() => {
     const merged = new Map<string, string>();
     if (loaded?.urls) {
