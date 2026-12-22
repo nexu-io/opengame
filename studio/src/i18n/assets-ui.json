@@ -524,10 +524,7 @@
     "Shoot an AI blockbuster in 3 steps": "三步制作视频大片",
     "Turn reference materials into moving images and bring your ideas to life.": "从参考素材到动态画面，让你的想法动起来。",
     "Scene reference": "场景参考",
-    "Character reference": "人物参考",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "你的 OpenDesign 余额不足，无法完成此次请求。请前往 https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 充值或升级后重试。",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "你的 OpenDesign 套餐额度已用完。请前往 https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 充值或升级后重试。",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "你的 OpenDesign 套餐不包含此模型（多模态能力需 Plus 及以上）。请更换模型或前往 https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate 升级套餐。"
+    "Character reference": "人物参考"
   },
   "ja": {
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
@@ -1056,10 +1053,7 @@
     "Exploding gold powder stage": "金粉が舞い散るステージライト",
     "Monolith over misty ocean": "海霧に浮かぶブルータリズムの巨石",
     "Prismatic magenta fencers": "霧の中で対峙するマゼンタのフェンサー",
-    "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "このリクエストを実行するための OpenDesign 残高が不足しています。https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 でチャージまたはアップグレードしてから再試行してください。",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "OpenDesign プランの利用枠を使い切りました。https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 でチャージまたはアップグレードしてから再試行してください。",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "現在の OpenDesign プランにはこのモデルは含まれていません（マルチモーダルには Plus 以上が必要です）。別のモデルを選ぶか、https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate でアップグレードしてください。"
+    "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
@@ -1253,10 +1247,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "참고 자료를 움직이는 장면으로 바꾸고 아이디어에 생동감을 더하세요.",
     "Scene reference": "장면 참조",
     "Character reference": "인물 참조",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "이 요청을 처리하기에 OpenDesign 잔액이 부족합니다. https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "OpenDesign 플랜 할당량을 모두 사용했습니다. https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 에서 충전하거나 업그레이드한 후 다시 시도하세요.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "현재 OpenDesign 플랜에는 이 모델이 포함되어 있지 않습니다(멀티모달은 Plus 이상 필요). 다른 모델을 선택하거나 https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate 에서 업그레이드하세요."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요."
   },
   "de": {
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
@@ -1450,10 +1441,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Verwandle deine Vorlagen in bewegte Bilder und erwecke deine Ideen zum Leben.",
     "Scene reference": "Szenenreferenz",
     "Character reference": "Figurenreferenz",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Dein OpenDesign-Guthaben reicht für diese Anfrage nicht aus. Lade unter https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 auf oder upgrade deinen Tarif und versuche es erneut.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Dein OpenDesign-Tarifkontingent ist aufgebraucht. Lade unter https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 auf oder upgrade deinen Tarif und versuche es erneut.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Dein OpenDesign-Tarif enthält dieses Modell nicht (Multimodal erfordert Plus oder höher). Wähle ein anderes Modell oder upgrade unter https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut."
   },
   "fr": {
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
@@ -1647,10 +1635,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Transformez vos références en images animées et donnez vie à vos idées.",
     "Scene reference": "Réf. de décor",
     "Character reference": "Réf. de personnage",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Votre solde OpenDesign est insuffisant pour cette requête. Rechargez ou mettez à niveau sur https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, puis réessayez.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Vous avez épuisé le quota de votre forfait OpenDesign. Rechargez ou mettez à niveau sur https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, puis réessayez.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Votre forfait OpenDesign n’inclut pas ce modèle (le multimodal nécessite Plus ou supérieur). Choisissez un autre modèle ou mettez à niveau sur https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez."
   },
   "ru": {
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
@@ -1844,10 +1829,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Превратите референсы в движущиеся кадры и оживите свои идеи.",
     "Scene reference": "Референс сцены",
     "Character reference": "Референс героя",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "На балансе OpenDesign недостаточно средств для этого запроса. Пополните баланс или обновите тариф по ссылке https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, затем повторите попытку.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Квота вашего тарифа OpenDesign исчерпана. Пополните баланс или обновите тариф по ссылке https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, затем повторите попытку.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Ваш тариф OpenDesign не включает эту модель (для мультимодальности требуется Plus или выше). Выберите другую модель или обновите тариф на https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова."
   },
   "es": {
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
@@ -2041,10 +2023,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Convierte tus referencias en imágenes en movimiento y da vida a tus ideas.",
     "Scene reference": "Ref. de escena",
     "Character reference": "Ref. de personaje",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Tu saldo de OpenDesign es insuficiente para esta solicitud. Recarga o mejora tu plan en https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 y vuelve a intentarlo.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Has agotado la cuota de tu plan de OpenDesign. Recarga o mejora tu plan en https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 y vuelve a intentarlo.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Tu plan de OpenDesign no incluye este modelo (la generación multimodal requiere Plus o superior). Elige otro modelo o mejora tu plan en https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo."
   },
   "pt-BR": {
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
@@ -2250,10 +2229,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Transforme suas referências em imagens em movimento e dê vida às suas ideias.",
     "Scene reference": "Ref. de cenário",
     "Character reference": "Ref. de personagem",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Seu saldo do OpenDesign é insuficiente para esta solicitação. Recarregue ou faça upgrade em https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 e tente novamente.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Você esgotou a cota do seu plano OpenDesign. Recarregue ou faça upgrade em https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 e tente novamente.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Seu plano do OpenDesign não inclui este modelo (multimodal exige Plus ou superior). Escolha outro modelo ou faça upgrade em https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente."
   },
   "it": {
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
@@ -2447,10 +2423,7 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Dai vita alle tue idee trasformando i riferimenti in immagini in movimento.",
     "Scene reference": "Rif. scena",
     "Character reference": "Rif. personaggio",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Il tuo saldo OpenDesign è insufficiente per questa richiesta. Ricarica o aggiorna il piano su https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, quindi riprova.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Hai esaurito la quota del tuo piano OpenDesign. Ricarica o aggiorna il piano su https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, quindi riprova.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "Il tuo piano OpenDesign non include questo modello (il multimodale richiede Plus o superiore). Scegli un altro modello o aggiorna su https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova."
   },
   "tr": {
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
@@ -2644,9 +2617,6 @@
     "Turn reference materials into moving images and bring your ideas to life.": "Referanslarınızı hareketli görüntülere dönüştürün, fikirlerinize hayat verin.",
     "Scene reference": "Sahne referansı",
     "Character reference": "Karakter referansı",
-    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Model sağlayıcısı geçici olarak kapasite sınırında. Biraz bekleyip tekrar deneyin.",
-    "Your OpenDesign balance is too low for this request. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "Bu istek için OpenDesign bakiyeniz yetersiz. https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
-    "You have used up your OpenDesign plan quota. Top up or upgrade at https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402, then try again.": "OpenDesign plan kotanızı doldurdunuz. https://apps.open-design.ai/account?hook_id=mcp_balance_low&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_402 adresinden kredi ekleyin veya planınızı yükseltin, ardından tekrar deneyin.",
-    "Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate.": "OpenDesign planınız bu modeli içermiyor (çok modlu kullanım Plus veya üstünü gerektirir). Başka bir model seçin veya https://apps.open-design.ai/account?hook_id=mcp_plan_upgrade&od_origin=opengame&od_placement_id=local_app__mcp__all__media__mcp_plan_gate adresinden planınızı yükseltin."
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Model sağlayıcısı geçici olarak kapasite sınırında. Biraz bekleyip tekrar deneyin."
   }
 }

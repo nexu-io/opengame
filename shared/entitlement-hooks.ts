@@ -23,8 +23,6 @@ export const ENTITLEMENT_HOOK_IDS = [
   'studio_res_gate',
   'failure_card_topup',
   'mcp_oauth',
-  'mcp_balance_low',
-  'mcp_plan_upgrade',
   'template_prep_ai_media',
   'export_done_upsell',
   'community_signin',

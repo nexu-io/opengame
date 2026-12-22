@@ -2,7 +2,6 @@ import { wechatGameTool, gameCustomizeTool, communityGameTool } from './game-too
 import { projectEditExample } from './clip-move-guide.ts';
 import { preparedTextEditsSchema } from './prepared-text-edits-schema.ts';
 import { editRequestSchema, editSchemaDefinitions } from '../packages/edit-core/schema.ts';
-import { mediaStudioContextSchemaProperties } from './template-attribution.ts';
 import { templateGuideDraftSchema } from './template-guide.ts';
 import { templateDiscoveryGuide, skillDiscoveryGuide } from './workflow-entry.js';
 import { cloudProjectArchiveTool, projectArchiveTool } from './project-archive.ts';
@@ -152,7 +151,7 @@ const cloudToolDefinitions = [
       referenceAsset: { type: 'string', minLength: 1, maxLength: 1024, description: 'Optional project-relative PNG/JPEG/WebP under 2 MiB for OpenDesign account/Cloud, or under 20 MB for other adapters. Requires an image model with supportsImageReference.' },
       mode: { enum: ['text-to-image', 'text-to-video', 'text-to-audio', 'text-to-speech'] }, prompt: { type: 'string', minLength: 1, maxLength: 20000 },
       parameters: { type: 'object', additionalProperties: true }, refresh: { type: 'boolean' }, query: { type: 'string', maxLength: 200 },
-      offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, ...mediaStudioContextSchemaProperties }, ['action']),
+      offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['action']),
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
   { name: 'openmotion_list_templates', title: 'OpenMotion · List Templates', description: 'Index templates from the cloud template catalog. Returns source, template summaries or index metadata, total and catalogVersion. Select a template ID and call openmotion_get_template. Rows with shortForm=true are portrait works or original short video posts. No query or pagination arguments. ' + templateDiscoveryGuide, inputSchema: object({}), annotations: { ...read, openWorldHint: true } },
   { name: 'openmotion_get_template', title: 'OpenMotion · Get Template', description: 'Read one exact template ID and its TEMPLATE.md guidance. Library Skill IDs are rejected; read them with openmotion_get_skill. Built-in examples resolve from the ingested catalog without exposing host paths. Guidance-only examples remain distinct from editable Studio projects. Follow the returned workflowGuide: template means openmotion_create_project with projectType=template copies the editable project via zero-copy CAS; recreate means openmotion-recreate rebuilds from the guidance package and its linked reference video. An explicit guideDraft can instead create this entry’s declared title/accent motion example. Known IDs do not require listing first.', inputSchema: object({ templateId: id }, ['templateId']), annotations: { ...read, openWorldHint: true } },

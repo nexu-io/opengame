@@ -1883,11 +1883,5 @@
   "Screen too small to expand this panel": "Экран слишком мал, чтобы развернуть панель",
   "{label} picker": "Выбор: {label}",
   "Pick {value0}": "Выбрать {value0}",
-  "Generating video — export unlocks once the first version is ready": "Идёт генерация видео — экспорт откроется, когда будет готова первая версия",
-  "Top up credits to continue MCP generation": "Пополните баланс, чтобы продолжить генерацию MCP",
-  "Upgrade to Plus or above for multimodal MCP": "Обновитесь до Plus или выше для мультимодального MCP",
-  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "Баланс или квота OpenDesign закончились во время медиазапроса MCP. Пополните баланс или обновите тариф, затем повторите попытку в Агенте.",
-  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "Ваш текущий тариф не включает эту мультимодальную модель. Обновитесь до Plus или выше, затем повторите попытку в Агенте.",
-  "Sign in to top up or upgrade": "Войдите, чтобы пополнить или обновить тариф",
-  "Sign in to upgrade": "Войдите, чтобы обновить тариф"
+  "Generating video — export unlocks once the first version is ready": "Идёт генерация видео — экспорт откроется, когда будет готова первая версия"
 }

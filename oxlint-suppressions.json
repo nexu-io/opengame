@@ -8717,7 +8717,7 @@
       "count": 2
     },
     "react-hooks/exhaustive-deps": {
-      "count": 9
+      "count": 10
     },
     "unicorn/no-useless-spread": {
       "count": 1
@@ -10814,6 +10814,9 @@
   "studio/src/super-agent/AccountHandoffCard.tsx": {
     "od/no-product-token": {
       "count": 6
+    },
+    "react-hooks/exhaustive-deps": {
+      "count": 1
     }
   },
   "studio/src/super-agent/AgentModelPicker.test.tsx": {

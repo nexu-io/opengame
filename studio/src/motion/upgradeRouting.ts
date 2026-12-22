@@ -17,20 +17,7 @@ import type { MonetizationModality } from '../../../shared/product-identity';
  */
 export type UpgradeDestination = 'amr_plans' | 'landing_pricing' | 'sign_in';
 
-type PlansAttribution = {
-  hookId: EntitlementHookId;
-  entryId: string;
-  studioId?: string;
-  modality?: MonetizationModality;
-  gameId?: string;
-  templateId?: string;
-  hubId?: string;
-  skillId?: string;
-  subGate?: string;
-  placementId?: string;
-  campaignId?: string;
-  billing?: 'plan' | 'recharge';
-};
+type PlansAttribution = { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: MonetizationModality; gameId?: string; templateId?: string };
 
 const SIGN_IN_POLL_MS = 1500;
 // Longer than the connector keeps a browser authorization open, so the account's own end state stops the wait.
@@ -59,11 +46,7 @@ async function openCloudPlansHandoff(
   attribution: PlansAttribution,
   options: { navigateSameTab?: boolean } = {},
 ): Promise<UpgradeDestination> {
-  const url = buildCloudSubscriptionUrl(
-    attribution,
-    undefined,
-    { requireAuth: true, ...(attribution.billing ? { billing: attribution.billing } : {}) },
-  );
+  const url = buildCloudSubscriptionUrl(attribution, undefined, { requireAuth: true });
   if (isDesktopApp()) {
     await openExternalUrl(url);
     return 'amr_plans';
@@ -209,10 +192,7 @@ export function routeUpgradeClick(
   source: CampaignEntrySource,
   entryId: string,
   options: {
-    context?: Pick<
-      CampaignPricingContext,
-      'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId' | 'hookId'
-    >;
+    context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>;
     /** The entry's own sign-in state when it knows it (a card shown only to signed-in accounts); otherwise the app's. */
     signedIn?: boolean;
     report?: (destination: UpgradeDestination) => void;

@@ -1,7 +1,6 @@
 import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
-import { toPlacementContext } from '../../../shared/template-attribution';
 import { isDesktopApp } from '../utils/platformHost';
 import { appendV2CheckoutParams } from './trackingV2';
 import type { EntryAttribution } from './entitlementAttribution';
@@ -134,40 +133,24 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
  * before it lands the plans page, so one click works whether the browser already holds a session or not.
  */
 export function buildCloudSubscriptionUrl(
-  attribution: Pick<
-    EntryAttribution,
-    'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId'
-  >,
+  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
   options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
 ): string {
-  const placementId =
-    attribution.placementId && /^[A-Za-z0-9_-]{1,128}$/.test(attribution.placementId)
-      ? attribution.placementId
-      : buildPlacementId(
-          'gui',
-          'studio',
-          attribution.studioId ?? 'settings',
-          attribution.modality ?? 'all',
-          toPlacementContext({
-            gameId: attribution.gameId,
-            templateId: attribution.templateId,
-            hubId: attribution.hubId,
-            skillId: attribution.skillId,
-            subGate: attribution.subGate,
-          }),
-        );
   const params = new URLSearchParams({
     billing: options?.billing ?? 'plan',
     od_origin: currentProductId(),
     od_entry_source: attribution.hookId,
     od_entry_id: attributedEntryId(attribution.entryId),
     od_entry_at: new Date().toISOString(),
-    od_placement_id: placementId,
-    ...(attribution.campaignId ? { od_campaign_id: attribution.campaignId } : {}),
+    od_placement_id: buildPlacementId(
+      'gui',
+      'studio',
+      attribution.studioId ?? 'settings',
+      attribution.modality ?? 'all',
+    ),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
-    ...(attribution.hubId ? { hub_id: attribution.hubId } : {}),
   });
   appendLandingAttribution(params);
   appendV2CheckoutParams(params, {

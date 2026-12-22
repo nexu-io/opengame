@@ -22,9 +22,6 @@ export interface EntitlementAttributionContext {
   sceneId?: string;
   gameId?: string;
   templateId?: string;
-  hubId?: string;
-  skillId?: string;
-  subGate?: string;
   gateReason?: EntitlementGateReason;
   userPlan?: string;
 }
@@ -129,9 +126,6 @@ export function entitlementAttributionFields(context?: EntitlementAttributionCon
   const modelProvider = cleanSlug(context.modelProvider);
   const studioId = context.studioId === 'super_agent' ? context.studioId : cleanSlug(context.studioId);
   const sceneId = cleanSlug(context.sceneId);
-  const gameId = cleanCode(context.gameId);
-  const templateId = cleanSlug(context.templateId);
-  const hubId = cleanSlug(context.hubId);
   const userPlan = cleanCode(context.userPlan?.toLowerCase());
   return {
     ...(context.gateReason ? { gate_reason: context.gateReason } : {}),
@@ -139,9 +133,6 @@ export function entitlementAttributionFields(context?: EntitlementAttributionCon
     ...(context.modality ? { modality: context.modality } : {}),
     ...(studioId ? { studio_id: studioId } : {}),
     ...(sceneId ? { scene_id: sceneId } : {}),
-    ...(gameId ? { game_id: gameId } : {}),
-    ...(templateId ? { template_id: templateId } : {}),
-    ...(hubId ? { hub_id: hubId } : {}),
     ...(modelProvider ? { model_provider: modelProvider } : {}),
     ...(modelId ? { model_id: modelId } : {}),
   };

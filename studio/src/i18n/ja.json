@@ -1823,11 +1823,5 @@
   "Screen too small to expand this panel": "画面が小さすぎるため、パネルを展開できません",
   "{label} picker": "{label}ピッカー",
   "Pick {value0}": "{value0}を選択",
-  "Generating video — export unlocks once the first version is ready": "動画を生成中です。最初のバージョンが完成すると書き出せます",
-  "Top up credits to continue MCP generation": "クレジットをチャージして MCP 生成を続行",
-  "Upgrade to Plus or above for multimodal MCP": "マルチモーダル MCP には Plus 以上へアップグレード",
-  "Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.": "MCP メディアリクエスト中に OpenDesign の残高またはプラン枠が不足しました。チャージまたはアップグレード後、Agent で再試行してください。",
-  "Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.": "現在のプランにはこのマルチモーダルモデルは含まれていません。Plus 以上にアップグレードしてから Agent で再試行してください。",
-  "Sign in to top up or upgrade": "サインインしてチャージ・アップグレード",
-  "Sign in to upgrade": "サインインしてアップグレード"
+  "Generating video — export unlocks once the first version is ready": "動画を生成中です。最初のバージョンが完成すると書き出せます"
 }

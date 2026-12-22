@@ -7,7 +7,7 @@ export default [
   { from: "studio/src/motion/entitlementModalBus.ts", to: "./upgrade.ts",
     exports: ["hasEntitlementModalListeners", "openEntitlementModal", "markExternalCheckoutPending", "isCloudWebMode", "useCloudWebMode"] },
   { from: "studio/src/motion/entitlementAttribution.ts", to: "./attribution.ts",
-    exports: ["readAccountPlan", "useCheckoutReturnRefresh", "rememberActiveTemplateAttribution", "clearActiveTemplateAttribution", "syncTemplateAttributionForProject", "resolveTemplateAttribution", "templateTrackingIds"] },
+    exports: ["readAccountPlan", "useCheckoutReturnRefresh", "rememberActiveTemplateAttribution"] },
   { from: "studio/src/motion/upgradeRouting.ts", to: "./upgrade.ts", exports: ["openPlansDialogWith", "routeUpgradeClick"] },
   { from: "studio/src/motion/upgradeIntent.ts", to: "./upgrade.ts", exports: ["clearUpgradeIntent"] },
   { from: "studio/src/motion/BalanceEntry.tsx", to: "./balance.ts", exports: ["formatBalance", "quotaShare"] },

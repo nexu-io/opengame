@@ -1487,7 +1487,7 @@ export async function dispatchKernelTool(
           ...(args.waitMs !== undefined ? { waitMs: args.waitMs } : {}),
           ...(args.mode !== undefined ? { mode: args.mode } : {}),
           ...(args.requestId ? { requestId: args.requestId } : {}),
-          ...(args.projectId ? { projectId: args.projectId } : {}), ...(args.studio ? { studioId: args.studio } : {}),
+          ...(args.projectId ? { projectId: args.projectId } : {}),
           ...(args.conversationId ? { conversationId: args.conversationId } : {}),
           ...(args.limit !== undefined ? { limit: args.limit } : {}),
         },

@@ -1,5 +1,4 @@
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
-import { pickAccountAttribution } from './gateway/account-attribution.ts';
 import { GameError, markSafeClientHttpError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
@@ -484,8 +483,18 @@ async function invokePhase1WithTracking(
 
 // Legacy callers can send an empty POST. The gateway validates optional attribution fields.
 async function accountAttribution(req: IncomingMessage) {
-  const body = req.headers['content-type']?.startsWith('application/json') ? await input(req, 4096).catch(() => ({})) : {};
-  return pickAccountAttribution(body);
+  if (!req.headers['content-type']?.startsWith('application/json')) return {};
+  const body = await input(req, 4096).catch(() => ({}));
+  return {
+    hookId: body?.hookId,
+    entryId: body?.entryId,
+    studioId: body?.studioId,
+    modality: body?.modality,
+    entryFrom: body?.entryFrom,
+    gameId: body?.gameId,
+    templateId: body?.templateId,
+    trackingContext: body?.trackingContext,
+  };
 }
 
 function revision(value: unknown): asserts value is string {
@@ -1956,20 +1965,37 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       if (url.pathname === '/api/settings/account' && req.method === 'GET') return json(res, 200, await gateway.account.summary(url.searchParams.get('refresh') === 'true'));
       if (url.pathname === '/api/settings/account/login' && req.method === 'POST') {
-        const { loginAttribution, trackingContext } = await accountAttribution(req);
+        const attribution = await accountAttribution(req);
         const rawHeader = req.headers['x-tracking-context'];
         const trackingToken = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader)
           ?? url.searchParams.get('tracking_context')
           ?? url.searchParams.get('context')
-          ?? (typeof trackingContext === 'string' ? trackingContext : undefined);
+          ?? attribution.trackingContext;
         const hostContext = context.tracking?.enabled() ? resolveTrackingHost(context, trackingToken) : undefined;
-        return json(res, 200, await gateway.account.login({ ...loginAttribution, ...(hostContext ? { hostContext } : {}) }));
+        return json(res, 200, await gateway.account.login({
+          hookId: attribution.hookId,
+          entryId: attribution.entryId,
+          studioId: attribution.studioId,
+          modality: attribution.modality,
+          entryFrom: attribution.entryFrom,
+          gameId: attribution.gameId,
+          templateId: attribution.templateId,
+          ...(hostContext ? { hostContext } : {}),
+        }));
       }
       if (url.pathname === '/api/settings/account/cancel' && req.method === 'POST') return json(res, 200, await gateway.account.cancel());
       if (url.pathname === '/api/settings/account/logout' && req.method === 'POST') return json(res, 200, await gateway.account.logout());
       if (url.pathname === '/api/settings/account/subscription' && req.method === 'POST') {
-        const { subscriptionAttribution } = await accountAttribution(req);
-        return json(res, 200, await gateway.account.openSubscription(undefined, subscriptionAttribution));
+        const attribution = await accountAttribution(req);
+        return json(res, 200, await gateway.account.openSubscription(undefined, {
+          hookId: attribution.hookId,
+          entryId: attribution.entryId,
+          studioId: attribution.studioId,
+          modality: attribution.modality,
+          entryFrom: attribution.entryFrom,
+          gameId: attribution.gameId,
+          templateId: attribution.templateId,
+        }));
       }
       return json(res, 404, { error: 'Settings endpoint not found' });
     }

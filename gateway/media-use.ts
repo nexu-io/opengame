@@ -9,13 +9,10 @@ import { cleanBillingUrl, type MonetizationModality } from '../shared/product-id
 import type { ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { canAutoRouteCodex } from './connections.ts';
-import { pickMediaAttributionFields, resolveMediaStudioContext, type MediaStudioAttributionFields } from './media-studio-context.ts';
 import { gatewayFor, type CodexCircuitState, type ModelGateway } from './service.ts';
 import { readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
 import { getWorkflow } from '../shared/workflow.ts';
 import { compactModelParameterSummary } from '../shared/generation-options.ts';
-
-export { resolveMediaStudioContext };
 
 export type McpChannel = 'mcp_stdio' | 'mcp_http';
 export type MediaUseOptions = {
@@ -51,7 +48,7 @@ const PLUS_UPGRADE_INSTRUCTION = 'Present url to the user as a clickable "Upgrad
 export async function buildProviderBillingHandoff(
   store: WorkspaceStore,
   entry: ProviderSetupEntry | undefined,
-  options: MediaStudioAttributionFields & {
+  options: {
     channel: 'gui' | 'mcp';
     mcpChannel: McpChannel;
     studioId?: string;
@@ -87,7 +84,6 @@ export async function buildProviderBillingHandoff(
     touchpoint: entry,
     studioId,
     modality,
-    ...pickMediaAttributionFields(options),
   };
   try {
     if (entry === 'agent_media_balance_low') {
@@ -161,8 +157,15 @@ export function isCodexCircuitFailedJob(job: GenerationJob): boolean {
 }
 
 const BREAKER_RELATED_JOB_ERROR_CODES = new Set([
-  'PROVIDER_UNAVAILABLE', 'PROVIDER_ERROR', 'REMOTE_FAILED', 'AUTH_REJECTED',
-  'TIMEOUT', 'GENERATION_TIMED_OUT', 'NETWORK_ERROR', 'EMPTY_OUTPUT', 'INTERNAL_ERROR',
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_ERROR',
+  'REMOTE_FAILED',
+  'AUTH_REJECTED',
+  'TIMEOUT',
+  'GENERATION_TIMED_OUT',
+  'NETWORK_ERROR',
+  'EMPTY_OUTPUT',
+  'INTERNAL_ERROR',
 ]);
 
 function isCodexBreakerRelatedFailure(job: GenerationJob): boolean {
@@ -279,10 +282,10 @@ export function isBalanceLowJob(job: GenerationJob): boolean {
 export async function balanceLowTopupForJob(
   gateway: ModelGateway,
   job: GenerationJob,
-  options: MediaStudioAttributionFields & {
+  options: {
     channel: 'gui' | 'mcp';
     mcpChannel: McpChannel;
-    studioId: string;
+    studioId: 'motion' | 'assets';
     directory: string;
     tracking?: OmTracking;
     host?: HostContext;
@@ -299,7 +302,6 @@ export async function balanceLowTopupForJob(
   const hostAgent = options.host?.host_agent ?? 'unknown';
   const existing = balanceLowRecords.get(job.id);
   const settingsHandoff = buildMediaSettingsHandoff('agent_media_balance_low');
-  const contextOptions = pickMediaAttributionFields(options);
 
   if (existing) {
     let url = existing.url;
@@ -314,7 +316,6 @@ export async function balanceLowTopupForJob(
           touchpoint: 'agent_media_balance_low',
           studioId: options.studioId,
           modality: job.modality,
-          ...contextOptions,
         })).url;
         existing.url = url;
         existing.telemetryEnabled = true;
@@ -350,7 +351,6 @@ export async function balanceLowTopupForJob(
       touchpoint: 'agent_media_balance_low',
       studioId: options.studioId,
       modality: job.modality,
-      ...contextOptions,
     });
     if (balanceLowRecords.size >= MAX_BALANCE_LOW_RECORDS) {
       const oldest = balanceLowRecords.keys().next().value;
@@ -390,10 +390,10 @@ export async function balanceLowTopupForJob(
 export async function codexRecoveryHandoffForJob(
   gateway: ModelGateway,
   job: GenerationJob,
-  options: MediaStudioAttributionFields & {
+  options: {
     channel: 'gui' | 'mcp';
     mcpChannel: McpChannel;
-    studioId: string;
+    studioId: 'motion' | 'assets';
     directory: string;
     tracking?: OmTracking;
     host?: HostContext;
@@ -468,7 +468,6 @@ export async function codexRecoveryHandoffForJob(
             touchpoint: entry,
             studioId: options.studioId,
             modality: job.modality,
-            ...pickMediaAttributionFields(options),
           })).url;
           existing.telemetryEnabled = true;
           return existing;
@@ -499,7 +498,6 @@ export async function codexRecoveryHandoffForJob(
           touchpoint: entry,
           studioId: options.studioId,
           modality: job.modality,
-          ...pickMediaAttributionFields(options),
         });
         if (codexUpgradeRecords.size >= MAX_BALANCE_LOW_RECORDS) {
           const oldest = codexUpgradeRecords.keys().next().value;
@@ -672,15 +670,14 @@ export async function mediaUse(
     });
     const codexCircuit = gateway.codexCircuitStatus();
     const codexRecovery = codexCircuit.open ? buildCodexRecoveryNotice(gateway, codexCircuit, entry) : undefined;
-    const studioContext = resolveMediaStudioContext(store, args);
+    const studioId = args.projectId ? 'motion' : 'unknown';
     const effectiveModality: MonetizationModality = modality ?? 'all';
     const billingHandoff = entry === 'agent_media_upgrade_free' || entry === 'agent_media_upgrade_go'
       ? await buildProviderBillingHandoff(store, entry, {
           channel,
           mcpChannel,
-          studioId: studioContext.studioId,
+          studioId,
           modality: effectiveModality,
-          ...pickMediaAttributionFields(studioContext),
           tracking,
           host,
           emitUpgradeLinkResult: options?.emitUpgradeLinkResult,
@@ -834,10 +831,14 @@ export async function mediaUse(
     if (args.action === 'resume') return { projectId: job.projectId, job: await gateway.resume(job.id, args.requestId) };
     if (args.action === 'retry_save') return { projectId: job.projectId, job: await gateway.retrySave(job.id) };
     if (args.action === 'cancel') return { projectId: job.projectId, job: await gateway.cancel(job.id, { source: 'mcp' }) };
-    const statusStudioContext = resolveMediaStudioContext(store, args, { projectId: job.projectId, defaultStudioId: 'motion' });
     const topupFields = await balanceLowTopupForJob(gateway, job, {
-      channel, mcpChannel, studioId: statusStudioContext.studioId, ...pickMediaAttributionFields(statusStudioContext),
-      directory: rootDirectory, tracking, host, emitUpgradeLinkResult: options?.emitUpgradeLinkResult,
+      channel,
+      mcpChannel,
+      studioId: 'motion',
+      directory: rootDirectory,
+      tracking,
+      host,
+      emitUpgradeLinkResult: options?.emitUpgradeLinkResult,
     });
     return { projectId: job.projectId, job, ...busyQueueGuidanceForJob(job, Date.now(), gateway.effectiveNextAttemptAt(job)), ...topupFields };
   }

@@ -181,21 +181,6 @@ export const PRODUCT_UTM_SOURCE: ProductId = PRODUCT_ID;
 
 export type MonetizationShortlinkTarget = 'd' | 'r' | 'p';
 export type MonetizationModality = 'image' | 'video' | 'audio' | 'all';
-export type PlacementContextKind = 'tpl' | 'hub' | 'skl';
-
-export type PlacementContextOptions = {
-  /** Explicit 5th-segment context kind (`tpl`, `hub`, or `skl`). */
-  contextKind?: PlacementContextKind;
-  /** Explicit 5th-segment raw context ID. */
-  contextId?: string | null;
-  /** Convenience aliases resolved in priority order: explicit context -> templateId -> gameId -> hubId -> skillId. */
-  templateId?: string | null;
-  gameId?: string | null;
-  hubId?: string | null;
-  skillId?: string | null;
-  /** Optional 6th-segment sub-gate / slot identifier (e.g. `hero`, `failure_topup`, `handoff_card`). */
-  subGate?: string | null;
-};
 
 export type MonetizationShortlinkInput = {
   target: MonetizationShortlinkTarget;
@@ -206,11 +191,6 @@ export type MonetizationShortlinkInput = {
   touchpoint?: string | null;
   studioId?: string | null;
   modality?: string | null;
-  templateId?: string | null;
-  gameId?: string | null;
-  hubId?: string | null;
-  skillId?: string | null;
-  subGate?: string | null;
 };
 
 export type DecodedMonetizationShortlink = {
@@ -342,109 +322,19 @@ export function attributedEntryId(uuid: string): string {
   return attributedEntryIdFor(currentProductId(), uuid);
 }
 
-const MAX_PLACEMENT_ID_LENGTH = 128;
-const PLACEMENT_PREFIX_MIN_LENGTH = 8;
-const PLACEMENT_SUBGATE_MAX_LENGTH = 24;
-const PLACEMENT_SUBGATE_MIN_LENGTH = 8;
-
-function sanitizeContextSlug(raw: string | undefined | null): string {
-  return (raw ?? '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/_{2,}/g, '_')
-    .replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '');
-}
-
-function resolvePlacementContextSegment(context?: PlacementContextOptions | null): { kind: PlacementContextKind; slug: string } | null {
-  if (!context) return null;
-  if (context.contextKind && context.contextId) {
-    const slug = sanitizeContextSlug(context.contextId);
-    if (slug) return { kind: context.contextKind, slug };
-  }
-  const candidates: Array<[PlacementContextKind, string | null | undefined]> = [
-    ['tpl', context.templateId],
-    ['tpl', context.gameId],
-    ['hub', context.hubId],
-    ['skl', context.skillId],
-  ];
-  for (const [kind, raw] of candidates) {
-    const slug = sanitizeContextSlug(raw);
-    if (slug) return { kind, slug };
-  }
-  return null;
-}
-
-function trimSegmentTo(segment: string, maxLength: number): string {
-  if (segment.length <= maxLength) return segment;
-  const trimmed = segment.slice(0, maxLength).replace(/[^a-zA-Z0-9]+$/g, '');
-  return trimmed || segment.slice(0, maxLength).replace(/[^a-zA-Z0-9_-]+$/g, '');
-}
-
 export function buildPlacementId(
   channel?: string | null,
   hostOrSurface?: string | null,
   studioId?: string | null,
   modality?: string | null,
-  context?: PlacementContextOptions | null,
 ): string {
-  const base = [
+  const joined = [
     sanitizeSegment(channel, 'unknown', 31),
     sanitizeSegment(hostOrSurface, 'unknown', 31),
     sanitizeSegment(studioId, 'unknown', 31),
     sanitizeSegment(modality, 'all', 31),
-  ];
-  const ctx = resolvePlacementContextSegment(context);
-  if (!ctx) {
-    const joined = base.join('__');
-    return joined.length <= MAX_PLACEMENT_ID_LENGTH
-      ? joined
-      : joined.slice(0, MAX_PLACEMENT_ID_LENGTH).replace(/[^a-z0-9]+$/g, '');
-  }
-
-  let ctxSegment = `${ctx.kind}_${ctx.slug}`;
-  let subGate = context?.subGate ? sanitizeSegment(context.subGate, '', PLACEMENT_SUBGATE_MAX_LENGTH) : '';
-  const assemble = () => [...base, ctxSegment, ...(subGate ? [subGate] : [])].join('__');
-  let joined = assemble();
-  if (joined.length <= MAX_PLACEMENT_ID_LENGTH) return joined;
-
-  // Priority 1: compress surface/host first, then channel, studioId, and modality, so the context segment stays intact.
-  const shrinkOrder = [1, 0, 2, 3] as const;
-  for (const index of shrinkOrder) {
-    if (joined.length <= MAX_PLACEMENT_ID_LENGTH) break;
-    const current = base[index]!;
-    if (current.length <= PLACEMENT_PREFIX_MIN_LENGTH) continue;
-    const excess = joined.length - MAX_PLACEMENT_ID_LENGTH;
-    const targetLen = Math.max(PLACEMENT_PREFIX_MIN_LENGTH, current.length - excess);
-    base[index] = trimSegmentTo(current, targetLen) || current.slice(0, PLACEMENT_PREFIX_MIN_LENGTH);
-    joined = assemble();
-  }
-
-  // Priority 2: compress or drop the optional 6th subGate segment before touching the 5th context segment.
-  if (joined.length > MAX_PLACEMENT_ID_LENGTH && subGate) {
-    const excess = joined.length - MAX_PLACEMENT_ID_LENGTH;
-    if (subGate.length - excess >= PLACEMENT_SUBGATE_MIN_LENGTH) {
-      subGate = trimSegmentTo(subGate, subGate.length - excess);
-    } else {
-      // Drop subGate only when needed to keep the tpl_/hub_/skl_ context segment intact.
-      subGate = '';
-    }
-    joined = assemble();
-  }
-
-  // Priority 3: trim only the slug portion of the 5th segment, always preserving the `tpl_`/`hub_`/`skl_` prefix.
-  if (joined.length > MAX_PLACEMENT_ID_LENGTH) {
-    const prefix = `${ctx.kind}_`;
-    const otherLen = [...base, ...(subGate ? [subGate] : [])].join('__').length + 2;
-    const maxCtxLen = Math.max(prefix.length + 1, MAX_PLACEMENT_ID_LENGTH - otherLen);
-    const maxSlugLen = Math.max(1, maxCtxLen - prefix.length);
-    const trimmedSlug = trimSegmentTo(ctx.slug, maxSlugLen) || ctx.slug.slice(0, maxSlugLen);
-    ctxSegment = `${prefix}${trimmedSlug}`;
-    joined = assemble();
-  }
-
-  return joined.length <= MAX_PLACEMENT_ID_LENGTH
-    ? joined
-    : joined.slice(0, MAX_PLACEMENT_ID_LENGTH).replace(/[^a-zA-Z0-9]+$/g, '');
+  ].join('__');
+  return joined.length <= 128 ? joined : joined.slice(0, 128).replace(/[^a-z0-9]+$/g, '');
 }
 
 export function cleanBillingUrl(target: MonetizationShortlinkTarget): string {
@@ -472,13 +362,7 @@ export function directAttributedBillingUrl(
   url.searchParams.set('od_entry_at', nowIso);
   url.searchParams.set(
     'od_placement_id',
-    buildPlacementId(input.channel, input.host, input.studioId, input.modality, {
-      templateId: input.templateId,
-      gameId: input.gameId,
-      hubId: input.hubId,
-      skillId: input.skillId,
-      subGate: input.subGate,
-    }),
+    buildPlacementId(input.channel, input.host, input.studioId, input.modality),
   );
   return url.toString();
 }
@@ -548,15 +432,4 @@ export function decodeMonetizationShortlink(tokenOrUrl: string): DecodedMonetiza
     placementId: buildPlacementId(channel, host, studioId, modality),
     destinationUrl: cleanBillingUrl(typedTarget),
   };
-}
-
-export function mcpAccountRecoveryUrl(
-  hookId: 'mcp_balance_low' | 'mcp_plan_upgrade',
-  product: ProductId = PRODUCT_ID,
-): string {
-  const placementId =
-    hookId === 'mcp_balance_low'
-      ? 'local_app__mcp__all__media__mcp_402'
-      : 'local_app__mcp__all__media__mcp_plan_gate';
-  return `https://apps.open-design.ai/account?hook_id=${hookId}&od_origin=${product}&od_placement_id=${placementId}`;
 }

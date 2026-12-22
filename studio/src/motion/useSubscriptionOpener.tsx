@@ -13,7 +13,7 @@ import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 // and a one-time account intent. When no browser could be launched, Studio tries the returned link itself; the
 // request has used up the click by then, so a blocked popup leaves a link that opens it on the next click.
 export type SubscriptionAction = 'manage_subscription' | 'view_plans';
-export type SubscriptionClickOptions = { v2Area?: V2Area; billing?: 'plan' | 'recharge' };
+export type SubscriptionClickOptions = { v2Area?: V2Area };
 export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attribution: EntryAttribution, cardAttributed: boolean, clickOptions?: SubscriptionClickOptions) => void, onError: (message: string) => void, onReturn: (attribution: EntryAttribution) => void, options?: { trackCardClicks?: boolean }) {
   const { t } = useI18n(), [subscriptionUrl, setSubscriptionUrl] = useState<string>();
   const pendingCheckout = useRef<EntryAttribution | undefined>(undefined);
@@ -44,11 +44,7 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
     setSubscriptionUrl(undefined);
     const cancelCheckoutReturn = markCheckoutReturn(attribution);
     const openHostedUrl = async () => {
-      const url = buildCloudSubscriptionUrl(
-        attribution,
-        undefined,
-        clickOptions?.billing ? { billing: clickOptions.billing } : undefined,
-      );
+      const url = buildCloudSubscriptionUrl(attribution);
       if (isDesktopApp()) {
         await openExternalUrl(url);
         return;
@@ -67,8 +63,7 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
         await openHostedUrl();
         return;
       }
-      const payload = clickOptions?.billing ? { ...attribution, billing: clickOptions.billing } : attribution;
-      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', payload);
+      const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
       if (opened) return;
       const page = window.open(url, '_blank');
       if (page) page.opener = null;

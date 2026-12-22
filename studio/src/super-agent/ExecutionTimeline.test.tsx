@@ -252,7 +252,7 @@ describe('ExecutionTimeline inline action cards', () => {
     await act(async () => {
       signInBtn!.click();
     });
-    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: expect.any(String), studioId: 'game' });
+    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: expect.any(String) });
     // Account cards are handled in the card itself; top-up keeps the #24 balance gate (not the trigger callback).
     expect(onTriggerActionCard).not.toHaveBeenCalled();
   });
@@ -296,7 +296,7 @@ describe('ExecutionTimeline inline action cards', () => {
       publishBtn!.click();
     });
     // Signs in inside the card with the game publish hook instead of jumping to settings.
-    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: expect.any(String), studioId: 'game' });
+    expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'game_publish_signin', entryId: expect.any(String) });
     expect(onTriggerActionCard).not.toHaveBeenCalled();
   });
 
