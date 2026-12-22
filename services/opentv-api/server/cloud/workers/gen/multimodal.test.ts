@@ -7,9 +7,9 @@ import { assets as createAssetsRoutes } from '../../routes/assets/index.ts';
 import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
-import { amr as createAmr, digest } from '../../auth/amr.ts';
+import { amr as createAmr, digest, type Amr } from '../../auth/amr.ts';
 import { dispatch, inspectDue, type Services } from './orders.ts';
-import { orderKey, planSteps, type Plan } from './plan.ts';
+import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
 import { advance, type Transport } from './queue.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
@@ -1310,5 +1310,198 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(f.job.errorCode, 'GENERATION_PLAN_MISSING');
     assert.ok(f.job.errorMessage);
     assert.deepEqual(published, f.job);
+  });
+
+  it('OPEND-8353: retries transient async server_busy failures with rotated order_seq/idempotency_key until attempt cap', async () => {
+    const orders: Array<{
+      idempotency_key: string;
+      order_seq: string;
+      status: string;
+      task_id: string | null;
+      project_id: string;
+      canvas_id: string;
+      node_id: string;
+      request_body_sha256: string;
+      quote_id: string | null;
+      execution_id: string | null;
+      batch_id: string | null;
+      modality: string | null;
+    }> = [
+      {
+        idempotency_key: orderKey('ws-1', 'job-busy', '1'),
+        order_seq: '1',
+        status: 'running',
+        task_id: 'amr-busy-1',
+        project_id: 'p1',
+        canvas_id: 'c1',
+        node_id: 'img-1',
+        request_body_sha256: 'a'.repeat(64),
+        quote_id: 'q1',
+        execution_id: 'e1',
+        batch_id: 'b1',
+        modality: 'image',
+      },
+    ];
+    const job = { status: 'running', errorCode: null as string | null, errorMessage: null as string | null };
+    const enqueued: Array<{ jobId: string; delay: number }> = [];
+    let released = 0;
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE')) {
+          return { rows: [{ status: job.status }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT count(*)::int AS attempts FROM tv_video_orders')) {
+          return { rows: [{ attempts: orders.length }], rowCount: 1 };
+        }
+        if (sql.includes("SET status='failed', task_id=COALESCE($2, task_id)")) {
+          const cur = orders.find((o) => o.idempotency_key === params[0] && ['submitting', 'running', 'queued'].includes(o.status));
+          if (!cur) return { rows: [], rowCount: 0 };
+          cur.status = 'failed';
+          cur.task_id = (params[1] as string | null) ?? cur.task_id;
+          return { rows: [cur], rowCount: 1 };
+        }
+        if (sql.includes('SELECT COALESCE(max(order_seq), 0)::text AS seq')) {
+          const maxSeq = orders.reduce((m, o) => (BigInt(o.order_seq) > m ? BigInt(o.order_seq) : m), 0n);
+          return { rows: [{ seq: String(maxSeq) }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_video_orders(')) {
+          orders.push({
+            project_id: String(params[1]),
+            canvas_id: String(params[2]),
+            node_id: String(params[3]),
+            order_seq: String(params[5]),
+            idempotency_key: String(params[6]),
+            request_body_sha256: String(params[7]),
+            quote_id: (params[8] as string | null) ?? null,
+            execution_id: (params[9] as string | null) ?? null,
+            batch_id: (params[10] as string | null) ?? null,
+            modality: (params[11] as string | null) ?? null,
+            status: 'queued',
+            task_id: null,
+          });
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE tv_jobs SET status='queued', error_code=NULL, error_message=NULL")) {
+          job.status = 'queued';
+          job.errorCode = null;
+          job.errorMessage = null;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) {
+          const cur = orders.find((o) => o.idempotency_key === params[0]);
+          if (!cur) return { rows: [], rowCount: 0 };
+          cur.status = String(params[1]);
+          cur.task_id = (params[2] as string | null) ?? null;
+          return { rows: [{ status: cur.status }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5')) {
+          job.status = String(params[2]);
+          job.errorCode = (params[3] as string | null) ?? null;
+          job.errorMessage = (params[4] as string | null) ?? null;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
+          return { rows: [{ id: 'job-busy', runId: 'run-busy', projectId: 'p1', canvasId: 'c1', nodeId: 'img-1', status: job.status, errorCode: job.errorCode, errorMessage: job.errorMessage }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+
+    const db = {
+      connect: async () => mockClient,
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('WITH due AS')) {
+          const active = orders.find((o) => o.status === 'running' && o.task_id);
+          if (!active) return { rows: [], rowCount: 0 };
+          return {
+            rows: [{
+              ...active,
+              workspaceId: 'ws-1',
+              job_id: 'job-busy',
+              run_id: 'run-busy',
+              memberId: 'm-1',
+              role: 'editor',
+            }],
+            rowCount: 1,
+          };
+        }
+        return mockClient.query(sql, params);
+      },
+    } as unknown as Pool;
+
+    const services = {
+      bus: {
+        client: { publish: async () => 1 },
+        queue: { remove: async () => {} },
+        load: async () => ({ sessionHash: 's', steps: [{ nodeId: 'img-1', parents: [], body: '{}', modality: 'image' as const }] }),
+        reserve: async () => true,
+        release: async () => { released += 1; },
+        enqueue: async (_ws: string, jobId: string, delay = 0) => { enqueued.push({ jobId, delay }); },
+      },
+      media: {
+        save: async () => ({ sha256: '0'.repeat(64), assetId: 'a1' }),
+        cancel: async () => {},
+      },
+    } as unknown as Services;
+
+    const busyApi = {
+      inspect: async () => Response.json({
+        task_id: orders.at(-1)!.task_id,
+        status: 'failed',
+        error: { code: 'server_busy', message: 'The service is temporarily busy. Please retry later.' },
+      }),
+    } as unknown as Amr;
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await inspectDue(db, busyApi, services, true);
+      assert.equal(job.status, 'queued', `attempt ${attempt} should requeue on server_busy`);
+      assert.equal(orders.length, attempt + 1);
+      assert.equal(orders[attempt - 1].status, 'failed');
+      assert.equal(orders[attempt].status, 'queued');
+      assert.notEqual(orders[attempt].idempotency_key, orders[attempt - 1].idempotency_key);
+      assert.equal(enqueued.length, attempt);
+      assert.ok(enqueued[attempt - 1].delay >= 3000);
+      orders[attempt].status = 'running';
+      orders[attempt].task_id = `amr-busy-${attempt + 1}`;
+      job.status = 'running';
+    }
+    assert.equal(released, 3);
+
+    await inspectDue(db, busyApi, services, true);
+    assert.equal(job.status, 'failed');
+    assert.equal(job.errorCode, 'server_busy');
+    assert.match(job.errorMessage ?? '', /temporarily busy/i);
+  });
+
+  it('OPEND-8354: buildCloudVideoBody enforces first-frame ratio & generate_audio wire constraints', () => {
+    const seedanceI2v = buildCloudVideoBody(
+      'doubao-seedance-2-5-260628',
+      'slow dolly in',
+      { aspectRatio: '16:9', duration: 5, resolution: '720p', generateAudio: true },
+      true,
+    );
+    assert.equal(seedanceI2v.ratio, undefined, 'first-frame ratio model must omit ratio when frame attached');
+    assert.equal(seedanceI2v.duration, 5, 'duration fallback works when durationSec omitted');
+    assert.equal(seedanceI2v.generate_audio, true);
+
+    const wanNoAudio = buildCloudVideoBody(
+      'wan-2.7',
+      'action cut',
+      { aspectRatio: '9:16', durationSec: 5, generateAudio: false },
+      false,
+    );
+    assert.equal(wanNoAudio.ratio, '9:16');
+    assert.equal(wanNoAudio.generate_audio, undefined, 'wan-2.7 must omit unsupported generate_audio');
+
+    const magiAlwaysAudio = buildCloudVideoBody(
+      'magi-2',
+      'dialogue scene',
+      { durationSec: 5, generateAudio: false },
+      false,
+    );
+    assert.equal(magiAlwaysAudio.generate_audio, undefined, 'magi-2 must omit generate_audio: false');
   });
 });

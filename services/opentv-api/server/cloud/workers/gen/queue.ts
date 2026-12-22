@@ -180,8 +180,16 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     await cx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, run, status]);
     return rows;
   });
+  let readyIdx = 0;
+  const shouldStagger = ready.size > 2;
   for (const job of jobs) {
-    if (ready.has(job.id)) await bus.enqueue(ws, job.id, 0, plan?._trace);
+    if (ready.has(job.id)) {
+      // Gently stagger large fan-out bursts so >4 starting nodes do not slam upstream providers
+      // in the exact same millisecond while still saturating the workspace concurrency pool.
+      const staggerDelayMs = shouldStagger && readyIdx > 0 ? Math.min(3_500, readyIdx * 350) : 0;
+      readyIdx += 1;
+      await bus.enqueue(ws, job.id, staggerDelayMs, plan?._trace);
+    }
     if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
       await bus.queue.remove(ticketKey(ws, job.id));
     }

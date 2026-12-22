@@ -71,6 +71,53 @@ const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'medi
 const VIDEO_SOURCE_KINDS = new Set(['video']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
 
+// Video models whose output geometry follows attached first_frame/last_frame inputs;
+// AMR rejects an explicit `ratio` unless omitted (or `adaptive`) when frame inputs are attached.
+export const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
+  'wan-2.7',
+  'doubao-seedance-2-5-260628',
+  'doubao-seedance-2-5-flash-261115',
+  'kling-4.5-preview',
+]);
+
+// Video models whose AMR schema does not accept `generate_audio`.
+const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
+
+// Video models that always produce native audio and reject `generate_audio: false`.
+const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
+
+export function buildCloudVideoBody(
+  bareModel: string,
+  prompt: string,
+  data: Record<string, unknown>,
+  hasFrameInput: boolean,
+): Record<string, unknown> {
+  const duration =
+    typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
+      ? data.durationSec
+      : typeof data.duration === 'number' && Number.isFinite(data.duration)
+        ? data.duration
+        : undefined;
+  const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+  const followsFrame = hasFrameInput && FIRST_FRAME_RATIO_VIDEO_MODELS.has(bareModel);
+  const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
+  const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+  let generateAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
+  if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
+    generateAudio = undefined;
+  } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
+    generateAudio = undefined;
+  }
+  return {
+    model: bareModel,
+    prompt,
+    ...(duration !== undefined ? { duration } : {}),
+    ...(ratio !== undefined ? { ratio } : {}),
+    ...(resolution !== undefined ? { resolution } : {}),
+    ...(generateAudio !== undefined ? { generate_audio: generateAudio } : {}),
+  };
+}
+
 function normalizeHandle(handle: unknown): string {
   return typeof handle === 'string' ? handle.trim().toLowerCase() : '';
 }
@@ -439,6 +486,7 @@ export function planSteps(
     if (
       prompts.some(value => typeof value !== 'string')
       || (data.durationSec !== undefined && (typeof data.durationSec !== 'number' || !Number.isFinite(data.durationSec)))
+      || (data.duration !== undefined && (typeof data.duration !== 'number' || !Number.isFinite(data.duration)))
       || (data.aspectRatio !== undefined && typeof data.aspectRatio !== 'string')
       || (data.resolution !== undefined && typeof data.resolution !== 'string')
       || (data.generateAudio !== undefined && typeof data.generateAudio !== 'boolean')
@@ -497,14 +545,10 @@ export function planSteps(
       return;
     }
 
-    const body = JSON.stringify({
-      model: bareModel,
-      prompt: joinedPrompt,
-      duration: data.durationSec,
-      ratio: data.aspectRatio,
-      resolution: data.resolution,
-      generate_audio: data.generateAudio,
-    });
+    const hasFrameInput = [...mediaInputs, ...staticAssets].some(
+      (item) => item.role === 'first_frame' || item.role === 'last_frame',
+    );
+    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput));
     steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
   }
   if (target) visit(target);

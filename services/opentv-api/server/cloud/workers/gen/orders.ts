@@ -4,7 +4,7 @@ import { parseUpstreamErrorBody } from '../../pilot/media.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
-import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { FIRST_FRAME_RATIO_VIDEO_MODELS, orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
@@ -55,6 +55,32 @@ const PRE_BILLING_429_CODES = new Set([
   'too_many_requests',
   'quota_concurrency_limit',
 ]);
+
+// Transient provider capacity/overload failures that are safe to retry with a fresh order_seq
+// and idempotency_key because AMR never bills failed async media tasks (OPEND-8353).
+const TRANSIENT_PROVIDER_FAILURE_CODES = new Set([
+  ...PRE_BILLING_429_CODES,
+  'server_busy',
+  'service_unavailable',
+  'upstream_busy',
+  'overloaded',
+  'provider_busy',
+  'temporarily_unavailable',
+  'rate_limited',
+]);
+
+const MAX_TRANSIENT_ORDER_ATTEMPTS = 4;
+
+export function isTransientProviderFailure(failure?: JobFailure): boolean {
+  if (!failure?.code) return false;
+  return TRANSIENT_PROVIDER_FAILURE_CODES.has(failure.code.trim().toLowerCase());
+}
+
+function computeTransientRetryDelayMs(attempt: number): number {
+  const baseMs = Math.min(15_000, 3_000 * Math.pow(2, Math.max(0, attempt - 1)));
+  const jitterMs = Math.floor(Math.random() * 800);
+  return baseMs + jitterMs;
+}
 
 function normalizeFailure(failure?: JobFailure) {
   return {
@@ -240,10 +266,102 @@ async function buildRuntimeMediaBody(
   if (step.modality === 'image' && uploadedImageIds.length > 0) {
     parsed.images = uploadedImageIds;
   } else if (step.modality === 'video') {
-    if (uploadedVideoImages.length > 0) parsed.images = uploadedVideoImages;
+    if (uploadedVideoImages.length > 0) {
+      parsed.images = uploadedVideoImages;
+      const hasFrame = uploadedVideoImages.some(
+        (img) => img.role === 'first_frame' || img.role === 'last_frame',
+      );
+      const modelId = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+      if (hasFrame && FIRST_FRAME_RATIO_VIDEO_MODELS.has(modelId)) {
+        delete parsed.ratio;
+      }
+    }
     if (uploadedVideos.length > 0) parsed.videos = uploadedVideos;
   }
   return { body: JSON.stringify(parsed) };
+}
+
+async function requeueTransientOrder(
+  db: Pool,
+  order: Order,
+  failedTaskId: string | null,
+  services: Services,
+): Promise<boolean> {
+  const { workspaceId: ws, job_id: job } = order;
+  const scheduled = await transaction(db, async (cx) => {
+    const { rows: [current] } = await cx.query<{ status: string }>(
+      'SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE',
+      [ws, job],
+    );
+    if (!current || !['queued', 'submitting', 'running'].includes(current.status)) {
+      return null;
+    }
+    const { rows: [countRow] } = await cx.query<{ attempts: number | string }>(
+      'SELECT count(*)::int AS attempts FROM tv_video_orders WHERE workspace_id=$1 AND job_id=$2',
+      [ws, job],
+    );
+    const attempts = Number(countRow?.attempts ?? 1);
+    if (!Number.isFinite(attempts) || attempts >= MAX_TRANSIENT_ORDER_ATTEMPTS) {
+      return null;
+    }
+    const failed = await cx.query<{
+      project_id: string;
+      canvas_id: string;
+      node_id: string;
+      request_body_sha256: string;
+      quote_id: string | null;
+      execution_id: string | null;
+      batch_id: string | null;
+      modality: string | null;
+    }>(
+      `UPDATE tv_video_orders
+       SET status='failed', task_id=COALESCE($2, task_id), uncertain_since=NULL
+       WHERE idempotency_key=$1 AND status IN ('submitting','running','queued')
+       RETURNING project_id, canvas_id, node_id, request_body_sha256, quote_id, execution_id, batch_id, modality`,
+      [order.idempotency_key, failedTaskId],
+    );
+    const prev = failed.rows[0];
+    if (!prev) return null;
+    const latest = await cx.query<{ seq: string }>(
+      `SELECT COALESCE(max(order_seq), 0)::text AS seq FROM tv_video_orders
+       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
+      [ws, prev.project_id, prev.canvas_id],
+    );
+    const nextSeq = String(BigInt(latest.rows[0]?.seq ?? order.order_seq) + 1n);
+    const delayMs = computeTransientRetryDelayMs(attempts);
+    await cx.query(
+      `INSERT INTO tv_video_orders(
+         workspace_id, project_id, canvas_id, node_id, job_id, order_seq,
+         idempotency_key, request_body_sha256, quote_id, execution_id, batch_id, modality, status, inspect_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now()+$13*interval '1 ms')`,
+      [
+        ws,
+        prev.project_id,
+        prev.canvas_id,
+        prev.node_id,
+        job,
+        nextSeq,
+        orderKey(ws, job, nextSeq),
+        prev.request_body_sha256,
+        prev.quote_id,
+        prev.execution_id,
+        prev.batch_id,
+        prev.modality,
+        delayMs,
+      ],
+    );
+    await cx.query(
+      `UPDATE tv_jobs SET status='queued', error_code=NULL, error_message=NULL
+       WHERE workspace_id=$1 AND job_id=$2`,
+      [ws, job],
+    );
+    return { delayMs };
+  });
+  if (!scheduled) return false;
+  await services.bus.release(ws, job);
+  const plan = await services.bus.load(ws, order.run_id).catch(() => null);
+  await services.bus.enqueue(ws, job, scheduled.delayMs, plan?._trace);
+  return true;
 }
 
 async function finish(
@@ -455,7 +573,11 @@ async function persist(
   const status = typeof payload.status === 'string' ? payload.status.trim().toLowerCase() : undefined;
   const state = status === 'expired' ? 'failed' : status === 'canceled' ? 'cancelled' : status ?? 'queued';
   if (!id && (state === 'failed' || payload.error)) {
-    await finish(db, order, 'failed', null, services, { modality }, extractPayloadFailure(payload, status ?? 'failed'));
+    const failure = extractPayloadFailure(payload, status ?? 'failed');
+    if (services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, null, services)) {
+      return;
+    }
+    await finish(db, order, 'failed', null, services, { modality }, failure);
     return;
   }
   if (!id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) {
@@ -472,6 +594,9 @@ async function persist(
       ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
     };
     const failure = state === 'failed' ? extractPayloadFailure(payload, status ?? state) : undefined;
+    if (state === 'failed' && services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services)) {
+      return;
+    }
     await finish(db, order, state, id, services, artifact, failure);
     return;
   }
