@@ -31,6 +31,7 @@ import { interactive, preview, projectInteractive } from './interactive/index.ts
 import { internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
+import { promptRoutes } from './prompt/index.ts';
 import { sculta } from './sculta/index.ts';
 import { customTemplates } from './templates/index.ts';
 
@@ -292,6 +293,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/remake', adaptRoutes);
   app.route(cloudPrefix + '/3d/sculta', sculta(db));
   app.route(cloudPrefix + '/templates', customTemplates(db));
+  app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
